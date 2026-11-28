@@ -1,5 +1,6 @@
 //! ActionRegistry — 存储与其处理器配对的 ActionDescriptors。
 
+use flick_search::PluginIndex;
 use flick_search::rank::{RankCandidate, rank_candidates};
 use flick_domain::{
     ActionDescriptor, ActionId, DependencyStatus, InputContext, InputType,
@@ -9,7 +10,7 @@ use flick_plugin::{
     ActionHandler, Plugin, PluginLifecycle, PluginRegistrationError, SurfaceHandler,
     validate_manifest,
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// 单次搜索最多返回多少条 action candidates（设计文档 §9 约束 8）。
@@ -30,10 +31,11 @@ struct Entry {
 /// `search` 可用。
 pub struct ActionRegistry {
     entries: HashMap<ActionId, Entry>,
-    /// 插件 id → manifest（仅通过 `register_plugin` 注册的插件）。
+    /// 插件索引（插件 id → manifest，仅含通过 `register_plugin` 注册的插件）。
     ///
-    /// 用 `BTreeMap` 保证依赖解析的迭代顺序确定。
-    manifests: BTreeMap<String, PluginManifest>,
+    /// 由 `flick-search` 提供，内部用 `BTreeMap` 保证迭代顺序确定；
+    /// 同时承担「插件」这一行的搜索结果能力。
+    plugins: PluginIndex,
     /// 插件 id → Surface 交互处理器。
     surface_handlers: HashMap<String, Arc<dyn SurfaceHandler>>,
     /// 插件 id → 生命周期句柄（仅在有提供时记录）。
@@ -51,7 +53,7 @@ impl ActionRegistry {
     pub fn new() -> Self {
         Self {
             entries: HashMap::new(),
-            manifests: BTreeMap::new(),
+            plugins: PluginIndex::new(),
             surface_handlers: HashMap::new(),
             lifecycles: HashMap::new(),
             dependency_status: HashMap::new(),
@@ -75,9 +77,9 @@ impl ActionRegistry {
         descriptor: ActionDescriptor,
         handler: Arc<dyn ActionHandler>,
     ) {
-        self.manifests
-            .entry(plugin_id.clone())
-            .or_insert_with(|| minimal_manifest(&plugin_id));
+        if self.plugins.get(&plugin_id).is_none() {
+            self.plugins.insert(minimal_manifest(&plugin_id));
+        }
         let id = descriptor.id.clone();
         self.entries.insert(
             id,
@@ -127,7 +129,7 @@ impl ActionRegistry {
         if let Some(lifecycle) = lifecycle {
             self.lifecycles.insert(manifest.id.clone(), lifecycle);
         }
-        self.manifests.insert(manifest.id.clone(), manifest);
+        self.plugins.insert(manifest);
         Ok(())
     }
 
@@ -139,7 +141,7 @@ impl ActionRegistry {
     ///
     /// 返回全部 `DependencyMissing` 错误，不短路。幂等。
     pub fn resolve_dependencies(&mut self) -> Vec<PluginRegistrationError> {
-        let resolution = flick_plugin::resolve_dependencies(&self.manifests);
+        let resolution = flick_plugin::resolve_dependencies(self.plugins.as_map());
         for plugin_id in &resolution.unavailable {
             self.entries
                 .retain(|_, entry| entry.plugin_id != *plugin_id);
@@ -159,9 +161,9 @@ impl ActionRegistry {
             .unwrap_or_default()
     }
 
-    /// 返回所有已注册插件 id（`BTreeMap` 键天然升序）。
+    /// 返回所有已注册插件 id（索引键天然升序）。
     pub fn plugin_ids(&self) -> Vec<String> {
-        self.manifests.keys().cloned().collect()
+        self.plugins.keys().cloned().collect()
     }
 
     /// 返回已注册插件的生命周期句柄（含插件 id，用于启动时统一 activate）。
@@ -184,7 +186,7 @@ impl ActionRegistry {
     ///
     /// 宿主据此把插件声明的设置项注册进设置系统。
     pub fn plugin_manifests(&self) -> Vec<PluginManifest> {
-        self.manifests.values().cloned().collect()
+        self.plugins.iter().map(|(_, manifest)| manifest.clone()).collect()
     }
 
     /// 返回给定动作所属插件的 id；所有动作都有归属。
@@ -194,7 +196,7 @@ impl ActionRegistry {
 
     /// 返回持有给定动作的插件 manifest。
     pub fn plugin_for_action(&self, id: &ActionId) -> Option<&PluginManifest> {
-        self.manifests.get(self.plugin_id_for_action(id)?)
+        self.plugins.get(self.plugin_id_for_action(id)?)
     }
 
     /// 返回插件的 Surface 交互处理器（若有注册）。
@@ -292,7 +294,7 @@ impl ActionRegistry {
             .into_iter()
             .map(|(_, entry)| RankCandidate {
                 descriptor: &entry.descriptor,
-                plugin: self.manifests.get(&entry.plugin_id),
+                plugin: self.plugins.get(&entry.plugin_id),
                 // frecency 加成（未注入存储时为 0），封顶 180（设计文档 §4.6）。
                 frecency_boost: self
                     .usage
@@ -627,11 +629,11 @@ mod tests {
                 plugin_id: "demo.plugin".into(),
             },
         );
-        let mut manifests = BTreeMap::new();
-        manifests.insert("demo.plugin".into(), manifest);
+        let mut plugins = PluginIndex::new();
+        plugins.insert(manifest);
         let reg = ActionRegistry {
             entries,
-            manifests,
+            plugins,
             surface_handlers: HashMap::new(),
             lifecycles: HashMap::new(),
             dependency_status: HashMap::new(),
