@@ -192,7 +192,7 @@ impl ActionHandler for OpenPageHandler {
             surface_id: PLUGIN_PAGE_SURFACE_ID.to_string(),
             content: overview_content(&contrib),
             session_id: None,
-            needs_search: false,
+            needs_search: true,
         })
     }
 }
@@ -228,19 +228,68 @@ pub struct PluginPageSurfaceHandler;
 impl SurfaceHandler for PluginPageSurfaceHandler {
     async fn on_event(
         &self,
-        _session: &SurfaceSession,
-        _event: SurfaceEventKind,
-        _ctx: PluginContext,
+        session: &SurfaceSession,
+        event: SurfaceEventKind,
+        ctx: PluginContext,
     ) -> Result<SurfaceContent, SurfaceError> {
-        Ok(SurfaceContent {
-            schema_version: flick_domain::SURFACE_SCHEMA_VERSION,
-            title: Some(PAGE_TITLE.to_string()),
-            body: vec![flick_domain::SurfaceNode::Text {
-                id: None,
-                text: "插件页暂不支持交互。".to_string(),
-                muted: true,
-            }],
-        })
+        let plugin_id = session.param("plugin_id").unwrap_or_default().to_string();
+        let catalog = ctx.catalog().ok_or(SurfaceError {
+            message: "插件目录不可用".into(),
+        })?;
+        let contrib = catalog.contributions(&plugin_id).ok_or(SurfaceError {
+            message: format!("未找到插件：{plugin_id}"),
+        })?;
+        // 页内搜索（Scoped Search）：按标题过滤该插件的动作列表。
+        match event {
+            SurfaceEventKind::SearchChanged { text } => {
+                let query = text.trim().to_lowercase();
+                let actions: Vec<(String, Option<String>)> = contrib
+                    .actions
+                    .iter()
+                    .filter(|item| {
+                        query.is_empty()
+                            || item.title.to_lowercase().contains(&query)
+                            || item.id.as_str().to_lowercase().contains(&query)
+                    })
+                    .map(|item| (item.title.clone(), Some(item.id.as_str().to_string())))
+                    .collect();
+                Ok(SurfaceContent {
+                    schema_version: flick_domain::SURFACE_SCHEMA_VERSION,
+                    title: Some(format!("{PAGE_TITLE} · {}", contrib.name)),
+                    body: vec![flick_domain::SurfaceNode::Section {
+                        id: Some("actions".into()),
+                        title: Some(format!("动作（{}）", contrib.actions.len())),
+                        children: vec![list_node("browse-list", "没有匹配的动作", actions)],
+                    }],
+                })
+            }
+            _ => Ok(overview_content(&contrib)),
+        }
+    }
+
+    async fn render(
+        &self,
+        session: &SurfaceSession,
+        params: &std::collections::BTreeMap<String, String>,
+        ctx: PluginContext,
+    ) -> Result<SurfaceContent, SurfaceError> {
+        let plugin_id = params
+            .get("plugin_id")
+            .cloned()
+            .or_else(|| session.param("plugin_id").map(str::to_string))
+            .ok_or(SurfaceError {
+                message: "缺少插件 id".into(),
+            })?;
+        let catalog = ctx.catalog().ok_or(SurfaceError {
+            message: "插件目录不可用".into(),
+        })?;
+        let contrib = catalog.contributions(&plugin_id).ok_or(SurfaceError {
+            message: format!("未找到插件：{plugin_id}"),
+        })?;
+        match params.get("mode").map(String::as_str) {
+            Some("browse") => Ok(browse_content(&contrib)),
+            _ => Ok(overview_content(&contrib)),
+        }
     }
 }
 
