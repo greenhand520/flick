@@ -7,6 +7,7 @@
 
 pub mod action;
 pub mod caller;
+pub mod catalog;
 pub mod descriptor;
 pub mod error;
 pub mod execution;
@@ -37,6 +38,10 @@ pub use action::{
     OutputType,
 };
 pub use caller::{Caller, CallerKind};
+pub use catalog::{
+    PLUGIN_PAGE_BROWSE_ACTION_ID, PLUGIN_PAGE_OPEN_ACTION_ID, PLUGIN_PAGE_SURFACE_ID,
+    PluginCatalog, PluginContributions,
+};
 pub use descriptor::{ActionMetadata, SearchProviderDescriptor, SurfaceDescriptor};
 pub use error::ActionError;
 pub use execution::{ActionSource, ExecutionEventKind, ExecutionItem};

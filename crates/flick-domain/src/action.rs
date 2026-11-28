@@ -273,6 +273,10 @@ pub struct PluginContext {
     pub secrets: Option<std::sync::Arc<dyn crate::settings::SettingSecretReader>>,
     /// 插件数据目录提供者；由 `flick-data` 实现、宿主注入。
     pub paths: Arc<dyn PluginPaths>,
+    /// 插件目录快照；宿主注入后，插件页动作可读取**自身**的贡献清单。
+    ///
+    /// 保持可选：普通动作不需要它，测试替身也无需构造。
+    pub catalog: Option<Arc<dyn crate::catalog::PluginCatalog>>,
 }
 
 impl PluginContext {
@@ -294,7 +298,22 @@ impl PluginContext {
             plugin_id: plugin_id.into(),
             secrets: None,
             paths,
+            catalog: None,
         }
+    }
+
+    /// 注入插件目录快照（链式）。
+    pub fn with_catalog(
+        mut self,
+        catalog: Option<Arc<dyn crate::catalog::PluginCatalog>>,
+    ) -> Self {
+        self.catalog = catalog;
+        self
+    }
+
+    /// 读取插件目录快照；宿主未注入时为 `None`。
+    pub fn catalog(&self) -> Option<&dyn crate::catalog::PluginCatalog> {
+        self.catalog.as_deref()
     }
 
     /// 设置 secret 读取器（链式）。
