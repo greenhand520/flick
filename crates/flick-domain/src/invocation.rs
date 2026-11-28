@@ -8,6 +8,7 @@ use crate::action::{ActionInput, ActionOutcome, Deadline};
 use crate::caller::Caller;
 use crate::id::{ActionId, InvocationId, SurfaceSessionId};
 use crate::schema::{IconRef, InputSchema};
+use crate::surface::SurfaceContent;
 
 /// 调用目标：全系统只有两种稳定目标。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -47,6 +48,17 @@ impl InvocationTarget {
         Self::Surface {
             surface_id: surface_id.into(),
             params: BTreeMap::new(),
+        }
+    }
+
+    /// 构造带打开参数的 Surface 目标。
+    pub fn surface_with_params(
+        surface_id: impl Into<String>,
+        params: BTreeMap<String, String>,
+    ) -> Self {
+        Self::Surface {
+            surface_id: surface_id.into(),
+            params,
         }
     }
 
@@ -111,15 +123,30 @@ pub struct InputPromptUi {
     pub placeholder: String,
 }
 
+/// 一次 Surface 打开的结果：新会话 id + 首帧内容 + 是否需要搜索框。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SurfaceOpen {
+    /// 新建会话 id。
+    pub session_id: SurfaceSessionId,
+    /// 首帧内容（由插件 `render` 生成）。
+    pub content: SurfaceContent,
+    /// 该 Surface 是否需要宿主搜索框。
+    pub needs_search: bool,
+}
+
 /// 调用结果。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum InvocationResult {
     /// Action 执行完成。
     Completed(ActionOutcome),
-    /// Surface 已打开。
+    /// Surface 已打开（附带首帧内容，UI 可直接渲染）。
     SurfaceOpened {
         /// 新建的 Surface 会话 id。
         session_id: SurfaceSessionId,
+        /// 首帧内容。
+        content: SurfaceContent,
+        /// 该 Surface 是否需要宿主搜索框。
+        needs_search: bool,
     },
     /// 目标不存在或不可用（动态结果失效、插件被禁用等）。
     TargetNotFound {

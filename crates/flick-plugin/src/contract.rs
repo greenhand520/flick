@@ -87,6 +87,20 @@ pub trait SurfaceHandler: Send + Sync {
         ctx: PluginContext,
     ) -> Result<SurfaceContent, SurfaceError>;
 
+    /// 直接打开 Surface 时生成首帧内容（`InvocationTarget::Surface` 路径）。
+    ///
+    /// 默认不支持直接打开；需要被直接打开的插件（如插件页）覆盖此方法。
+    async fn render(
+        &self,
+        _session: &SurfaceSession,
+        _params: &std::collections::BTreeMap<String, String>,
+        _ctx: PluginContext,
+    ) -> Result<SurfaceContent, SurfaceError> {
+        Err(SurfaceError {
+            message: "surface 不支持直接打开".into(),
+        })
+    }
+
     /// Surface 会话打开时的可选钩子。
     async fn on_open(&self, _session: &SurfaceSession) {}
 
@@ -100,6 +114,15 @@ pub struct SurfaceSession {
     pub id: SurfaceSessionId,
     pub plugin_id: String,
     pub surface_id: String,
+    /// 打开时由调用方传入的参数（如插件页的 `plugin_id`）。
+    pub params: std::collections::BTreeMap<String, String>,
+}
+
+impl SurfaceSession {
+    /// 读取一个打开参数。
+    pub fn param(&self, key: &str) -> Option<&str> {
+        self.params.get(key).map(String::as_str)
+    }
 }
 
 /// Surface 交互错误（可携带给 UI 展示的消息）。
