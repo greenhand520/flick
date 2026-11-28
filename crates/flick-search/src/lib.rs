@@ -4,6 +4,8 @@
 //! 以及「搜索结果合并」的纯计算，不持有注册表、不做 I/O、不依赖 tokio。
 //! 调度与候选遍历仍由 `flick-runtime` 的注册表负责。
 
+pub mod merge;
 pub mod score;
 
+pub use merge::{MAX_RESULT_ROWS, merge_execution_batch};
 pub use score::{ActionMatch, MatchScope, MatchTier, score_action, select_input};
