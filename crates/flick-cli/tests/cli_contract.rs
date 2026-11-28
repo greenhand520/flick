@@ -477,3 +477,23 @@ async fn shutdown_sends_correct_command() {
     let cmds = dispatcher.received_commands();
     assert!(matches!(cmds[0], IpcCommand::Shutdown));
 }
+
+#[test]
+fn action_invocation_builds_invoke_target() {
+    let command =
+        flick_cli::action_invocation("flick.builtin.echo.v1.echo", "hi").expect("合法标识符");
+    match command {
+        IpcCommand::Invoke { target } => {
+            assert_eq!(
+                target.action_id().map(|id| id.as_str()),
+                Some("flick.builtin.echo.v1.echo")
+            );
+        }
+        other => panic!("expected Invoke, got {other:?}"),
+    }
+}
+
+#[test]
+fn action_invocation_rejects_invalid_id() {
+    assert!(flick_cli::action_invocation("   ", "hi").is_err());
+}

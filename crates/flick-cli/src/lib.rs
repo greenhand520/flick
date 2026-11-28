@@ -43,6 +43,19 @@ pub fn build_request(command: IpcCommand) -> IpcRequestEnvelope {
     }
 }
 
+/// 构造一个 Action 目标的 `Invoke` 命令（协议 v6）。
+///
+/// 标识符非法时返回可读错误，由调用方决定退出码。
+pub fn action_invocation(action_id: &str, text: &str) -> Result<IpcCommand, String> {
+    let id = flick_domain::ActionId::new(action_id).map_err(|error| error.user_message())?;
+    Ok(IpcCommand::Invoke {
+        target: flick_domain::InvocationTarget::action_with_input(
+            id,
+            flick_domain::ActionInput::plain_text(text),
+        ),
+    })
+}
+
 /// 格式化 IPC 结果以供输出。
 ///
 /// 返回 `(output_string, is_stderr, exit_code)`。
