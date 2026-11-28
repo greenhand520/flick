@@ -37,7 +37,7 @@ pub struct ActionRegistry {
     /// 同时承担「插件」这一行的搜索结果能力。
     plugins: PluginIndex,
     /// 插件 id → Surface 交互处理器。
-    surface_handlers: HashMap<String, Arc<dyn SurfaceHandler>>,
+    surface_handlers: HashMap<(String, String), Arc<dyn SurfaceHandler>>,
     /// 插件 id → 生命周期句柄（仅在有提供时记录）。
     lifecycles: HashMap<String, Arc<dyn PluginLifecycle>>,
     /// 插件 id → 该插件的依赖解析结果（由 `resolve_dependencies` 填充）。
@@ -123,8 +123,12 @@ impl ActionRegistry {
                 },
             );
         }
-        if let Some(handler) = plugin.surface_handler() {
-            self.surface_handlers.insert(manifest.id.clone(), handler);
+        for (surface_id, handler) in plugin.surface_handlers() {
+            // 只登记 manifest 已声明的 Surface，避免隐式多出不可见入口。
+            if manifest.surfaces.iter().any(|surface| surface.id == surface_id) {
+                self.surface_handlers
+                    .insert((manifest.id.clone(), surface_id), handler);
+            }
         }
         if let Some(lifecycle) = lifecycle {
             self.lifecycles.insert(manifest.id.clone(), lifecycle);
@@ -145,7 +149,8 @@ impl ActionRegistry {
         for plugin_id in &resolution.unavailable {
             self.entries
                 .retain(|_, entry| entry.plugin_id != *plugin_id);
-            self.surface_handlers.remove(plugin_id);
+            self.surface_handlers
+                .retain(|(owner, _), _| owner != plugin_id);
             self.lifecycles.remove(plugin_id);
         }
         self.dependency_status = resolution.statuses;
@@ -199,7 +204,10 @@ impl ActionRegistry {
     ) -> Option<(String, Arc<dyn SurfaceHandler>)> {
         for (plugin_id, manifest) in self.plugins.iter() {
             if manifest.surfaces.iter().any(|surface| surface.id == surface_id) {
-                let handler = self.surface_handlers.get(plugin_id).cloned()?;
+                let handler = self
+                    .surface_handlers
+                    .get(&(plugin_id.clone(), surface_id.to_string()))
+                    .cloned()?;
                 return Some((plugin_id.clone(), handler));
             }
         }
@@ -231,9 +239,15 @@ impl ActionRegistry {
         self.plugins.get(self.plugin_id_for_action(id)?)
     }
 
-    /// 返回插件的 Surface 交互处理器（若有注册）。
-    pub fn surface_handler_for(&self, plugin_id: &str) -> Option<Arc<dyn SurfaceHandler>> {
-        self.surface_handlers.get(plugin_id).cloned()
+    /// 返回某插件某个 Surface 的交互处理器（若有注册）。
+    pub fn surface_handler_for(
+        &self,
+        plugin_id: &str,
+        surface_id: &str,
+    ) -> Option<Arc<dyn SurfaceHandler>> {
+        self.surface_handlers
+            .get(&(plugin_id.to_string(), surface_id.to_string()))
+            .cloned()
     }
 
     /// 返回所有 Public、输入匹配且显式 `search_invocable` 的 [`ActionId`]。

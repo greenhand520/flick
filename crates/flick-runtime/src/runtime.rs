@@ -560,7 +560,7 @@ impl ActionRuntime {
         };
         let handler = {
             let reg = self.registry.read().await;
-            reg.surface_handler_for(&session.plugin_id)
+            reg.surface_handler_for(&session.plugin_id, &session.surface_id)
         }
         .ok_or(SurfaceError {
             message: "surface handler not found".into(),
@@ -578,7 +578,7 @@ impl ActionRuntime {
         if let Some(state) = removed {
             let handler = {
                 let reg = self.registry.read().await;
-                reg.surface_handler_for(&state.session.plugin_id)
+                reg.surface_handler_for(&state.session.plugin_id, &state.session.surface_id)
             };
             if let Some(h) = handler {
                 h.on_close(&state.session).await;
@@ -769,7 +769,7 @@ impl InvocationCore {
                 .plugin_id_for_action(&request.action_id)
                 .map(str::to_string)
                 .unwrap_or_default();
-            let handler = reg.surface_handler_for(&plugin_id);
+            let handler = reg.surface_handler_for(&plugin_id, &surface_id);
             (needs_search, plugin_id, handler)
         };
         let session = SurfaceSession {
