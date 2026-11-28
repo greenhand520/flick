@@ -55,6 +55,11 @@ enum Command {
     },
     /// 正常关闭守护进程
     Shutdown,
+    /// 管理全局快捷键绑定
+    Hotkeys {
+        #[command(subcommand)]
+        action: HotkeysAction,
+    },
     /// 显示搜索面板（绕过 Portal 快捷键）
     Show,
     /// 隐藏搜索面板
@@ -63,6 +68,38 @@ enum Command {
     Settings {
         #[command(subcommand)]
         action: SettingsAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum HotkeysAction {
+    /// 列出全部绑定
+    List,
+    /// 新增或覆盖一条绑定
+    Set {
+        /// 绑定 id（缺省由宿主生成）
+        #[arg(long)]
+        id: Option<String>,
+        /// 快捷键，如 `Ctrl+Alt+D`
+        #[arg(long)]
+        shortcut: String,
+        /// 目标是 Action
+        #[arg(long)]
+        action: Option<String>,
+        /// 目标是 Surface
+        #[arg(long)]
+        surface: Option<String>,
+        /// Action 的文本输入
+        #[arg(long, default_value = "")]
+        text: String,
+        /// 展示标签
+        #[arg(long, default_value = "")]
+        label: String,
+    },
+    /// 删除一条绑定
+    Remove {
+        /// 绑定 id
+        id: String,
     },
 }
 
@@ -152,6 +189,29 @@ async fn main() {
         Command::Shutdown => IpcCommand::Shutdown,
         Command::Show => IpcCommand::Show,
         Command::Hide => IpcCommand::Hide,
+        Command::Hotkeys { action } => match action {
+            HotkeysAction::List => IpcCommand::HotkeysList,
+            HotkeysAction::Set {
+                id,
+                shortcut,
+                action,
+                surface,
+                text,
+                label,
+            } => match hotkey_target(action.as_deref(), surface.as_deref(), &text) {
+                Ok(target) => IpcCommand::HotkeySet {
+                    id,
+                    shortcut,
+                    target,
+                    label,
+                },
+                Err(message) => {
+                    eprintln!("Error: {message}");
+                    process::exit(1);
+                }
+            },
+            HotkeysAction::Remove { id } => IpcCommand::HotkeyRemove { id },
+        },
         Command::Settings { action } => match action {
             SettingsAction::List { namespace } => IpcCommand::SettingsList { namespace },
             SettingsAction::Get { key } => IpcCommand::SettingsGet { key },

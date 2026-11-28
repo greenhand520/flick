@@ -497,3 +497,48 @@ fn action_invocation_builds_invoke_target() {
 fn action_invocation_rejects_invalid_id() {
     assert!(flick_cli::action_invocation("   ", "hi").is_err());
 }
+
+#[test]
+fn hotkey_target_builds_action_with_input() {
+    let target = flick_cli::hotkey_target(Some("flick.builtin.echo.v1.echo"), None, "hi")
+        .expect("action target");
+    match target {
+        flick_domain::InvocationTarget::Action { action_id, input } => {
+            assert_eq!(action_id.as_str(), "flick.builtin.echo.v1.echo");
+            assert_eq!(input.text, "hi");
+        }
+        other => panic!("expected Action target, got {other:?}"),
+    }
+}
+
+#[test]
+fn hotkey_target_builds_surface() {
+    let target = flick_cli::hotkey_target(None, Some("flick.plugin.page"), "")
+        .expect("surface target");
+    assert_eq!(target.surface_id(), Some("flick.plugin.page"));
+}
+
+#[test]
+fn hotkey_target_requires_exactly_one_target() {
+    assert!(flick_cli::hotkey_target(None, None, "").is_err());
+    assert!(flick_cli::hotkey_target(Some("a.b.c"), Some("s"), "").is_err());
+}
+
+#[test]
+fn hotkey_set_command_roundtrips_through_build_request() {
+    let target = flick_cli::hotkey_target(Some("flick.builtin.echo.v1.echo"), None, "")
+        .expect("action target");
+    let request = build_request(IpcCommand::HotkeySet {
+        id: Some("dev".into()),
+        shortcut: "Ctrl+Alt+D".into(),
+        target,
+        label: "开发环境".into(),
+    });
+    match request.command {
+        IpcCommand::HotkeySet { id, shortcut, .. } => {
+            assert_eq!(id.as_deref(), Some("dev"));
+            assert_eq!(shortcut, "Ctrl+Alt+D");
+        }
+        other => panic!("expected HotkeySet, got {other:?}"),
+    }
+}
