@@ -1,0 +1,151 @@
+//! 插件页与插件行搜索的端到端契约测试。
+
+use std::sync::Arc;
+
+use flick_domain::{
+    ActionId, ActionInput, ActionRequest, ActionOutcome, Caller, Deadline, InputSource,
+    InvocationId, PLUGIN_PAGE_BROWSE_ACTION_ID, PLUGIN_PAGE_OPEN_ACTION_ID, PluginManifest,
+    SearchInputSnapshot, SurfaceNode,
+};
+use flick_runtime::ActionRuntime;
+
+/// 建一个注册好全部内置插件、并记录一份目录快照的运行时。
+async fn runtime() -> ActionRuntime {
+    let runtime = ActionRuntime::default();
+    flick_builtins::register_builtin(&runtime)
+        .await
+        .expect("builtin registration succeeds");
+    runtime
+}
+
+/// 构造纯文本调用请求。
+fn request(action_id: &'static str, text: &str) -> ActionRequest {
+    ActionRequest {
+        invocation_id: InvocationId::new(),
+        action_id: ActionId::from_static(action_id),
+        input: ActionInput::plain_text(text),
+        caller: Caller::ui("search-panel"),
+        source: flick_domain::ActionSource::Ui,
+        deadline: Deadline::from_secs(10),
+    }
+}
+
+/// 收集所有节点的文本，便于断言内容包含什么。
+fn flat_text(nodes: &[SurfaceNode]) -> String {
+    let mut out = String::new();
+    for node in nodes {
+        match node {
+            SurfaceNode::Section { title, children, .. } => {
+                if let Some(title) = title {
+                    out.push_str(title);
+                }
+                out.push_str(&flat_text(children));
+            }
+            SurfaceNode::Row { children, .. } | SurfaceNode::Column { children, .. } => {
+                out.push_str(&flat_text(children));
+            }
+            SurfaceNode::Heading { text, .. } | SurfaceNode::Text { text, .. } => {
+                out.push_str(text);
+            }
+            SurfaceNode::KeyValue { key, value, .. } => {
+                out.push_str(key);
+                out.push_str(value);
+            }
+            SurfaceNode::Badge { text, .. } => out.push_str(text),
+            SurfaceNode::List { items, .. } => {
+                for item in items {
+                    out.push_str(&item.title);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn open_action_lists_contributions_of_requested_plugin() {
+    let runtime = runtime().await;
+    let outcome = runtime
+        .invoke(request(PLUGIN_PAGE_OPEN_ACTION_ID, "flick.builtin.echo"))
+        .await;
+
+    let ActionOutcome::OpenSurface {
+        surface_id, content, ..
+    } = outcome
+    else {
+        panic!("expected OpenSurface, got {outcome:?}");
+    };
+    assert_eq!(surface_id, "flick.plugin.page");
+    let text = flat_text(&content.body);
+    // 插件基本信息与三类贡献的标题都应出现。
+    assert!(text.contains("Echo"), "content: {text}");
+    assert!(text.contains("flick.builtin.echo"), "content: {text}");
+    assert!(text.contains("动作（1）"), "content: {text}");
+    assert!(text.contains("搜索 Provider（0）"), "content: {text}");
+    assert!(text.contains("Surface（0）"), "content: {text}");
+}
+
+#[tokio::test]
+async fn browse_action_lists_only_actions() {
+    let runtime = runtime().await;
+    let outcome = runtime
+        .invoke(request(PLUGIN_PAGE_BROWSE_ACTION_ID, "flick.builtin.echo"))
+        .await;
+    let ActionOutcome::OpenSurface { content, .. } = outcome else {
+        panic!("expected OpenSurface");
+    };
+    let text = flat_text(&content.body);
+    assert!(text.contains("Echo 的动作"), "content: {text}");
+    assert!(text.contains("动作"), "content: {text}");
+}
+
+#[tokio::test]
+async fn empty_plugin_id_is_rejected() {
+    let runtime = runtime().await;
+    let outcome = runtime
+        .invoke(request(PLUGIN_PAGE_OPEN_ACTION_ID, "   "))
+        .await;
+    assert!(matches!(outcome, ActionOutcome::Error(_)));
+}
+
+#[tokio::test]
+async fn unknown_plugin_id_is_rejected() {
+    let runtime = runtime().await;
+    let outcome = runtime
+        .invoke(request(PLUGIN_PAGE_OPEN_ACTION_ID, "not.installed.plugin"))
+        .await;
+    assert!(matches!(outcome, ActionOutcome::Error(_)));
+}
+
+#[tokio::test]
+async fn search_returns_two_rows_per_matching_plugin() {
+    let runtime = runtime().await;
+    let snapshot = SearchInputSnapshot::text("应用".to_string(), InputSource::Manual);
+    let context = flick_domain::InputContext::from_snapshot(
+        flick_domain::QueryGeneration::INITIAL,
+        &snapshot,
+    );
+
+    let rows = runtime.search_plugins(&context).await;
+    let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+    assert!(ids.contains(&"plugin:flick.builtin.apps:open"), "rows: {ids:?}");
+    assert!(
+        ids.contains(&"plugin:flick.builtin.apps:browse"),
+        "rows: {ids:?}"
+    );
+    for row in &rows {
+        assert_eq!(row.group.as_deref(), Some("插件"));
+    }
+}
+
+#[tokio::test]
+async fn plugin_page_manifest_declares_surface() {
+    let runtime = Arc::new(runtime().await);
+    let manifests: Vec<PluginManifest> = runtime.plugin_manifests().await;
+    let page = manifests
+        .iter()
+        .find(|manifest| manifest.id == "flick.builtin.plugin_page")
+        .expect("plugin page registered");
+    assert!(page.surfaces.iter().any(|surface| surface.id == "flick.plugin.page"));
+}
