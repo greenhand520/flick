@@ -16,6 +16,7 @@
 //! UI 外壳和 CLI 适配器只是转发消息的薄封装。
 
 pub mod accumulate;
+pub mod invocation;
 pub mod coordinator;
 pub mod ports;
 pub mod presenter;
@@ -23,6 +24,7 @@ pub mod query;
 pub mod usage;
 
 pub use accumulate::{MAX_RESULT_ROWS, merge_execution_batch};
+pub use invocation::InvocationService;
 pub use coordinator::ApplicationCoordinator;
 pub use ports::{HostEventSink, RuntimePort};
 pub use presenter::{PanelAction, PanelEvent, PanelState, SelectionState};

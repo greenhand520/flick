@@ -259,10 +259,9 @@ async fn invoke_from_ui_uses_ui_caller_and_forwards_completion() {
     coord
         .handle_ui(UiToHost::Invoke {
             generation: QueryGeneration::INITIAL,
-            item_id: format!("action:{action_id}"),
+            result_id: format!("action:{action_id}"),
             invocation_id: inv_id,
-            action_id: action_id.clone(),
-            input: ActionInput::plain_text("hello"),
+            target: InvocationTarget::action_with_input(action_id.clone(), ActionInput::plain_text("hello")),
         })
         .await;
 
@@ -317,10 +316,9 @@ async fn successful_invoke_records_usage_and_error_does_not() {
     coord
         .handle_ui(UiToHost::Invoke {
             generation: QueryGeneration::INITIAL,
-            item_id: format!("action:{action_id}"),
+            result_id: format!("action:{action_id}"),
             invocation_id: InvocationId::new(),
-            action_id: action_id.clone(),
-            input: ActionInput::plain_text("hello"),
+            target: InvocationTarget::action_with_input(action_id.clone(), ActionInput::plain_text("hello")),
         })
         .await;
     assert!(
@@ -340,10 +338,9 @@ async fn successful_invoke_records_usage_and_error_does_not() {
     coord
         .handle_ui(UiToHost::Invoke {
             generation: QueryGeneration::INITIAL,
-            item_id: format!("action:{action_id}"),
+            result_id: format!("action:{action_id}"),
             invocation_id: InvocationId::new(),
-            action_id: action_id.clone(),
-            input: ActionInput::plain_text("hello"),
+            target: InvocationTarget::action_with_input(action_id.clone(), ActionInput::plain_text("hello")),
         })
         .await;
     assert_eq!(
@@ -365,10 +362,9 @@ async fn invoke_without_current_routes_is_rejected() {
     coord
         .handle_ui(UiToHost::Invoke {
             generation: QueryGeneration::INITIAL,
-            item_id: "action:test.action.v1.run".into(),
+            result_id: "action:test.action.v1.run".into(),
             invocation_id: inv_id,
-            action_id: ActionId::from_static("test.action.v1.run"),
-            input: ActionInput::plain_text("hello"),
+            target: InvocationTarget::action_with_input(ActionId::from_static("test.action.v1.run"), ActionInput::plain_text("hello")),
         })
         .await;
 
@@ -417,10 +413,9 @@ async fn invoke_with_future_generation_is_rejected() {
     coord
         .handle_ui(UiToHost::Invoke {
             generation: future,
-            item_id: format!("action:{action_id}"),
+            result_id: format!("action:{action_id}"),
             invocation_id: inv_id,
-            action_id,
-            input: ActionInput::plain_text("hello"),
+            target: InvocationTarget::action_with_input(action_id, ActionInput::plain_text("hello")),
         })
         .await;
 
@@ -435,9 +430,9 @@ async fn invoke_with_future_generation_is_rejected() {
     ));
 }
 
-/// 手动累积多代候选后，提交「上一代遗留、不在最新批」的候选仍应被接受。
+/// 结果集按整批替换：提交「上一代遗留、不在最新批」的候选必须被拒绝。
 #[tokio::test]
-async fn invoke_with_accumulated_older_candidate_is_accepted() {
+async fn invoke_with_older_generation_candidate_is_rejected() {
     let action_a = ActionId::from_static("test.action.v1.first");
     let action_b = ActionId::from_static("test.action.v1.second");
     let mut routes = HashMap::new();
@@ -466,39 +461,32 @@ async fn invoke_with_accumulated_older_candidate_is_accepted() {
     coord.handle_ui(text_query(gen_a, "first")).await;
     coord.handle_ui(text_query(gen_b, "second")).await;
 
-    // A 属于旧代次、已不在最新批，但仍在会话并集里，应可提交。
+    // A 属于旧代次、已被最新一批整批替换，不应再被接受。
     let inv_id = InvocationId::new();
     coord
         .handle_ui(UiToHost::Invoke {
             generation: gen_b,
-            item_id: format!("action:{action_a}"),
+            result_id: format!("action:{action_a}"),
             invocation_id: inv_id,
-            action_id: action_a.clone(),
-            input: ActionInput::plain_text("first"),
+            target: InvocationTarget::action_with_input(action_a.clone(), ActionInput::plain_text("first")),
         })
         .await;
 
-    // 被接受并实际调用运行时。
-    {
-        let invocs = invocations.lock().unwrap();
-        assert_eq!(
-            invocs.len(),
-            1,
-            "accumulated older candidate must be accepted"
-        );
-        assert_eq!(invocs[0].action_id, action_a);
-    }
-    // 最后事件不是 UnknownAction。
+    // 被拒绝：运行时不应收到调用，且回送 UnknownAction。
+    assert!(
+        invocations.lock().unwrap().is_empty(),
+        "stale candidate must not reach runtime"
+    );
     let emitted = events.lock().unwrap();
     assert!(
-        !matches!(
+        matches!(
             emitted.last(),
             Some(HostToUi::InvocationCompleted {
                 outcome: ActionOutcome::Error(ActionError::UnknownAction { .. }),
                 ..
             })
         ),
-        "accepted invocation must not report UnknownAction, got {:?}",
+        "stale invocation must report UnknownAction, got {:?}",
         emitted.last()
     );
 }
@@ -527,10 +515,9 @@ async fn invoke_with_unknown_item_id_is_rejected() {
     coord
         .handle_ui(UiToHost::Invoke {
             generation: QueryGeneration::INITIAL,
-            item_id: "action:not.in.routes".into(),
+            result_id: "action:not.in.routes".into(),
             invocation_id: InvocationId::new(),
-            action_id,
-            input: ActionInput::plain_text("hello"),
+            target: InvocationTarget::action_with_input(action_id, ActionInput::plain_text("hello")),
         })
         .await;
 

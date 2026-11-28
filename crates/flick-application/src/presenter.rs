@@ -471,12 +471,13 @@ impl PanelState {
         let invocation_id = InvocationId::new();
         self.active_invocation = Some(invocation_id);
         let input = self.input.to_action_input();
+        // 统一调用协议：把「点哪一行」收敛为一个目标，宿主不再拆开理解。
+        let target = InvocationTarget::action_with_input(route.action_id.clone(), input);
         vec![PanelAction::SendToHost(UiToHost::Invoke {
             generation: self.generation,
-            item_id: route.item_id.clone(),
+            result_id: route.item_id.clone(),
             invocation_id,
-            action_id: route.action_id.clone(),
-            input,
+            target,
         })]
     }
 

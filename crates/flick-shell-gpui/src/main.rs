@@ -278,19 +278,28 @@ async fn fake_host(
             }
             UiToHost::Invoke {
                 invocation_id,
-                action_id,
-                input,
+                target,
                 ..
             } => {
-                let request = ActionRequest {
-                    invocation_id,
-                    action_id,
-                    input,
-                    caller: Caller::ui("gpui-demo"),
-                    source: flick_domain::ActionSource::Ui,
-                    deadline: Deadline::from_secs(30),
+                // demo 外壳只支持 Action 目标；Surface 目标留给正式外壳。
+                let outcome = match target {
+                    InvocationTarget::Action { action_id, input } => {
+                        let request = ActionRequest {
+                            invocation_id,
+                            action_id,
+                            input,
+                            caller: Caller::ui("gpui-demo"),
+                            source: flick_domain::ActionSource::Ui,
+                            deadline: Deadline::from_secs(30),
+                        };
+                        runtime.invoke(request).await
+                    }
+                    InvocationTarget::Surface { surface_id, .. } => {
+                        ActionOutcome::Error(ActionError::UnknownAction {
+                            action_id: surface_id,
+                        })
+                    }
                 };
-                let outcome = runtime.invoke(request).await;
                 let _ = host_tx.send(HostToUi::InvocationCompleted {
                     invocation_id,
                     outcome,
