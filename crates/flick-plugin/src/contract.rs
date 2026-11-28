@@ -157,6 +157,22 @@ pub trait Plugin: Send + Sync {
     fn surface_handler(&self) -> Option<Arc<dyn SurfaceHandler>> {
         None
     }
+
+    /// 按「Surface id → 处理器」提供该插件的全部 Surface。
+    ///
+    /// 默认把 [`Self::surface_handler`] 应用到 manifest 声明的所有 Surface
+    /// （保持旧插件零改动）；需要为不同 Surface 提供不同行为的插件覆盖本方法。
+    fn surface_handlers(&self) -> Vec<(String, Arc<dyn SurfaceHandler>)> {
+        match self.surface_handler() {
+            Some(handler) => self
+                .manifest()
+                .surfaces
+                .into_iter()
+                .map(|surface| (surface.id, handler.clone()))
+                .collect(),
+            None => Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
