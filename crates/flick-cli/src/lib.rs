@@ -77,6 +77,22 @@ pub fn hotkey_target(
     }
 }
 
+/// 把 `SearchResult` 数组渲染成人读表格。
+pub fn format_search_table(value: &serde_json::Value) -> String {
+    let items = value.as_array().cloned().unwrap_or_default();
+    if items.is_empty() {
+        return "(无结果)".to_string();
+    }
+    let mut out = String::from("TITLE\tID\tSCORE\n");
+    for item in items {
+        let title = item["title"].as_str().unwrap_or("");
+        let id = item["id"].as_str().unwrap_or("");
+        let score = item["score"].as_f64().unwrap_or(0.0);
+        out.push_str(&format!("{title}\t{id}\t{score:.3}\n"));
+    }
+    out
+}
+
 /// 格式化 IPC 结果以供输出。
 ///
 /// 返回 `(output_string, is_stderr, exit_code)`。
