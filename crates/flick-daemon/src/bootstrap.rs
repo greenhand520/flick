@@ -45,6 +45,9 @@ impl RuntimePort for RuntimeAdapter {
     ) -> Vec<RouteItem> {
         self.runtime.search_invoke(generation, input).await
     }
+    async fn search_plugins(&self, context: &InputContext) -> Vec<flick_domain::SearchResult> {
+        self.runtime.search_plugins(context).await
+    }
     fn set_usage_store(&self, store: Arc<dyn UsageStore>) {
         self.runtime.set_usage_store(store);
     }

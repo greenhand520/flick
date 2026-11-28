@@ -175,13 +175,15 @@ impl ApplicationCoordinator {
 
                 // 阶段一：纯内存路由，立刻出首屏。
                 let action_items = self.runtime.route_input(&context).await;
+                // 插件本身也是候选：插件页 / 浏览插件动作两行，排在动作结果之前。
+                let plugin_items = self.runtime.search_plugins(&context).await;
                 if !self.query_tracker.is_current(generation) {
                     // 有更新的查询取代了此查询 —— 静默丢弃。
                     return;
                 }
                 // 协议层统一用 `SearchResult`；`RouteItem` 只是 runtime 内部形态。
-                let results: Vec<flick_domain::SearchResult> =
-                    action_items.iter().map(project_route_item).collect();
+                let mut results: Vec<flick_domain::SearchResult> = plugin_items;
+                results.extend(action_items.iter().map(project_route_item));
                 // 留下快照供后续 `Invoke` 做候选身份校验（§12.2-3）。
                 // 快照只记录 action candidates：执行项走 `ExecutionActivated` 分支。
                 if let Ok(mut snapshot) = self.routes.lock() {
