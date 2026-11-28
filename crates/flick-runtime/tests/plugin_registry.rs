@@ -61,7 +61,11 @@ fn manifest(id: &str) -> PluginManifest {
         supported_os: vec![],
         supported_architectures: vec![],
         needs_search: false,
+    
+        capabilities: vec![],
+        capability_dependencies: vec![],
     }
+
 }
 
 fn spec(id: &str) -> ActionSpec {

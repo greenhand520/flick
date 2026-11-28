@@ -41,7 +41,11 @@ fn plugin_manifest_roundtrips_via_json() {
         supported_os: vec![OperatingSystem::Linux, OperatingSystem::Windows],
         supported_architectures: vec![Architecture::X86_64],
         needs_search: false,
-    };
+    
+        capabilities: vec![],
+        capability_dependencies: vec![],
+    }
+;
     let json = serde_json::to_string(&manifest).unwrap();
     let back: PluginManifest = serde_json::from_str(&json).unwrap();
     assert_eq!(manifest, back);
@@ -128,7 +132,11 @@ fn manifest_supports_platform_treats_empty_as_wildcard() {
         supported_os: vec![OperatingSystem::Linux],
         supported_architectures: vec![],
         needs_search: false,
-    };
+    
+        capabilities: vec![],
+        capability_dependencies: vec![],
+    }
+;
     // 架构为空 = 全部架构。
     assert!(m.supports_platform(OperatingSystem::Linux, Architecture::X86_64));
     assert!(m.supports_platform(OperatingSystem::Linux, Architecture::Aarch64));

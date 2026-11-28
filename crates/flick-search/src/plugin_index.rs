@@ -116,7 +116,11 @@ mod tests {
             supported_os: Vec::new(),
             supported_architectures: Vec::new(),
             needs_search: false,
+        
+            capabilities: vec![],
+            capability_dependencies: vec![],
         }
+
     }
 
     fn context(text: &str) -> InputContext {

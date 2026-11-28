@@ -89,7 +89,11 @@ fn manifest(needs_search: bool) -> PluginManifest {
         supported_os: vec![],
         supported_architectures: vec![],
         needs_search,
+    
+        capabilities: vec![],
+        capability_dependencies: vec![],
     }
+
 }
 
 async fn setup(needs_search: bool) -> ActionRuntime {

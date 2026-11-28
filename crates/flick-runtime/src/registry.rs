@@ -44,8 +44,21 @@ pub struct ActionRegistry {
     dependency_status: HashMap<String, Vec<DependencyStatus>>,
     /// 因必需依赖缺失而被判定不可用的插件 id。
     unavailable: HashSet<String>,
+    /// 能力标识 → 提供方与处理器（Phase 5）。
+    capabilities: HashMap<flick_domain::CapabilityId, CapabilityEntry>,
     /// 使用频率存储；未注入时所有动作 frecency 加成为 0。
     usage: Option<Arc<dyn flick_domain::UsageStore>>,
+}
+
+/// 一条能力注册记录。
+#[derive(Clone)]
+pub struct CapabilityEntry {
+    /// 能力声明。
+    pub descriptor: flick_domain::CapabilityDescriptor,
+    /// 提供方插件 id。
+    pub provider_plugin_id: String,
+    /// 执行处理器。
+    pub handler: Arc<dyn flick_plugin::CapabilityHandler>,
 }
 
 impl ActionRegistry {
@@ -58,6 +71,7 @@ impl ActionRegistry {
             lifecycles: HashMap::new(),
             dependency_status: HashMap::new(),
             unavailable: HashSet::new(),
+            capabilities: HashMap::new(),
             usage: None,
         }
     }
@@ -133,6 +147,16 @@ impl ActionRegistry {
         if let Some(lifecycle) = lifecycle {
             self.lifecycles.insert(manifest.id.clone(), lifecycle);
         }
+        for capability in plugin.capabilities() {
+            self.capabilities.insert(
+                capability.descriptor.id.clone(),
+                CapabilityEntry {
+                    descriptor: capability.descriptor,
+                    provider_plugin_id: manifest.id.clone(),
+                    handler: capability.handler,
+                },
+            );
+        }
         self.plugins.insert(manifest);
         Ok(())
     }
@@ -152,10 +176,35 @@ impl ActionRegistry {
             self.surface_handlers
                 .retain(|(owner, _), _| owner != plugin_id);
             self.lifecycles.remove(plugin_id);
+            self.capabilities
+                .retain(|_, entry| entry.provider_plugin_id != *plugin_id);
         }
         self.dependency_status = resolution.statuses;
         self.unavailable = resolution.unavailable;
         resolution.errors
+    }
+
+    /// 某插件是否因依赖缺失被判定不可用。
+    pub fn is_unavailable(&self, plugin_id: &str) -> bool {
+        self.unavailable.contains(plugin_id)
+    }
+
+    /// 查找一条能力注册记录。
+    pub fn capability(&self, id: &flick_domain::CapabilityId) -> Option<&CapabilityEntry> {
+        self.capabilities.get(id)
+    }
+
+    /// 某个插件声明的某条能力依赖（未声明则 `None`）。
+    pub fn capability_dependency(
+        &self,
+        caller_plugin_id: &str,
+        id: &flick_domain::CapabilityId,
+    ) -> Option<&flick_domain::CapabilityDependency> {
+        self.plugins
+            .get(caller_plugin_id)?
+            .capability_dependencies
+            .iter()
+            .find(|dependency| &dependency.id == id)
     }
 
     /// 返回某插件声明的每条依赖的解析状态；未注册或没有依赖时返回空。
@@ -392,7 +441,11 @@ fn minimal_manifest(plugin_id: &str) -> PluginManifest {
         supported_os: Vec::new(),
         supported_architectures: Vec::new(),
         needs_search: false,
+    
+        capabilities: vec![],
+        capability_dependencies: vec![],
     }
+
 }
 
 #[cfg(test)]
@@ -659,7 +712,11 @@ mod tests {
             supported_os: vec![],
             supported_architectures: vec![],
             needs_search: false,
-        };
+        
+            capabilities: vec![],
+            capability_dependencies: vec![],
+        }
+;
         let descriptor = ActionDescriptor::new(
             ActionId::from_static("demo.plugin.v1.run"),
             "Unrelated",
@@ -684,6 +741,7 @@ mod tests {
             lifecycles: HashMap::new(),
             dependency_status: HashMap::new(),
             unavailable: HashSet::new(),
+            capabilities: HashMap::new(),
             usage: None,
         };
 
@@ -719,7 +777,11 @@ mod tests {
             supported_os: vec![],
             supported_architectures: vec![],
             needs_search: false,
+        
+            capabilities: vec![],
+            capability_dependencies: vec![],
         }
+
     }
 
     /// 测试用插件替身：manifest + 动作集。

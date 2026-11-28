@@ -8,7 +8,8 @@ mod dependency;
 mod manifest;
 
 pub use contract::{
-    ActionHandler, ActionSpec, Plugin, PluginLifecycle, PluginRegistrationError,
+    ActionHandler, ActionSpec, CapabilityHandler, CapabilitySpec, Plugin, PluginLifecycle,
+    PluginRegistrationError,
     PluginRuntimeError, PluginUiFactory, SettingsProvider, SurfaceError, SurfaceHandler,
     SurfaceSession,
 };
@@ -20,6 +21,8 @@ pub use manifest::validate_manifest;
 // 避免插件作者同时 import 两个 crate。
 pub use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionOutcome, ActionRequest, ActionVisibility,
+    CapabilityDependency, CapabilityDescriptor, CapabilityError, CapabilityId, CapabilityRequest,
+    CapabilityResponse, CapabilityVersion,
     Architecture, Category, DependencyRequirement, ExecutionEventKind, ExecutionMode, InputType,
     OperatingSystem, PluginContext, PluginDependency, PluginKind, PluginManifest, PluginPaths,
     SettingDecl, SettingKind, SurfaceContent, SurfaceEventKind, SurfaceKind, SurfacePlacement,
