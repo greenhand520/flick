@@ -159,6 +159,10 @@ impl IpcDispatcher for TestDispatcher {
                 IpcResult::Ok(serde_json::json!({"reconnect": "requested"}))
             }
             IpcCommand::Shutdown => IpcResult::Ok(serde_json::json!({"shutdown": true})),
+            IpcCommand::Invoke { .. } => IpcResult::Error {
+                code: IpcErrorCode::UnknownCommand,
+                message: "Invoke 由 daemon 正式调度器处理".into(),
+            },
             IpcCommand::SettingsList { .. }
             | IpcCommand::SettingsGet { .. }
             | IpcCommand::SettingsSet { .. }

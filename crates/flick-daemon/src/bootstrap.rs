@@ -8,6 +8,7 @@ use flick_adapters_linux::portal::{IntentSink, PortalShortcutAdapter};
 use flick_adapters_linux::session::ShortcutError;
 use flick_adapters_linux::shortcut_state::{PortalSnapshot, ShortcutState};
 use flick_application::coordinator::ApplicationCoordinator;
+use flick_application::invocation::InvocationService;
 use flick_application::ports::{HostEventSink, RuntimePort};
 use flick_data::StorageManager;
 use flick_domain::*;
@@ -107,6 +108,8 @@ impl IntentSink for ChannelIntentSink {
 
 pub struct DaemonIpcDispatcher {
     pub runtime: Arc<dyn RuntimePort>,
+    /// 统一调用服务：CLI / 快捷键 / 面板最终都经它落到 Runtime。
+    pub invocation: InvocationService,
     /// 设置服务；`None` 表示设置系统不可用（启动时打开存储失败）。
     pub settings: Option<Arc<SettingsService>>,
     pub coordinator: Arc<ApplicationCoordinator>,
@@ -125,6 +128,7 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                 self.coordinator.toggle_search_panel();
                 IpcResult::Ok(serde_json::json!({ "toggled": true }))
             }
+            IpcCommand::Invoke { target } => self.invoke_cli(target).await,
             IpcCommand::Trigger { action_id, text } => {
                 let action_id = match ActionId::new(&action_id) {
                     Ok(id) => id,
@@ -135,45 +139,11 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                         };
                     }
                 };
-                let request = ActionRequest {
-                    invocation_id: InvocationId::new(),
+                self.invoke_cli(InvocationTarget::action_with_input(
                     action_id,
-                    input: ActionInput::plain_text(&text),
-                    caller: Caller::cli("flick-cli"),
-                    source: ActionSource::Ui,
-                    deadline: Deadline::from_secs(30),
-                };
-                let outcome = self.runtime.invoke(request).await;
-                match outcome {
-                    ActionOutcome::Data(val) => IpcResult::Ok(val),
-                    ActionOutcome::Notice { message } => {
-                        IpcResult::Ok(serde_json::json!({ "notice": message }))
-                    }
-                    ActionOutcome::Error(err) => {
-                        let code = match &err {
-                            ActionError::UnknownAction { .. } => IpcErrorCode::ActionNotFound,
-                            ActionError::InvalidInput { .. } => IpcErrorCode::InvalidInput,
-                            ActionError::Cancelled => IpcErrorCode::Cancelled,
-                            _ => IpcErrorCode::Internal,
-                        };
-                        IpcResult::Error {
-                            code,
-                            message: err.user_message(),
-                        }
-                    }
-                    ActionOutcome::Text(text) => IpcResult::Ok(serde_json::json!({ "text": text })),
-                    ActionOutcome::Url(url) => IpcResult::Ok(serde_json::json!({ "url": url })),
-                    ActionOutcome::File(file) => IpcResult::Ok(
-                        serde_json::to_value(&file).unwrap_or(serde_json::Value::Null),
-                    ),
-                    ActionOutcome::OpenSurface {
-                        surface_id,
-                        content,
-                        ..
-                    } => IpcResult::Ok(
-                        serde_json::json!({ "surface_id": surface_id, "content": content }),
-                    ),
-                }
+                    ActionInput::plain_text(&text),
+                ))
+                .await
             }
             IpcCommand::Status => IpcResult::Ok(serde_json::json!({ "daemon_status": "running" })),
             IpcCommand::Doctor => {
@@ -347,6 +317,19 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
 }
 
 impl DaemonIpcDispatcher {
+    /// 以 CLI 来源执行一次统一调用，并把结果映射为 IPC 结果。
+    async fn invoke_cli(&self, target: InvocationTarget) -> IpcResult {
+        let request = InvocationRequest {
+            invocation_id: InvocationId::new(),
+            target,
+            source: InvocationSource::Cli,
+            caller: Caller::cli("flick-cli"),
+            deadline: Deadline::from_secs(30),
+        };
+        ipc_result_from_invocation(self.invocation.invoke(request).await)
+    }
+
+
     /// 汇总所有已注册插件的依赖状态，供 `flick doctor` 输出。
     ///
     /// 插件按 id 升序排列（注册表用 `BTreeMap` 存 manifest），
@@ -645,6 +628,66 @@ fn portal_snapshot_value(snapshot: &PortalSnapshot) -> serde_json::Value {
     })
 }
 
+/// 把一次 Action 执行结果映射为 IPC 结果。
+fn action_outcome_to_ipc(outcome: ActionOutcome) -> IpcResult {
+    match outcome {
+        ActionOutcome::Data(val) => IpcResult::Ok(val),
+        ActionOutcome::Notice { message } => IpcResult::Ok(serde_json::json!({ "notice": message })),
+        ActionOutcome::Error(err) => {
+            let code = match &err {
+                ActionError::UnknownAction { .. } => IpcErrorCode::ActionNotFound,
+                ActionError::InvalidInput { .. } => IpcErrorCode::InvalidInput,
+                ActionError::Cancelled => IpcErrorCode::Cancelled,
+                _ => IpcErrorCode::Internal,
+            };
+            IpcResult::Error {
+                code,
+                message: err.user_message(),
+            }
+        }
+        ActionOutcome::Text(text) => IpcResult::Ok(serde_json::json!({ "text": text })),
+        ActionOutcome::Url(url) => IpcResult::Ok(serde_json::json!({ "url": url })),
+        ActionOutcome::File(file) => {
+            IpcResult::Ok(serde_json::to_value(&file).unwrap_or(serde_json::Value::Null))
+        }
+        ActionOutcome::OpenSurface {
+            surface_id,
+            content,
+            ..
+        } => IpcResult::Ok(serde_json::json!({ "surface_id": surface_id, "content": content })),
+    }
+}
+
+/// 把统一调用结果映射为 IPC 结果（缺参 → `needs_input`）。
+fn ipc_result_from_invocation(result: InvocationResult) -> IpcResult {
+    match result {
+        InvocationResult::Completed(outcome) => action_outcome_to_ipc(outcome),
+        InvocationResult::SurfaceOpened { session_id } => {
+            IpcResult::Ok(serde_json::json!({ "session_id": session_id }))
+        }
+        InvocationResult::TargetNotFound { target } => IpcResult::Error {
+            code: IpcErrorCode::ActionNotFound,
+            message: format!("目标不存在或不可用：{target:?}"),
+        },
+        InvocationResult::NeedsInput { schema, ui, .. } => {
+            let missing: Vec<&str> = schema
+                .fields
+                .iter()
+                .filter(|field| field.required)
+                .map(|field| field.name.as_str())
+                .collect();
+            IpcResult::Error {
+                code: IpcErrorCode::NeedsInput,
+                message: format!("{} 缺少必填参数：{}", ui.label, missing.join(", ")),
+            }
+        }
+        InvocationResult::Invalid { message } => IpcResult::Error {
+            code: IpcErrorCode::InvalidInput,
+            message,
+        },
+    }
+}
+
 // ─── 公共辅助函数 ──────────────────────────────────────────────────────────
 
 #[allow(clippy::too_many_arguments)]
@@ -659,8 +702,10 @@ pub fn create_ipc_dispatcher(
     lifecycle: DaemonLifecycle,
 ) -> Arc<DaemonIpcDispatcher> {
     let runtime_port = Arc::new(RuntimeAdapter { runtime }) as Arc<dyn RuntimePort>;
+    let invocation = InvocationService::new(Arc::clone(&runtime_port));
     Arc::new(DaemonIpcDispatcher {
         runtime: runtime_port,
+        invocation,
         settings,
         coordinator,
         intent_tx,
@@ -1245,5 +1290,76 @@ mod init_settings_tests {
                 .any(|ns| ns == "core")
         );
         assert!(service.schema("flick.builtin.echo").is_some());
+    }
+}
+
+#[cfg(test)]
+mod ipc_mapping_tests {
+    use super::*;
+
+    fn schema_with_required() -> InputSchema {
+        InputSchema {
+            fields: vec![InputField {
+                name: "query".into(),
+                title: "查询".into(),
+                required: true,
+                kind: InputFieldKind::Text {
+                    placeholder: None,
+                    default: None,
+                },
+            }],
+        }
+    }
+
+    /// 缺参数必须映射为 `needs_input`，让 CLI 以非零码退出。
+    #[test]
+    fn needs_input_maps_to_needs_input_code() {
+        let result = ipc_result_from_invocation(InvocationResult::NeedsInput {
+            submit: InvocationTarget::action(ActionId::from_static("flick.builtin.echo.v1.echo")),
+            schema: schema_with_required(),
+            prefill: String::new(),
+            ui: InputPromptUi {
+                icon: None,
+                label: "Echo".into(),
+                placeholder: "输入".into(),
+            },
+        });
+        match result {
+            IpcResult::Error { code, message } => {
+                assert_eq!(code, IpcErrorCode::NeedsInput);
+                assert!(message.contains("query"), "应列出缺失字段，实际：{message}");
+            }
+            other => panic!("expected Error, got {other:?}"),
+        }
+    }
+
+    /// 非法请求映射为 `invalid_input`。
+    #[test]
+    fn invalid_maps_to_invalid_input() {
+        let result = ipc_result_from_invocation(InvocationResult::Invalid {
+            message: "Surface 目标的打开流程尚未实现（P4）".into(),
+        });
+        assert!(matches!(
+            result,
+            IpcResult::Error {
+                code: IpcErrorCode::InvalidInput,
+                ..
+            }
+        ));
+    }
+
+    /// 目标不存在映射为 `action_not_found`。
+    #[test]
+    fn target_not_found_maps_to_action_not_found() {
+        let result = ipc_result_from_invocation(InvocationResult::TargetNotFound {
+            target: InvocationTarget::action(ActionId::from_static("missing.action.v1.run")),
+        });
+        assert!(matches!(
+            result,
+            IpcResult::Error {
+                code: IpcErrorCode::ActionNotFound,
+                ..
+            }
+        ));
     }
 }

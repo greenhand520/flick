@@ -191,6 +191,7 @@ async fn build_dispatcher_with_lifecycle(
     let (intent_tx, _intent_rx) = mpsc::unbounded_channel();
     (
         bootstrap::DaemonIpcDispatcher {
+            invocation: flick_application::invocation::InvocationService::new(Arc::clone(&runtime)),
             runtime,
             settings: None,
             coordinator,
@@ -593,4 +594,40 @@ async fn shutdown_removes_only_the_socket_and_preserves_its_parent_directory() {
         runtime_dir.exists(),
         "Task 4 must not delete a parent directory it does not own"
     );
+}
+
+#[tokio::test]
+async fn ipc_invoke_command_returns_echo_data() {
+    let (dispatcher, _) = build_dispatcher(None).await;
+
+    let result = dispatcher
+        .dispatch(IpcCommand::Invoke {
+            target: InvocationTarget::action_with_input(
+                ActionId::from_static("flick.builtin.echo.v1.echo"),
+                ActionInput::plain_text("hello"),
+            ),
+        })
+        .await;
+
+    match result {
+        IpcResult::Ok(value) => assert_eq!(value["echo"], "hello"),
+        other => panic!("expected echo data, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn ipc_trigger_command_is_equivalent_to_invoke() {
+    let (dispatcher, _) = build_dispatcher(None).await;
+
+    let result = dispatcher
+        .dispatch(IpcCommand::Trigger {
+            action_id: "flick.builtin.echo.v1.echo".into(),
+            text: "legacy".into(),
+        })
+        .await;
+
+    match result {
+        IpcResult::Ok(value) => assert_eq!(value["echo"], "legacy"),
+        other => panic!("expected echo data, got {other:?}"),
+    }
 }
