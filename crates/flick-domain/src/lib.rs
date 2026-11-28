@@ -12,6 +12,7 @@ pub mod execution;
 pub mod host;
 pub mod id;
 pub mod input;
+pub mod invocation;
 pub mod paths;
 pub mod plugin;
 pub mod route;
@@ -37,6 +38,9 @@ pub use error::ActionError;
 pub use execution::{ActionSource, ExecutionEventKind, ExecutionItem};
 pub use host::HostInfo;
 pub use id::{ActionId, InvocationId, QueryGeneration, SurfaceSessionId};
+pub use invocation::{
+    InputPromptUi, InvocationRequest, InvocationResult, InvocationSource, InvocationTarget,
+};
 pub use input::{
     InputContext, InputFacet, InputFacetKind, InputSource, PathLikeKind, SearchInputSnapshot,
     SearchQuery, UiInputKind,

@@ -1,0 +1,218 @@
+//! 统一调用模型：搜索结果、快捷键、CLI、插件互调都指向同一组类型。
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::action::{ActionInput, ActionOutcome, Deadline};
+use crate::caller::Caller;
+use crate::id::{ActionId, InvocationId, SurfaceSessionId};
+use crate::schema::{IconRef, InputSchema};
+
+/// 调用目标：全系统只有两种稳定目标。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum InvocationTarget {
+    /// 执行一个 Action，可携带预填参数。
+    Action {
+        /// 目标 Action。
+        action_id: ActionId,
+        /// 预填的输入。
+        input: ActionInput,
+    },
+    /// 打开插件提供的 Surface。
+    Surface {
+        /// Surface id。
+        surface_id: String,
+        /// 打开参数（键值对，由 Surface 自行解释）。
+        params: BTreeMap<String, String>,
+    },
+}
+
+impl InvocationTarget {
+    /// 构造一个不带输入的 Action 目标（`InputType::None`）。
+    pub fn action(action_id: ActionId) -> Self {
+        Self::Action {
+            action_id,
+            input: ActionInput::none(),
+        }
+    }
+
+    /// 构造一个带预填输入的 Action 目标。
+    pub fn action_with_input(action_id: ActionId, input: ActionInput) -> Self {
+        Self::Action { action_id, input }
+    }
+
+    /// 构造一个不带参数的 Surface 目标。
+    pub fn surface(surface_id: impl Into<String>) -> Self {
+        Self::Surface {
+            surface_id: surface_id.into(),
+            params: BTreeMap::new(),
+        }
+    }
+
+    /// 若目标是 Action，返回其 id。
+    pub fn action_id(&self) -> Option<&ActionId> {
+        match self {
+            Self::Action { action_id, .. } => Some(action_id),
+            Self::Surface { .. } => None,
+        }
+    }
+
+    /// 若目标是 Surface，返回其 id。
+    pub fn surface_id(&self) -> Option<&str> {
+        match self {
+            Self::Action { .. } => None,
+            Self::Surface { surface_id, .. } => Some(surface_id.as_str()),
+        }
+    }
+}
+
+/// 一次调用的来源；宿主据此决定权限与 `NeedsInput` 的处理方式。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InvocationSource {
+    /// 搜索面板点击/回车。
+    Search,
+    /// 全局快捷键。
+    Hotkey,
+    /// 命令行。
+    Cli,
+    /// 宿主内部（启动流程、托盘等）。
+    Internal,
+    /// 其他插件调用 Capability。
+    Plugin {
+        /// 调用方插件 id。
+        plugin_id: String,
+    },
+}
+
+/// 一次调用的完整请求。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InvocationRequest {
+    /// 本次调用 id，用于回执与取消。
+    pub invocation_id: InvocationId,
+    /// 调用目标。
+    pub target: InvocationTarget,
+    /// 调用来源。
+    pub source: InvocationSource,
+    /// 调用方标识。
+    pub caller: Caller,
+    /// 超时预算。
+    pub deadline: Deadline,
+}
+
+/// 缺参数时给面板的提示信息（决定左侧图标、占位符与标题）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputPromptUi {
+    /// 左侧图标；为空时面板使用 `label` 的文字。
+    pub icon: Option<IconRef>,
+    /// 作用域名称，例如 “DuckDuckGo”。
+    pub label: String,
+    /// 输入框占位符。
+    pub placeholder: String,
+}
+
+/// 调用结果。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum InvocationResult {
+    /// Action 执行完成。
+    Completed(ActionOutcome),
+    /// Surface 已打开。
+    SurfaceOpened {
+        /// 新建的 Surface 会话 id。
+        session_id: SurfaceSessionId,
+    },
+    /// 目标不存在或不可用（动态结果失效、插件被禁用等）。
+    TargetNotFound {
+        /// 原始目标，便于调用方记录。
+        target: InvocationTarget,
+    },
+    /// 缺少必填参数，需要用户输入。
+    NeedsInput {
+        /// 补齐参数后应提交的目标模板。
+        submit: InvocationTarget,
+        /// 参数声明。
+        schema: InputSchema,
+        /// 预填到输入框的文本。
+        prefill: String,
+        /// 面板提示信息。
+        ui: InputPromptUi,
+    },
+    /// 请求本身非法（参数不合法、来源不允许等）。
+    Invalid {
+        /// 人类可读的原因。
+        message: String,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_target_carries_id_and_input() {
+        let target = InvocationTarget::action_with_input(
+            ActionId::from_static("flick.builtin.apps.launch"),
+            ActionInput::plain_text("firefox"),
+        );
+        assert_eq!(
+            target.action_id().map(|id| id.as_str()),
+            Some("flick.builtin.apps.launch")
+        );
+        assert!(target.surface_id().is_none());
+    }
+
+    #[test]
+    fn surface_target_carries_params() {
+        let mut target = InvocationTarget::surface("flick.builtin.apps.library");
+        if let InvocationTarget::Surface { params, .. } = &mut target {
+            params.insert("group".to_string(), "dev".to_string());
+        }
+        assert_eq!(target.surface_id(), Some("flick.builtin.apps.library"));
+        assert!(target.action_id().is_none());
+    }
+
+    #[test]
+    fn invocation_request_roundtrips_through_json() {
+        let request = InvocationRequest {
+            invocation_id: InvocationId::new(),
+            target: InvocationTarget::action(ActionId::from_static("flick.builtin.echo.v1.echo")),
+            source: InvocationSource::Cli,
+            caller: Caller::cli("flick-cli"),
+            deadline: Deadline::from_secs(5),
+        };
+        let json = serde_json::to_string(&request).expect("序列化");
+        let back: InvocationRequest = serde_json::from_str(&json).expect("反序列化");
+        assert_eq!(back, request);
+    }
+
+    #[test]
+    fn needs_input_result_roundtrips_through_json() {
+        let result = InvocationResult::NeedsInput {
+            submit: InvocationTarget::action_with_input(
+                ActionId::from_static("flick.builtin.web-search.search"),
+                ActionInput::plain_text(""),
+            ),
+            schema: InputSchema::empty(),
+            prefill: "rust".to_string(),
+            ui: InputPromptUi {
+                icon: Some(IconRef::Svg("<svg/>".to_string())),
+                label: "DuckDuckGo".to_string(),
+                placeholder: "用 DuckDuckGo 搜索…".to_string(),
+            },
+        };
+        let json = serde_json::to_string(&result).expect("序列化");
+        let back: InvocationResult = serde_json::from_str(&json).expect("反序列化");
+        assert_eq!(back, result);
+    }
+
+    #[test]
+    fn plugin_source_records_plugin_id() {
+        let source = InvocationSource::Plugin {
+            plugin_id: "flick.builtin.ocr".to_string(),
+        };
+        assert_eq!(
+            serde_json::to_string(&source).expect("序列化"),
+            "{\"Plugin\":{\"plugin_id\":\"flick.builtin.ocr\"}}"
+        );
+    }
+}
