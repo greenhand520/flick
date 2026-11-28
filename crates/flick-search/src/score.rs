@@ -99,23 +99,12 @@ pub fn score_action(
     let allow_subsequence =
         query.chars().count() >= 2 && query.chars().all(|ch| ch.is_ascii_alphanumeric());
 
-    let action_match =
-        match_action_fields(descriptor, plugin, query, allow_inner, allow_subsequence);
-    let plugin_match = plugin
-        .and_then(|manifest| match_plugin_fields(manifest, query, allow_inner, allow_subsequence));
-
-    let (field_match, scope) = match (action_match, plugin_match) {
-        (Some(action), Some(plugin_match)) => {
-            if field_match_better(plugin_match, action) {
-                (plugin_match, MatchScope::PluginExpansion)
-            } else {
-                (action, MatchScope::Action)
-            }
-        }
-        (Some(action), None) => (action, MatchScope::Action),
-        (None, Some(plugin_match)) => (plugin_match, MatchScope::PluginExpansion),
-        (None, None) => return None,
-    };
+    // 插件字段命中不再作为动作的召回依据：「插件」这一行由 `PluginIndex` 单独产出，
+    // 否则输入插件名会把该插件的所有动作全摊平出来，反而找不到插件本身。
+    // `MatchScope::PluginExpansion` 保留，供未来「插件展开分组」使用。
+    let field_match =
+        match_action_fields(descriptor, plugin, query, allow_inner, allow_subsequence)?;
+    let scope = MatchScope::Action;
 
     let primary_name = match scope {
         MatchScope::Action => descriptor.title.as_str(),
@@ -817,6 +806,36 @@ mod tests {
         };
         let action_match = score_action(&descriptor, Some(&plugin), &context("echo")).unwrap();
         assert_eq!(action_match.matched_field, MatchField::Description);
+    }
+
+    #[test]
+    fn plugin_keyword_does_not_recall_unrelated_actions() {
+        // 用不含 `demo` 的 id，避免命中 Id 字段，确保测的是「插件字段不召回动作」。
+        let descriptor = ActionDescriptor::new(
+            ActionId::from_static("other.plugin.v1.action"),
+            "Unrelated",
+            Vec::new(),
+            ConcurrencyPolicy::Parallel,
+        );
+        let plugin = PluginManifest {
+            id: "demo.plugin".into(),
+            name: "Demo".into(),
+            author: "Demo".into(),
+            version: "1.0.0".into(),
+            kind: flick_domain::PluginKind::BuiltInRust,
+            keywords: vec!["demo".into()],
+            icon: None,
+            profile: flick_domain::PluginProfile::default(),
+            permissions: vec![],
+            plugin_dependencies: vec![],
+            settings: vec![],
+            surfaces: vec![],
+            supported_os: vec![],
+            supported_architectures: vec![],
+            needs_search: true,
+        };
+        // 插件名/关键字命中不再召回动作（插件行改由 PluginIndex 产出）。
+        assert!(score_action(&descriptor, Some(&plugin), &context("demo")).is_none());
     }
 
     #[test]
