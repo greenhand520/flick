@@ -1,5 +1,7 @@
 use flick_ipc::codec::{CodecError, MAX_FRAME_SIZE, decode, encode, read_frame};
-use flick_ipc::message::{IPC_PROTOCOL_VERSION, IpcCommand, IpcRequestEnvelope, IpcResult};
+use flick_ipc::message::{
+    IPC_PROTOCOL_VERSION, IpcCommand, IpcErrorCode, IpcRequestEnvelope, IpcResult,
+};
 use std::io::Cursor;
 
 #[test]
@@ -140,4 +142,66 @@ fn settings_commands_roundtrip_over_msgpack() {
         let back: IpcRequestEnvelope = decode(&bytes[4..]).unwrap();
         assert_eq!(back.protocol_version, IPC_PROTOCOL_VERSION);
     }
+}
+
+#[test]
+fn protocol_version_is_six() {
+    assert_eq!(IPC_PROTOCOL_VERSION, 6, "Invoke 目标属于协议 v6");
+}
+
+#[test]
+fn invoke_action_target_roundtrips() {
+    let command = IpcCommand::Invoke {
+        target: flick_domain::InvocationTarget::action_with_input(
+            flick_domain::ActionId::from_static("flick.builtin.echo.v1.echo"),
+            flick_domain::ActionInput::plain_text("hi"),
+        ),
+    };
+    let env = IpcRequestEnvelope {
+        protocol_version: IPC_PROTOCOL_VERSION,
+        request_id: "r-invoke".into(),
+        command,
+    };
+    let bytes = encode(&env).unwrap();
+    let back: IpcRequestEnvelope = decode(&bytes[4..]).unwrap();
+    match back.command {
+        IpcCommand::Invoke { target } => {
+            assert_eq!(
+                target.action_id().map(|id| id.as_str()),
+                Some("flick.builtin.echo.v1.echo")
+            );
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn invoke_surface_target_roundtrips() {
+    let command = IpcCommand::Invoke {
+        target: flick_domain::InvocationTarget::Surface {
+            surface_id: "flick.builtin.apps.library".to_string(),
+            params: std::collections::BTreeMap::from([(
+                "query".to_string(),
+                "fire".to_string(),
+            )]),
+        },
+    };
+    let env = IpcRequestEnvelope {
+        protocol_version: IPC_PROTOCOL_VERSION,
+        request_id: "r-surface".into(),
+        command,
+    };
+    let bytes = encode(&env).unwrap();
+    let back: IpcRequestEnvelope = decode(&bytes[4..]).unwrap();
+    match back.command {
+        IpcCommand::Invoke { target } => {
+            assert_eq!(target.surface_id(), Some("flick.builtin.apps.library"));
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn needs_input_error_code_string_is_stable() {
+    assert_eq!(IpcErrorCode::NeedsInput.as_str(), "needs_input");
 }

@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// 当前协议版本。线格式变更时递增。
-pub const IPC_PROTOCOL_VERSION: u16 = 5;
+pub const IPC_PROTOCOL_VERSION: u16 = 6;
 
 // ─── 信封 ─────────────────────────────────────────────────────────────────────
 
@@ -36,7 +36,17 @@ pub enum IpcCommand {
     /// 切换 Flick UI 的可见性。
     Toggle,
     /// 通过 ID 触发特定动作，并带有可选的文本输入。
+    ///
+    /// 兼容入口：等价于构造一个 Action 目标的 [`IpcCommand::Invoke`]。
     Trigger { action_id: String, text: String },
+    /// 执行一次统一调用（Action 或 Surface 目标）。
+    ///
+    /// 协议 v6 起 CLI 与搜索面板共用同一目标模型，由守护进程的
+    /// `InvocationService` 翻译为具体执行路径。
+    Invoke {
+        /// 调用目标：Action（含输入）或 Surface（含参数）。
+        target: flick_domain::InvocationTarget,
+    },
     /// 查询守护进程状态。
     Status,
     /// 运行诊断。
@@ -108,6 +118,8 @@ pub enum IpcErrorCode {
     ActionNotFound,
     /// 命令负载未通过校验。
     InvalidInput,
+    /// 目标动作缺少必填参数，需要用户补齐后重新提交。
+    NeedsInput,
     /// 所需的图形桌面会话或 Portal 不可用。
     DesktopUnavailable,
     /// 发生了意外的内部错误。
@@ -127,6 +139,7 @@ impl IpcErrorCode {
             Self::UnknownCommand => "unknown_command",
             Self::ActionNotFound => "action_not_found",
             Self::InvalidInput => "invalid_input",
+            Self::NeedsInput => "needs_input",
             Self::DesktopUnavailable => "desktop_unavailable",
             Self::Internal => "internal",
             Self::Cancelled => "cancelled",
