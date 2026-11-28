@@ -5,11 +5,13 @@
 //! 调度与候选遍历仍由 `flick-runtime` 的注册表负责。
 
 pub mod merge;
+pub mod plugin_index;
 pub mod rank;
 pub mod result;
 pub mod score;
 
 pub use merge::{MAX_RESULT_ROWS, merge_execution_batch};
+pub use plugin_index::{PluginIndex, PluginMatch};
 pub use rank::{rank_candidates, RankCandidate, RankedAction};
 pub use result::project_action_match;
 pub use score::{ActionMatch, MatchScope, MatchTier, score_action, select_input};
