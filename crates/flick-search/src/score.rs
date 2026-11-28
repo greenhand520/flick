@@ -834,6 +834,8 @@ mod tests {
             supported_os: vec![],
             supported_architectures: vec![],
             needs_search: true,
+            capabilities: vec![],
+            capability_dependencies: vec![],
         };
         let action_match = score_action(&descriptor, Some(&plugin), &context("echo")).unwrap();
         assert_eq!(action_match.matched_field, MatchField::Description);
@@ -864,7 +866,11 @@ mod tests {
             supported_os: vec![],
             supported_architectures: vec![],
             needs_search: true,
-        };
+        
+            capabilities: vec![],
+            capability_dependencies: vec![],
+        }
+;
         // 插件名/关键字命中不再召回动作（插件行改由 PluginIndex 产出）。
         assert!(score_action(&descriptor, Some(&plugin), &context("demo")).is_none());
     }

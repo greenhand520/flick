@@ -39,7 +39,11 @@ impl Plugin for AppSearchPlugin {
             supported_os: vec![],
             supported_architectures: vec![],
             needs_search: false,
+        
+            capabilities: vec![],
+            capability_dependencies: vec![],
         }
+
     }
     fn actions(&self) -> Vec<ActionSpec> {
         let mut d = ActionDescriptor::new(
@@ -171,7 +175,11 @@ impl Plugin for SurfacePlugin {
             supported_os: vec![],
             supported_architectures: vec![],
             needs_search: false,
+        
+            capabilities: vec![],
+            capability_dependencies: vec![],
         }
+
     }
 
     fn actions(&self) -> Vec<ActionSpec> {
@@ -323,7 +331,11 @@ impl Plugin for SearchablePlugin {
             supported_os: vec![],
             supported_architectures: vec![],
             needs_search: false,
+        
+            capabilities: vec![],
+            capability_dependencies: vec![],
         }
+
     }
 
     fn actions(&self) -> Vec<ActionSpec> {

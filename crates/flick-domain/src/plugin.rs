@@ -96,7 +96,8 @@ pub struct DependencyStatus {
 
 // 设置相关的声明类型已在 `crate::settings` 定义；此处重新导出以保持
 // `flick_domain::plugin::SettingDecl` 等旧路径可用（见设计文档 C2）。
-pub use crate::settings::{SettingDecl, SettingKind};
+pub use crate::capability::{CapabilityDependency, CapabilityDescriptor};
+use crate::settings::{SettingDecl, SettingKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SurfaceKind {
@@ -147,6 +148,12 @@ pub struct PluginManifest {
     /// 该插件的 Surface 是否需要宿主搜索框（全局，默认 false）。
     #[serde(default)]
     pub needs_search: bool,
+    /// 该插件提供的能力（Capability，Phase 5）。
+    #[serde(default)]
+    pub capabilities: Vec<CapabilityDescriptor>,
+    /// 该插件声明依赖的其它插件能力（Phase 5）。
+    #[serde(default)]
+    pub capability_dependencies: Vec<CapabilityDependency>,
 }
 
 impl PluginManifest {
@@ -159,6 +166,7 @@ impl PluginManifest {
             self.supported_architectures.is_empty() || self.supported_architectures.contains(&arch);
         os_ok && arch_ok
     }
+
 }
 
 #[cfg(test)]
@@ -182,7 +190,12 @@ mod tests {
             supported_os: vec![],
             supported_architectures: vec![],
             needs_search: true,
+        
+            capabilities: vec![],
+            capability_dependencies: vec![],
         }
+
+    
     }
 
     #[test]

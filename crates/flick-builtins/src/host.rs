@@ -60,7 +60,11 @@ impl Plugin for HostPlugin {
             supported_os: vec![OperatingSystem::Linux],
             supported_architectures: vec![],
             needs_search: false,
+        
+            capabilities: vec![],
+            capability_dependencies: vec![],
         }
+
     }
     fn actions(&self) -> Vec<ActionSpec> {
         vec![ActionSpec {

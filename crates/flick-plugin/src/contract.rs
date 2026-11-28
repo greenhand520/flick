@@ -108,6 +108,25 @@ pub trait SurfaceHandler: Send + Sync {
     async fn on_close(&self, _session: &SurfaceSession) {}
 }
 
+/// 一个能力声明与执行处理器的组合（由插件在 `Plugin::capabilities` 返回）。
+pub struct CapabilitySpec {
+    /// 能力声明。
+    pub descriptor: flick_domain::CapabilityDescriptor,
+    /// 执行处理器。
+    pub handler: Arc<dyn CapabilityHandler>,
+}
+
+/// 插件能力（Capability）的执行入口（Phase 5）。
+#[async_trait]
+pub trait CapabilityHandler: Send + Sync {
+    /// 执行一次能力调用。
+    async fn invoke(
+        &self,
+        request: flick_domain::CapabilityRequest,
+        ctx: PluginContext,
+    ) -> Result<flick_domain::CapabilityResponse, flick_domain::CapabilityError>;
+}
+
 /// 单个 Surface 交互会话的元数据。
 #[derive(Debug, Clone)]
 pub struct SurfaceSession {
@@ -156,6 +175,11 @@ pub trait Plugin: Send + Sync {
     /// 该插件的 Surface 交互处理器；默认不提供。
     fn surface_handler(&self) -> Option<Arc<dyn SurfaceHandler>> {
         None
+    }
+
+    /// 该插件提供的能力（Phase 5）；默认无。
+    fn capabilities(&self) -> Vec<CapabilitySpec> {
+        Vec::new()
     }
 
     /// 按「Surface id → 处理器」提供该插件的全部 Surface。

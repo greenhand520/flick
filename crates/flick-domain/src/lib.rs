@@ -7,6 +7,7 @@
 
 pub mod action;
 pub mod caller;
+pub mod capability;
 pub mod catalog;
 pub mod descriptor;
 pub mod error;
@@ -36,6 +37,10 @@ pub use action::{
     ActionDescriptor, ActionInput, ActionOutcome, ActionRequest, ActionVisibility,
     ConcurrencyPolicy, Deadline, FileInput, FileRef, ImageData, InputType, InvocationPolicy,
     OutputType,
+};
+pub use capability::{
+    CapabilityDependency, CapabilityDescriptor, CapabilityError, CapabilityId, CapabilityRequest,
+    CapabilityResponse, CapabilityVersion,
 };
 pub use caller::{Caller, CallerKind};
 pub use catalog::{

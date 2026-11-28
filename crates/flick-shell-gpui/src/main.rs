@@ -140,7 +140,11 @@ impl Plugin for DemoClipboardPlugin {
             supported_os: vec![],
             supported_architectures: vec![],
             needs_search: true,
+        
+            capabilities: vec![],
+            capability_dependencies: vec![],
         }
+
     }
 
     fn actions(&self) -> Vec<ActionSpec> {

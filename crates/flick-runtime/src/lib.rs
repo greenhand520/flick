@@ -23,10 +23,11 @@ pub use invocation::InvocationHandle;
 // 插件契约已抽到 `flick-plugin`；此处 re-export 保持下游
 // （`flick-builtins` / `flick-testkit`）import 路径不变。
 pub use flick_plugin::{
-    ActionHandler, ActionSpec, DependencyResolution, Plugin, PluginLifecycle,
+    ActionHandler, ActionSpec, CapabilityHandler, CapabilitySpec, DependencyResolution, Plugin,
+    PluginLifecycle,
     PluginRegistrationError, PluginRuntimeError, PluginUiFactory, SurfaceError, SurfaceHandler,
     SurfaceSession, validate_manifest,
 };
 pub use catalog::CatalogSnapshot;
-pub use registry::{ActionRegistry, MAX_ACTION_RESULTS};
+pub use registry::{ActionRegistry, CapabilityEntry, MAX_ACTION_RESULTS};
 pub use runtime::{ActionRuntime, MAX_EXECUTION_ITEMS_PER_ACTION, SEARCH_INVOKE_TIMEOUT_MS};

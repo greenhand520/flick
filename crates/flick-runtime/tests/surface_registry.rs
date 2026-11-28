@@ -92,7 +92,11 @@ impl Plugin for TwoSurfacePlugin {
             supported_os: vec![],
             supported_architectures: vec![],
             needs_search: false,
+        
+            capabilities: vec![],
+            capability_dependencies: vec![],
         }
+
     }
 
     fn actions(&self) -> Vec<ActionSpec> {

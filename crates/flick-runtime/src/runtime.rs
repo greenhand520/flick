@@ -499,6 +499,67 @@ impl ActionRuntime {
         self.core().invoke(request, None).await
     }
 
+    /// 解析并执行一次能力调用（Phase 5）。
+    ///
+    /// 门禁顺序：能力存在 → 主版本兼容 → `plugin_callable` → 调用方已声明依赖
+    /// → 提供方可用（未被依赖解析移除）→ 超时执行。
+    pub async fn resolve_capability(
+        &self,
+        caller_plugin_id: &str,
+        request: &flick_domain::CapabilityRequest,
+    ) -> Result<flick_domain::CapabilityResponse, flick_domain::CapabilityError> {
+        use flick_domain::CapabilityError;
+        let entry = {
+            let registry = self.registry.read().await;
+            let entry = registry
+                .capability(&request.capability)
+                .cloned()
+                .ok_or_else(|| CapabilityError::UnknownCapability {
+                    id: request.capability.to_string(),
+                })?;
+            let declared = registry
+                .capability_dependency(caller_plugin_id, &request.capability);
+            if declared.is_none() {
+                return Err(CapabilityError::NotDeclared {
+                    caller: caller_plugin_id.to_string(),
+                    capability: request.capability.to_string(),
+                });
+            }
+            if let Some(required) = declared.and_then(|dependency| dependency.version) {
+                if !required.is_compatible_with(entry.descriptor.version) {
+                    return Err(CapabilityError::VersionMismatch {
+                        id: request.capability.to_string(),
+                        requested: required.major,
+                        provided: entry.descriptor.version.major,
+                    });
+                }
+            }
+            if !entry.descriptor.plugin_callable {
+                return Err(CapabilityError::NotCallable {
+                    id: request.capability.to_string(),
+                });
+            }
+            if registry.is_unavailable(&entry.provider_plugin_id) {
+                return Err(CapabilityError::ProviderUnavailable {
+                    plugin_id: entry.provider_plugin_id.clone(),
+                });
+            }
+            entry
+        };
+        let ctx = self.context_with(CancellationToken::new(), caller_plugin_id);
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            entry.handler.invoke(request.clone(), ctx),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => Err(CapabilityError::TimedOut {
+                id: request.capability.to_string(),
+            }),
+        }
+    }
+
     /// 直接打开一个 Surface（`InvocationTarget::Surface` 路径）。
     ///
     /// 找到声明该 `surface_id` 的插件，创建会话并调用其 `render` 生成首帧内容。
@@ -1006,7 +1067,11 @@ mod active_guard_tests {
                 supported_os: vec![],
                 supported_architectures: vec![],
                 needs_search: true,
+            
+                capabilities: vec![],
+                capability_dependencies: vec![],
             }
+
         }
 
         fn actions(&self) -> Vec<ActionSpec> {
@@ -1104,7 +1169,11 @@ mod path_input_tests {
                 supported_os: vec![],
                 supported_architectures: vec![],
                 needs_search: false,
+            
+                capabilities: vec![],
+                capability_dependencies: vec![],
             }
+
         }
 
         fn actions(&self) -> Vec<ActionSpec> {

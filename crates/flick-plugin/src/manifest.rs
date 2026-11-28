@@ -122,7 +122,11 @@ mod tests {
             supported_os: vec![],
             supported_architectures: vec![],
             needs_search: false,
+        
+            capabilities: vec![],
+            capability_dependencies: vec![],
         }
+
     }
 
     /// 构造一个属于给定插件的动作。

@@ -122,7 +122,11 @@ mod tests {
             supported_os: vec![],
             supported_architectures: vec![],
             needs_search: false,
+        
+            capabilities: vec![],
+            capability_dependencies: vec![],
         }
+
     }
 
     /// 把 (id, 依赖) 列表装配成解析函数需要的 `BTreeMap`。
