@@ -1875,6 +1875,7 @@ dependencies = [
  "flick-ipc",
  "flick-plugin",
  "flick-runtime",
+ "flick-search",
  "flick-settings",
  "flick-shell-gpui",
  "serde",
