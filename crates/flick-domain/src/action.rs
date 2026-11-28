@@ -237,7 +237,7 @@ impl ActionRequest {
 // ─── 截止时间 ─────────────────────────────────────────────────────────────────
 
 /// 调用的截止时间。
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Deadline {
     pub timeout: Duration,
 }
