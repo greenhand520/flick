@@ -26,6 +26,14 @@ impl Caller {
             id: id.into(),
         }
     }
+
+    /// 由全局快捷键触发的调用。
+    pub fn shortcut(id: impl Into<String>) -> Self {
+        Self {
+            kind: CallerKind::Shortcut,
+            id: id.into(),
+        }
+    }
 }
 
 /// 调用方的类别。
@@ -64,5 +72,11 @@ mod tests {
     fn caller_cli_has_correct_kind() {
         let c = Caller::cli("flick-cli");
         assert_eq!(c.kind, CallerKind::Cli);
+    }
+
+    #[test]
+    fn caller_shortcut_has_correct_kind() {
+        let c = Caller::shortcut("hotkey");
+        assert_eq!(c.kind, CallerKind::Shortcut);
     }
 }

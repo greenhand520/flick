@@ -11,6 +11,7 @@ pub mod descriptor;
 pub mod error;
 pub mod execution;
 pub mod host;
+pub mod hotkey;
 pub mod id;
 pub mod input;
 pub mod invocation;
@@ -40,6 +41,7 @@ pub use descriptor::{ActionMetadata, SearchProviderDescriptor, SurfaceDescriptor
 pub use error::ActionError;
 pub use execution::{ActionSource, ExecutionEventKind, ExecutionItem};
 pub use host::HostInfo;
+pub use hotkey::{HotkeyBinding, HotkeyBindingId, HotkeyError, normalize_shortcut};
 pub use id::{ActionId, InvocationId, QueryGeneration, SurfaceSessionId};
 pub use invocation::{
     InputPromptUi, InvocationRequest, InvocationResult, InvocationSource, InvocationTarget,
