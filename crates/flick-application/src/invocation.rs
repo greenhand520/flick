@@ -40,9 +40,8 @@ impl InvocationService {
 
     /// 执行一次调用。
     ///
-    /// 当前只支持 Action 目标：翻译成 `ActionRequest` 后交给
-    /// `RuntimePort::invoke`。Surface 目标的打开流程尚未实现（P4），
-    /// 返回 `Invalid` 而不是静默失败。
+    /// Action 目标翻译成 `ActionRequest` 交给 `RuntimePort::invoke`；
+    /// Surface 目标交给 `RuntimePort::open_surface` 打开会话。
     pub async fn invoke(&self, request: InvocationRequest) -> InvocationResult {
         match &request.target {
             InvocationTarget::Action { action_id, input } => {
@@ -56,9 +55,16 @@ impl InvocationService {
                 };
                 InvocationResult::Completed(self.runtime.invoke(action_request).await)
             }
-            InvocationTarget::Surface { .. } => InvocationResult::Invalid {
-                message: "Surface 目标的打开流程尚未实现（P4）".to_string(),
-            },
+            InvocationTarget::Surface { surface_id, params } => {
+                match self.runtime.open_surface(surface_id, params).await {
+                    Ok(open) => InvocationResult::SurfaceOpened {
+                        session_id: open.session_id,
+                        content: open.content,
+                        needs_search: open.needs_search,
+                    },
+                    Err(message) => InvocationResult::Invalid { message },
+                }
+            }
         }
     }
 }
@@ -79,12 +85,25 @@ mod tests {
     struct FakeRuntime {
         /// 记录收到的动作请求。
         requests: Mutex<Vec<ActionRequest>>,
+        /// 预置的 Surface 打开结果。
+        surface: Mutex<Option<Result<flick_domain::SurfaceOpen, String>>>,
     }
 
     impl FakeRuntime {
         fn new() -> Self {
             Self {
                 requests: Mutex::new(Vec::new()),
+                surface: Mutex::new(None),
+            }
+        }
+    }
+
+    impl FakeRuntime {
+        /// 可配置的 Surface 打开结果。
+        fn with_surface(open: Result<flick_domain::SurfaceOpen, String>) -> Self {
+            Self {
+                requests: Mutex::new(Vec::new()),
+                surface: Mutex::new(Some(open)),
             }
         }
     }
@@ -112,6 +131,17 @@ mod tests {
             _kind: SurfaceEventKind,
         ) -> Result<SurfaceContent, String> {
             Err("not implemented".to_string())
+        }
+
+        async fn open_surface(
+            &self,
+            surface_id: &str,
+            _params: &std::collections::BTreeMap<String, String>,
+        ) -> Result<flick_domain::SurfaceOpen, String> {
+            match self.surface.lock().unwrap().take() {
+                Some(result) => result,
+                None => Err(format!("未注册的 Surface：{surface_id}")),
+            }
         }
 
         async fn surface_closed(&self, _session: SurfaceSessionId) {}
@@ -156,7 +186,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn surface_target_is_rejected_until_p4() {
+    async fn surface_target_without_handler_is_invalid() {
         let runtime = Arc::new(FakeRuntime::new());
         let service = InvocationService::new(runtime.clone());
         let request = InvocationRequest {
@@ -170,5 +200,33 @@ mod tests {
         let result = service.invoke(request).await;
         assert!(matches!(result, InvocationResult::Invalid { .. }));
         assert!(runtime.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn surface_target_opens_session() {
+        let session_id = SurfaceSessionId::new();
+        let runtime = Arc::new(FakeRuntime::with_surface(Ok(flick_domain::SurfaceOpen {
+            session_id,
+            content: SurfaceContent {
+                schema_version: 1,
+                title: Some("插件页".into()),
+                body: Vec::new(),
+            },
+            needs_search: false,
+        })));
+        let service = InvocationService::new(runtime);
+        let request = InvocationRequest {
+            invocation_id: InvocationId::new(),
+            target: InvocationTarget::surface("flick.plugin.page"),
+            source: InvocationSource::Search,
+            caller: Caller::ui("search-panel"),
+            deadline: Deadline::from_secs(30),
+        };
+
+        let result = service.invoke(request).await;
+        assert!(matches!(
+            result,
+            InvocationResult::SurfaceOpened { session_id: id, .. } if id == session_id
+        ));
     }
 }

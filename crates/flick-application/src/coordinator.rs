@@ -283,7 +283,26 @@ impl ApplicationCoordinator {
                             outcome,
                         });
                     }
-                    // Surface 目标等尚未支持的结果：统一回错误，避免 UI 卡住。
+                    InvocationResult::SurfaceOpened {
+                        session_id,
+                        content,
+                        needs_search,
+                    } => {
+                        let surface_id = target
+                            .surface_id()
+                            .map(str::to_string)
+                            .unwrap_or_default();
+                        self.sink.send(HostToUi::InvocationCompleted {
+                            invocation_id,
+                            outcome: ActionOutcome::OpenSurface {
+                                surface_id,
+                                content,
+                                session_id: Some(session_id),
+                                needs_search,
+                            },
+                        });
+                    }
+                    // 其它未支持的结果：统一回错误，避免 UI 卡住。
                     _ => {
                         self.sink.send(HostToUi::InvocationCompleted {
                             invocation_id,

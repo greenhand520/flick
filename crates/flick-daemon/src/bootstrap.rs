@@ -77,6 +77,13 @@ impl RuntimePort for RuntimeAdapter {
             .await
             .map_err(|e| e.message)
     }
+    async fn open_surface(
+        &self,
+        surface_id: &str,
+        params: &std::collections::BTreeMap<String, String>,
+    ) -> Result<flick_domain::SurfaceOpen, String> {
+        self.runtime.open_surface(surface_id, params).await
+    }
     async fn surface_closed(&self, session: SurfaceSessionId) {
         self.runtime.surface_closed(session).await;
     }
@@ -825,9 +832,14 @@ fn action_outcome_to_ipc(outcome: ActionOutcome) -> IpcResult {
 fn ipc_result_from_invocation(result: InvocationResult) -> IpcResult {
     match result {
         InvocationResult::Completed(outcome) => action_outcome_to_ipc(outcome),
-        InvocationResult::SurfaceOpened { session_id } => {
-            IpcResult::Ok(serde_json::json!({ "session_id": session_id }))
-        }
+        InvocationResult::SurfaceOpened {
+            session_id,
+            content,
+            ..
+        } => IpcResult::Ok(serde_json::json!({
+            "session_id": session_id,
+            "content": content,
+        })),
         InvocationResult::TargetNotFound { target } => IpcResult::Error {
             code: IpcErrorCode::ActionNotFound,
             message: format!("目标不存在或不可用：{target:?}"),
