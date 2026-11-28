@@ -54,6 +54,14 @@ pub trait RuntimePort: Send + Sync {
         Vec::new()
     }
 
+    /// 检索插件本身（插件行候选）。
+    ///
+    /// 与动作路由一起在首屏返回，因此是同步于 `Routes` 的纯内存操作。
+    /// 默认返回空列表，便于只关心动作的测试替身。
+    async fn search_plugins(&self, _context: &InputContext) -> Vec<flick_domain::SearchResult> {
+        Vec::new()
+    }
+
     /// 注入使用频率存储，用于搜索结果里的 frecency 加成。
     ///
     /// 默认实现忽略该存储（测试替身无需关心 frecency）。
