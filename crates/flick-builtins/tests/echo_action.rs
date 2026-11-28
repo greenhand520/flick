@@ -125,7 +125,7 @@ async fn register_builtin_resolves_dependencies_without_disabling_builtins() {
         .await
         .expect("builtin registration succeeds");
 
-    // 三个内置插件都不声明依赖，因此都可用。
+    // 内置插件都不声明依赖，因此都可用。
     let mut ids = runtime.registered_plugin_ids().await;
     ids.sort();
     assert_eq!(
@@ -134,6 +134,7 @@ async fn register_builtin_resolves_dependencies_without_disabling_builtins() {
             "flick.builtin.apps".to_string(),
             "flick.builtin.echo".to_string(),
             "flick.builtin.host".to_string(),
+            "flick.builtin.plugin_page".to_string(),
         ]
     );
     for id in &ids {
