@@ -11,7 +11,7 @@
 use flick_domain::*;
 use std::time::{Duration, Instant};
 
-use crate::accumulate::SearchSession;
+use crate::accumulate::merge_execution_batch;
 
 /// 隐藏的面板在此持续时间内保留其逻辑会话。
 pub const PANEL_RESUME_WINDOW: Duration = Duration::from_secs(10);
@@ -138,8 +138,6 @@ pub struct PanelState {
     debounce_revision: u64,
     flushed_debounce_revision: Option<u64>,
     hidden_at: Option<Instant>,
-    /// 本次面板会话的结果累积状态。
-    session: SearchSession,
     /// 结果区一次展示的最大条数（来自核心设置 `search.result_limit`）。
     result_limit: usize,
 }
@@ -165,7 +163,6 @@ impl PanelState {
             debounce_revision: 0,
             flushed_debounce_revision: None,
             hidden_at: None,
-            session: SearchSession::new(),
             result_limit: DEFAULT_RESULT_LIMIT,
         }
     }
@@ -256,9 +253,6 @@ impl PanelState {
         // 清空上一会话遗留的候选与选择，并按当前输入重建，避免激活已失效的行。
         if !was_visible {
             self.generation = self.generation.next();
-            self.session.clear();
-            self.session
-                .begin(self.input.kind, self.input.source == InputSource::Manual);
             self.routes.clear();
             self.selection.set_total(0);
             self.active_invocation = None;
@@ -288,9 +282,7 @@ impl PanelState {
             return vec![];
         }
 
-        // 已可见（例如重复 Show）：沿用当前累积会话，只更新模式与种类。
-        self.session
-            .begin(self.input.kind, self.input.source == InputSource::Manual);
+        // 已可见（例如重复 Show）：沿用当前结果，等新批次到达后替换。
         vec![]
     }
 
@@ -302,7 +294,6 @@ impl PanelState {
         }
 
         self.visible = false;
-        self.session.end();
         self.hidden_at = Some(now);
         // 尚未完成的 UI 防抖任务无法取消。使它们的 revision
         // 失效可让任何迟到的完成操作变得无害。
@@ -320,10 +311,10 @@ impl PanelState {
         actions
     }
 
-    /// Esc：清空查询、附件与累积，然后按隐藏处理。
+    /// Esc：清空查询与附件，然后按隐藏处理。
     ///
     /// 与 `Hide` 的区别在于 Esc 是「用户主动放弃本次搜索」，
-    /// 因此设计文档 §6.1 重置条件 4 要求同时清空输入与累积。
+    /// 因此要同时清空输入与结果区（设计文档 §6：整批替换，不保留旧结果）。
     fn on_escape(&mut self, now: Instant) -> Vec<PanelAction> {
         if !self.visible {
             return vec![];
@@ -331,7 +322,6 @@ impl PanelState {
         self.query.clear();
         self.input = SearchInputSnapshot::text(String::new(), InputSource::Manual);
         self.pending_query.clear();
-        self.session.end();
         self.routes.clear();
         self.selection.set_total(0);
         self.on_hide(now)
@@ -357,22 +347,11 @@ impl PanelState {
             }];
         }
 
-        // 手动键入始终是手动模式；附件若存在则在此之前已被清空。
-        self.session.note_kind(self.input.kind, true);
-        // 输入被清空即重置累积（§6.1 重置条件 1），但会话仍有效。
-        if self.query.is_empty() {
-            self.session.clear();
-        }
-
         // QueryGeneration 用于防范异步的运行时结果；上方的本地 revision
         // 则独立地防范 UI 防抖任务。
         self.generation = self.generation.next();
-        // 手动累积模式下保留已有结果行，等新批次到达后合并；
-        // 非手动输入仍然立刻清空，避免旧附件结果残留。
-        if !self.session.is_manual() {
-            self.routes.clear();
-            self.selection.set_total(0);
-        }
+        // 新一次查询的结果会整批替换旧结果（不再跨批次累积），
+        // 因此这里保留旧行避免输入过程中结果区闪烁，等新批次到达后覆盖。
         self.last_outcome = None;
         self.active_invocation = None;
 
@@ -395,11 +374,10 @@ impl PanelState {
             }];
         }
 
-        self.session
-            .note_kind(self.input.kind, self.input.source == InputSource::Manual);
-
         self.generation = self.generation.next();
-        if !self.session.is_manual() {
+        // 非手动输入（粘贴/拖拽/图片）没有文本防抖的中间态，直接清空旧结果，
+        // 避免附件结果与上一次文本查询的结果混在一起。
+        if self.input.source != InputSource::Manual {
             self.routes.clear();
             self.selection.set_total(0);
         }
@@ -512,17 +490,18 @@ impl PanelState {
         if generation != self.generation {
             return vec![];
         }
-        // 第二道闸：会话已结束（面板隐藏 / Escape）时丢弃迟到批次，避免写回孤儿候选。
-        if !self.session.is_active() {
+        // 第二道闸：面板已隐藏（含 Escape）时丢弃迟到批次，避免写回孤儿候选。
+        if !self.visible {
             return vec![];
         }
-        self.routes = self.session.merge(items);
+        // 替换语义：本批结果整体覆盖上一批，不做跨查询累积/去重。
+        self.routes = items;
         self.apply_display_limit();
         self.selection.set_total(self.routes.len());
         vec![]
     }
 
-    /// 按当前结果上限截断展示列表（累积会话本身仍保留全量候选）。
+    /// 按当前结果上限截断展示列表。
     fn apply_display_limit(&mut self) {
         if self.routes.len() > self.result_limit {
             self.routes.truncate(self.result_limit);
@@ -541,12 +520,13 @@ impl PanelState {
         if generation != self.generation {
             return vec![];
         }
-        // 第二道闸：会话已结束（面板隐藏 / Escape）时丢弃同代次执行项，避免把孤儿
+        // 第二道闸：面板已隐藏（含 Escape）时丢弃同代次执行项，避免把孤儿
         // 子项写回 `self.routes` 并重新点亮结果区。
-        if !self.session.is_active() {
+        if !self.visible {
             return vec![];
         }
-        self.routes = self.session.merge_execution(items);
+        // 执行项属于同一代次，插到当前批次的父 Action 之后（不是跨查询累积）。
+        merge_execution_batch(&mut self.routes, items);
         self.apply_display_limit();
         self.selection.set_total(self.routes.len());
         vec![]
@@ -581,7 +561,6 @@ impl PanelState {
                 self.query.clear();
                 self.pending_query.clear();
                 self.input = SearchInputSnapshot::text(String::new(), InputSource::Manual);
-                self.session.end();
                 self.routes.clear();
                 self.selection.set_total(0);
                 // 推进代次并作废未触发的防抖，避免迟到的查询把结果灌回隐藏的搜索框。
@@ -620,7 +599,6 @@ impl PanelState {
         self.pending_query.clear();
         self.debounce_revision = self.debounce_revision.wrapping_add(1);
         self.flushed_debounce_revision = None;
-        self.session.end();
         self.routes.clear();
         self.selection.set_total(0);
         self.active_invocation = None;
@@ -961,7 +939,7 @@ mod tests {
         st
     }
 
-    /// 展示列表应被 `search.result_limit` 截断，而累积会话仍保留全量。
+    /// 展示列表应被 `search.result_limit` 截断。
     #[test]
     fn routes_are_truncated_to_result_limit() {
         let mut st = visible_manual_panel();
@@ -1024,9 +1002,9 @@ mod tests {
         assert_eq!(st.result_limit(), 50);
     }
 
-    /// 输入 `ho` 得到 A，再输入 `st` 得到 B，结果区应是 A+B（旧 → 新）。
+    /// 输入 `ho` 得到 A，再输入 `host` 得到 B：B 整批替换 A（不跨查询累积）。
     #[test]
-    fn manual_queries_accumulate_previous_results() {
+    fn later_batch_replaces_previous_results() {
         let mut st = visible_manual_panel();
 
         st.update_at(PanelEvent::InputChanged("ho".into()), Instant::now());
@@ -1040,8 +1018,8 @@ mod tests {
         assert_eq!(st.routes.len(), 1);
 
         st.update_at(PanelEvent::InputChanged("host".into()), Instant::now());
-        // 手动模式下输入变化不清空已有结果行。
-        assert_eq!(st.routes.len(), 1, "manual typing must keep previous rows");
+        // 输入过程中保留旧行，避免结果区闪烁。
+        assert_eq!(st.routes.len(), 1, "typing keeps previous rows until new batch");
 
         st.update_at(
             PanelEvent::Routes {
@@ -1051,13 +1029,13 @@ mod tests {
             Instant::now(),
         );
         let titles: Vec<&str> = st.routes.iter().map(|i| i.title.as_str()).collect();
-        assert_eq!(titles, vec!["Host", "Hosts"]);
-        assert_eq!(st.selection.total, 2);
+        assert_eq!(titles, vec!["Hosts"], "new batch must replace old rows");
+        assert_eq!(st.selection.total, 1);
     }
 
-    /// 同一 Action 在连续两批中出现时只保留一条。
+    /// 同一 Action 在连续两批中出现时，后一批的分数直接覆盖前一批。
     #[test]
-    fn repeated_action_across_batches_keeps_single_row() {
+    fn later_batch_replaces_duplicate_rows() {
         let mut st = visible_manual_panel();
 
         st.update_at(PanelEvent::InputChanged("ho".into()), Instant::now());
@@ -1082,9 +1060,9 @@ mod tests {
         assert_eq!(st.routes[0].score, 2.0);
     }
 
-    /// Esc 清空查询与累积，然后仍然隐藏面板（照常发 SearchPanelClosed）。
+    /// Esc 清空查询与结果，然后仍然隐藏面板（照常发 SearchPanelClosed）。
     #[test]
-    fn escape_clears_query_and_accumulated_results() {
+    fn escape_clears_query_and_results() {
         let mut st = visible_manual_panel();
 
         st.update_at(PanelEvent::InputChanged("ho".into()), Instant::now());
@@ -1107,9 +1085,9 @@ mod tests {
         );
     }
 
-    /// 隐藏面板结束会话：重新显示后第一批结果不再与旧累积合并。
+    /// 隐藏面板后重新显示：旧结果不会被带入新会话。
     #[test]
-    fn hide_ends_session_and_clears_accumulation() {
+    fn hide_clears_results() {
         let mut st = visible_manual_panel();
 
         st.update_at(PanelEvent::InputChanged("ho".into()), Instant::now());
@@ -1401,9 +1379,9 @@ mod tests {
         assert_eq!(st.routes[0].title, "A");
     }
 
-    /// 同代次后续 `Routes` 批次不得冲掉已有执行项。
+    /// 同代次后续 `Routes` 批次整批替换（含此前的执行项），不跨批次保留。
     #[test]
-    fn execution_items_survive_next_routes_batch() {
+    fn next_routes_batch_replaces_execution_items() {
         let mut st = visible_manual_panel();
         let generation = st.generation;
         st.update_at(
@@ -1428,7 +1406,7 @@ mod tests {
             Instant::now(),
         );
         let titles: Vec<&str> = st.routes.iter().map(|i| i.title.as_str()).collect();
-        assert_eq!(titles, vec!["A", "A child", "B"]);
+        assert_eq!(titles, vec!["B"], "a later batch replaces the whole list");
     }
 
     /// 执行项合并后继承父项分数。
