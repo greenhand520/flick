@@ -268,6 +268,27 @@ fn match_action_fields(
     best
 }
 
+/// 判断文本是否命中查询（字面 / 拼音，按「非内部子串、非子序列」的严格口径）。
+pub fn text_matches(text: &str, query: &str) -> bool {
+    match_text(text, query, false, false).is_some()
+}
+
+/// 判断 Provider 触发词是否命中查询的第一个词。
+///
+/// 只比较第一个词，避免 `duck` 触发词在 `duckduckgo` 之类的长查询里误命中；
+/// 支持中文触发词的拼音全拼与首字母缩写（复用 [`match_text`]）。
+pub fn trigger_matches(trigger: &str, query: &str) -> bool {
+    let trigger = trigger.trim();
+    let first_word = query.split_whitespace().next().unwrap_or("").trim();
+    if trigger.is_empty() || first_word.is_empty() {
+        return false;
+    }
+    if trigger.eq_ignore_ascii_case(first_word) {
+        return true;
+    }
+    text_matches(trigger, first_word)
+}
+
 /// 对插件本身做一次评分（插件名 / 关键词 / 标签 / 描述），用于「插件」这一行。
 ///
 /// 与 [`score_action`] 的区别只在评分对象：这里只打分插件，不看动作。

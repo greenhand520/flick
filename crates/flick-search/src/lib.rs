@@ -6,12 +6,14 @@
 
 pub mod merge;
 pub mod plugin_index;
+pub mod provider;
 pub mod rank;
 pub mod result;
 pub mod score;
 
 pub use merge::{MAX_RESULT_ROWS, merge_execution_batch};
 pub use plugin_index::{PluginIndex, PluginMatch};
+pub use provider::{ProviderRegistry, SearchProvider};
 pub use rank::{rank_candidates, RankCandidate, RankedAction};
 pub use result::project_action_match;
 pub use score::{ActionMatch, MatchScope, MatchTier, score_action, select_input};
