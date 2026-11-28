@@ -1,8 +1,8 @@
 //! ActionRegistry — 存储与其处理器配对的 ActionDescriptors。
 
-use crate::search::score_action;
+use flick_search::rank::{RankCandidate, rank_candidates};
 use flick_domain::{
-    ActionDescriptor, ActionId, ActionVisibility, DependencyStatus, InputContext, InputType,
+    ActionDescriptor, ActionId, DependencyStatus, InputContext, InputType,
     PluginKind, PluginManifest, PluginProfile, RouteItem,
 };
 use flick_plugin::{
@@ -21,13 +21,6 @@ struct Entry {
     handler: Arc<dyn ActionHandler>,
     /// 所有动作都必须归属某个插件。
     plugin_id: String,
-}
-
-/// 搜索阶段的内部候选，保存排序所需的辅助字段。
-struct ScoredRoute {
-    item: RouteItem,
-    category_rank: u32,
-    title_len: usize,
 }
 
 /// 将 [`ActionId`] 映射到（[`ActionDescriptor`]，[`ActionHandler`]）。
@@ -294,58 +287,36 @@ impl ActionRegistry {
                 .then_with(|| left_id.as_str().cmp(right_id.as_str()))
         });
 
-        let mut scored: Vec<(usize, ScoredRoute)> = Vec::new();
-        for (candidate_order, (_, entry)) in entries.into_iter().enumerate() {
-            if entry.descriptor.visibility != ActionVisibility::Public {
-                continue;
-            }
-            let plugin = self.manifests.get(&entry.plugin_id);
-            let Some(action_match) = score_action(&entry.descriptor, plugin, context) else {
-                continue;
-            };
-            // frecency 加成（未注入存储时为 0），封顶 180（设计文档 §4.6）。
-            let frecency = self
-                .usage
-                .as_ref()
-                .map(|store| store.frecency_boost(&entry.descriptor.id))
-                .unwrap_or(0.0);
-
-            let mut item = RouteItem::action(
-                entry.descriptor.id.clone(),
-                entry.descriptor.title.clone(),
-                action_match.score + frecency,
-            );
-            item.facet = action_match.facet;
-            item.matched_field = Some(action_match.matched_field);
-            item.matched_range = action_match.matched_range;
-
-            scored.push((
-                candidate_order,
-                ScoredRoute {
-                    item,
-                    category_rank: action_match.category_rank,
-                    title_len: action_match.title_len,
-                },
-            ));
-        }
-
-        // 当前还没有 last_used 存储；保留该排序位，先按 0 处理。
-        scored.sort_by(|(left_order, left), (right_order, right)| {
-            right
-                .item
-                .score
-                .total_cmp(&left.item.score)
-                .then_with(|| left.category_rank.cmp(&right.category_rank))
-                .then_with(|| left.title_len.cmp(&right.title_len))
-                .then_with(|| left_order.cmp(right_order))
-        });
-
-        let mut results: Vec<RouteItem> = scored
+        // 只负责收集候选与使用频率加成，排序规则在 flick-search 里。
+        let candidates: Vec<RankCandidate<'_>> = entries
             .into_iter()
-            .map(|(_, candidate)| candidate.item)
+            .map(|(_, entry)| RankCandidate {
+                descriptor: &entry.descriptor,
+                plugin: self.manifests.get(&entry.plugin_id),
+                // frecency 加成（未注入存储时为 0），封顶 180（设计文档 §4.6）。
+                frecency_boost: self
+                    .usage
+                    .as_ref()
+                    .map(|store| store.frecency_boost(&entry.descriptor.id))
+                    .unwrap_or(0.0),
+            })
             .collect();
-        results.truncate(MAX_ACTION_RESULTS);
-        results
+
+        rank_candidates(&candidates, context)
+            .into_iter()
+            .take(MAX_ACTION_RESULTS)
+            .map(|ranked| {
+                let mut item = RouteItem::action(
+                    ranked.descriptor.id.clone(),
+                    ranked.descriptor.title.clone(),
+                    ranked.score,
+                );
+                item.facet = ranked.facet;
+                item.matched_field = Some(ranked.matched_field);
+                item.matched_range = ranked.matched_range;
+                item
+            })
+            .collect()
     }
 }
 
