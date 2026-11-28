@@ -53,7 +53,26 @@ impl InvocationService {
                     source: action_source_for(&request.source),
                     deadline: request.deadline,
                 };
-                InvocationResult::Completed(self.runtime.invoke(action_request).await)
+                let outcome = self.runtime.invoke(action_request).await;
+                match outcome {
+                    // 动作缺参：把提交目标与提示转成结构化结果，由协调器进入搜索模式。
+                    flick_domain::ActionOutcome::NeedsInput {
+                        field: _,
+                        label,
+                        placeholder,
+                        prefill,
+                    } => InvocationResult::NeedsInput {
+                        submit: request.target.clone(),
+                        schema: flick_domain::InputSchema::empty(),
+                        prefill: prefill.clone(),
+                        ui: flick_domain::InputPromptUi {
+                            icon: None,
+                            label,
+                            placeholder,
+                        },
+                    },
+                    other => InvocationResult::Completed(other),
+                }
             }
             InvocationTarget::Surface { surface_id, params } => {
                 match self.runtime.open_surface(surface_id, params).await {

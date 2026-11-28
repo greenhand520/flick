@@ -12,6 +12,7 @@ use flick_domain::{
 use flick_runtime::{ActionRuntime, CapabilityHandler, CapabilitySpec};
 
 /// 一个总是返回固定文本的能力提供方。
+#[allow(dead_code)]
 struct EchoCapability {
     callable: bool,
     major: u32,

@@ -97,7 +97,7 @@ pub struct DependencyStatus {
 // 设置相关的声明类型已在 `crate::settings` 定义；此处重新导出以保持
 // `flick_domain::plugin::SettingDecl` 等旧路径可用（见设计文档 C2）。
 pub use crate::capability::{CapabilityDependency, CapabilityDescriptor};
-use crate::settings::{SettingDecl, SettingKind};
+use crate::settings::SettingDecl;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SurfaceKind {

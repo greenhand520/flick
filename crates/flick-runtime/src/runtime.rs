@@ -151,6 +151,8 @@ pub struct ActionRuntime {
     paths: Arc<dyn PluginPaths>,
     /// 插件目录快照；注册与依赖解析后刷新，供插件页动作读取单个插件贡献。
     catalog: Arc<std::sync::RwLock<Arc<crate::catalog::CatalogSnapshot>>>,
+    /// 动态搜索来源注册表（插件 Provider）。
+    providers: Arc<std::sync::RwLock<flick_search::ProviderRegistry>>,
 }
 
 /// 一次动作调用所需的最小运行时上下文。
@@ -194,6 +196,7 @@ impl ActionRuntime {
             catalog: Arc::new(std::sync::RwLock::new(Arc::new(
                 crate::catalog::CatalogSnapshot::default(),
             ))),
+            providers: Arc::new(std::sync::RwLock::new(flick_search::ProviderRegistry::new())),
         }
     }
 
@@ -865,7 +868,7 @@ impl ActionRuntime {
         context: &flick_domain::InputContext,
     ) -> Vec<flick_domain::SearchResult> {
         let matches = self.registry.read().await.search_plugins(context);
-        matches
+        let mut plugin_results: Vec<flick_domain::SearchResult> = matches
             .into_iter()
             .flat_map(|plugin| {
                 let plugin_id = plugin.plugin_id.clone();
@@ -926,7 +929,31 @@ impl ActionRuntime {
                     },
                 ]
             })
-            .collect()
+            .collect();
+
+        // 动态 Provider：按触发词匹配后并发执行，结果追加在插件行之后。
+        let providers = self
+            .providers
+            .read()
+            .map(|registry| registry.for_query(context))
+            .unwrap_or_default();
+        for provider in providers {
+            let mut results = provider.search(context).await;
+            plugin_results.append(&mut results);
+        }
+        plugin_results
+    }
+
+    /// 注册一个动态搜索来源（插件 Provider）。
+    pub fn register_provider(
+        &self,
+        provider: Arc<dyn flick_search::SearchProvider>,
+    ) -> Result<(), String> {
+        let mut registry = self
+            .providers
+            .write()
+            .map_err(|_| "provider registry poisoned".to_string())?;
+        registry.register(provider)
     }
 }
 
@@ -1015,6 +1042,9 @@ fn execution_route_items(
         }
         ActionOutcome::OpenSurface { .. } => {
             tracing::warn!("search_invoke returned OpenSurface; dropped");
+        }
+        ActionOutcome::NeedsInput { .. } => {
+            tracing::warn!("search_invoke returned NeedsInput; dropped");
         }
     }
     // 单个 Action 最多展开 20 条执行项，避免插件返回大列表时撑爆候选面板。

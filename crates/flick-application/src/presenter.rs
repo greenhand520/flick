@@ -140,6 +140,25 @@ pub struct PanelState {
     hidden_at: Option<Instant>,
     /// 结果区一次展示的最大条数（来自核心设置 `search.result_limit`）。
     result_limit: usize,
+    /// 面板搜索模式：动作缺参时进入，输入只补参不再触发全局查询。
+    search_mode: Option<SearchModeState>,
+    /// 最近一次发起调用的 Action 标识（缺参重提时用来重建目标）。
+    last_invoke_action: Option<ActionId>,
+}
+
+/// 面板搜索模式状态。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchModeState {
+    /// 补齐参数后要调用的目标。
+    pub target: InvocationTarget,
+    /// 需要填写的字段名。
+    pub field: String,
+    /// 作用域标签（输入框左侧提示）。
+    pub label: String,
+    /// 输入框占位符。
+    pub placeholder: String,
+    /// 进入时预填文本。
+    pub prefill: String,
 }
 
 impl PanelState {
@@ -164,6 +183,8 @@ impl PanelState {
             flushed_debounce_revision: None,
             hidden_at: None,
             result_limit: DEFAULT_RESULT_LIMIT,
+            search_mode: None,
+            last_invoke_action: None,
         }
     }
 
@@ -324,6 +345,7 @@ impl PanelState {
         self.pending_query.clear();
         self.routes.clear();
         self.selection.set_total(0);
+        self.search_mode = None;
         self.on_hide(now)
     }
 
@@ -399,6 +421,11 @@ impl PanelState {
 
         self.flushed_debounce_revision = Some(revision);
 
+        // 搜索模式只收集补参文本，不触发全局查询。
+        if self.search_mode.is_some() {
+            return vec![];
+        }
+
         if self.surface_search {
             let Some(session) = self.surface_session else {
                 return vec![];
@@ -418,6 +445,25 @@ impl PanelState {
     }
 
     fn on_submitted(&mut self) -> Vec<PanelAction> {
+        if let Some(mode) = self.search_mode.clone() {
+            let invocation_id = InvocationId::new();
+            self.active_invocation = Some(invocation_id);
+            let text = self.query.trim().to_string();
+            let target = match &mode.target {
+                InvocationTarget::Action { action_id, input } => {
+                    let mut input = input.clone();
+                    input.text = text;
+                    InvocationTarget::action_with_input(action_id.clone(), input)
+                }
+                other => other.clone(),
+            };
+            return vec![PanelAction::SendToHost(UiToHost::Invoke {
+                generation: self.generation,
+                result_id: format!("needs-input:{}", mode.field),
+                invocation_id,
+                target,
+            })];
+        }
         if self.surface_search {
             let Some(session) = self.surface_session else {
                 return vec![];
@@ -455,6 +501,9 @@ impl PanelState {
 
         let invocation_id = InvocationId::new();
         self.active_invocation = Some(invocation_id);
+        if let InvocationTarget::Action { action_id, .. } = &result.target {
+            self.last_invoke_action = Some(action_id.clone());
+        }
         let input = self.input.to_action_input();
         // 统一调用协议：结果行自带目标；Action 目标补上当前输入，Surface 原样透传。
         let target = match &result.target {
@@ -535,6 +584,34 @@ impl PanelState {
         }
 
         self.active_invocation = None;
+
+        // 动作缺参：进入面板搜索模式，预填文本并保留提示。
+        if let ActionOutcome::NeedsInput {
+            field,
+            label,
+            placeholder,
+            prefill,
+        } = &outcome
+        {
+            self.search_mode = Some(SearchModeState {
+                target: InvocationTarget::Action {
+                    action_id: self
+                        .last_invoke_action
+                        .clone()
+                        .unwrap_or_else(|| ActionId::from_static("unknown")),
+                    input: ActionInput::plain_text(prefill.clone()),
+                },
+                field: field.clone(),
+                label: label.clone(),
+                placeholder: placeholder.clone(),
+                prefill: prefill.clone(),
+            });
+            self.query.clone_from(prefill);
+            self.pending_query.clone_from(prefill);
+            self.input = SearchInputSnapshot::text(prefill.clone(), InputSource::Manual);
+            self.last_outcome = Some(outcome);
+            return vec![];
+        }
 
         // 记录/清除 Surface 会话：只有打开 Surface 才进入会话模式。
         if let ActionOutcome::OpenSurface {
@@ -1422,5 +1499,51 @@ mod tests {
             Instant::now(),
         );
         assert_eq!(st.routes[1].score, 0.8);
+    }
+    /// 缺参动作应进入搜索模式：输入不触发全局查询，提交时用原目标补参。
+    #[test]
+    fn needs_input_enters_search_mode_and_submit_refills_target() {
+        let mut st = visible_manual_panel();
+        let action_id = ActionId::from_static("flick.builtin.web_search.v1.open");
+        st.last_invoke_action = Some(action_id.clone());
+        let invocation_id = InvocationId::new();
+        st.active_invocation = Some(invocation_id);
+
+        st.update_at(
+            PanelEvent::InvocationCompleted {
+                invocation_id,
+                outcome: ActionOutcome::NeedsInput {
+                    field: "query".into(),
+                    label: "网页搜索".into(),
+                    placeholder: "输入要搜索的内容…".into(),
+                    prefill: String::new(),
+                },
+            },
+            Instant::now(),
+        );
+        assert!(st.search_mode.is_some(), "NeedsInput 应进入搜索模式");
+
+        // 搜索模式下输入变化只更新文本，不产生宿主动作。
+        let actions = st.update_at(PanelEvent::InputChanged("rust".into()), Instant::now());
+        assert!(
+            !actions
+                .iter()
+                .any(|action| matches!(action, PanelAction::SendToHost(UiToHost::QueryChanged { .. }))),
+            "搜索模式不应触发 QueryChanged"
+        );
+
+        let actions = st.update_at(PanelEvent::Submitted, Instant::now());
+        let Some(PanelAction::SendToHost(UiToHost::Invoke { target, .. })) =
+            actions.into_iter().next()
+        else {
+            panic!("应发出 Invoke");
+        };
+        match target {
+            InvocationTarget::Action { action_id: id, input } => {
+                assert_eq!(id, action_id);
+                assert_eq!(input.text, "rust");
+            }
+            other => panic!("目标应为 Action，实际 {other:?}"),
+        }
     }
 }

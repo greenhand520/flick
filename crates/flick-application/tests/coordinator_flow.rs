@@ -1004,3 +1004,78 @@ async fn plugin_rows_are_returned_before_action_rows_and_are_invocable() {
         .await;
     assert_eq!(invocations.lock().unwrap().len(), 1);
 }
+
+/// 缺参动作：先回 NeedsInput，再用同一目标补参提交应被放行。
+#[tokio::test]
+async fn needs_input_action_accepts_refilled_submission() {
+    let action_id = ActionId::from_static("test.web.v1.open");
+    let mut routes = HashMap::new();
+    routes.insert(
+        "duck".to_string(),
+        (
+            vec![RouteItem::action(action_id.clone(), "搜索", 1.0)],
+            Duration::ZERO,
+        ),
+    );
+    let runtime = Arc::new(FakeRuntime::with_routes(routes));
+    let invocations = runtime.invocations.clone();
+    let (sink, events) = FakeSink::new();
+    let coord = ApplicationCoordinator::new(runtime.clone(), Arc::new(sink));
+
+    coord
+        .handle_ui(text_query(QueryGeneration::INITIAL, "duck"))
+        .await;
+    let result_id = {
+        let emitted = events.lock().unwrap();
+        match &emitted[0] {
+            HostToUi::Routes { items, .. } => items[0].id.clone(),
+            other => panic!("expected Routes, got {other:?}"),
+        }
+    };
+
+    // 第一次调用：动作返回 NeedsInput。
+    *runtime.invoke_outcome.lock().unwrap() = ActionOutcome::NeedsInput {
+        field: "query".into(),
+        label: "网页搜索".into(),
+        placeholder: "输入…".into(),
+        prefill: String::new(),
+    };
+    coord
+        .handle_ui(UiToHost::Invoke {
+            generation: QueryGeneration::INITIAL,
+            result_id,
+            invocation_id: InvocationId::new(),
+            target: InvocationTarget::action_with_input(
+                action_id.clone(),
+                ActionInput::plain_text(""),
+            ),
+        })
+        .await;
+
+    // 第二次调用：目标不在候选快照里，但属于待补参目标，应放行。
+    *runtime.invoke_outcome.lock().unwrap() = ActionOutcome::Notice {
+        message: "done".into(),
+    };
+    coord
+        .handle_ui(UiToHost::Invoke {
+            generation: QueryGeneration::INITIAL,
+            result_id: "needs-input:query".into(),
+            invocation_id: InvocationId::new(),
+            target: InvocationTarget::action_with_input(
+                action_id.clone(),
+                ActionInput::plain_text("rust"),
+            ),
+        })
+        .await;
+
+    let invocs = invocations.lock().unwrap();
+    assert_eq!(invocs.len(), 2, "两次调用都应到达运行时");
+    assert_eq!(invocs[1].input.text, "rust");
+    let emitted = events.lock().unwrap();
+    match emitted.last().unwrap() {
+        HostToUi::InvocationCompleted { outcome, .. } => {
+            assert!(matches!(outcome, ActionOutcome::Notice { .. }))
+        }
+        other => panic!("expected InvocationCompleted, got {other:?}"),
+    }
+}

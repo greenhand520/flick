@@ -36,6 +36,8 @@ pub struct ApplicationCoordinator {
     panel_visible: AtomicBool,
     /// 使用频率存储（frecency）；与注入 Runtime 的是同一份。
     usage: Arc<dyn flick_domain::UsageStore>,
+    /// 缺参动作的待补全目标：面板搜索模式提交时用它重建请求。
+    pending_needs_input: Mutex<Option<flick_domain::InvocationTarget>>,
 }
 
 /// 一条已发出的候选：代次 + 结果行标识 + 该行指向的目标。
@@ -150,6 +152,7 @@ impl ApplicationCoordinator {
             invocation: InvocationService::new(Arc::clone(&runtime)),
             panel_visible: AtomicBool::new(false),
             usage,
+            pending_needs_input: Mutex::new(None),
         }
     }
 
@@ -253,7 +256,16 @@ impl ApplicationCoordinator {
                     .lock()
                     .map(|snapshot| snapshot.contains(generation, &result_id, &target))
                     .unwrap_or(false);
-                if !known {
+                // 缺参后的重提：目标来自已完成调用的 `NeedsInput.submit`，不在候选快照里。
+                let pending = {
+                    let guard = self.pending_needs_input.lock().ok();
+                    guard
+                        .as_ref()
+                        .and_then(|slot| slot.as_ref())
+                        .filter(|pending| pending.action_id() == target.action_id())
+                        .cloned()
+                };
+                if !known && pending.is_none() {
                     self.sink.send(HostToUi::InvocationCompleted {
                         invocation_id,
                         outcome: ActionOutcome::Error(ActionError::UnknownAction {
@@ -266,6 +278,11 @@ impl ApplicationCoordinator {
                     return;
                 }
 
+                if pending.is_some() {
+                    if let Ok(mut slot) = self.pending_needs_input.lock() {
+                        *slot = None;
+                    }
+                }
                 let request = InvocationRequest {
                     invocation_id,
                     target: target.clone(),
@@ -299,6 +316,26 @@ impl ApplicationCoordinator {
                                 content,
                                 session_id: Some(session_id),
                                 needs_search,
+                            },
+                        });
+                    }
+                    // 缺参：记住目标，回一个 NeedsInput 结果让面板进入搜索模式。
+                    InvocationResult::NeedsInput {
+                        submit,
+                        prefill,
+                        ui,
+                        ..
+                    } => {
+                        if let Ok(mut slot) = self.pending_needs_input.lock() {
+                            *slot = Some(submit);
+                        }
+                        self.sink.send(HostToUi::InvocationCompleted {
+                            invocation_id,
+                            outcome: ActionOutcome::NeedsInput {
+                                field: ui.label.clone(),
+                                label: ui.label,
+                                placeholder: ui.placeholder,
+                                prefill,
                             },
                         });
                     }
