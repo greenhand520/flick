@@ -149,3 +149,35 @@ async fn plugin_page_manifest_declares_surface() {
         .expect("plugin page registered");
     assert!(page.surfaces.iter().any(|surface| surface.id == "flick.plugin.page"));
 }
+
+#[tokio::test]
+async fn open_surface_by_target_renders_page_and_supports_scoped_search() {
+    let runtime = runtime().await;
+    let mut params = std::collections::BTreeMap::new();
+    params.insert("plugin_id".to_string(), "flick.builtin.echo".to_string());
+
+    let open = runtime
+        .open_surface("flick.plugin.page", &params)
+        .await
+        .expect("surface opens");
+    assert!(flat_text(&open.content.body).contains("Echo"));
+
+    let filtered = runtime
+        .surface_event(
+            open.session_id,
+            flick_domain::SurfaceEventKind::SearchChanged {
+                text: "echo".to_string(),
+            },
+        )
+        .await
+        .expect("search event handled");
+    let text = flat_text(&filtered.body);
+    assert!(text.contains("动作（1）"), "content: {text}");
+}
+
+#[tokio::test]
+async fn unknown_surface_is_rejected() {
+    let runtime = runtime().await;
+    let params = std::collections::BTreeMap::new();
+    assert!(runtime.open_surface("flick.unknown.page", &params).await.is_err());
+}
