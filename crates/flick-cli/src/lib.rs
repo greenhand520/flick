@@ -56,6 +56,27 @@ pub fn action_invocation(action_id: &str, text: &str) -> Result<IpcCommand, Stri
     })
 }
 
+/// 构造快捷键绑定的调用目标。
+///
+/// `--action` 与 `--surface` 必须且只能给一个；`text` 只对 Action 目标生效。
+pub fn hotkey_target(
+    action: Option<&str>,
+    surface: Option<&str>,
+    text: &str,
+) -> Result<flick_domain::InvocationTarget, String> {
+    match (action, surface) {
+        (Some(action), None) => {
+            let id = flick_domain::ActionId::new(action).map_err(|error| error.user_message())?;
+            Ok(flick_domain::InvocationTarget::action_with_input(
+                id,
+                flick_domain::ActionInput::plain_text(text),
+            ))
+        }
+        (None, Some(surface)) => Ok(flick_domain::InvocationTarget::surface(surface)),
+        _ => Err("exactly one of --action or --surface is required".into()),
+    }
+}
+
 /// 格式化 IPC 结果以供输出。
 ///
 /// 返回 `(output_string, is_stderr, exit_code)`。
