@@ -18,6 +18,7 @@
 pub mod accumulate;
 pub mod invocation;
 pub mod coordinator;
+pub mod hotkeys;
 pub mod ports;
 pub mod presenter;
 pub mod query;
@@ -26,6 +27,7 @@ pub mod usage;
 pub use accumulate::{MAX_RESULT_ROWS, merge_execution_batch};
 pub use invocation::InvocationService;
 pub use coordinator::ApplicationCoordinator;
+pub use hotkeys::{HotkeyService, HotkeyServiceError};
 pub use ports::{HostEventSink, RuntimePort};
 pub use presenter::{PanelAction, PanelEvent, PanelState, SelectionState};
 pub use query::QueryTracker;
