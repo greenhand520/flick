@@ -10,7 +10,7 @@ use flick_domain::{
 
 /// 原文匹配档位；数值越高越优先。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum MatchTier {
+pub enum MatchTier {
     /// 只在描述、分类、作者等弱字段命中。
     Description,
     /// 非词首的子串命中。
@@ -29,7 +29,7 @@ pub(crate) enum MatchTier {
 
 impl MatchTier {
     /// 档位基础分。
-    pub(crate) fn score(self) -> f64 {
+    pub fn score(self) -> f64 {
         match self {
             Self::Description => 100.0,
             Self::Inner => 300.0,
@@ -44,7 +44,7 @@ impl MatchTier {
 
 /// 匹配来源是动作自身字段，还是插件级字段展开。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MatchScope {
+pub enum MatchScope {
     /// 命中动作标题、关键词、id 或描述。
     Action,
     /// 命中插件名/关键词/标签，从而展开该插件所有公开动作。
@@ -53,7 +53,7 @@ pub(crate) enum MatchScope {
 
 /// 一个动作在一次搜索中的最终评分。
 #[derive(Debug, Clone)]
-pub(crate) struct ActionMatch {
+pub struct ActionMatch {
     /// 档位分 + 字段质量分 + 分类权重。
     pub score: f64,
     /// 该动作消费的输入 facet。
@@ -84,7 +84,7 @@ struct FieldMatch {
 }
 
 /// 对动作与插件做一次评分；没有命中或输入类型不兼容时返回 `None`。
-pub(crate) fn score_action(
+pub fn score_action(
     descriptor: &ActionDescriptor,
     plugin: Option<&PluginManifest>,
     context: &InputContext,
@@ -138,7 +138,7 @@ pub(crate) fn score_action(
 ///
 /// 返回 `None` 表示不兼容；返回 `Some(None)` 表示动作声明了 `InputType::None`
 /// （不需要输入）。
-pub(crate) fn select_input(
+pub fn select_input(
     descriptor: &ActionDescriptor,
     context: &InputContext,
 ) -> Option<Option<InputFacetKind>> {
