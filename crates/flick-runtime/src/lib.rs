@@ -17,12 +17,6 @@
 pub mod invocation;
 pub mod registry;
 pub mod runtime;
-/// 评分引擎已抽到 `flick-search`；这个私有别名让
-/// `crate::search::score_action` 等旧路径继续可用。
-pub(crate) mod search {
-    pub(crate) use flick_search::score::*;
-}
-
 // 在 crate 根重新导出主要的公共 API。
 pub use invocation::InvocationHandle;
 // 插件契约已抽到 `flick-plugin`；此处 re-export 保持下游
