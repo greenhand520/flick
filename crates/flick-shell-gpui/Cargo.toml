@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 flick-domain = { path = "../flick-domain" }
+flick-search = { path = "../flick-search" }
 flick-application = { path = "../flick-application" }
 flick-runtime = { path = "../flick-runtime" }
 flick-builtins = { path = "../flick-builtins" }

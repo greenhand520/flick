@@ -11,7 +11,7 @@
 use flick_domain::*;
 use std::time::{Duration, Instant};
 
-use crate::accumulate::merge_execution_batch;
+use flick_search::merge_execution_results;
 
 /// 隐藏的面板在此持续时间内保留其逻辑会话。
 pub const PANEL_RESUME_WINDOW: Duration = Duration::from_secs(10);
@@ -42,14 +42,14 @@ pub enum PanelEvent {
     WindowClosed,
     Routes {
         generation: QueryGeneration,
-        items: Vec<RouteItem>,
+        items: Vec<SearchResult>,
     },
     /// 搜索阶段执行项（对应 [`HostToUi::ExecutionResults`]）。
     ExecutionResults {
         /// 产生这批执行项的查询代次。
         generation: QueryGeneration,
         /// 执行项。
-        items: Vec<RouteItem>,
+        items: Vec<SearchResult>,
     },
     InvocationCompleted {
         invocation_id: InvocationId,
@@ -101,7 +101,7 @@ impl SelectionState {
         }
     }
 
-    pub fn selected<'a>(&self, routes: &'a [RouteItem]) -> Option<&'a RouteItem> {
+    pub fn selected<'a>(&self, routes: &'a [SearchResult]) -> Option<&'a SearchResult> {
         (self.total > 0).then(|| routes.get(self.index)).flatten()
     }
 }
@@ -124,7 +124,7 @@ pub struct PanelState {
     /// Phase 0 期间保留的兼容性字段；始终镜像 [`Self::query`]。
     pub pending_query: String,
     pub generation: QueryGeneration,
-    pub routes: Vec<RouteItem>,
+    pub routes: Vec<SearchResult>,
     pub selection: SelectionState,
     pub active_invocation: Option<InvocationId>,
     pub last_outcome: Option<ActionOutcome>,
@@ -436,34 +436,19 @@ impl PanelState {
         if !has_input || self.routes.is_empty() {
             return vec![];
         }
-        let Some(route) = self.selection.selected(&self.routes) else {
+        let Some(result) = self.selection.selected(&self.routes) else {
             return vec![];
         };
 
         // 搜索阶段 Execution 项不是独立 Action：交给产出它的父 Action 处理。
-        if route.kind == RouteItemKind::Execution {
-            let invocation_id = route.invocation_id.unwrap_or_else(InvocationId::new);
-            let parent_action_id = route
-                .parent_action_id
-                .clone()
-                .or_else(|| {
-                    route
-                        .execution
-                        .as_ref()
-                        .map(|item| item.parent_action_id.clone())
-                })
-                .unwrap_or_else(|| route.action_id.clone());
-            let item_id = if route.item_id.is_empty() {
-                route.execution.as_ref().map(|item| item.item_id.clone())
-            } else {
-                Some(route.item_id.clone())
-            };
+        if let Some(execution) = result.execution.as_ref() {
+            let invocation_id = execution.invocation_id;
             self.active_invocation = Some(invocation_id);
             return vec![PanelAction::SendToHost(UiToHost::ExecutionActivated {
                 generation: self.generation,
-                parent_action_id,
+                parent_action_id: execution.parent_action_id.clone(),
                 invocation_id,
-                item_id,
+                item_id: Some(execution.item_id.clone()),
                 event: ExecutionEventKind::Activate,
             })];
         }
@@ -471,11 +456,16 @@ impl PanelState {
         let invocation_id = InvocationId::new();
         self.active_invocation = Some(invocation_id);
         let input = self.input.to_action_input();
-        // 统一调用协议：把「点哪一行」收敛为一个目标，宿主不再拆开理解。
-        let target = InvocationTarget::action_with_input(route.action_id.clone(), input);
+        // 统一调用协议：结果行自带目标；Action 目标补上当前输入，Surface 原样透传。
+        let target = match &result.target {
+            InvocationTarget::Action { action_id, .. } => {
+                InvocationTarget::action_with_input(action_id.clone(), input)
+            }
+            other => other.clone(),
+        };
         vec![PanelAction::SendToHost(UiToHost::Invoke {
             generation: self.generation,
-            result_id: route.item_id.clone(),
+            result_id: result.id.clone(),
             invocation_id,
             target,
         })]
@@ -484,7 +474,7 @@ impl PanelState {
     fn on_routes(
         &mut self,
         generation: QueryGeneration,
-        items: Vec<RouteItem>,
+        items: Vec<SearchResult>,
     ) -> Vec<PanelAction> {
         // 迟到/未来代次一律丢弃：`Routes` 不带查询文本，无法做
         // 「文本仍在链中」的判定，安全侧选择直接丢弃。
@@ -516,7 +506,7 @@ impl PanelState {
     fn on_execution_results(
         &mut self,
         generation: QueryGeneration,
-        items: Vec<RouteItem>,
+        items: Vec<SearchResult>,
     ) -> Vec<PanelAction> {
         if generation != self.generation {
             return vec![];
@@ -527,7 +517,7 @@ impl PanelState {
             return vec![];
         }
         // 执行项属于同一代次，插到当前批次的父 Action 之后（不是跨查询累积）。
-        merge_execution_batch(&mut self.routes, items);
+        merge_execution_results(&mut self.routes, items);
         self.apply_display_limit();
         self.selection.set_total(self.routes.len());
         vec![]
@@ -618,6 +608,8 @@ impl Default for PanelState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use flick_search::project_route_item;
 
     fn make_content(text: &str) -> SurfaceContent {
         SurfaceContent {
@@ -760,7 +752,7 @@ mod tests {
             badge: None,
             output: Default::default(),
         };
-        st.routes = vec![RouteItem::execution(item, 0.0)];
+        st.routes = vec![project_route_item(&RouteItem::execution(item, 0.0))];
         st.selection.set_total(1);
 
         let actions = st.update(PanelEvent::Submitted);
@@ -909,12 +901,12 @@ mod tests {
     }
 
     /// 构造一个普通 Action 候选。
-    fn action_route(id: &'static str, title: &str, score: f64) -> RouteItem {
-        RouteItem::action(ActionId::from_static(id), title, score)
+    fn action_route(id: &'static str, title: &str, score: f64) -> SearchResult {
+        project_route_item(&RouteItem::action(ActionId::from_static(id), title, score))
     }
 
     /// 构造某父 Action 下的一条执行项。
-    fn execution_route(parent: &'static str, title: &str, score: f64) -> RouteItem {
+    fn execution_route(parent: &'static str, title: &str, score: f64) -> SearchResult {
         let item = ExecutionItem {
             item_id: format!("{parent}:{title}"),
             parent_action_id: ActionId::from_static(parent),
@@ -925,7 +917,7 @@ mod tests {
             badge: None,
             output: Default::default(),
         };
-        RouteItem::execution(item, score)
+        project_route_item(&RouteItem::execution(item, score))
     }
 
     /// 让面板进入可见的手动输入状态。
@@ -987,8 +979,8 @@ mod tests {
         );
         assert_eq!(st.routes.len(), 2);
         assert_eq!(
-            st.routes[0].action_id,
-            ActionId::from_static("a.v1.apps"),
+            st.routes[0].target.action_id(),
+            Some(&ActionId::from_static("a.v1.apps")),
             "父项必须保留"
         );
     }

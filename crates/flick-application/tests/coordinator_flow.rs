@@ -213,7 +213,10 @@ async fn newer_query_generation_wins_when_results_complete_out_of_order() {
         HostToUi::Routes { generation, items } => {
             assert_eq!(*generation, gen2);
             assert_eq!(items.len(), 1);
-            assert_eq!(items[0].action_id.as_str(), "id_b");
+            assert_eq!(
+                items[0].target.action_id().map(ActionId::as_str),
+                Some("id_b")
+            );
         }
         other => panic!("expected Routes, got {other:?}"),
     }
@@ -795,7 +798,7 @@ async fn coordinator_emits_routes_then_execution_results() {
         HostToUi::Routes { generation, items } => {
             assert_eq!(*generation, QueryGeneration::INITIAL);
             assert_eq!(items.len(), 1, "Routes must only carry action candidates");
-            assert_eq!(items[0].kind, RouteItemKind::Action);
+            assert!(items[0].execution.is_none(), "Routes 只含普通候选");
         }
         other => panic!("expected Routes, got {other:?}"),
     }
@@ -804,7 +807,7 @@ async fn coordinator_emits_routes_then_execution_results() {
             assert_eq!(*generation, QueryGeneration::INITIAL);
             assert_eq!(items.len(), 1);
             assert_eq!(items[0].title, "Firefox");
-            assert_eq!(items[0].kind, RouteItemKind::Execution);
+            assert!(items[0].execution.is_some(), "执行批次必须带执行项");
         }
         other => panic!("expected ExecutionResults, got {other:?}"),
     }

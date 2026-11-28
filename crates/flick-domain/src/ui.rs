@@ -5,7 +5,7 @@ use crate::execution::ExecutionEventKind;
 use crate::invocation::InvocationTarget;
 use crate::id::{ActionId, InvocationId, QueryGeneration, SurfaceSessionId};
 use crate::input::SearchInputSnapshot;
-use crate::route::RouteItem;
+use crate::search::SearchResult;
 use crate::surface::{SurfaceContent, SurfaceEventKind};
 use serde::{Deserialize, Serialize};
 
@@ -142,7 +142,7 @@ pub enum HostToUi {
     /// 搜索查询的路由结果。
     Routes {
         generation: QueryGeneration,
-        items: Vec<RouteItem>,
+        items: Vec<SearchResult>,
     },
     /// 搜索阶段执行项（设计文档 §7.3）。
     ///
@@ -152,8 +152,8 @@ pub enum HostToUi {
     ExecutionResults {
         /// 产生这批执行项的查询代次。
         generation: QueryGeneration,
-        /// 执行项：`kind == RouteItemKind::Execution`，`parent_action_id` 指向父 Action。
-        items: Vec<RouteItem>,
+        /// 执行项：`execution` 有值，`target.action_id()` 指向父 Action。
+        items: Vec<SearchResult>,
     },
     /// 一次调用已完成。
     InvocationCompleted {

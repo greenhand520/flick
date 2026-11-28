@@ -324,11 +324,11 @@ mod tests {
         let mut s = state();
         s.panel.routes = (0..20)
             .map(|i| {
-                RouteItem::action(
+                flick_search::project_route_item(&RouteItem::action(
                     ActionId::new(format!("a{i}")).unwrap(),
                     format!("T{i}"),
                     1.0,
-                )
+                ))
             })
             .collect();
         let (_w, h) = desired_size(&s.panel, &Metrics::default());
@@ -532,11 +532,11 @@ mod tests {
             activation_token: None,
         }));
         s.panel.query = "clipboard".into();
-        s.panel.routes = vec![RouteItem::action(
+        s.panel.routes = vec![flick_search::project_route_item(&RouteItem::action(
             ActionId::new("demo.builtin.clipboard.show").unwrap(),
             "剪贴板",
             1.0,
-        )];
+        ))];
         s.panel.selection.set_total(1);
         let effects = s.update(UiEvent::Submitted);
         let invocation_id = effects

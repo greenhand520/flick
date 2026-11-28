@@ -69,6 +69,15 @@ pub fn merge_execution_results(rows: &mut Vec<SearchResult>, batch: Vec<SearchRe
         };
         let parent = execution.parent_action_id.clone();
         let item_id = execution.item_id.clone();
+        // 执行项继承父 Action 行的分数：子项不应越过父项单独排序。
+        let parent_index = rows
+            .iter()
+            .position(|row| row.execution.is_none() && row.target.action_id() == Some(&parent));
+        let mut incoming = incoming;
+        if let Some(index) = parent_index {
+            incoming.score = rows[index].score;
+        }
+
         let existing = rows.iter().position(|row| {
             row.execution
                 .as_ref()
@@ -78,11 +87,7 @@ pub fn merge_execution_results(rows: &mut Vec<SearchResult>, batch: Vec<SearchRe
             rows[index] = incoming;
             continue;
         }
-        let insert_at = rows
-            .iter()
-            .rposition(|row| row.target.action_id() == Some(&parent))
-            .map(|index| index + 1)
-            .unwrap_or(rows.len());
+        let insert_at = parent_index.map(|index| index + 1).unwrap_or(rows.len());
         rows.insert(insert_at, incoming);
     }
 }

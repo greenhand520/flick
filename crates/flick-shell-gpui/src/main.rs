@@ -267,12 +267,21 @@ async fn fake_host(
                 }
                 // 与协调器同构的两阶段：先出候选，再补执行项。
                 let items = runtime.route_input(&context).await;
-                let _ = host_tx.send(HostToUi::Routes { generation, items });
+                let results: Vec<flick_domain::SearchResult> =
+                    items.iter().map(flick_search::project_route_item).collect();
+                let _ = host_tx.send(HostToUi::Routes {
+                    generation,
+                    items: results,
+                });
                 let execution_items = runtime.search_invoke(generation, action_input).await;
                 if !execution_items.is_empty() {
+                    let results: Vec<flick_domain::SearchResult> = execution_items
+                        .iter()
+                        .map(flick_search::project_route_item)
+                        .collect();
                     let _ = host_tx.send(HostToUi::ExecutionResults {
                         generation,
-                        items: execution_items,
+                        items: results,
                     });
                 }
             }
