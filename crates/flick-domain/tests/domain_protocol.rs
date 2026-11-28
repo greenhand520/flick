@@ -112,10 +112,12 @@ fn ui_to_host_round_trips() {
         UiToHost::SearchPanelClosed,
         UiToHost::Invoke {
             generation: QueryGeneration::INITIAL,
-            item_id: "action:flick.builtin.echo.v1.echo".into(),
+            result_id: "action:flick.builtin.echo.v1.echo".into(),
             invocation_id: InvocationId::new(),
-            action_id: ActionId::from_static("flick.builtin.echo.v1.echo"),
-            input: ActionInput::plain_text("hello"),
+            target: InvocationTarget::action_with_input(
+                ActionId::from_static("flick.builtin.echo.v1.echo"),
+                ActionInput::plain_text("hello"),
+            ),
         },
         UiToHost::Cancel {
             invocation_id: InvocationId::new(),
