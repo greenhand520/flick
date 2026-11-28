@@ -27,12 +27,21 @@ struct Cli {
 enum Command {
     /// 切换搜索面板的可见性（桌面快捷键绑定的 IPC 回退方案）
     Toggle,
-    /// 按标识符触发特定动作
+    /// 按标识符触发特定动作（invoke 的兼容别名）
     Trigger {
         /// 要调用的动作标识符
         action_id: String,
         /// 动作的文本输入
         #[arg(long)]
+        text: String,
+    },
+    /// 执行一次统一调用（协议 v6：携带 InvocationTarget）
+    Invoke {
+        /// 要调用的动作标识符
+        #[arg(long)]
+        action: String,
+        /// 动作的文本输入
+        #[arg(long, default_value = "")]
         text: String,
     },
     /// 显示守护进程状态
@@ -102,6 +111,17 @@ enum ShortcutsAction {
     Reconnect,
 }
 
+/// 构造 Action 目标的 `Invoke` 命令；标识符非法时以非零码退出。
+fn action_invocation(action_id: &str, text: String) -> IpcCommand {
+    match flick_cli::action_invocation(action_id, &text) {
+        Ok(command) => command,
+        Err(message) => {
+            eprintln!("Error: {message}");
+            process::exit(1);
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
@@ -119,7 +139,8 @@ async fn main() {
 
     let command = match cli.command {
         Command::Toggle => IpcCommand::Toggle,
-        Command::Trigger { action_id, text } => IpcCommand::Trigger { action_id, text },
+        Command::Trigger { action_id, text } => action_invocation(&action_id, text),
+        Command::Invoke { action, text } => action_invocation(&action, text),
         Command::Status => IpcCommand::Status,
         Command::Doctor => IpcCommand::Doctor,
         Command::Shortcuts { action } => match action {
