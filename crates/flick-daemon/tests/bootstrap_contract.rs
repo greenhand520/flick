@@ -705,3 +705,28 @@ async fn hotkey_commands_manage_and_persist_bindings() {
     }
     assert!(store.load().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn search_command_returns_results() {
+    let (dispatcher, _) = build_dispatcher(None).await;
+
+    let result = dispatcher
+        .dispatch(IpcCommand::Search {
+            query: "应用".into(),
+        })
+        .await;
+
+    match result {
+        IpcResult::Ok(value) => {
+            let items = value.as_array().expect("array of SearchResult");
+            assert!(!items.is_empty(), "expected at least one result");
+            assert!(
+                items
+                    .iter()
+                    .any(|item| item["title"].as_str().unwrap_or("").contains("应用")),
+                "expected a title mentioning 应用, got {items:?}"
+            );
+        }
+        other => panic!("expected Ok, got {other:?}"),
+    }
+}

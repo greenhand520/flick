@@ -75,6 +75,8 @@ pub enum IpcCommand {
         key: Option<String>,
         namespace: Option<String>,
     },
+    /// 搜索（返回 `SearchResult` 数组，供 CLI 表格/JSON 输出）。
+    Search { query: String },
     /// 列出全部全局快捷键绑定。
     HotkeysList,
     /// 新增或覆盖一条快捷键绑定。

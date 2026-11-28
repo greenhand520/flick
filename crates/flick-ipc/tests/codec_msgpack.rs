@@ -248,3 +248,20 @@ fn hotkey_commands_roundtrip_over_msgpack() {
         assert_eq!(back.protocol_version, IPC_PROTOCOL_VERSION);
     }
 }
+
+#[test]
+fn search_command_roundtrips_over_msgpack() {
+    let env = IpcRequestEnvelope {
+        protocol_version: IPC_PROTOCOL_VERSION,
+        request_id: "s1".into(),
+        command: IpcCommand::Search {
+            query: "应用".into(),
+        },
+    };
+    let bytes = encode(&env).unwrap();
+    let back: IpcRequestEnvelope = decode(&bytes[4..]).unwrap();
+    match back.command {
+        IpcCommand::Search { query } => assert_eq!(query, "应用"),
+        other => panic!("unexpected {other:?}"),
+    }
+}

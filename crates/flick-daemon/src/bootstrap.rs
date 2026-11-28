@@ -270,6 +270,26 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                     Err(error) => shortcut_configuration_error(error),
                 }
             }
+            IpcCommand::Search { query } => {
+                let snapshot = flick_domain::SearchInputSnapshot::text(
+                    query,
+                    flick_domain::InputSource::Manual,
+                );
+                let context = InputContext::from_snapshot(
+                    flick_domain::QueryGeneration::INITIAL,
+                    &snapshot,
+                );
+                let mut results = self.runtime.search_plugins(&context).await;
+                let routes = self.runtime.route_input(&context).await;
+                results.extend(routes.iter().map(flick_search::project_route_item));
+                match serde_json::to_value(results) {
+                    Ok(value) => IpcResult::Ok(value),
+                    Err(error) => IpcResult::Error {
+                        code: IpcErrorCode::Internal,
+                        message: error.to_string(),
+                    },
+                }
+            }
             IpcCommand::HotkeysList => {
                 let Some(hotkeys) = &self.hotkeys else {
                     return IpcResult::Error {
