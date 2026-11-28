@@ -10,6 +10,7 @@
 
 pub mod crypto;
 pub mod error;
+pub mod hotkeys;
 pub mod paths;
 pub mod schema;
 pub mod store;
@@ -20,6 +21,7 @@ pub use crypto::{
     default_master_key_source,
 };
 pub use error::DataError;
+pub use hotkeys::HotkeyStore;
 pub use paths::DataDirectories;
 pub use schema::SCHEMA_VERSION;
 pub use store::{DeclDiff, PluginMeta, StorageManager, StoredDecl};
