@@ -499,6 +499,50 @@ impl ActionRuntime {
         self.core().invoke(request, None).await
     }
 
+    /// 直接打开一个 Surface（`InvocationTarget::Surface` 路径）。
+    ///
+    /// 找到声明该 `surface_id` 的插件，创建会话并调用其 `render` 生成首帧内容。
+    pub async fn open_surface(
+        &self,
+        surface_id: &str,
+        params: &std::collections::BTreeMap<String, String>,
+    ) -> Result<flick_domain::SurfaceOpen, String> {
+        let (plugin_id, handler, needs_search) = {
+            let reg = self.registry.read().await;
+            let (plugin_id, handler) = reg
+                .plugin_for_surface(surface_id)
+                .ok_or_else(|| format!("未注册的 Surface：{surface_id}"))?;
+            let needs_search = reg
+                .plugin_manifests()
+                .into_iter()
+                .find(|manifest| manifest.id == plugin_id)
+                .map(|manifest| manifest.needs_search)
+                .unwrap_or(false);
+            (plugin_id, handler, needs_search)
+        };
+        let session_id = flick_domain::SurfaceSessionId::new();
+        let session = SurfaceSession {
+            id: session_id,
+            plugin_id: plugin_id.clone(),
+            surface_id: surface_id.to_string(),
+            params: params.clone(),
+        };
+        let ctx = self.context_with(CancellationToken::new(), &plugin_id);
+        let content = handler
+            .render(&session, params, ctx)
+            .await
+            .map_err(|error| error.message)?;
+        self.surface_sessions
+            .write()
+            .await
+            .insert(session_id, SurfaceSessionState { session });
+        Ok(flick_domain::SurfaceOpen {
+            session_id,
+            content,
+            needs_search,
+        })
+    }
+
     /// 向会话的插件处理器转发一次 Surface 交互事件，返回更新后的内容。
     pub async fn surface_event(
         &self,
@@ -732,6 +776,7 @@ impl InvocationCore {
             id: session_id,
             plugin_id,
             surface_id: surface_id.clone(),
+            params: std::collections::BTreeMap::new(),
         };
         if let Some(h) = &handler {
             h.on_open(&session).await;
@@ -784,11 +829,14 @@ impl ActionRuntime {
                         subtitle: Some("插件 · 查看贡献".to_string()),
                         icon: icon.clone(),
                         score: plugin.score,
-                        target: flick_domain::InvocationTarget::action_with_input(
-                            flick_domain::ActionId::from_static(
-                                flick_domain::PLUGIN_PAGE_OPEN_ACTION_ID,
-                            ),
-                            flick_domain::ActionInput::plain_text(plugin_id.clone()),
+                        target: flick_domain::InvocationTarget::surface_with_params(
+                            flick_domain::PLUGIN_PAGE_SURFACE_ID,
+                            [
+                                ("plugin_id".to_string(), plugin_id.clone()),
+                                ("mode".to_string(), "page".to_string()),
+                            ]
+                            .into_iter()
+                            .collect(),
                         ),
                         group: Some("插件".to_string()),
                         highlight: highlight.clone(),
@@ -801,11 +849,14 @@ impl ActionRuntime {
                         subtitle: Some("插件 · 仅看该插件的动作".to_string()),
                         icon: icon.clone(),
                         score: plugin.score - 0.001,
-                        target: flick_domain::InvocationTarget::action_with_input(
-                            flick_domain::ActionId::from_static(
-                                flick_domain::PLUGIN_PAGE_BROWSE_ACTION_ID,
-                            ),
-                            flick_domain::ActionInput::plain_text(plugin_id.clone()),
+                        target: flick_domain::InvocationTarget::surface_with_params(
+                            flick_domain::PLUGIN_PAGE_SURFACE_ID,
+                            [
+                                ("plugin_id".to_string(), plugin_id.clone()),
+                                ("mode".to_string(), "browse".to_string()),
+                            ]
+                            .into_iter()
+                            .collect(),
                         ),
                         group: Some("插件".to_string()),
                         highlight,

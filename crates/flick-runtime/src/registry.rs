@@ -190,6 +190,22 @@ impl ActionRegistry {
         self.plugins.search_plugins(context)
     }
 
+    /// 查找声明了某 Surface 的插件及其处理器。
+    ///
+    /// 按插件 id 升序遍历，第一个声明该 surface_id 的插件胜出。
+    pub fn plugin_for_surface(
+        &self,
+        surface_id: &str,
+    ) -> Option<(String, Arc<dyn SurfaceHandler>)> {
+        for (plugin_id, manifest) in self.plugins.iter() {
+            if manifest.surfaces.iter().any(|surface| surface.id == surface_id) {
+                let handler = self.surface_handlers.get(plugin_id).cloned()?;
+                return Some((plugin_id.clone(), handler));
+            }
+        }
+        None
+    }
+
     /// 生成插件目录快照，供插件页动作读取单个插件的贡献。
     pub fn catalog_snapshot(&self) -> std::sync::Arc<crate::catalog::CatalogSnapshot> {
         let actions = self.entries.iter().map(|(_, entry)| {
