@@ -1,0 +1,117 @@
+//! 插件可声明的三类贡献描述符。
+
+use serde::{Deserialize, Serialize};
+
+use crate::id::ActionId;
+use crate::plugin::{SurfaceKind, SurfacePlacement};
+use crate::schema::{IconRef, InputSchema};
+
+/// Action 的静态可搜索元数据。与执行 Handler 分离，搜索时不需要实例化 Action。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionMetadata {
+    /// Action id。
+    pub id: ActionId,
+    /// 展示标题。
+    pub title: String,
+    /// 一句话说明。
+    pub description: String,
+    /// 搜索关键词。
+    pub keywords: Vec<String>,
+    /// 别名（口语化、同义词）。
+    pub aliases: Vec<String>,
+    /// 分类，用于分组。
+    pub category: Option<String>,
+    /// 图标。
+    pub icon: Option<IconRef>,
+    /// 输入参数声明。
+    pub input_schema: InputSchema,
+}
+
+/// 动态搜索贡献（如应用列表、网页搜索）的描述符。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchProviderDescriptor {
+    /// Provider id。
+    pub id: String,
+    /// 所属插件 id。
+    pub plugin_id: String,
+    /// 展示名称。
+    pub title: String,
+    /// 触发词（例如 `duck`）；为空表示参与全部查询。
+    pub trigger: Option<String>,
+    /// 建议的防抖毫秒数。
+    pub debounce_ms: u32,
+    /// 建议的结果上限。
+    pub max_results: usize,
+}
+
+/// 插件 Surface 的描述符。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SurfaceDescriptor {
+    /// Surface id。
+    pub id: String,
+    /// 所属插件 id。
+    pub plugin_id: String,
+    /// 展示标题。
+    pub title: String,
+    /// 形态。
+    pub kind: SurfaceKind,
+    /// 默认位置。
+    pub placement: SurfacePlacement,
+    /// 是否作为可搜索目标（支持进入 Scoped Search）。
+    pub searches: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_metadata_roundtrips_and_matches_alias() {
+        let metadata = ActionMetadata {
+            id: ActionId::from_static("flick.builtin.apps.launch"),
+            title: "启动应用".to_string(),
+            description: "按名称启动已安装的应用".to_string(),
+            keywords: vec!["app".to_string(), "launch".to_string()],
+            aliases: vec!["打开".to_string()],
+            category: Some("应用".to_string()),
+            icon: Some(IconRef::Svg("<svg/>".to_string())),
+            input_schema: InputSchema::empty(),
+        };
+        let json = serde_json::to_string(&metadata).expect("序列化");
+        let back: ActionMetadata = serde_json::from_str(&json).expect("反序列化");
+        assert_eq!(back, metadata);
+        assert!(back.aliases.contains(&"打开".to_string()));
+    }
+
+    #[test]
+    fn search_provider_trigger_is_optional() {
+        let descriptor = SearchProviderDescriptor {
+            id: "flick.builtin.web-search.provider".to_string(),
+            plugin_id: "flick.builtin.web-search".to_string(),
+            title: "网页搜索".to_string(),
+            trigger: None,
+            debounce_ms: 120,
+            max_results: 8,
+        };
+        let json = serde_json::to_string(&descriptor).expect("序列化");
+        let back: SearchProviderDescriptor = serde_json::from_str(&json).expect("反序列化");
+        assert_eq!(back, descriptor);
+        assert!(back.trigger.is_none());
+    }
+
+    #[test]
+    fn surface_descriptor_roundtrips() {
+        let descriptor = SurfaceDescriptor {
+            id: "flick.builtin.apps.library".to_string(),
+            plugin_id: "flick.builtin.apps".to_string(),
+            title: "应用列表".to_string(),
+            kind: SurfaceKind::Panel,
+            placement: SurfacePlacement::BelowSearchBox,
+            searches: true,
+        };
+        let json = serde_json::to_string(&descriptor).expect("序列化");
+        let back: SurfaceDescriptor = serde_json::from_str(&json).expect("反序列化");
+        assert_eq!(back, descriptor);
+        assert!(back.searches);
+    }
+}

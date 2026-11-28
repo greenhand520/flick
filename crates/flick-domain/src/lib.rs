@@ -7,6 +7,7 @@
 
 pub mod action;
 pub mod caller;
+pub mod descriptor;
 pub mod error;
 pub mod execution;
 pub mod host;
@@ -35,6 +36,7 @@ pub use action::{
     OutputType,
 };
 pub use caller::{Caller, CallerKind};
+pub use descriptor::{ActionMetadata, SearchProviderDescriptor, SurfaceDescriptor};
 pub use error::ActionError;
 pub use execution::{ActionSource, ExecutionEventKind, ExecutionItem};
 pub use host::HostInfo;
