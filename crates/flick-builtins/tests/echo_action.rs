@@ -134,6 +134,7 @@ async fn register_builtin_resolves_dependencies_without_disabling_builtins() {
             "flick.builtin.apps".to_string(),
             "flick.builtin.echo".to_string(),
             "flick.builtin.host".to_string(),
+            "flick.builtin.ocr".to_string(),
             "flick.builtin.plugin_page".to_string(),
             "flick.builtin.web_search".to_string(),
         ]

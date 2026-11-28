@@ -5,6 +5,7 @@
 pub mod apps;
 pub mod echo;
 pub mod host;
+pub mod ocr;
 pub mod plugin_page;
 pub mod web_search;
 
@@ -12,6 +13,7 @@ use crate::apps::AppsPlugin;
 pub use echo::{ECHO_ACTION_ID, EchoHandler, EchoPlugin};
 use flick_runtime::{ActionRuntime, PluginRegistrationError};
 
+use crate::ocr::OcrPlugin;
 use crate::plugin_page::PluginPagePlugin;
 pub use web_search::{WEB_SEARCH_ACTION_ID, WebSearchPlugin, WebSearchProvider};
 pub use host::{HOST_ACTION_ID, HostPlugin};
@@ -31,6 +33,7 @@ pub async fn register_builtin(runtime: &ActionRuntime) -> Result<(), PluginRegis
     runtime.register_plugin(&AppsPlugin::default()).await?;
     runtime.register_plugin(&PluginPagePlugin).await?;
     runtime.register_plugin(&WebSearchPlugin).await?;
+    runtime.register_plugin(&OcrPlugin).await?;
     // 全部注册完成后再解析，使结果与注册顺序无关。
     for error in runtime.resolve_dependencies().await {
         tracing::warn!(?error, "plugin dependency unresolved");
