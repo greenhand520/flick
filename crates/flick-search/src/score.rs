@@ -268,6 +268,34 @@ fn match_action_fields(
     best
 }
 
+/// 对插件本身做一次评分（插件名 / 关键词 / 标签 / 描述），用于「插件」这一行。
+///
+/// 与 [`score_action`] 的区别只在评分对象：这里只打分插件，不看动作。
+pub fn score_plugin(
+    manifest: &PluginManifest,
+    context: &InputContext,
+) -> Option<crate::plugin_index::PluginMatch> {
+    let query = context.raw_text.trim();
+    if query.is_empty() {
+        return None;
+    }
+    let allow_inner = !(query.chars().count() == 1 && query.is_ascii());
+    let allow_subsequence =
+        query.chars().count() >= 2 && query.chars().all(|ch| ch.is_ascii_alphanumeric());
+
+    let field_match = match_plugin_fields(manifest, query, allow_inner, allow_subsequence)?;
+    let quality = quality_score(field_match.field, &manifest.name, query.chars().count());
+
+    Some(crate::plugin_index::PluginMatch {
+        plugin_id: manifest.id.clone(),
+        name: manifest.name.clone(),
+        icon: manifest.icon.clone(),
+        score: field_match.tier.score() + quality,
+        matched_field: field_match.field,
+        matched_range: field_match.range,
+    })
+}
+
 /// 插件级字段匹配：插件名、插件关键词、插件标签、插件描述。
 fn match_plugin_fields(
     manifest: &PluginManifest,
