@@ -481,18 +481,17 @@ fn match_single(
 fn subsequence_range(text: &str, query: &str) -> Option<(usize, usize)> {
     let mut query_chars = query.chars().peekable();
     let mut start_char = None;
-    let mut end_char = 0;
 
     for (char_index, ch) in text.chars().enumerate() {
-        if query_chars.peek().copied() == Some(ch) {
-            if start_char.is_none() {
-                start_char = Some(char_index);
-            }
-            end_char = char_index + 1;
-            query_chars.next();
-            if query_chars.peek().is_none() {
-                return Some((start_char?, end_char));
-            }
+        if query_chars.peek().copied() != Some(ch) {
+            continue;
+        }
+        if start_char.is_none() {
+            start_char = Some(char_index);
+        }
+        query_chars.next();
+        if query_chars.peek().is_none() {
+            return Some((start_char?, char_index + 1));
         }
     }
 
