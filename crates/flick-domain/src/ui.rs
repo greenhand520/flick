@@ -1,6 +1,6 @@
 //! UI ↔ Host 通信协议。
 
-use crate::action::{ActionInput, ActionOutcome};
+use crate::action::ActionOutcome;
 use crate::execution::ExecutionEventKind;
 use crate::invocation::InvocationTarget;
 use crate::id::{ActionId, InvocationId, QueryGeneration, SurfaceSessionId};

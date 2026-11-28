@@ -311,10 +311,12 @@ async fn coordinator_invoke_from_ui_returns_completion() {
     coordinator
         .handle_ui(UiToHost::Invoke {
             generation: QueryGeneration::INITIAL,
-            item_id,
+            result_id: item_id,
             invocation_id: InvocationId::new(),
-            action_id: ActionId::from_static("flick.builtin.echo.v1.echo"),
-            input: ActionInput::plain_text("hello"),
+            target: InvocationTarget::action_with_input(
+                ActionId::from_static("flick.builtin.echo.v1.echo"),
+                ActionInput::plain_text("hello"),
+            ),
         })
         .await;
 

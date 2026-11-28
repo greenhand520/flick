@@ -8,10 +8,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use flick_domain::{
-    ActionError, ActionId, ActionOutcome, ActionRequest, Caller, Deadline, HostToUi, InputContext,
-    QueryGeneration, RouteItem, UiIntent, UiToHost,
+    ActionError, ActionId, ActionInput, ActionOutcome, Caller, Deadline, HostToUi, InputContext,
+    InvocationRequest, InvocationResult, InvocationSource, InvocationTarget, QueryGeneration,
+    RouteItem, UiIntent, UiToHost,
 };
 
+use crate::invocation::InvocationService;
 use crate::ports::{HostEventSink, RuntimePort};
 use crate::query::QueryTracker;
 use crate::usage::InMemoryUsageStore;
@@ -28,22 +30,64 @@ pub struct ApplicationCoordinator {
     query_tracker: Arc<QueryTracker>,
     /// 最近一次发出的路由快照（同步锁，临界区内不做 `.await`）。
     routes: Mutex<RouteSnapshot>,
+    /// 统一调用入口。
+    invocation: InvocationService,
     panel_visible: AtomicBool,
     /// 使用频率存储（frecency）；与注入 Runtime 的是同一份。
     usage: Arc<dyn flick_domain::UsageStore>,
 }
 
-/// 本面板会话内已发出的候选并集，用于校验 UI 回传的候选身份。
+/// 一条已发出的候选：代次 + 结果行标识 + 该行指向的目标。
+#[derive(Debug, Clone)]
+struct SnapshotEntry {
+    /// 该候选所属的查询代次。
+    generation: QueryGeneration,
+    /// 结果行的稳定标识（`RouteItem::item_id`）。
+    result_id: String,
+    /// 该行点击后应执行的目标（记录时不含具体输入）。
+    target: InvocationTarget,
+}
+
+/// 本面板会话内已发出的候选集合，用于校验 UI 回传的候选身份。
 ///
-/// 设计文档 §12.2-3 要求 `Invoke` 携带 `generation + item_id`。由于手动输入
-/// 记录最近一次 `Routes` 的候选集，校验必须命中其中一行且代次匹配；
-/// 面板会话结束（`SearchPanelClosed`）时清空。
+/// 设计文档 §12.2-3 要求 `Invoke` 携带 `generation + result_id + target`。
+/// 校验必须命中「同代次、同结果行、同目标」的已发出项；面板会话结束
+/// （`SearchPanelClosed`）时清空。
 #[derive(Debug, Default)]
 struct RouteSnapshot {
-    /// 已发出过的全部候选（按 `(item_id, action_id)` 去重）。
-    items: Vec<RouteItem>,
+    /// 已发出过的全部候选（按 `(generation, result_id)` 去重）。
+    entries: Vec<SnapshotEntry>,
     /// 见过的最大代次，用于拒绝 UI 不可能持有的「未来代次」。
     latest_generation: Option<QueryGeneration>,
+}
+
+/// 目标是否指向同一实体。
+///
+/// 记录快照时 `Action` 目标不带输入，UI 提交时会带上真实输入，因此比较
+/// Action 只比 `action_id`；Surface 只比 `surface_id`。
+fn same_target(left: &InvocationTarget, right: &InvocationTarget) -> bool {
+    match (left, right) {
+        (
+            InvocationTarget::Action {
+                action_id: left_id, ..
+            },
+            InvocationTarget::Action {
+                action_id: right_id,
+                ..
+            },
+        ) => left_id == right_id,
+        (
+            InvocationTarget::Surface {
+                surface_id: left_id,
+                ..
+            },
+            InvocationTarget::Surface {
+                surface_id: right_id,
+                ..
+            },
+        ) => left_id == right_id,
+        _ => false,
+    }
 }
 
 impl RouteSnapshot {
@@ -54,31 +98,43 @@ impl RouteSnapshot {
             _ => generation,
         });
         for item in items {
-            let known = self.items.iter().any(|existing| {
-                existing.item_id == item.item_id && existing.action_id == item.action_id
-            });
-            if !known {
-                self.items.push(item.clone());
+            let target = InvocationTarget::action_with_input(
+                item.action_id.clone(),
+                ActionInput::none(),
+            );
+            match self
+                .entries
+                .iter_mut()
+                .find(|entry| entry.generation == generation && entry.result_id == item.item_id)
+            {
+                Some(entry) => entry.target = target,
+                None => self.entries.push(SnapshotEntry {
+                    generation,
+                    result_id: item.item_id.clone(),
+                    target,
+                }),
             }
         }
     }
 
     /// 候选是否属于本会话已发出的集合；未来代次一律拒绝。
-    fn contains(&self, generation: QueryGeneration, item_id: &str, action_id: &ActionId) -> bool {
+    fn contains(&self, generation: QueryGeneration, result_id: &str, target: &InvocationTarget) -> bool {
         if self
             .latest_generation
             .is_some_and(|latest| generation > latest)
         {
             return false;
         }
-        self.items
-            .iter()
-            .any(|item| item.item_id == item_id && &item.action_id == action_id)
+        self.entries.iter().any(|entry| {
+            entry.generation == generation
+                && entry.result_id == result_id
+                && same_target(&entry.target, target)
+        })
     }
 
     /// 面板会话结束时清空。
     fn clear(&mut self) {
-        self.items.clear();
+        self.entries.clear();
         self.latest_generation = None;
     }
 }
@@ -90,10 +146,11 @@ impl ApplicationCoordinator {
         // 让 Runtime 的检索也能读到同一份 frecency 数据。
         runtime.set_usage_store(Arc::clone(&usage));
         Self {
-            runtime,
+            runtime: Arc::clone(&runtime),
             sink,
             query_tracker: Arc::new(QueryTracker::new()),
             routes: Mutex::new(RouteSnapshot::default()),
+            invocation: InvocationService::new(Arc::clone(&runtime)),
             panel_visible: AtomicBool::new(false),
             usage,
         }
@@ -180,43 +237,61 @@ impl ApplicationCoordinator {
 
             UiToHost::Invoke {
                 generation,
-                item_id,
+                result_id,
                 invocation_id,
-                action_id,
-                input,
+                target,
             } => {
-                // 候选身份校验：拒绝陈旧代次与不在结果集中的候选。
+                // 候选身份校验：拒绝陈旧代次、不在结果集中的行、被替换过的目标。
                 // 拒绝也要回 `InvocationCompleted`，否则 UI 会一直停在
                 // 「调用中」状态（`active_invocation` 不会被清掉）。
                 let known = self
                     .routes
                     .lock()
-                    .map(|snapshot| snapshot.contains(generation, &item_id, &action_id))
+                    .map(|snapshot| snapshot.contains(generation, &result_id, &target))
                     .unwrap_or(false);
                 if !known {
                     self.sink.send(HostToUi::InvocationCompleted {
                         invocation_id,
                         outcome: ActionOutcome::Error(ActionError::UnknownAction {
-                            action_id: action_id.to_string(),
+                            action_id: target
+                                .action_id()
+                                .map(ActionId::to_string)
+                                .unwrap_or(result_id),
                         }),
                     });
                     return;
                 }
 
-                let request = ActionRequest {
+                let request = InvocationRequest {
                     invocation_id,
-                    action_id: action_id.clone(),
-                    input,
+                    target: target.clone(),
+                    source: InvocationSource::Search,
                     caller: Caller::ui("search-panel"),
-                    source: flick_domain::ActionSource::Ui,
                     deadline: Deadline::from_secs(30),
                 };
-                let outcome = self.runtime.invoke(request).await;
-                self.record_usage_on_success(&action_id, &outcome);
-                self.sink.send(HostToUi::InvocationCompleted {
-                    invocation_id,
-                    outcome,
-                });
+                match self.invocation.invoke(request).await {
+                    InvocationResult::Completed(outcome) => {
+                        if let Some(action_id) = target.action_id() {
+                            self.record_usage_on_success(action_id, &outcome);
+                        }
+                        self.sink.send(HostToUi::InvocationCompleted {
+                            invocation_id,
+                            outcome,
+                        });
+                    }
+                    // Surface 目标等尚未支持的结果：统一回错误，避免 UI 卡住。
+                    _ => {
+                        self.sink.send(HostToUi::InvocationCompleted {
+                            invocation_id,
+                            outcome: ActionOutcome::Error(ActionError::UnknownAction {
+                                action_id: target
+                                    .action_id()
+                                    .map(ActionId::to_string)
+                                    .unwrap_or(result_id),
+                            }),
+                        });
+                    }
+                }
             }
 
             UiToHost::Cancel { invocation_id } => {
