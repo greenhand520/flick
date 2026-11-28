@@ -14,6 +14,7 @@
 //! * [`ActionRuntime`] — 顶层编排器：路由查询、
 //!   调用动作、管理截止时间和取消。
 
+pub mod catalog;
 pub mod invocation;
 pub mod registry;
 pub mod runtime;
@@ -26,5 +27,6 @@ pub use flick_plugin::{
     PluginRegistrationError, PluginRuntimeError, PluginUiFactory, SurfaceError, SurfaceHandler,
     SurfaceSession, validate_manifest,
 };
+pub use catalog::CatalogSnapshot;
 pub use registry::{ActionRegistry, MAX_ACTION_RESULTS};
 pub use runtime::{ActionRuntime, MAX_EXECUTION_ITEMS_PER_ACTION, SEARCH_INVOKE_TIMEOUT_MS};

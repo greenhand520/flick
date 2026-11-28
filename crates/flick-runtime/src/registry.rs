@@ -185,6 +185,22 @@ impl ActionRegistry {
     /// 返回全部已注册插件的清单快照（按插件 id 升序）。
     ///
     /// 宿主据此把插件声明的设置项注册进设置系统。
+    /// 按查询上下文检索插件本身（插件行候选）。
+    pub fn search_plugins(&self, context: &flick_domain::InputContext) -> Vec<flick_search::PluginMatch> {
+        self.plugins.search_plugins(context)
+    }
+
+    /// 生成插件目录快照，供插件页动作读取单个插件的贡献。
+    pub fn catalog_snapshot(&self) -> std::sync::Arc<crate::catalog::CatalogSnapshot> {
+        let actions = self.entries.iter().map(|(_, entry)| {
+            (entry.plugin_id.as_str(), &entry.descriptor)
+        });
+        std::sync::Arc::new(crate::catalog::CatalogSnapshot::build(
+            self.plugins.iter().map(|(_, manifest)| manifest),
+            actions,
+        ))
+    }
+
     pub fn plugin_manifests(&self) -> Vec<PluginManifest> {
         self.plugins.iter().map(|(_, manifest)| manifest.clone()).collect()
     }
