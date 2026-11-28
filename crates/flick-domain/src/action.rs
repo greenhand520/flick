@@ -375,6 +375,17 @@ pub enum ActionOutcome {
     Url(String),
     /// 文件结果。
     File(FileRef),
+    /// 动作缺少必填输入，需要面板进入搜索模式收集。
+    NeedsInput {
+        /// 需要填写的字段名（与 `InputSchema` 字段一致）。
+        field: String,
+        /// 作用域名称（左侧图标旁的提示）。
+        label: String,
+        /// 输入框占位符。
+        placeholder: String,
+        /// 预填文本。
+        prefill: String,
+    },
     /// 请求打开一个 Surface（内容为强类型的数据驱动节点树）。
     OpenSurface {
         surface_id: String,

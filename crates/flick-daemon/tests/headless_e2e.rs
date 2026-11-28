@@ -144,6 +144,10 @@ impl IpcDispatcher for TestDispatcher {
                     } => IpcResult::Ok(
                         serde_json::json!({ "surface_id": surface_id, "content": content }),
                     ),
+                    ActionOutcome::NeedsInput { placeholder, .. } => IpcResult::Error {
+                        code: IpcErrorCode::NeedsInput,
+                        message: format!("缺少输入：{placeholder}"),
+                    },
                 }
             }
             IpcCommand::Status => IpcResult::Ok(serde_json::json!({"daemon_status": "running"})),

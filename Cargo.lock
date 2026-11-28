@@ -1836,6 +1836,7 @@ dependencies = [
  "async-trait",
  "flick-domain",
  "flick-runtime",
+ "flick-search",
  "ib-pinyin",
  "serde",
  "serde_json",

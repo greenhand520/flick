@@ -885,6 +885,9 @@ impl Render for AppView {
                                 ActionOutcome::OpenSurface { .. } => {
                                     unreachable!("OpenSurface handled above")
                                 }
+                                ActionOutcome::NeedsInput { placeholder, .. } => {
+                                    format!("需要输入：{placeholder}")
+                                }
                             };
                             results = results.child(row.child(Label::new(text)));
                         }

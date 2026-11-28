@@ -6,12 +6,14 @@ pub mod apps;
 pub mod echo;
 pub mod host;
 pub mod plugin_page;
+pub mod web_search;
 
 use crate::apps::AppsPlugin;
 pub use echo::{ECHO_ACTION_ID, EchoHandler, EchoPlugin};
 use flick_runtime::{ActionRuntime, PluginRegistrationError};
 
 use crate::plugin_page::PluginPagePlugin;
+pub use web_search::{WEB_SEARCH_ACTION_ID, WebSearchPlugin, WebSearchProvider};
 pub use host::{HOST_ACTION_ID, HostPlugin};
 
 /// 将所有内置动作注册到给定的运行时（echo + host + apps）。
@@ -28,9 +30,15 @@ pub async fn register_builtin(runtime: &ActionRuntime) -> Result<(), PluginRegis
     runtime.register_plugin(&HostPlugin).await?;
     runtime.register_plugin(&AppsPlugin::default()).await?;
     runtime.register_plugin(&PluginPagePlugin).await?;
+    runtime.register_plugin(&WebSearchPlugin).await?;
     // 全部注册完成后再解析，使结果与注册顺序无关。
     for error in runtime.resolve_dependencies().await {
         tracing::warn!(?error, "plugin dependency unresolved");
+    }
+    // 动态搜索来源：注册失败只告警，不影响启动。
+    if let Err(error) = runtime.register_provider(std::sync::Arc::new(WebSearchProvider::default()))
+    {
+        tracing::warn!(%error, "web search provider registration failed");
     }
     Ok(())
 }
