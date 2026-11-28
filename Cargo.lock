@@ -1945,11 +1945,20 @@ dependencies = [
  "async-trait",
  "flick-domain",
  "flick-plugin",
+ "flick-search",
  "ib-pinyin",
  "serde_json",
  "tokio",
  "tokio-util",
  "tracing",
+]
+
+[[package]]
+name = "flick-search"
+version = "0.2.0"
+dependencies = [
+ "flick-domain",
+ "ib-pinyin",
 ]
 
 [[package]]

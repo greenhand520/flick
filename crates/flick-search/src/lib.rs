@@ -1,0 +1,9 @@
+//! `flick-search` — 搜索匹配的纯函数层。
+//!
+//! 这里只负责「文本 → 匹配档位/字段/质量分」「输入上下文 → 可消费 facet」
+//! 以及「搜索结果合并」的纯计算，不持有注册表、不做 I/O、不依赖 tokio。
+//! 调度与候选遍历仍由 `flick-runtime` 的注册表负责。
+
+pub mod score;
+
+pub use score::{ActionMatch, MatchScope, MatchTier, score_action, select_input};

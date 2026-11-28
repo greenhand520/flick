@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+flick-search = { path = "../flick-search" }
 flick-domain = { path = "../flick-domain" }
 flick-plugin = { path = "../flick-plugin" }
 tokio = { workspace = true }
