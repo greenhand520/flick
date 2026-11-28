@@ -542,3 +542,22 @@ fn hotkey_set_command_roundtrips_through_build_request() {
         other => panic!("expected HotkeySet, got {other:?}"),
     }
 }
+
+#[test]
+fn search_table_formats_rows_and_empty() {
+    let value = serde_json::json!([
+        {"id": "action:demo", "title": "Demo", "score": 1.5}
+    ]);
+    let table = flick_cli::format_search_table(&value);
+    assert!(table.starts_with("TITLE\tID\tSCORE"));
+    assert!(table.contains("Demo\taction:demo\t1.500"));
+    assert_eq!(flick_cli::format_search_table(&serde_json::json!([])), "(无结果)");
+}
+
+#[test]
+fn search_command_builds_request() {
+    let request = build_request(IpcCommand::Search {
+        query: "应用".into(),
+    });
+    assert!(matches!(request.command, IpcCommand::Search { .. }));
+}

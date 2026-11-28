@@ -44,6 +44,11 @@ enum Command {
         #[arg(long, default_value = "")]
         text: String,
     },
+    /// 搜索动作与插件（默认表格，--json 输出结构化结果）
+    Search {
+        /// 查询文本
+        query: String,
+    },
     /// 显示守护进程状态
     Status,
     /// 显示有关会话和 Portal 的诊断信息
@@ -148,6 +153,20 @@ enum ShortcutsAction {
     Reconnect,
 }
 
+/// 渲染结果：搜索命令额外支持表格输出。
+fn render_result(
+    result: &IpcResult,
+    json_output: bool,
+    search_table: bool,
+) -> (String, bool, i32) {
+    if search_table {
+        if let IpcResult::Ok(value) = result {
+            return (flick_cli::format_search_table(value), false, 0);
+        }
+    }
+    format_result(result, json_output)
+}
+
 /// 构造 Action 目标的 `Invoke` 命令；标识符非法时以非零码退出。
 fn action_invocation(action_id: &str, text: String) -> IpcCommand {
     match flick_cli::action_invocation(action_id, &text) {
@@ -173,11 +192,14 @@ async fn main() {
         },
     };
     let json_output = cli.json;
+    // 搜索命令默认输出人读表格；`--json` 时仍输出 JSON。
+    let search_table = matches!(&cli.command, Command::Search { .. }) && !json_output;
 
     let command = match cli.command {
         Command::Toggle => IpcCommand::Toggle,
         Command::Trigger { action_id, text } => action_invocation(&action_id, text),
         Command::Invoke { action, text } => action_invocation(&action, text),
+        Command::Search { query } => IpcCommand::Search { query },
         Command::Status => IpcCommand::Status,
         Command::Doctor => IpcCommand::Doctor,
         Command::Shortcuts { action } => match action {
@@ -235,7 +257,7 @@ async fn main() {
     // 首次尝试
     let exit_code = match try_connect_and_send(&path, &request).await {
         ConnectResult::Response(response) => {
-            let (output, is_stderr, code) = format_result(&response.result, json_output);
+            let (output, is_stderr, code) = render_result(&response.result, json_output, search_table);
             if is_stderr {
                 eprintln!("{output}");
             } else {
@@ -273,7 +295,7 @@ async fn main() {
             // 重试一次
             let retry_code = match try_connect_and_send(&path, &request).await {
                 ConnectResult::Response(response) => {
-                    let (output, is_stderr, code) = format_result(&response.result, json_output);
+                    let (output, is_stderr, code) = render_result(&response.result, json_output, search_table);
                     if is_stderr {
                         eprintln!("{output}");
                     } else {
