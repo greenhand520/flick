@@ -3,7 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::action::ActionInput;
+use crate::execution::ExecutionItem;
 use crate::id::QueryGeneration;
+use crate::input::InputFacetKind;
 use crate::invocation::InvocationTarget;
 use crate::route::MatchField;
 use crate::schema::IconRef;
@@ -38,6 +40,12 @@ pub struct SearchResult {
     pub group: Option<String>,
     /// 高亮信息。
     pub highlight: Option<SearchHighlight>,
+    /// 搜索阶段执行项；仅「父 Action 的执行结果」行有值。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<ExecutionItem>,
+    /// 该结果消费的最具体输入 facet（图标/分组提示用）。
+    #[serde(default)]
+    pub facet: Option<InputFacetKind>,
 }
 
 /// 搜索作用域。
@@ -89,6 +97,8 @@ mod tests {
                 start: 0,
                 end: 3,
             }),
+            execution: None,
+            facet: None,
         }
     }
 
@@ -111,6 +121,8 @@ mod tests {
             target: InvocationTarget::surface("flick.builtin.apps.library"),
             group: None,
             highlight: None,
+            execution: None,
+            facet: None,
         };
         let json = serde_json::to_string(&result).expect("序列化");
         let back: SearchResult = serde_json::from_str(&json).expect("反序列化");

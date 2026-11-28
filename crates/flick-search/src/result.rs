@@ -1,6 +1,8 @@
 //! 把内部评分结果投影成对外统一的 `SearchResult`。
 
-use flick_domain::{ActionDescriptor, InvocationTarget, SearchHighlight, SearchResult};
+use flick_domain::{
+    ActionDescriptor, InvocationTarget, RouteItem, SearchHighlight, SearchResult,
+};
 
 use crate::score::ActionMatch;
 
@@ -22,13 +24,73 @@ pub fn project_action_match(descriptor: &ActionDescriptor, matched: &ActionMatch
             start,
             end,
         }),
+        execution: None,
+        facet: matched.facet,
+    }
+}
+
+/// 把 runtime 内部的 `RouteItem` 投影成对外的 `SearchResult`。
+///
+/// 过渡期兼容层：`RouteItem` 仍是 runtime 内部的中间形态，协议与 UI 只消费
+/// `SearchResult`。执行项保留 `execution`，让 UI 仍能发起 `ExecutionActivated`。
+pub fn project_route_item(item: &RouteItem) -> SearchResult {
+    let id = if item.item_id.is_empty() {
+        format!("action:{}", item.action_id)
+    } else {
+        item.item_id.clone()
+    };
+    let target = InvocationTarget::action(item.action_id.clone());
+    SearchResult {
+        id,
+        title: item.title.clone(),
+        subtitle: item.subtitle.clone(),
+        icon: None,
+        score: item.score,
+        target,
+        group: item.parent_action_id.as_ref().map(|parent| parent.to_string()),
+        highlight: match (item.matched_field, item.matched_range) {
+            (Some(field), Some((start, end))) => Some(SearchHighlight { field, start, end }),
+            _ => None,
+        },
+        execution: item.execution.clone(),
+        facet: item.facet,
+    }
+}
+
+/// 把一批执行结果并入已有结果行。
+///
+/// 规则：执行项按 `(父 Action, item_id)` 去重后，插到同父 Action 的普通行之后；
+/// 找不到父行时追加到末尾。重复项以新分数原位替换。
+pub fn merge_execution_results(rows: &mut Vec<SearchResult>, batch: Vec<SearchResult>) {
+    for incoming in batch {
+        let Some(execution) = incoming.execution.as_ref() else {
+            rows.push(incoming);
+            continue;
+        };
+        let parent = execution.parent_action_id.clone();
+        let item_id = execution.item_id.clone();
+        let existing = rows.iter().position(|row| {
+            row.execution
+                .as_ref()
+                .is_some_and(|e| e.parent_action_id == parent && e.item_id == item_id)
+        });
+        if let Some(index) = existing {
+            rows[index] = incoming;
+            continue;
+        }
+        let insert_at = rows
+            .iter()
+            .rposition(|row| row.target.action_id() == Some(&parent))
+            .map(|index| index + 1)
+            .unwrap_or(rows.len());
+        rows.insert(insert_at, incoming);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flick_domain::MatchField;
+    use flick_domain::{ActionId, ExecutionItem, MatchField};
 
     fn descriptor() -> ActionDescriptor {
         ActionDescriptor::new(
@@ -82,5 +144,89 @@ mod tests {
     fn projection_target_is_action_variant() {
         let result = project_action_match(&descriptor(), &matched(None));
         assert!(matches!(result.target, InvocationTarget::Action { .. }));
+    }
+
+    /// 构造一个执行项。
+    fn execution_item(parent: &str, item_id: &str, title: &str) -> ExecutionItem {
+        ExecutionItem {
+            item_id: item_id.to_string(),
+            parent_action_id: ActionId::new(parent).expect("合法 action id"),
+            invocation_id: flick_domain::InvocationId::new(),
+            title: title.to_string(),
+            subtitle: None,
+            icon: None,
+            badge: None,
+            output: Default::default(),
+        }
+    }
+
+    #[test]
+    fn projection_keeps_route_identity() {
+        let item = RouteItem::action(
+            ActionId::from_static("flick.builtin.apps.launch"),
+            "Firefox",
+            1.0,
+        );
+        let result = project_route_item(&item);
+        assert_eq!(result.id, "action:flick.builtin.apps.launch");
+        assert_eq!(result.title, "Firefox");
+        assert_eq!(
+            result.target.action_id().map(ActionId::as_str),
+            Some("flick.builtin.apps.launch")
+        );
+        assert!(result.execution.is_none());
+    }
+
+    #[test]
+    fn projection_carries_execution_item() {
+        let item = RouteItem::execution(
+            execution_item("flick.builtin.apps.launch", "app:firefox", "Firefox"),
+            0.5,
+        );
+        let result = project_route_item(&item);
+        assert_eq!(result.id, "app:firefox");
+        assert_eq!(
+            result.execution.as_ref().map(|e| e.item_id.as_str()),
+            Some("app:firefox")
+        );
+    }
+
+    #[test]
+    fn merge_inserts_execution_after_parent() {
+        let parent = RouteItem::action(
+            ActionId::from_static("flick.builtin.apps.launch"),
+            "Apps",
+            1.0,
+        );
+        let other = RouteItem::action(ActionId::from_static("flick.builtin.echo.v1.echo"), "Echo", 0.9);
+        let mut rows = vec![project_route_item(&parent), project_route_item(&other)];
+        let exec = project_route_item(&RouteItem::execution(
+            execution_item("flick.builtin.apps.launch", "app:firefox", "Firefox"),
+            0.5,
+        ));
+        merge_execution_results(&mut rows, vec![exec]);
+        let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(titles, vec!["Apps", "Firefox", "Echo"]);
+    }
+
+    #[test]
+    fn merge_dedupes_same_execution_item() {
+        let mut rows = vec![project_route_item(&RouteItem::action(
+            ActionId::from_static("flick.builtin.apps.launch"),
+            "Apps",
+            1.0,
+        ))];
+        let first = project_route_item(&RouteItem::execution(
+            execution_item("flick.builtin.apps.launch", "app:firefox", "Firefox"),
+            0.5,
+        ));
+        merge_execution_results(&mut rows, vec![first]);
+        let second = project_route_item(&RouteItem::execution(
+            execution_item("flick.builtin.apps.launch", "app:firefox", "Firefox 2"),
+            0.8,
+        ));
+        merge_execution_results(&mut rows, vec![second]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].title, "Firefox 2");
     }
 }
