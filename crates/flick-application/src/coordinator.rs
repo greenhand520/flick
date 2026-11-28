@@ -36,7 +36,7 @@ pub struct ApplicationCoordinator {
 /// 本面板会话内已发出的候选并集，用于校验 UI 回传的候选身份。
 ///
 /// 设计文档 §12.2-3 要求 `Invoke` 携带 `generation + item_id`。由于手动输入
-/// 会把多代候选累积展示，校验必须覆盖整个会话内的并集，而非仅最新一批；
+/// 记录最近一次 `Routes` 的候选集，校验必须命中其中一行且代次匹配；
 /// 面板会话结束（`SearchPanelClosed`）时清空。
 #[derive(Debug, Default)]
 struct RouteSnapshot {

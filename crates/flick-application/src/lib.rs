@@ -22,7 +22,7 @@ pub mod presenter;
 pub mod query;
 pub mod usage;
 
-pub use accumulate::{MAX_ACCUMULATED_RESULTS, SearchSession, merge_batch, merge_execution_batch};
+pub use accumulate::{MAX_RESULT_ROWS, merge_execution_batch};
 pub use coordinator::ApplicationCoordinator;
 pub use ports::{HostEventSink, RuntimePort};
 pub use presenter::{PanelAction, PanelEvent, PanelState, SelectionState};

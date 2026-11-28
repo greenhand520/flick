@@ -23,7 +23,7 @@ pub enum RouteItemKind {
 ///
 /// 这里刻意不用 `invocation_id`：`search_invoke` 每次查询都会为父 Action
 /// 重新生成 `InvocationId`，用它做身份会让同一个结果项在连续两次查询里
-/// 被判定为两个不同候选，累积层就无法去重。
+/// 被判定为两个不同候选，执行项合并就无法去重。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RouteItemKey {
     /// 普通 Action 候选。
@@ -126,7 +126,7 @@ impl RouteItem {
         }
     }
 
-    /// 计算该候选的稳定身份，供累积去重使用。
+    /// 计算该候选的稳定身份，供同次查询内执行项去重使用。
     ///
     /// Execution 项缺少 `parent_action_id` 时回退到 `action_id`
     /// （`RouteItem::execution` 正常路径下二者相同）。
@@ -187,7 +187,7 @@ mod tests {
         );
     }
 
-    /// 两次不同 invocation 的同一执行项必须得到相同的 key（累积去重依赖这一点）。
+    /// 两次不同 invocation 的同一执行项必须得到相同的 key（执行项去重依赖这一点）。
     #[test]
     fn same_execution_item_across_invocations_has_same_key() {
         let parent = ActionId::from_static("flick.builtin.apps.search");
