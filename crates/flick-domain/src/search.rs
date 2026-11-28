@@ -1,0 +1,149 @@
+//! 搜索结果与搜索请求。
+
+use serde::{Deserialize, Serialize};
+
+use crate::action::ActionInput;
+use crate::id::QueryGeneration;
+use crate::invocation::InvocationTarget;
+use crate::route::MatchField;
+use crate::schema::IconRef;
+
+/// 命中高亮：来自哪个字段、命中的字节区间。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchHighlight {
+    /// 命中的声明字段。
+    pub field: MatchField,
+    /// 起始字节偏移（含）。
+    pub start: usize,
+    /// 结束字节偏移（不含）。
+    pub end: usize,
+}
+
+/// 一条搜索结果。动态 Provider 与静态 Action 共用这一种结果模型。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SearchResult {
+    /// 结果稳定标识（同一次查询内唯一）。
+    pub id: String,
+    /// 主标题。
+    pub title: String,
+    /// 副标题/说明。
+    pub subtitle: Option<String>,
+    /// 图标。
+    pub icon: Option<IconRef>,
+    /// 排序分数，越大越靠前。
+    pub score: f64,
+    /// 点击后要调用的目标；每行结果必须自带。
+    pub target: InvocationTarget,
+    /// 分组名（同组连续展示）。
+    pub group: Option<String>,
+    /// 高亮信息。
+    pub highlight: Option<SearchHighlight>,
+}
+
+/// 搜索作用域。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SearchScope {
+    /// 全局搜索。
+    Global,
+    /// 只搜某个插件（插件页）。
+    Plugin {
+        /// 插件 id。
+        plugin_id: String,
+    },
+    /// 只搜某个 Surface 内部（Scoped Search）。
+    Surface {
+        /// Surface id。
+        surface_id: String,
+    },
+}
+
+/// 一次搜索请求。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SearchRequest {
+    /// 查询代次，用于丢弃过期结果。
+    pub generation: QueryGeneration,
+    /// 查询文本。
+    pub query: String,
+    /// 作用域。
+    pub scope: SearchScope,
+    /// 归一化后的输入（含附件、图片）。
+    pub input: ActionInput,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::id::ActionId;
+
+    fn sample_result() -> SearchResult {
+        SearchResult {
+            id: "app:firefox".to_string(),
+            title: "Firefox".to_string(),
+            subtitle: Some("浏览器".to_string()),
+            icon: Some(IconRef::Path("icons/firefox.svg".to_string())),
+            score: 0.92,
+            target: InvocationTarget::action(ActionId::from_static("flick.builtin.apps.launch")),
+            group: Some("应用".to_string()),
+            highlight: Some(SearchHighlight {
+                field: MatchField::Name,
+                start: 0,
+                end: 3,
+            }),
+        }
+    }
+
+    #[test]
+    fn search_result_roundtrips_through_json() {
+        let result = sample_result();
+        let json = serde_json::to_string(&result).expect("序列化");
+        let back: SearchResult = serde_json::from_str(&json).expect("反序列化");
+        assert_eq!(back, result);
+    }
+
+    #[test]
+    fn result_without_optional_fields_roundtrips() {
+        let result = SearchResult {
+            id: "x".to_string(),
+            title: "X".to_string(),
+            subtitle: None,
+            icon: None,
+            score: 0.0,
+            target: InvocationTarget::surface("flick.builtin.apps.library"),
+            group: None,
+            highlight: None,
+        };
+        let json = serde_json::to_string(&result).expect("序列化");
+        let back: SearchResult = serde_json::from_str(&json).expect("反序列化");
+        assert_eq!(back, result);
+    }
+
+    #[test]
+    fn search_scope_variants_roundtrip() {
+        for scope in [
+            SearchScope::Global,
+            SearchScope::Plugin {
+                plugin_id: "flick.builtin.apps".to_string(),
+            },
+            SearchScope::Surface {
+                surface_id: "flick.builtin.apps.library".to_string(),
+            },
+        ] {
+            let json = serde_json::to_string(&scope).expect("序列化");
+            let back: SearchScope = serde_json::from_str(&json).expect("反序列化");
+            assert_eq!(back, scope);
+        }
+    }
+
+    #[test]
+    fn search_request_carries_generation_and_scope() {
+        let request = SearchRequest {
+            generation: QueryGeneration::INITIAL,
+            query: "fire".to_string(),
+            scope: SearchScope::Global,
+            input: ActionInput::plain_text("fire"),
+        };
+        let json = serde_json::to_string(&request).expect("序列化");
+        let back: SearchRequest = serde_json::from_str(&json).expect("反序列化");
+        assert_eq!(back, request);
+    }
+}

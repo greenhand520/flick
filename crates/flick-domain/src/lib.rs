@@ -17,6 +17,7 @@ pub mod paths;
 pub mod plugin;
 pub mod route;
 pub mod schema;
+pub mod search;
 pub mod settings;
 pub mod surface;
 pub mod ui;
@@ -49,6 +50,7 @@ pub use paths::{NoopPaths, PluginPaths};
 pub use plugin::*;
 pub use route::{MatchField, RouteItem, RouteItemKey, RouteItemKind};
 pub use schema::{IconRef, InputField, InputFieldKind, InputSchema};
+pub use search::{SearchHighlight, SearchRequest, SearchResult, SearchScope};
 pub use settings::{
     ConfigSnapshot, SettingChange, SettingDecl, SettingKey, SettingKind, SettingNamespace,
     SettingSchema, SettingSecretReader, SettingSnapshot, SettingValue, SettingValueError,
