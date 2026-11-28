@@ -23,6 +23,17 @@ use tracing::{debug, info, warn};
 /// 用于转发 UI 意图（显示/隐藏搜索面板）的 trait。
 pub trait IntentSink: Send + Sync {
     fn send_intent(&self, intent: UiIntent);
+
+    /// 快捷键被激活。
+    ///
+    /// 默认行为保持 Phase 0 语义：只有 `show-search` 会切换搜索面板，
+    /// 其它 id 一律忽略。宿主可覆盖此方法以分派用户自定义绑定。
+    fn activate_shortcut(&self, shortcut_id: &str) {
+        if shortcut_id == crate::session::show_search_shortcut_id() {
+            // 快捷键是切换语义：可见则收起、不可见则唤起。
+            self.send_intent(UiIntent::ToggleSearchPanel);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -191,6 +202,27 @@ impl PortalShortcutAdapter {
         &self,
         preferred_trigger: &str,
     ) -> Result<ShortcutBinding, ShortcutError> {
+        let spec = ShortcutBinding {
+            id: crate::session::show_search_shortcut_id().to_string(),
+            description: crate::session::show_search_shortcut_description().to_string(),
+            preferred_trigger: preferred_trigger.to_string(),
+            actual_trigger: None,
+        };
+        let mut bindings = self.bind_all(vec![spec]).await?;
+        Ok(bindings.remove(0))
+    }
+
+    /// 在一个 Portal 会话里显式绑定一组快捷键。
+    ///
+    /// 每个会话最多一次 `BindShortcuts`；返回的绑定必须覆盖全部请求的 id，
+    /// 否则视为请求未完成。
+    pub async fn bind_all(
+        &self,
+        specs: Vec<ShortcutBinding>,
+    ) -> Result<Vec<ShortcutBinding>, ShortcutError> {
+        if specs.is_empty() {
+            return Ok(Vec::new());
+        }
         let _operation = self.operation_lock.lock().await;
         self.ensure_running().await?;
         self.invalidate_pending_recovery_locked().await;
@@ -218,7 +250,7 @@ impl PortalShortcutAdapter {
 
         let bind_result = tokio::select! {
             _ = self.lifecycle.cancelled() => return Err(shutdown_error()),
-            result = self.client.bind_show_search(preferred_trigger) => result,
+            result = self.client.bind_shortcuts(&specs) => result,
         };
 
         if !self.bind_session_is_current(bind_session_generation).await {
@@ -229,13 +261,15 @@ impl PortalShortcutAdapter {
 
         match bind_result {
             Ok(bindings) => {
-                let Some(binding) = bindings
+                if let Some(missing) = specs
                     .iter()
-                    .find(|binding| binding.id == show_search_shortcut_id())
-                    .cloned()
-                else {
+                    .find(|spec| !bindings.iter().any(|binding| binding.id == spec.id))
+                {
                     let error = ShortcutError::RequestEnded {
-                        reason: "BindShortcuts response did not include show-search".into(),
+                        reason: format!(
+                            "BindShortcuts response did not include {}",
+                            missing.id
+                        ),
                     };
                     self.record_error_for_session(
                         "BindShortcuts",
@@ -245,7 +279,7 @@ impl PortalShortcutAdapter {
                     )
                     .await;
                     return Err(error);
-                };
+                }
 
                 let mut inner = self.state.lock().await;
                 if self.lifecycle.is_cancelled()
@@ -258,8 +292,8 @@ impl PortalShortcutAdapter {
                 }
                 inner.state = ShortcutState::Bound;
                 inner.shortcut_count = bindings.len() as u32;
-                info!("Portal show-search shortcut configured");
-                Ok(binding)
+                info!(count = bindings.len(), "Portal shortcuts configured");
+                Ok(bindings)
             }
             Err(error @ ShortcutError::UserCancelled) => {
                 let mut inner = self.state.lock().await;
@@ -559,14 +593,9 @@ impl PortalShortcutAdapter {
                 ..
             } => {
                 if self.event_matches_active_session(session_id).await {
-                    if shortcut_id == show_search_shortcut_id() {
-                        debug!(shortcut_id = %shortcut_id, "Portal shortcut activated");
-                        // 快捷键是切换语义：可见则收起、不可见则唤起。
-                        // Portal 的激活令牌不会暴露给 Flick UI。
-                        self.intent_sink.send_intent(UiIntent::ToggleSearchPanel);
-                    } else {
-                        debug!(shortcut_id = %shortcut_id, "Ignoring unrelated Portal shortcut activation");
-                    }
+                    debug!(shortcut_id = %shortcut_id, "Portal shortcut activated");
+                    // 激活令牌不会暴露给 Flick UI。
+                    self.intent_sink.activate_shortcut(&shortcut_id);
                 }
             }
             PortalEvent::SessionClosed { session_id } => {
@@ -881,23 +910,36 @@ mod tests {
 
     struct TestIntentSink {
         intents: StdMutex<Vec<UiIntent>>,
+        activated: StdMutex<Vec<String>>,
     }
 
     impl TestIntentSink {
         fn new() -> Self {
             Self {
                 intents: StdMutex::new(Vec::new()),
+                activated: StdMutex::new(Vec::new()),
             }
         }
 
         fn intents(&self) -> Vec<UiIntent> {
             self.intents.lock().unwrap().clone()
         }
+
+        fn activated(&self) -> Vec<String> {
+            self.activated.lock().unwrap().clone()
+        }
     }
 
     impl IntentSink for TestIntentSink {
         fn send_intent(&self, intent: UiIntent) {
             self.intents.lock().unwrap().push(intent);
+        }
+
+        fn activate_shortcut(&self, shortcut_id: &str) {
+            self.activated.lock().unwrap().push(shortcut_id.to_string());
+            if shortcut_id == show_search_shortcut_id() {
+                self.send_intent(UiIntent::ToggleSearchPanel);
+            }
         }
     }
 
@@ -983,6 +1025,20 @@ mod tests {
         ) -> Result<Vec<ShortcutBinding>, ShortcutError> {
             *self.bind_calls.lock().unwrap() += 1;
             Ok(Vec::new())
+        }
+
+        async fn bind_shortcuts(
+            &self,
+            specs: &[ShortcutBinding],
+        ) -> Result<Vec<ShortcutBinding>, ShortcutError> {
+            *self.bind_calls.lock().unwrap() += 1;
+            Ok(specs
+                .iter()
+                .map(|spec| ShortcutBinding {
+                    actual_trigger: Some(spec.preferred_trigger.clone()),
+                    ..spec.clone()
+                })
+                .collect())
         }
 
         async fn close_session(&self) {}
@@ -1105,5 +1161,64 @@ mod tests {
             intent_sink.intents().as_slice(),
             [UiIntent::ToggleSearchPanel]
         ));
+    }
+
+    #[tokio::test]
+    async fn bind_all_registers_multiple_shortcuts() {
+        let session_id = PortalSessionId::new(61);
+        let client = Arc::new(TestPortalClient::new([PortalSession {
+            id: session_id,
+            bindings: Vec::new(),
+        }]));
+        let sink = Arc::new(TestIntentSink::new());
+        let adapter = PortalShortcutAdapter::new_with_client(sink, client.clone());
+        adapter.initialize().await.unwrap();
+
+        let specs = vec![
+            show_search_binding("Ctrl+Space"),
+            ShortcutBinding {
+                id: "dev-env".into(),
+                description: "启动开发环境".into(),
+                preferred_trigger: "Ctrl+Alt+D".into(),
+                actual_trigger: None,
+            },
+        ];
+        let bound = adapter.bind_all(specs).await.unwrap();
+        assert_eq!(bound.len(), 2);
+        assert_eq!(client.bind_calls(), 1);
+        let snapshot = adapter.diagnostics().await;
+        assert_eq!(snapshot.state, ShortcutState::Bound);
+        assert_eq!(snapshot.shortcut_count, 2);
+    }
+
+    #[tokio::test]
+    async fn custom_shortcut_activation_is_forwarded_to_sink() {
+        let session_id = PortalSessionId::new(62);
+        let client = Arc::new(TestPortalClient::new([PortalSession {
+            id: session_id,
+            bindings: vec![show_search_binding("Ctrl+Space")],
+        }]));
+        let sink = Arc::new(TestIntentSink::new());
+        let adapter = PortalShortcutAdapter::new_with_client(sink.clone(), client.clone());
+        adapter.initialize().await.unwrap();
+
+        client.emit(PortalEvent::Activated {
+            session_id,
+            shortcut_id: "dev-env".into(),
+            activation_token: None,
+        });
+
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            loop {
+                if !sink.activated().is_empty() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("custom activation was not forwarded");
+        assert_eq!(sink.activated(), vec!["dev-env".to_string()]);
+        assert!(sink.intents().is_empty());
     }
 }

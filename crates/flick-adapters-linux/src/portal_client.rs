@@ -82,6 +82,22 @@ pub trait PortalClient: Send + Sync {
         preferred_trigger: &str,
     ) -> Result<Vec<ShortcutBinding>, ShortcutError>;
 
+    /// 绑定一组快捷键。
+    ///
+    /// 默认实现只支持 show-search 单条（兼容旧客户端与其测试替身）；
+    /// 真正的 ashpd 客户端会一次绑定全部条目。
+    async fn bind_shortcuts(
+        &self,
+        specs: &[ShortcutBinding],
+    ) -> Result<Vec<ShortcutBinding>, ShortcutError> {
+        let preferred = specs
+            .iter()
+            .find(|spec| spec.id == show_search_shortcut_id())
+            .map(|spec| spec.preferred_trigger.clone())
+            .unwrap_or_default();
+        self.bind_show_search(&preferred).await
+    }
+
     /// 关闭当前活跃的平台会话（如果存在）。
     async fn close_session(&self);
 
@@ -483,6 +499,22 @@ impl PortalClient for AshpdPortalClient {
         &self,
         preferred_trigger: &str,
     ) -> Result<Vec<ShortcutBinding>, ShortcutError> {
+        let spec = ShortcutBinding {
+            id: show_search_shortcut_id().to_string(),
+            description: show_search_shortcut_description().to_string(),
+            preferred_trigger: preferred_trigger.to_string(),
+            actual_trigger: None,
+        };
+        self.bind_shortcuts(&[spec]).await
+    }
+
+    async fn bind_shortcuts(
+        &self,
+        specs: &[ShortcutBinding],
+    ) -> Result<Vec<ShortcutBinding>, ShortcutError> {
+        if specs.is_empty() {
+            return Ok(Vec::new());
+        }
         let _operation = self.operation_lock.lock().await;
         let (portal, session) = {
             let state = self.state.lock().await;
@@ -494,13 +526,15 @@ impl PortalClient for AshpdPortalClient {
             (active.portal.clone(), active.session.clone())
         };
 
-        let shortcut = NewShortcut::new(
-            show_search_shortcut_id(),
-            show_search_shortcut_description(),
-        )
-        .preferred_trigger(Some(preferred_trigger));
+        let shortcuts: Vec<NewShortcut> = specs
+            .iter()
+            .map(|spec| {
+                NewShortcut::new(spec.id.as_str(), spec.description.as_str())
+                    .preferred_trigger(Some(spec.preferred_trigger.as_str()))
+            })
+            .collect();
         let request = portal
-            .bind_shortcuts(session.as_ref(), &[shortcut], None, Default::default())
+            .bind_shortcuts(session.as_ref(), &shortcuts, None, Default::default())
             .await
             .map_err(bind_error)?;
         let response = request.response().map_err(bind_error)?;
