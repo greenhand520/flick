@@ -15,6 +15,8 @@ pub enum MatchTier {
     Description,
     /// 非词首的子串命中。
     Inner,
+    /// 任意位置按顺序出现的散列子序列命中（如 `apsr` → `AppSearch`）。
+    Subsequence,
     /// 拼音前缀命中（阶段 2）。
     PrefixPinyin,
     /// 两字及以上的纯首字母缩写完全命中（阶段 2）。
@@ -33,6 +35,7 @@ impl MatchTier {
         match self {
             Self::Description => 100.0,
             Self::Inner => 300.0,
+            Self::Subsequence => 180.0,
             Self::PrefixPinyin => 520.0,
             Self::ShortAcronymExact => 550.0,
             Self::PrefixLiteral => 600.0,
@@ -461,6 +464,35 @@ fn match_single(
                 tier: MatchTier::Inner,
                 range: Some(range),
             });
+        }
+        // 兜底：任意位置的散列子序列（不要求落在词首），档位低于子串命中。
+        if let Some(range) = subsequence_range(text, query) {
+            return Some(TextMatch {
+                tier: MatchTier::Subsequence,
+                range: Some(range),
+            });
+        }
+    }
+
+    None
+}
+
+/// 任意位置的子序列匹配；返回首字符到末字符的字符区间。
+fn subsequence_range(text: &str, query: &str) -> Option<(usize, usize)> {
+    let mut query_chars = query.chars().peekable();
+    let mut start_char = None;
+    let mut end_char = 0;
+
+    for (char_index, ch) in text.chars().enumerate() {
+        if query_chars.peek().copied() == Some(ch) {
+            if start_char.is_none() {
+                start_char = Some(char_index);
+            }
+            end_char = char_index + 1;
+            query_chars.next();
+            if query_chars.peek().is_none() {
+                return Some((start_char?, end_char));
+            }
         }
     }
 
@@ -988,5 +1020,23 @@ mod tests {
             select_input(&both, &many).is_some(),
             "同时声明 File 与 Files 时多文件放行"
         );
+    }
+
+    #[test]
+    fn scattered_subsequence_matches_with_low_tier() {
+        let found = match_text("AppSearch", "apsr", true, true).expect("应命中散列子序列");
+        assert_eq!(found.tier, MatchTier::Subsequence);
+        assert_eq!(found.range, Some((0, 7)));
+    }
+
+    #[test]
+    fn prefix_beats_scattered_subsequence() {
+        let found = match_text("AppSearch", "app", true, true).expect("应命中");
+        assert_eq!(found.tier, MatchTier::PrefixLiteral);
+    }
+
+    #[test]
+    fn subsequence_requires_order() {
+        assert!(match_text("AppSearch", "rsap", true, true).is_none());
     }
 }
