@@ -197,6 +197,8 @@ async fn build_dispatcher_with_lifecycle(
             coordinator,
             intent_tx,
             portal,
+            hotkeys: None,
+            hotkey_store: None,
             socket_path: std::path::PathBuf::from("/tmp/flick-bootstrap-test.sock"),
             lifecycle,
         },
@@ -630,4 +632,76 @@ async fn ipc_trigger_command_is_equivalent_to_invoke() {
         IpcResult::Ok(value) => assert_eq!(value["echo"], "legacy"),
         other => panic!("expected echo data, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn hotkey_commands_manage_and_persist_bindings() {
+    let (coordinator, runtime, _events) = build_test_stack().await;
+    let runtime = Arc::new(TestRuntimeAdapter { runtime }) as Arc<dyn RuntimePort>;
+    let (intent_tx, _intent_rx) = mpsc::unbounded_channel();
+    let invocation = flick_application::invocation::InvocationService::new(Arc::clone(&runtime));
+    let hotkeys = Arc::new(flick_application::HotkeyService::new(
+        flick_application::invocation::InvocationService::new(Arc::clone(&runtime)),
+        Vec::new(),
+    ));
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(flick_data::HotkeyStore::with_path(
+        dir.path().join("hotkeys.json"),
+    ));
+    let dispatcher = bootstrap::DaemonIpcDispatcher {
+        invocation,
+        runtime,
+        settings: None,
+        coordinator,
+        intent_tx,
+        portal: None,
+        hotkeys: Some(Arc::clone(&hotkeys)),
+        hotkey_store: Some(Arc::clone(&store)),
+        socket_path: std::path::PathBuf::from("/tmp/flick-hotkeys-test.sock"),
+        lifecycle: lifecycle::DaemonLifecycle::new(),
+    };
+
+    let target = InvocationTarget::action(ActionId::from_static("flick.builtin.echo.v1.echo"));
+    let result = dispatcher
+        .dispatch(IpcCommand::HotkeySet {
+            id: Some("dev".into()),
+            shortcut: "ctrl+alt+d".into(),
+            target: target.clone(),
+            label: "开发环境".into(),
+        })
+        .await;
+    assert!(matches!(result, IpcResult::Ok(_)), "set failed: {result:?}");
+    assert_eq!(hotkeys.bindings()[0].shortcut, "Ctrl+Alt+D");
+    assert_eq!(store.load().unwrap().len(), 1, "binding should be persisted");
+
+    // 同一个快捷键绑到另一个目标必须被拒绝。
+    let conflict = dispatcher
+        .dispatch(IpcCommand::HotkeySet {
+            id: Some("other".into()),
+            shortcut: "Ctrl+Alt+D".into(),
+            target,
+            label: "冲突".into(),
+        })
+        .await;
+    assert!(matches!(
+        conflict,
+        IpcResult::Error {
+            code: IpcErrorCode::InvalidInput,
+            ..
+        }
+    ));
+
+    match dispatcher.dispatch(IpcCommand::HotkeysList).await {
+        IpcResult::Ok(value) => assert_eq!(value[0]["id"], "dev"),
+        other => panic!("expected list, got {other:?}"),
+    }
+
+    match dispatcher
+        .dispatch(IpcCommand::HotkeyRemove { id: "dev".into() })
+        .await
+    {
+        IpcResult::Ok(value) => assert_eq!(value["removed"], true),
+        other => panic!("expected removal, got {other:?}"),
+    }
+    assert!(store.load().unwrap().is_empty());
 }
