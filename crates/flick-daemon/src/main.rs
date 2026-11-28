@@ -112,15 +112,19 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
     use tokio::sync::mpsc;
 
     /// 启动时自动绑定 show-search（会弹一次系统授权；可用 FLICK_DISABLE_AUTO_BIND=1 关闭）。
-    fn spawn_startup_auto_bind(portal: Arc<PortalShortcutAdapter>) {
+    fn spawn_startup_auto_bind(
+        portal: Arc<PortalShortcutAdapter>,
+        hotkeys: Arc<flick_application::HotkeyService>,
+    ) {
         if std::env::var_os("FLICK_DISABLE_AUTO_BIND").is_some() {
             return;
         }
         tokio::spawn(async move {
             let trigger = flick_adapters_linux::session::show_search_preferred_trigger();
-            match portal.configure_search_shortcut(trigger).await {
-                Ok(binding) => {
-                    tracing::info!(?binding, "Portal show-search shortcut bound at startup")
+            let specs = crate::bootstrap::shortcut_specs(&hotkeys.bindings(), trigger);
+            match portal.bind_all(specs).await {
+                Ok(bindings) => {
+                    tracing::info!(count = bindings.len(), "Portal shortcuts bound at startup")
                 }
                 Err(error) => tracing::warn!(
                     ?error,
@@ -190,7 +194,19 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                 let runtime_port = Arc::new(bootstrap::RuntimeAdapter {
                     runtime: runtime.clone(),
                 }) as Arc<dyn RuntimePort>;
-                let coordinator = Arc::new(ApplicationCoordinator::new(runtime_port, event_sink));
+                let coordinator =
+                    Arc::new(ApplicationCoordinator::new(Arc::clone(&runtime_port), event_sink));
+
+                // 全局快捷键：绑定存于 <data>/hotkeys.json，触发统一走 InvocationService。
+                let hotkey_store = Arc::new(flick_data::HotkeyStore::new(&dirs));
+                let hotkey_bindings = hotkey_store.load().unwrap_or_else(|error| {
+                    tracing::warn!(%error, "加载快捷键绑定失败，按空列表启动");
+                    Vec::new()
+                });
+                let hotkeys = Arc::new(flick_application::HotkeyService::new(
+                    flick_application::invocation::InvocationService::new(Arc::clone(&runtime_port)),
+                    hotkey_bindings,
+                ));
 
                 // 设置系统先于 UI 工作线程初始化：UI 线程要处理 `SetTheme`，
                 // 还要把设置变更热转发给 shell（主题、结果条数上限）。
@@ -277,6 +293,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                 let portal = Arc::new(PortalShortcutAdapter::new_with_client(
                     Arc::new(bootstrap::ChannelIntentSink {
                         tx: intent_tx.clone(),
+                        hotkeys: Some(Arc::clone(&hotkeys)),
                     }),
                     Arc::new(AshpdPortalClient::new()),
                 ));
@@ -287,7 +304,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                         // BindShortcuts，会弹一次系统授权对话框。放到后台任务里
                         // 执行，避免阻塞 IPC/UI 启动。设置 FLICK_DISABLE_AUTO_BIND=1
                         // 可关闭自动绑定（改用 `flick shortcuts configure`）。
-                        spawn_startup_auto_bind(Arc::clone(&portal));
+                        spawn_startup_auto_bind(Arc::clone(&portal), Arc::clone(&hotkeys));
                     }
                     Err(error) => {
                         let snapshot = portal.diagnostics().await;
@@ -301,6 +318,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                         // 后台有限次重试，成功后自动绑定（FLICK_DISABLE_PORTAL_RETRY=1 可关闭）。
                         if std::env::var_os("FLICK_DISABLE_PORTAL_RETRY").is_none() {
                             let retry_portal = Arc::clone(&portal);
+                            let retry_hotkeys = Arc::clone(&hotkeys);
                             tokio::spawn(async move {
                                 for attempt in 1..=10u32 {
                                     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
@@ -311,7 +329,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                                 attempt,
                                                 "Portal reconnected after startup race"
                                             );
-                                            spawn_startup_auto_bind(retry_portal);
+                                            spawn_startup_auto_bind(retry_portal, retry_hotkeys);
                                             return;
                                         }
                                         Err(retry_error) => tracing::debug!(
@@ -350,6 +368,8 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                     host_event_tx.clone(),
                     intent_tx,
                     Some(Arc::clone(&portal)),
+                    Some(Arc::clone(&hotkeys)),
+                    Some(Arc::clone(&hotkey_store)),
                     socket_path.clone(),
                     lifecycle.clone(),
                 );

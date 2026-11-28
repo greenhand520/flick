@@ -205,3 +205,46 @@ fn invoke_surface_target_roundtrips() {
 fn needs_input_error_code_string_is_stable() {
     assert_eq!(IpcErrorCode::NeedsInput.as_str(), "needs_input");
 }
+
+#[test]
+fn hotkey_commands_roundtrip_over_msgpack() {
+    let set = IpcRequestEnvelope {
+        protocol_version: IPC_PROTOCOL_VERSION,
+        request_id: "h1".into(),
+        command: IpcCommand::HotkeySet {
+            id: Some("dev".into()),
+            shortcut: "Ctrl+Alt+D".into(),
+            target: flick_domain::InvocationTarget::action(flick_domain::ActionId::from_static(
+                "flick.builtin.echo.v1.echo",
+            )),
+            label: "开发环境".into(),
+        },
+    };
+    let bytes = encode(&set).unwrap();
+    let back: IpcRequestEnvelope = decode(&bytes[4..]).unwrap();
+    match back.command {
+        IpcCommand::HotkeySet {
+            id,
+            shortcut,
+            target,
+            label,
+        } => {
+            assert_eq!(id.as_deref(), Some("dev"));
+            assert_eq!(shortcut, "Ctrl+Alt+D");
+            assert_eq!(label, "开发环境");
+            assert!(matches!(target, flick_domain::InvocationTarget::Action { .. }));
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+
+    for command in [IpcCommand::HotkeysList, IpcCommand::HotkeyRemove { id: "dev".into() }] {
+        let env = IpcRequestEnvelope {
+            protocol_version: IPC_PROTOCOL_VERSION,
+            request_id: "h2".into(),
+            command,
+        };
+        let bytes = encode(&env).unwrap();
+        let back: IpcRequestEnvelope = decode(&bytes[4..]).unwrap();
+        assert_eq!(back.protocol_version, IPC_PROTOCOL_VERSION);
+    }
+}

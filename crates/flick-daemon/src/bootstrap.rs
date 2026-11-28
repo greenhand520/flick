@@ -8,9 +8,10 @@ use flick_adapters_linux::portal::{IntentSink, PortalShortcutAdapter};
 use flick_adapters_linux::session::ShortcutError;
 use flick_adapters_linux::shortcut_state::{PortalSnapshot, ShortcutState};
 use flick_application::coordinator::ApplicationCoordinator;
+use flick_application::hotkeys::HotkeyService;
 use flick_application::invocation::InvocationService;
 use flick_application::ports::{HostEventSink, RuntimePort};
-use flick_data::StorageManager;
+use flick_data::{HotkeyStore, StorageManager};
 use flick_domain::*;
 use flick_ipc::message::*;
 use flick_ipc::server::IpcServer;
@@ -96,12 +97,59 @@ impl HostEventSink for ChannelEventSink {
 
 pub struct ChannelIntentSink {
     pub tx: mpsc::UnboundedSender<UiIntent>,
+    /// 快捷键服务；`None` 时自定义快捷键只记录日志。
+    pub hotkeys: Option<Arc<HotkeyService>>,
 }
 
 impl IntentSink for ChannelIntentSink {
     fn send_intent(&self, intent: UiIntent) {
         let _ = self.tx.send(intent);
     }
+
+    fn activate_shortcut(&self, shortcut_id: &str) {
+        // show-search 保持切换面板语义，不进入快捷键服务。
+        if shortcut_id == flick_adapters_linux::session::show_search_shortcut_id() {
+            let _ = self.tx.send(UiIntent::ToggleSearchPanel);
+            return;
+        }
+        let Some(hotkeys) = self.hotkeys.clone() else {
+            debug!(shortcut_id, "no hotkey service; activation ignored");
+            return;
+        };
+        let shortcut_id = shortcut_id.to_string();
+        tokio::spawn(async move {
+            match hotkeys.dispatch(&shortcut_id).await {
+                Some(InvocationResult::Completed(outcome)) => {
+                    info!(?outcome, shortcut_id, "hotkey executed")
+                }
+                Some(result) => warn!(?result, shortcut_id, "hotkey returned non-completion"),
+                None => warn!(shortcut_id, "hotkey binding not found"),
+            }
+        });
+    }
+}
+
+/// 构造 Portal 需要的快捷键清单：show-search 加全部自定义绑定。
+pub fn shortcut_specs(
+    bindings: &[HotkeyBinding],
+    show_search_trigger: &str,
+) -> Vec<flick_adapters_linux::session::ShortcutBinding> {
+    use flick_adapters_linux::session::{
+        ShortcutBinding, show_search_shortcut_description, show_search_shortcut_id,
+    };
+    let mut specs = vec![ShortcutBinding {
+        id: show_search_shortcut_id().to_string(),
+        description: show_search_shortcut_description().to_string(),
+        preferred_trigger: show_search_trigger.to_string(),
+        actual_trigger: None,
+    }];
+    specs.extend(bindings.iter().map(|binding| ShortcutBinding {
+        id: binding.id.as_str().to_string(),
+        description: binding.label.clone(),
+        preferred_trigger: binding.shortcut.clone(),
+        actual_trigger: None,
+    }));
+    specs
 }
 
 // ─── IPC 调度器 ──────────────────────────────────────────────────────────
@@ -116,6 +164,10 @@ pub struct DaemonIpcDispatcher {
     #[allow(dead_code)]
     pub intent_tx: mpsc::UnboundedSender<UiIntent>,
     pub portal: Option<Arc<PortalShortcutAdapter>>,
+    /// 快捷键绑定服务；`None` 表示未启用。
+    pub hotkeys: Option<Arc<HotkeyService>>,
+    /// 快捷键持久化存储。
+    pub hotkey_store: Option<Arc<HotkeyStore>>,
     pub socket_path: PathBuf,
     pub lifecycle: DaemonLifecycle,
 }
@@ -187,12 +239,16 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                     };
                 };
 
-                match portal.configure_search_shortcut(&preferred_trigger).await {
-                    Ok(binding) => {
-                        info!("Portal shortcut configured");
+                let specs = match &self.hotkeys {
+                    Some(hotkeys) => shortcut_specs(&hotkeys.bindings(), &preferred_trigger),
+                    None => shortcut_specs(&[], &preferred_trigger),
+                };
+                match portal.bind_all(specs).await {
+                    Ok(bindings) => {
+                        info!(count = bindings.len(), "Portal shortcuts configured");
                         IpcResult::Ok(serde_json::json!({
                             "state": "bound",
-                            "shortcut": binding,
+                            "shortcut": bindings.first(),
                         }))
                     }
                     Err(error) => shortcut_configuration_error(error),
@@ -210,6 +266,66 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                     Ok(snapshot) => IpcResult::Ok(portal_snapshot_value(&snapshot)),
                     Err(error) => shortcut_configuration_error(error),
                 }
+            }
+            IpcCommand::HotkeysList => {
+                let Some(hotkeys) = &self.hotkeys else {
+                    return IpcResult::Error {
+                        code: IpcErrorCode::Internal,
+                        message: "快捷键服务不可用".into(),
+                    };
+                };
+                match serde_json::to_value(hotkeys.bindings()) {
+                    Ok(value) => IpcResult::Ok(value),
+                    Err(error) => IpcResult::Error {
+                        code: IpcErrorCode::Internal,
+                        message: error.to_string(),
+                    },
+                }
+            }
+            IpcCommand::HotkeySet {
+                id,
+                shortcut,
+                target,
+                label,
+            } => {
+                let Some(hotkeys) = &self.hotkeys else {
+                    return IpcResult::Error {
+                        code: IpcErrorCode::Internal,
+                        message: "快捷键服务不可用".into(),
+                    };
+                };
+                let id = id.unwrap_or_else(|| format!("hotkey-{}", InvocationId::new()));
+                match HotkeyBinding::new(id, &shortcut, target, label) {
+                    Ok(binding) => match hotkeys.set(binding) {
+                        Ok(()) => {
+                            self.persist_hotkeys();
+                            self.rebind_hotkeys().await;
+                            IpcResult::Ok(serde_json::json!({"state": "bound"}))
+                        }
+                        Err(error) => IpcResult::Error {
+                            code: IpcErrorCode::InvalidInput,
+                            message: error.to_string(),
+                        },
+                    },
+                    Err(error) => IpcResult::Error {
+                        code: IpcErrorCode::InvalidInput,
+                        message: error.to_string(),
+                    },
+                }
+            }
+            IpcCommand::HotkeyRemove { id } => {
+                let Some(hotkeys) = &self.hotkeys else {
+                    return IpcResult::Error {
+                        code: IpcErrorCode::Internal,
+                        message: "快捷键服务不可用".into(),
+                    };
+                };
+                let removed = hotkeys.remove(&id);
+                if removed {
+                    self.persist_hotkeys();
+                    self.rebind_hotkeys().await;
+                }
+                IpcResult::Ok(serde_json::json!({"removed": removed}))
             }
             IpcCommand::Shutdown => IpcResult::Ok(serde_json::json!({ "shutdown": true })),
             IpcCommand::Show => {
@@ -317,6 +433,30 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
 }
 
 impl DaemonIpcDispatcher {
+    /// 把当前绑定写回磁盘（失败只记日志）。
+    fn persist_hotkeys(&self) {
+        let (Some(store), Some(hotkeys)) = (&self.hotkey_store, &self.hotkeys) else {
+            return;
+        };
+        if let Err(error) = store.save(&hotkeys.bindings()) {
+            warn!(%error, "持久化快捷键绑定失败");
+        }
+    }
+
+    /// 把当前绑定重新交给 Portal（失败只记日志）。
+    async fn rebind_hotkeys(&self) {
+        let (Some(portal), Some(hotkeys)) = (&self.portal, &self.hotkeys) else {
+            return;
+        };
+        let specs = shortcut_specs(
+            &hotkeys.bindings(),
+            flick_adapters_linux::session::show_search_preferred_trigger(),
+        );
+        match portal.bind_all(specs).await {
+            Ok(bound) => info!(count = bound.len(), "快捷键已重新绑定"),
+            Err(error) => warn!(?error, "重新绑定快捷键失败"),
+        }
+    }
     /// 以 CLI 来源执行一次统一调用，并把结果映射为 IPC 结果。
     async fn invoke_cli(&self, target: InvocationTarget) -> IpcResult {
         let request = InvocationRequest {
@@ -698,6 +838,8 @@ pub fn create_ipc_dispatcher(
     _host_event_tx: mpsc::UnboundedSender<HostToUi>,
     intent_tx: mpsc::UnboundedSender<UiIntent>,
     portal: Option<Arc<PortalShortcutAdapter>>,
+    hotkeys: Option<Arc<HotkeyService>>,
+    hotkey_store: Option<Arc<HotkeyStore>>,
     socket_path: PathBuf,
     lifecycle: DaemonLifecycle,
 ) -> Arc<DaemonIpcDispatcher> {
@@ -710,6 +852,8 @@ pub fn create_ipc_dispatcher(
         coordinator,
         intent_tx,
         portal,
+        hotkeys,
+        hotkey_store,
         socket_path,
         lifecycle,
     })
@@ -828,6 +972,8 @@ pub async fn run_headless(socket_path: PathBuf) -> Result<(), String> {
         coordinator,
         host_event_tx.clone(),
         intent_tx,
+        None,
+        None,
         None,
         socket_path.clone(),
         lifecycle.clone(),
