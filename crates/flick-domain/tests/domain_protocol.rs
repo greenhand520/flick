@@ -156,11 +156,18 @@ fn host_to_ui_round_trips() {
 fn execution_results_event_carries_generation_and_items() {
     let message = HostToUi::ExecutionResults {
         generation: QueryGeneration::INITIAL,
-        items: vec![RouteItem::action(
-            ActionId::from_static("test.apps.search"),
-            "应用",
-            0.5,
-        )],
+        items: vec![SearchResult {
+            id: "action:test.apps.search".into(),
+            title: "应用".into(),
+            subtitle: None,
+            icon: None,
+            score: 0.5,
+            target: InvocationTarget::action(ActionId::from_static("test.apps.search")),
+            group: None,
+            highlight: None,
+            execution: None,
+            facet: None,
+        }],
     };
     let json = serde_json::to_string(&message).unwrap();
     let back: HostToUi = serde_json::from_str(&json).unwrap();

@@ -792,7 +792,10 @@ impl Render for AppView {
 
                     // 标题：有 `matched_range` 时把命中片段单独染成高亮块。
                     if let Some((before, matched, after)) =
-                        split_title_by_range(&item.title, item.matched_range)
+                        split_title_by_range(
+                        &item.title,
+                        item.highlight.as_ref().map(|h| (h.start, h.end)),
+                    )
                     {
                         // 选中行背景本身即 `selected_bg`，高亮块改用 `surface` 反衬，避免同色。
                         let chip_bg = if selected { ui.surface } else { ui.selected_bg };

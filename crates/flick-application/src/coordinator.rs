@@ -8,10 +8,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use flick_domain::{
-    ActionError, ActionId, ActionInput, ActionOutcome, Caller, Deadline, HostToUi, InputContext,
-    InvocationRequest, InvocationResult, InvocationSource, InvocationTarget, QueryGeneration,
-    RouteItem, UiIntent, UiToHost,
+    ActionError, ActionId, ActionOutcome, Caller, Deadline, HostToUi, InputContext, InvocationRequest,
+    InvocationResult, InvocationSource, InvocationTarget, QueryGeneration, UiIntent, UiToHost,
 };
+
+use flick_search::project_route_item;
 
 use crate::invocation::InvocationService;
 use crate::ports::{HostEventSink, RuntimePort};
@@ -91,27 +92,23 @@ fn same_target(left: &InvocationTarget, right: &InvocationTarget) -> bool {
 }
 
 impl RouteSnapshot {
-    /// 并入一次已发出的路由结果。
-    fn record(&mut self, generation: QueryGeneration, items: &[RouteItem]) {
+    /// 并入一次已发出的结果集。
+    fn record(&mut self, generation: QueryGeneration, items: &[flick_domain::SearchResult]) {
         self.latest_generation = Some(match self.latest_generation {
             Some(latest) if latest >= generation => latest,
             _ => generation,
         });
         for item in items {
-            let target = InvocationTarget::action_with_input(
-                item.action_id.clone(),
-                ActionInput::none(),
-            );
             match self
                 .entries
                 .iter_mut()
-                .find(|entry| entry.generation == generation && entry.result_id == item.item_id)
+                .find(|entry| entry.generation == generation && entry.result_id == item.id)
             {
-                Some(entry) => entry.target = target,
+                Some(entry) => entry.target = item.target.clone(),
                 None => self.entries.push(SnapshotEntry {
                     generation,
-                    result_id: item.item_id.clone(),
-                    target,
+                    result_id: item.id.clone(),
+                    target: item.target.clone(),
                 }),
             }
         }
@@ -182,14 +179,17 @@ impl ApplicationCoordinator {
                     // 有更新的查询取代了此查询 —— 静默丢弃。
                     return;
                 }
+                // 协议层统一用 `SearchResult`；`RouteItem` 只是 runtime 内部形态。
+                let results: Vec<flick_domain::SearchResult> =
+                    action_items.iter().map(project_route_item).collect();
                 // 留下快照供后续 `Invoke` 做候选身份校验（§12.2-3）。
                 // 快照只记录 action candidates：执行项走 `ExecutionActivated` 分支。
                 if let Ok(mut snapshot) = self.routes.lock() {
-                    snapshot.record(generation, &action_items);
+                    snapshot.record(generation, &results);
                 }
                 self.sink.send(HostToUi::Routes {
                     generation,
-                    items: action_items,
+                    items: results,
                 });
 
                 // 阶段二：搜索阶段执行放到后台任务，让更新的代次能立刻取消在途搜索
@@ -202,9 +202,11 @@ impl ApplicationCoordinator {
                     if execution_items.is_empty() || !tracker.is_current(generation) {
                         return;
                     }
+                    let results: Vec<flick_domain::SearchResult> =
+                        execution_items.iter().map(project_route_item).collect();
                     sink.send(HostToUi::ExecutionResults {
                         generation,
-                        items: execution_items,
+                        items: results,
                     });
                 });
             }

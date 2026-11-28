@@ -301,9 +301,12 @@ async fn coordinator_invoke_from_ui_returns_completion() {
             assert_eq!(generation, QueryGeneration::INITIAL);
             let echo = items
                 .iter()
-                .find(|item| item.action_id.as_str() == "flick.builtin.echo.v1.echo")
+                .find(|item| {
+                    item.target.action_id().map(ActionId::as_str)
+                        == Some("flick.builtin.echo.v1.echo")
+                })
                 .expect("echo candidate");
-            echo.item_id.clone()
+            echo.id.clone()
         }
         other => panic!("expected Routes, got {other:?}"),
     };

@@ -1988,6 +1988,7 @@ dependencies = [
  "flick-builtins",
  "flick-domain",
  "flick-runtime",
+ "flick-search",
  "flick-ui",
  "gpui-kit",
  "tokio",
