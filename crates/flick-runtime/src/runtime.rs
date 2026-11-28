@@ -149,6 +149,8 @@ pub struct ActionRuntime {
     secrets: Arc<std::sync::RwLock<Option<Arc<dyn SettingSecretReader>>>>,
     /// 插件目录提供者；构造时注入，插件动作始终可用。
     paths: Arc<dyn PluginPaths>,
+    /// 插件目录快照；注册与依赖解析后刷新，供插件页动作读取单个插件贡献。
+    catalog: Arc<std::sync::RwLock<Arc<crate::catalog::CatalogSnapshot>>>,
 }
 
 /// 一次动作调用所需的最小运行时上下文。
@@ -171,6 +173,8 @@ struct InvocationCore {
     secrets: Arc<std::sync::RwLock<Option<Arc<dyn SettingSecretReader>>>>,
     /// 插件目录提供者（与运行时共享）。
     paths: Arc<dyn PluginPaths>,
+    /// 插件目录快照（与运行时共享；插件页动作读取）。
+    catalog: Arc<std::sync::RwLock<Arc<crate::catalog::CatalogSnapshot>>>,
 }
 
 impl ActionRuntime {
@@ -187,6 +191,9 @@ impl ActionRuntime {
             settings: Arc::new(std::sync::RwLock::new(None)),
             secrets: Arc::new(std::sync::RwLock::new(None)),
             paths,
+            catalog: Arc::new(std::sync::RwLock::new(Arc::new(
+                crate::catalog::CatalogSnapshot::default(),
+            ))),
         }
     }
 
@@ -200,6 +207,7 @@ impl ActionRuntime {
             settings: Arc::clone(&self.settings),
             secrets: Arc::clone(&self.secrets),
             paths: Arc::clone(&self.paths),
+            catalog: Arc::clone(&self.catalog),
         }
     }
 
@@ -243,6 +251,12 @@ impl ActionRuntime {
             Arc::clone(&self.paths),
         )
         .with_secrets(self.secrets.read().unwrap().clone())
+        .with_catalog({
+            let guard = self.catalog.read().unwrap();
+            let inner: Arc<crate::catalog::CatalogSnapshot> = Arc::clone(&*guard);
+            let snapshot: Arc<dyn flick_domain::PluginCatalog> = inner;
+            Some(snapshot)
+        })
     }
 
     /// 订阅某插件的设置变更。
@@ -287,7 +301,15 @@ impl ActionRuntime {
         plugin: &dyn Plugin,
     ) -> Result<(), PluginRegistrationError> {
         let mut registry = self.registry.write().await;
-        registry.register_plugin(plugin)
+        let result = registry.register_plugin(plugin);
+        self.refresh_catalog(&registry);
+        result
+    }
+
+    /// 用最新注册表刷新插件目录快照。
+    fn refresh_catalog(&self, registry: &ActionRegistry) {
+        let snapshot = registry.catalog_snapshot();
+        *self.catalog.write().unwrap() = snapshot;
     }
 
     /// 启动时统一激活所有有生命周期的插件；单个失败只记录，不阻止其它插件。
@@ -311,7 +333,9 @@ impl ActionRuntime {
     /// `DependencyMissing` 错误，不短路。
     pub async fn resolve_dependencies(&self) -> Vec<PluginRegistrationError> {
         let mut registry = self.registry.write().await;
-        registry.resolve_dependencies()
+        let errors = registry.resolve_dependencies();
+        self.refresh_catalog(&registry);
+        errors
     }
 
     /// 查询某插件的依赖解析结果；未注册或没有依赖时返回空。
@@ -606,7 +630,13 @@ impl InvocationCore {
             &plugin_id,
             Arc::clone(&self.paths),
         )
-        .with_secrets(self.secrets.read().unwrap().clone());
+        .with_secrets(self.secrets.read().unwrap().clone())
+        .with_catalog({
+            let guard = self.catalog.read().unwrap();
+            let inner: Arc<crate::catalog::CatalogSnapshot> = Arc::clone(&guard);
+            let snapshot: Arc<dyn flick_domain::PluginCatalog> = inner;
+            Some(snapshot)
+        });
 
         // 存入活动映射，以便 `cancel()` 能找到它。
         // 用守卫托管清理：即使本 future 中途被丢弃，也会移除条目。
@@ -716,6 +746,75 @@ impl InvocationCore {
             session_id: Some(session_id),
             needs_search,
         }
+    }
+}
+
+impl ActionRuntime {
+    /// 检索插件本身，产出两行结果：打开插件页 / 浏览插件动作。
+    ///
+    /// 两行都是普通 Action 目标（输入为插件 id），复用已有的
+    /// Action → `OpenSurface` 通路，不需要额外的 Surface 打开接口。
+    pub async fn search_plugins(
+        &self,
+        context: &flick_domain::InputContext,
+    ) -> Vec<flick_domain::SearchResult> {
+        let matches = self.registry.read().await.search_plugins(context);
+        matches
+            .into_iter()
+            .flat_map(|plugin| {
+                let plugin_id = plugin.plugin_id.clone();
+                let icon = plugin.icon.as_deref().map(|value| {
+                    if value.trim_start().starts_with("<svg") {
+                        flick_domain::IconRef::Svg(value.to_string())
+                    } else {
+                        flick_domain::IconRef::Path(value.to_string())
+                    }
+                });
+                let highlight = plugin.matched_range.map(|(start, end)| {
+                    flick_domain::SearchHighlight {
+                        field: plugin.matched_field,
+                        start,
+                        end,
+                    }
+                });
+                [
+                    flick_domain::SearchResult {
+                        id: format!("plugin:{plugin_id}:open"),
+                        title: plugin.name.clone(),
+                        subtitle: Some("插件 · 查看贡献".to_string()),
+                        icon: icon.clone(),
+                        score: plugin.score,
+                        target: flick_domain::InvocationTarget::action_with_input(
+                            flick_domain::ActionId::from_static(
+                                flick_domain::PLUGIN_PAGE_OPEN_ACTION_ID,
+                            ),
+                            flick_domain::ActionInput::plain_text(plugin_id.clone()),
+                        ),
+                        group: Some("插件".to_string()),
+                        highlight: highlight.clone(),
+                        execution: None,
+                        facet: None,
+                    },
+                    flick_domain::SearchResult {
+                        id: format!("plugin:{plugin_id}:browse"),
+                        title: format!("{} · 浏览动作", plugin.name),
+                        subtitle: Some("插件 · 仅看该插件的动作".to_string()),
+                        icon: icon.clone(),
+                        score: plugin.score - 0.001,
+                        target: flick_domain::InvocationTarget::action_with_input(
+                            flick_domain::ActionId::from_static(
+                                flick_domain::PLUGIN_PAGE_BROWSE_ACTION_ID,
+                            ),
+                            flick_domain::ActionInput::plain_text(plugin_id.clone()),
+                        ),
+                        group: Some("插件".to_string()),
+                        highlight,
+                        execution: None,
+                        facet: None,
+                    },
+                ]
+            })
+            .collect()
     }
 }
 
