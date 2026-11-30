@@ -307,7 +307,7 @@ fn fallback_panel_window_bounds(bounds: Bounds<Pixels>) -> WindowBounds {
             ))
         }
         None => {
-            tracing::debug!("显示器探测不可用，回退最大化建窗");
+            tracing::debug!("display probe unavailable; falling back to maximized window");
             WindowBounds::Maximized(bounds)
         }
     }

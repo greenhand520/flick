@@ -128,14 +128,14 @@ fn render_tray_icon_uncached() -> Icon {
     let tree = match resvg::usvg::Tree::from_str(crate::flick_icon::FLICK_ICON_SVG, &options) {
         Ok(tree) => tree,
         Err(error) => {
-            tracing::warn!(%error, "托盘图标解析失败，使用无图标");
+            tracing::warn!(%error, "failed to parse tray icon; continuing without icon");
             return blank();
         }
     };
     let mut pixmap = match resvg::tiny_skia::Pixmap::new(size, size) {
         Some(pixmap) => pixmap,
         None => {
-            tracing::warn!("托盘图标画布创建失败");
+            tracing::warn!("failed to create tray icon canvas");
             return blank();
         }
     };
@@ -253,12 +253,12 @@ pub fn spawn_tray(events: UnboundedSender<TrayEvent>) -> Result<(), TrayError> {
         // `watcher_offline` 回调，避免 GNOME 未装扩展时 spawn 直接失败。
         match tray.assume_sni_available(true).spawn().await {
             Ok(handle) => {
-                tracing::info!("系统托盘已启动");
+                tracing::info!("system tray started");
                 // 持有 handle 让托盘服务活到进程退出。
                 let _keep_alive = handle;
                 std::future::pending::<()>().await;
             }
-            Err(error) => tracing::warn!(%error, "系统托盘启动失败，继续无托盘运行"),
+            Err(error) => tracing::warn!(%error, "failed to start system tray; continuing without tray"),
         }
     });
     Ok(())
@@ -422,7 +422,7 @@ mod tests {
         let about = menu_spec()
             .into_iter()
             .find(|spec| spec.id == Some("about"))
-            .expect("「关于」项必须存在");
+            .expect("the About item must exist");
         assert_eq!(about.label, format!("关于（v{TRAY_VERSION}）"));
         assert!(about.label.contains(env!("CARGO_PKG_VERSION")));
     }

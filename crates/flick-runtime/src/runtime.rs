@@ -221,7 +221,7 @@ impl ActionRuntime {
         if let Ok(mut registry) = self.registry.try_write() {
             registry.set_usage_store(store);
         } else {
-            tracing::warn!("设置使用频率存储失败：注册表正被写入");
+            tracing::warn!("failed to persist usage frequency: registry is being written");
         }
     }
 

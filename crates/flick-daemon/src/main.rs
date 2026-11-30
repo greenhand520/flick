@@ -169,7 +169,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                     Ok(dirs) => dirs,
                     Err(error) => {
                         let message = format!("DataDirectories: {error}");
-                        tracing::error!(%error, "无法解析数据目录，拒绝启动");
+                        tracing::error!(%error, "failed to resolve data directory; refusing to start");
                         *background_error_for_thread
                             .lock()
                             .expect("background error mutex poisoned") = Some(message);
@@ -189,7 +189,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                 // 外部插件（cargo xtask plugins sync 生成的桥接 crate）。
                 let external = flick_plugin_bridges::register_all(&runtime).await;
                 if external > 0 {
-                    tracing::info!(count = external, "已注册外部插件");
+                    tracing::info!(count = external, "registered external plugins");
                 }
                 runtime.activate_all_plugins().await;
 
@@ -205,7 +205,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                 // 全局快捷键：绑定存于 <data>/hotkeys.json，触发统一走 InvocationService。
                 let hotkey_store = Arc::new(flick_data::HotkeyStore::new(&dirs));
                 let hotkey_bindings = hotkey_store.load().unwrap_or_else(|error| {
-                    tracing::warn!(%error, "加载快捷键绑定失败，按空列表启动");
+                    tracing::warn!(%error, "failed to load hotkey bindings; starting with an empty list");
                     Vec::new()
                 });
                 let hotkeys = Arc::new(flick_application::HotkeyService::new(
@@ -246,7 +246,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                             mode.as_str().to_string(),
                                         );
                                         if let Err(error) = service.set(&key, value) {
-                                            tracing::warn!(%error, "持久化主题设置失败");
+                                            tracing::warn!(%error, "failed to persist theme setting");
                                         }
                                     }
                                 }
@@ -283,7 +283,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                                     break;
                                                 }
                                                 TrayAction::Placeholder(name) => {
-                                                    tracing::info!(menu = name, "托盘菜单项尚未实现");
+                                                    tracing::info!(menu = name, "tray menu item not implemented yet");
                                                 }
                                             },
                                             None => break,
@@ -292,7 +292,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                 }
                             });
                         }
-                        Err(error) => tracing::warn!(%error, "系统托盘未启动"),
+                        Err(error) => tracing::warn!(%error, "system tray not started"),
                     }
                 }
                 let portal = Arc::new(PortalShortcutAdapter::new_with_client(
