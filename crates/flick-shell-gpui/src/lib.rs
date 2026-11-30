@@ -166,6 +166,7 @@ fn open_panel_window(
     clipboard_watch: clipboard_watch::ClipboardWatch,
     initial: ThemeMode,
     result_limit: usize,
+    native_surfaces: std::sync::Arc<flick_ui::native::NativeSurfaceRegistry>,
 ) -> Result<AnyWindowHandle, String> {
     // GNOME/Wayland 下 `primary_display()` 在窗口创建前可能返回 None；此时退回
     // `displays()` 的第一块显示器，否则窗口会退化成 1280×800，四周露出一大片
@@ -214,6 +215,8 @@ fn open_panel_window(
     let detach_tx1 = detach_tx.clone();
     let theme_tx1 = theme_tx.clone();
     let clipboard_watch1 = clipboard_watch.clone();
+    let native_surfaces1 = native_surfaces.clone();
+    let native_surfaces2 = native_surfaces.clone();
     let result = app.open_window(options, move |window, cx| {
         cx.new(|cx| {
             AppView::new(
@@ -224,6 +227,7 @@ fn open_panel_window(
                 clipboard_watch1,
                 initial,
                 result_limit,
+                native_surfaces1,
                 window,
                 cx,
             )
@@ -268,6 +272,7 @@ fn open_panel_window(
                         clipboard_watch,
                         initial,
                         result_limit,
+                        native_surfaces2,
                         window,
                         cx,
                     )
@@ -398,6 +403,7 @@ pub fn run_with_theme(
             theme: initial,
             ..ShellConfig::default()
         },
+        std::sync::Arc::new(flick_ui::native::NativeSurfaceRegistry::new()),
     );
 }
 
@@ -424,6 +430,7 @@ pub fn run_with_config(
     host_tx: mpsc::UnboundedSender<UiToHost>,
     host_rx: mpsc::UnboundedReceiver<HostToUi>,
     config: ShellConfig,
+    native_surfaces: std::sync::Arc<flick_ui::native::NativeSurfaceRegistry>,
 ) {
     let initial = config.theme;
     let result_limit = config.result_limit;
@@ -518,6 +525,7 @@ pub fn run_with_config(
                                                 clipboard_watch.clone(),
                                                 current_theme,
                                                 current_limit,
+                                                native_surfaces.clone(),
                                             )
                                         }) {
                                             Ok(h) => handle = Some(h),

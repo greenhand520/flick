@@ -19,6 +19,7 @@ use flick_domain::{
     ActionOutcome, FileInput, HostToUi, ImageData, InputSource, SearchInputSnapshot,
     SurfaceEventKind, SurfaceNode, UiInputKind, UiToHost,
 };
+use flick_ui::native::{NativeSurface, NativeSurfaceRegistry};
 use flick_ui::render::{InputWidgetSpec, col, render_surface_with_inputs};
 use flick_ui::style::SurfaceStyle;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -84,6 +85,12 @@ pub struct AppView {
     weak_self: WeakEntity<AppView>,
     /// 文本粘贴标记：由 `Input::on_paste` 设置，随后 `InputEvent::Change` 消费。
     paste_text_pending: Rc<Cell<bool>>,
+    /// 原生 Surface 注册表（由宿主启动时注入）。
+    native_surfaces: Arc<NativeSurfaceRegistry>,
+    /// 当前已创建的原生 Surface 与其会话（会话变化时重建）。
+    native: Option<(flick_domain::SurfaceSessionId, NativeSurface)>,
+    /// 上一次推送给原生 Surface 的搜索文本。
+    native_search: String,
 }
 
 /// 搜索框附带的非文本内容。
@@ -117,6 +124,7 @@ impl AppView {
         clipboard_watch: ClipboardWatch,
         initial: ThemeMode,
         result_limit: usize,
+        native_surfaces: Arc<NativeSurfaceRegistry>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -182,6 +190,9 @@ impl AppView {
             clipboard_watch,
             weak_self,
             paste_text_pending,
+            native_surfaces,
+            native: None,
+            native_search: String::new(),
         };
         // 打开即聚焦输入框，用户可直接输入。
         window.focus(&input_focus, cx);
@@ -704,40 +715,108 @@ impl Render for AppView {
                         .child(Label::new(err)),
                 );
             }
-            let session = self.state.panel.surface_session();
-            let host_tx = self.host_tx.clone();
-            let events: Arc<dyn Fn(SurfaceEventKind) + Send + Sync> = Arc::new(move |kind| {
-                if let Some(session_id) = session {
-                    let _ = host_tx.send(UiToHost::SurfaceEvent { session_id, kind });
-                }
-            });
-            // 可编辑控件来自缓存；缺失时 render 层退回只读样式。
-            let widgets = &self.widgets;
-            let input_widget = |spec: &InputWidgetSpec| {
-                widgets.get(spec.id).map(|entity| {
-                    Input::new(entity)
-                        .appearance(false)
-                        .cleanable(true)
-                        .with_size(gpui_kit::component::Size::Large)
-                        .w_full()
-                        .into_any_element()
-                })
+            // 优先使用原生工厂渲染；未注册则回退声明式。
+            let native_key = match &self.state.panel.last_outcome {
+                Some(ActionOutcome::OpenSurface {
+                    surface_id,
+                    plugin_id: Some(plugin_id),
+                    ..
+                }) => Some((plugin_id.clone(), surface_id.clone())),
+                _ => None,
             };
-            let rendered =
-                render_surface_with_inputs(&surface, &surface_style, events, &input_widget);
-            panel = panel.child(
-                div()
-                    .id("flick-surface")
-                    .w_full()
-                    .max_h(px(self.metrics.results_max_height))
-                    .overflow_y_scroll()
-                    .pt(px(self.metrics.content_gap))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                    )
-                    .child(rendered),
-            );
+            let mut native_rendered: Option<AnyElement> = None;
+            if let Some((plugin_id, surface_id)) = native_key {
+                if let Some(factory) = self.native_surfaces.lookup(&plugin_id, &surface_id) {
+                    let session = self.state.panel.surface_session();
+                    let needs_create = match (&self.native, session) {
+                        (Some((existing, _)), Some(current)) => *existing != current,
+                        _ => true,
+                    };
+                    let mut params = std::collections::BTreeMap::new();
+                    if let Some(ActionOutcome::OpenSurface { params: opened, .. }) =
+                        &self.state.panel.last_outcome
+                    {
+                        params = opened.clone();
+                    }
+                    if needs_create {
+                        let host = flick_ui::native::NativeSurfaceHost {
+                            close: Rc::new(|_cx: &mut gpui_kit::App| {}),
+                        };
+                        let init = flick_ui::native::NativeSurfaceInit {
+                            plugin_id: &plugin_id,
+                            surface_id: &surface_id,
+                            params: &params,
+                            style: &surface_style,
+                            catalog: None,
+                            host,
+                        };
+                        let created = factory.create(init, cx);
+                        if let Some(session) = session {
+                            self.native = Some((session, created));
+                        }
+                        self.native_search.clear();
+                    }
+                    if let Some((_, native)) = &self.native {
+                        if self.native_search != self.state.panel.query {
+                            if let Some(push) = &native.push_search {
+                                push(cx, &self.state.panel.query);
+                            }
+                            self.native_search = self.state.panel.query.clone();
+                        }
+                        native_rendered = Some(native.view.clone().into_any_element());
+                    }
+                }
+            }
+            if let Some(native) = native_rendered {
+                panel = panel.child(
+                    div()
+                        .id("flick-native-surface")
+                        .w_full()
+                        .max_h(px(self.metrics.results_max_height))
+                        .overflow_y_scroll()
+                        .pt(px(self.metrics.content_gap))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                        )
+                        .child(native),
+                );
+            } else {
+                let session = self.state.panel.surface_session();
+                let host_tx = self.host_tx.clone();
+                let events: Arc<dyn Fn(SurfaceEventKind) + Send + Sync> = Arc::new(move |kind| {
+                    if let Some(session_id) = session {
+                        let _ = host_tx.send(UiToHost::SurfaceEvent { session_id, kind });
+                    }
+                });
+                // 可编辑控件来自缓存；缺失时 render 层退回只读样式。
+                let widgets = &self.widgets;
+                let input_widget = |spec: &InputWidgetSpec| {
+                    widgets.get(spec.id).map(|entity| {
+                        Input::new(entity)
+                            .appearance(false)
+                            .cleanable(true)
+                            .with_size(gpui_kit::component::Size::Large)
+                            .w_full()
+                            .into_any_element()
+                    })
+                };
+                let rendered =
+                    render_surface_with_inputs(&surface, &surface_style, events, &input_widget);
+                panel = panel.child(
+                    div()
+                        .id("flick-surface")
+                        .w_full()
+                        .max_h(px(self.metrics.results_max_height))
+                        .overflow_y_scroll()
+                        .pt(px(self.metrics.content_gap))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                        )
+                        .child(rendered),
+                );
+            }
         } else {
             let has_results =
                 !self.state.panel.routes.is_empty() || self.state.panel.last_outcome.is_some();

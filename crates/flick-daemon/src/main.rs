@@ -442,7 +442,14 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
 
     tracing::info!("Launching GPUI on main thread");
     let shell_config = bootstrap::load_shell_config();
-    flick_shell_gpui::run_with_config(ui_cmd_tx, host_event_rx, shell_config);
+    let mut native_registry = flick_ui::native::NativeSurfaceRegistry::new();
+    flick_builtins_gui::register_native(&mut native_registry);
+    flick_shell_gpui::run_with_config(
+        ui_cmd_tx,
+        host_event_rx,
+        shell_config,
+        std::sync::Arc::new(native_registry),
+    );
     lifecycle.request_shutdown(ShutdownReason::ShellExited);
     let background_thread_panicked = bg_thread.join().is_err();
     if background_thread_panicked || background_panicked.load(Ordering::Acquire) {

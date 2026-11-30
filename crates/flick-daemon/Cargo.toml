@@ -14,11 +14,13 @@ flick-plugin = { path = "../flick-plugin" }
 flick-runtime = { path = "../flick-runtime" }
 flick-search = { path = "../flick-search" }
 flick-builtins = { path = "../flick-builtins" }
+flick-builtins-gui = { path = "../flick-builtins-gui" }
 flick-settings = { path = "../flick-settings" }
 flick-data = { path = "../flick-data" }
 flick-ipc = { path = "../flick-ipc" }
 flick-adapters-linux = { path = "../flick-adapters-linux" }
 flick-shell-gpui = { path = "../flick-shell-gpui" }
+flick-ui = { path = "../flick-ui", features = ["gpui"] }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 serde = { workspace = true }
