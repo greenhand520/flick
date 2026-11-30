@@ -188,16 +188,16 @@ impl Tray for FlickTray {
         TRAY_ID.to_string()
     }
 
+    fn activate(&mut self, _x: i32, _y: i32) {
+        let _ = self.events.send(TrayEvent::Activate);
+    }
+
     fn title(&self) -> String {
         TRAY_TITLE.to_string()
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
         vec![render_tray_icon()]
-    }
-
-    fn activate(&mut self, _x: i32, _y: i32) {
-        let _ = self.events.send(TrayEvent::Activate);
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
@@ -398,7 +398,7 @@ mod tests {
         assert_eq!(menu.len(), 7);
         let mut fired = Vec::new();
         for item in menu {
-            if let ksni::MenuItem::Standard(item) = item {
+            if let MenuItem::Standard(item) = item {
                 (item.activate)(&mut tray);
                 if let Ok(event) = rx.try_recv() {
                     fired.push(event);
