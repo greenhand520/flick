@@ -96,7 +96,7 @@ impl Plugin for DemoPlugin {
 }
 
 fn request() -> ActionRequest {
-    let mut req = ActionRequest::new_echo("x", Caller::cli("test"));
+    let mut req = ActionRequest::new_echo("x");
     req.action_id = ActionId::from_static("demo.paths.act");
     req
 }

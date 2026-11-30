@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use flick_domain::{
-    ActionId, ActionInput, ActionRequest, ActionOutcome, Caller, Deadline, InputSource,
+    ActionId, ActionInput, ActionRequest, ActionOutcome, Deadline, InputSource,
     InvocationId, PLUGIN_PAGE_BROWSE_ACTION_ID, PLUGIN_PAGE_OPEN_ACTION_ID, PluginManifest,
     SearchInputSnapshot, SurfaceNode,
 };
@@ -24,7 +24,6 @@ fn request(action_id: &'static str, text: &str) -> ActionRequest {
         invocation_id: InvocationId::new(),
         action_id: ActionId::from_static(action_id),
         input: ActionInput::plain_text(text),
-        caller: Caller::ui("search-panel"),
         source: flick_domain::ActionSource::Ui,
         deadline: Deadline::from_secs(10),
     }

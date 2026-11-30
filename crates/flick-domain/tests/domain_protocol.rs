@@ -21,28 +21,27 @@ fn hide_intent_is_not_an_action_request() {
 // ─── ActionRequest 构造 ──────────────────────────────────────────────
 
 #[test]
-fn action_request_keeps_direct_caller_and_unique_invocation() {
-    let request = ActionRequest::new_echo("hello", Caller::ui("search-panel"));
-    assert_eq!(request.caller.kind, CallerKind::Ui);
+fn action_request_defaults_to_ui_source_and_unique_invocation() {
+    let request = ActionRequest::new_echo("hello");
+    assert_eq!(request.source, flick_domain::ActionSource::Ui);
     assert_ne!(request.invocation_id, InvocationId::new());
 }
 
 #[test]
 fn echo_request_has_correct_action_id() {
-    let request = ActionRequest::new_echo("test", Caller::cli("flick-cli"));
+    let request = ActionRequest::new_echo("test");
     assert_eq!(request.action_id.as_str(), "flick.builtin.echo.v1.echo");
 }
 
 #[test]
-fn shortcut_caller_cannot_be_used_for_echo_in_phase0() {
-    // 验证 CallerKind::Shortcut 存在，但我们记录它不用于 Phase 0 的 echo
-    let caller = Caller {
-        kind: CallerKind::Shortcut,
-        id: "global-hotkey".into(),
-    };
-    assert_eq!(caller.kind, CallerKind::Shortcut);
-    // 在 Phase 0 中，Echo 只应使用 Ui 和 Cli。
-    // 此测试记录该边界；强制检查在应用层。
+fn invocation_source_covers_system_event_and_mcp() {
+    // 来源枚举已合并：快捷键、系统事件、MCP 都是独立变体。
+    let sources = [
+        flick_domain::InvocationSource::Hotkey,
+        flick_domain::InvocationSource::SystemEvent,
+        flick_domain::InvocationSource::Mcp,
+    ];
+    assert_eq!(sources.len(), 3);
 }
 
 // ─── 标识符验证 ───────────────────────────────────────────────────────────

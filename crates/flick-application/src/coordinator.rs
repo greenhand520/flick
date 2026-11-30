@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use flick_domain::{
-    ActionError, ActionId, ActionOutcome, Caller, Deadline, HostToUi, InputContext, InvocationRequest,
+    ActionError, ActionId, ActionOutcome, Deadline, HostToUi, InputContext, InvocationRequest,
     InvocationResult, InvocationSource, InvocationTarget, QueryGeneration, UiIntent, UiToHost,
 };
 
@@ -287,7 +287,6 @@ impl ApplicationCoordinator {
                     invocation_id,
                     target: target.clone(),
                     source: InvocationSource::Search,
-                    caller: Caller::ui("search-panel"),
                     deadline: Deadline::from_secs(30),
                 };
                 match self.invocation.invoke(request).await {

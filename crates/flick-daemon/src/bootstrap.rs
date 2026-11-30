@@ -493,7 +493,6 @@ impl DaemonIpcDispatcher {
             invocation_id: InvocationId::new(),
             target,
             source: InvocationSource::Cli,
-            caller: Caller::cli("flick-cli"),
             deadline: Deadline::from_secs(30),
         };
         ipc_result_from_invocation(self.invocation.invoke(request).await)
