@@ -449,6 +449,8 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
     let shell_config = bootstrap::load_shell_config();
     let mut native_registry = flick_ui::native::NativeSurfaceRegistry::new();
     flick_builtins_gui::register_native(&mut native_registry);
+    // 外部插件的原生 Surface 工厂（由 `cargo xtask plugins sync` 生成）。
+    flick_plugin_bridges::register_native(&mut native_registry);
     flick_shell_gpui::run_with_config(
         ui_cmd_tx,
         host_event_rx,

@@ -8,5 +8,9 @@ publish = false
 flick-runtime = { path = "../flick-runtime" }
 flick-plugin = { path = "../flick-plugin" }
 tracing = { workspace = true }
+flick-ui = { path = "../flick-ui", features = ["gpui"], optional = true }
 # BEGIN GENERATED DEPS
 # END GENERATED DEPS
+
+[features]
+native = ["dep:flick-ui"]

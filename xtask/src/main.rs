@@ -38,6 +38,8 @@ pub struct PluginEntry {
     pub plugins: Vec<String>,
     /// 是否启用；只有启用的插件才生成桥接 crate。
     pub enabled: bool,
+    /// 是否导出原生 GPUI Surface 工厂（插件 crate 需提供 `native_factories`）。
+    pub native: bool,
 }
 
 /// 解析 `plugins.toml`。
@@ -51,7 +53,7 @@ pub fn parse_conf(text: &str) -> Result<Vec<PluginEntry>, String> {
     for (name, table) in plugins {
         let table = table
             .as_table()
-            .ok_or_else(|| format!("[plugin.{name}] 不是表"))?;
+            .ok_or_else(|| format!("[plugin.{name}] is not a table"))?;
         let path = table
             .get("path")
             .and_then(toml::Value::as_str)
@@ -81,6 +83,10 @@ pub fn parse_conf(text: &str) -> Result<Vec<PluginEntry>, String> {
                 .get("enabled")
                 .and_then(toml::Value::as_bool)
                 .unwrap_or(true),
+            native: table
+                .get("native")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false),
         });
     }
     Ok(entries)
@@ -102,7 +108,17 @@ pub fn bridge_manifest(
     dependency_name: &str,
     dependency_dir: &Path,
     flick_plugin_dir: &Path,
+    flick_ui_dir: &Path,
+    native: bool,
 ) -> String {
+    let native_dep = if native {
+        format!(
+            "flick-ui = {{ path = {:?}, features = [\"gpui\"] }}\n",
+            flick_ui_dir.display().to_string()
+        )
+    } else {
+        String::new()
+    };
     format!(
         "# 由 `cargo xtask plugins sync` 生成，请勿手工编辑。\n\
          [package]\n\
@@ -112,17 +128,26 @@ pub fn bridge_manifest(
          publish = false\n\n\
          [dependencies]\n\
          {} = {{ path = {:?} }}\n\
-         flick-plugin = {{ path = {:?} }}\n",
+         flick-plugin = {{ path = {:?} }}\n\
+         {}",
         bridge_package_name(plugin_name),
         dependency_name,
         dependency_dir.display().to_string(),
-        flick_plugin_dir.display().to_string()
+        flick_plugin_dir.display().to_string(),
+        native_dep
     )
 }
 
 /// 生成桥接 crate 的 `lib.rs` 内容。
-pub fn bridge_lib(plugin_name: &str, dependency_name: &str, types: &[String]) -> String {
+pub fn bridge_lib(plugin_name: &str, dependency_name: &str, types: &[String], native: bool) -> String {
     let ident = dependency_name.replace('-', "_");
+    let native_fn = if native {
+        format!(
+            "\n/// 插件声明的原生 Surface 工厂（由插件 crate 的 `native_factories` 提供）。\npub fn native_factories() -> Vec<(String, String, std::sync::Arc<dyn flick_ui::native::NativeSurfaceFactory>)> {{\n    {ident}::native_factories()\n}}\n"
+        )
+    } else {
+        String::new()
+    };
     let mut body = String::new();
     for ty in types {
         body.push_str(&format!("        std::sync::Arc::new({ident}::{ty}),\n"));
@@ -130,7 +155,7 @@ pub fn bridge_lib(plugin_name: &str, dependency_name: &str, types: &[String]) ->
     format!(
         "//! 由 `cargo xtask plugins sync` 生成，请勿手工编辑。\n\
          //! 桥接插件 `{plugin_name}`：把插件 crate 导出的 `Plugin` 实例交给宿主。\n\n\
-         pub fn plugins() -> Vec<std::sync::Arc<dyn flick_plugin::Plugin>> {{\n    vec![\n{body}    ]\n}}\n"
+         pub fn plugins() -> Vec<std::sync::Arc<dyn flick_plugin::Plugin>> {{\n    vec![\n{body}    ]\n}}\n{native_fn}"
     )
 }
 
@@ -164,7 +189,7 @@ fn package_name(manifest: &Path) -> Option<String> {
 }
 
 /// 生成一条插件的桥接 crate（返回包名）。
-fn sync_entry(entry: &PluginEntry, workspace: &Path) -> Result<Option<String>, String> {
+fn sync_entry(entry: &PluginEntry, workspace: &Path) -> Result<Option<(String, bool)>, String> {
     if !entry.enabled {
         return Ok(None);
     }
@@ -183,7 +208,7 @@ fn sync_entry(entry: &PluginEntry, workspace: &Path) -> Result<Option<String>, S
         .or_else(|| find_plugin_manifest(&plugin_dir));
     let Some((crate_dir, dependency_name)) = found else {
         eprintln!(
-            "跳过 {}：{} 下没找到插件 crate 的 Cargo.toml（可在 plugins.toml 里用 crate_dir 指定）",
+            "skip {}: no plugin crate Cargo.toml under {} (set crate_dir in plugins.toml)",
             entry.name,
             plugin_dir.display()
         );
@@ -204,22 +229,24 @@ fn sync_entry(entry: &PluginEntry, workspace: &Path) -> Result<Option<String>, S
             &dependency_name,
             &crate_dir,
             &workspace.join("crates").join("flick-plugin"),
+            &workspace.join("crates").join("flick-ui"),
+            entry.native,
         ),
     )
     .map_err(|error| format!("failed to write bridge Cargo.toml: {error}"))?;
     fs::create_dir_all(bridge_dir.join("src")).map_err(|error| error.to_string())?;
     fs::write(
         bridge_dir.join("src").join("lib.rs"),
-        bridge_lib(&entry.name, &dependency_name, &entry.plugins),
+        bridge_lib(&entry.name, &dependency_name, &entry.plugins, entry.native),
     )
         .map_err(|error| format!("failed to write bridge lib.rs: {error}"))?;
-    Ok(Some(bridge_package_name(&entry.name)))
+    Ok(Some((bridge_package_name(&entry.name), entry.native)))
 }
 
 /// 缺失插件仓库时按 `url`/`rev` 克隆。
 fn sync_repository(entry: &PluginEntry, target: &Path) -> Result<(), String> {
     let Some(url) = &entry.url else {
-        return Err(format!("{} 不存在且未配置 url", target.display()));
+        return Err(format!("{} does not exist and no url is configured", target.display()));
     };
     let status = Command::new("git")
         .args(["clone", url])
@@ -244,7 +271,7 @@ fn sync_repository(entry: &PluginEntry, target: &Path) -> Result<(), String> {
 }
 
 /// 校验聚合 crate 已包含全部桥接依赖（提示先跑 `cargo xtask plugins sync`）。
-fn verify_aggregator(workspace: &Path, packages: &[String]) -> Result<(), String> {
+fn verify_aggregator(workspace: &Path, packages: &[(String, bool)]) -> Result<(), String> {
     let lib = fs::read_to_string(
         workspace
             .join("crates")
@@ -253,7 +280,7 @@ fn verify_aggregator(workspace: &Path, packages: &[String]) -> Result<(), String
             .join("lib.rs"),
     )
     .map_err(|error| error.to_string())?;
-    for package in packages {
+    for (package, _) in packages {
         let ident = package.replace('-', "_");
         if !lib.contains(&format!("{ident}::plugins()")) {
             return Err(format!(
@@ -280,12 +307,12 @@ fn replace_marked(text: &str, begin: &str, end: &str, body: &str) -> Result<Stri
 }
 
 /// 重写聚合 crate 的依赖段与注册生成区（幂等）。
-fn rewrite_aggregator(workspace: &Path, packages: &[String]) -> Result<(), String> {
+fn rewrite_aggregator(workspace: &Path, packages: &[(String, bool)]) -> Result<(), String> {
     let dir = workspace.join("crates").join("flick-plugin-bridges");
     let manifest_path = dir.join("Cargo.toml");
     let manifest = fs::read_to_string(&manifest_path).map_err(|error| error.to_string())?;
     let mut deps = String::new();
-    for package in packages {
+    for (package, _) in packages {
         deps.push_str(&format!(
             "{package} = {{ path = \"../../plugin-bridges/{package}\" }}\n"
         ));
@@ -296,13 +323,25 @@ fn rewrite_aggregator(workspace: &Path, packages: &[String]) -> Result<(), Strin
     let lib_path = dir.join("src").join("lib.rs");
     let lib = fs::read_to_string(&lib_path).map_err(|error| error.to_string())?;
     let mut body = String::new();
-    for package in packages {
+    let mut native_body = String::new();
+    for (package, native) in packages {
         let ident = package.replace('-', "_");
         body.push_str(&format!(
             "    for plugin in {ident}::plugins() {{\n        match runtime.register_plugin(plugin.as_ref()).await {{\n            Ok(()) => registered += 1,\n            Err(error) => tracing::warn!(?error, \"failed to register external plugin\"),\n        }}\n    }}\n"
         ));
+        if *native {
+            native_body.push_str(&format!(
+                "    for (plugin_id, surface_id, factory) in {ident}::native_factories() {{\n        registry.register(&plugin_id, &surface_id, factory);\n    }}\n"
+            ));
+        }
     }
     let lib = replace_marked(&lib, "// BEGIN GENERATED", "// END GENERATED", &body)?;
+    let lib = replace_marked(
+        &lib,
+        "// BEGIN GENERATED NATIVE",
+        "// END GENERATED NATIVE",
+        &native_body,
+    )?;
     fs::write(&lib_path, lib).map_err(|error| error.to_string())
 }
 
@@ -342,18 +381,18 @@ fn main() {
                     eprintln!("missing bridge crate: {}", bridge_dir_name(&entry.name));
                     failed = true;
                 } else if expected {
-                    packages.push(bridge_package_name(&entry.name));
+                    packages.push((bridge_package_name(&entry.name), entry.native));
                 }
             }
             "test" => {
                 if entry.enabled && bridge_exists(&workspace, entry) {
-                    packages.push(bridge_package_name(&entry.name));
+                    packages.push((bridge_package_name(&entry.name), entry.native));
                 }
             }
             _ => match sync_entry(entry, &workspace) {
-                Ok(Some(package)) => {
+                Ok(Some((package, native))) => {
                     println!("generated {package}");
-                    packages.push(package);
+                    packages.push((package, native));
                 }
                 Ok(None) => {}
                 Err(error) => {
@@ -376,7 +415,7 @@ fn main() {
         }
     }
     if sub == "test" {
-        for package in packages {
+        for (package, _) in packages {
             let status = Command::new("cargo")
                 .args(["test", "-p", &package])
                 .status()
@@ -425,14 +464,47 @@ mod tests {
             "demo-plugin",
             Path::new("/tmp/plugins/demo"),
             Path::new("/tmp/flick/crates/flick-plugin"),
+            Path::new("/tmp/flick/crates/flick-ui"),
+            false,
         );
         assert!(manifest.contains("name = \"flick-plugin-bridge-demo\""));
         assert!(manifest.contains("demo-plugin = { path = \"/tmp/plugins/demo\" }"));
     }
 
     #[test]
+    fn bridge_manifest_adds_flick_ui_when_native() {
+        let manifest = bridge_manifest(
+            "demo",
+            "demo-plugin",
+            Path::new("/tmp/plugins/demo"),
+            Path::new("/tmp/flick/crates/flick-plugin"),
+            Path::new("/tmp/flick/crates/flick-ui"),
+            true,
+        );
+        assert!(manifest.contains("flick-ui = { path = \"/tmp/flick/crates/flick-ui\", features = [\"gpui\"] }"));
+        let without = bridge_manifest(
+            "demo",
+            "demo-plugin",
+            Path::new("/tmp/plugins/demo"),
+            Path::new("/tmp/flick/crates/flick-plugin"),
+            Path::new("/tmp/flick/crates/flick-ui"),
+            false,
+        );
+        assert!(!without.contains("flick-ui"));
+    }
+
+    #[test]
+    fn bridge_lib_exports_native_factories_when_native() {
+        let lib = bridge_lib("demo", "demo-plugin", &["DemoPlugin".to_string()], true);
+        assert!(lib.contains("pub fn native_factories()"));
+        assert!(lib.contains("demo_plugin::native_factories()"));
+        let without = bridge_lib("demo", "demo-plugin", &["DemoPlugin".to_string()], false);
+        assert!(!without.contains("native_factories"));
+    }
+
+    #[test]
     fn bridge_lib_references_dependency_identifier() {
-        let lib = bridge_lib("demo", "demo-plugin", &["DemoPlugin".to_string()]);
+        let lib = bridge_lib("demo", "demo-plugin", &["DemoPlugin".to_string()], false);
         assert!(lib.contains("demo_plugin::DemoPlugin"));
     }
 
@@ -454,9 +526,11 @@ mod tests {
             rev: None,
             plugins: vec!["DemoPlugin".into()],
             enabled: true,
+            native: false,
         };
-        let package = sync_entry(&entry, &root).unwrap().expect("should generate bridge");
+        let (package, native) = sync_entry(&entry, &root).unwrap().expect("should generate bridge");
         assert_eq!(package, "flick-plugin-bridge-demo");
+        assert!(!native);
         let manifest = std::fs::read_to_string(
             root.join("plugin-bridges").join(&package).join("Cargo.toml"),
         )

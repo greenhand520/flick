@@ -1960,6 +1960,7 @@ version = "0.2.0"
 dependencies = [
  "flick-plugin",
  "flick-runtime",
+ "flick-ui",
  "tracing",
 ]
 
