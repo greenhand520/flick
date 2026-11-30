@@ -7,6 +7,7 @@ members = [
     "crates/flick-application",
     "crates/flick-runtime",
     "crates/flick-plugin",
+    "crates/flick-plugin-bridges",
     "crates/flick-search",
     "crates/flick-builtins",
     "crates/flick-builtins-gui",
