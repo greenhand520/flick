@@ -29,4 +29,4 @@ task_plan.md
 /plugins/*
 !/plugins/plugins.toml
 !/plugins/plugins.conf
-/crates/flick-plugin-bridge-*/
+/plugin-bridges/

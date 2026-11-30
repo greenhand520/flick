@@ -189,7 +189,7 @@ fn sync_entry(entry: &PluginEntry, workspace: &Path) -> Result<Option<String>, S
         );
         return Ok(None);
     };
-    let bridge_dir = workspace.join("crates").join(bridge_dir_name(&entry.name));
+    let bridge_dir = workspace.join("plugin-bridges").join(bridge_dir_name(&entry.name));
     fs::create_dir_all(&bridge_dir).map_err(|error| format!("创建 {} 失败：{error}", bridge_dir.display()))?;
     if entry.plugins.is_empty() {
         eprintln!(
@@ -260,7 +260,7 @@ fn ensure_workspace_members(workspace: &Path, packages: &[String]) -> Result<(),
         .collect();
     let insert_at = lines.len().saturating_sub(1);
     for package in packages {
-        lines.insert(insert_at, format!("    \"crates/{package}\","));
+        lines.insert(insert_at, format!("    \"plugin-bridges/{package}\","));
     }
     let rebuilt = format!("{}{}", &text[..start], lines.join("\n"));
     let rest = &text[end + 1..];
@@ -290,7 +290,7 @@ fn rewrite_aggregator(workspace: &Path, packages: &[String]) -> Result<(), Strin
     let mut deps = String::new();
     for package in packages {
         deps.push_str(&format!(
-            "{package} = {{ path = \"../{package}\" }}\n"
+            "{package} = {{ path = \"../../plugin-bridges/{package}\" }}\n"
         ));
     }
     let manifest = replace_marked(&manifest, "# BEGIN GENERATED DEPS", "# END GENERATED DEPS", &deps)?;
@@ -312,7 +312,7 @@ fn rewrite_aggregator(workspace: &Path, packages: &[String]) -> Result<(), Strin
 /// 判断桥接 crate 是否已存在（用于 `--check`）。
 fn bridge_exists(workspace: &Path, entry: &PluginEntry) -> bool {
     workspace
-        .join("crates")
+        .join("plugin-bridges")
         .join(bridge_dir_name(&entry.name))
         .join("Cargo.toml")
         .is_file()
@@ -456,7 +456,7 @@ mod tests {
         let package = sync_entry(&entry, &root).unwrap().expect("应生成桥接");
         assert_eq!(package, "flick-plugin-bridge-demo");
         let manifest = std::fs::read_to_string(
-            root.join("crates").join(&package).join("Cargo.toml"),
+            root.join("plugin-bridges").join(&package).join("Cargo.toml"),
         )
         .unwrap();
         assert!(manifest.contains("demo-plugin = { path = "));
