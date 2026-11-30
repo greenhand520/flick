@@ -22,6 +22,11 @@ pub struct PluginEntry {
     pub name: String,
     /// 插件仓库相对/绝对路径。
     pub path: String,
+    /// 插件 crate 在插件仓库内的相对路径。
+    ///
+    /// 桥接 crate 只把该目录当作路径依赖，因此不会读取插件仓库根的
+    /// workspace，也不会把插件强行并入本仓库的 workspace。
+    pub crate_dir: Option<String>,
     /// 仓库地址（缺失时不同步克隆）。
     pub url: Option<String>,
     /// 固定版本（commit / tag）。
@@ -50,6 +55,10 @@ pub fn parse_conf(text: &str) -> Result<Vec<PluginEntry>, String> {
         entries.push(PluginEntry {
             name: name.clone(),
             path,
+            crate_dir: table
+                .get("crate_dir")
+                .and_then(toml::Value::as_str)
+                .map(str::to_string),
             url: table.get("url").and_then(toml::Value::as_str).map(str::to_string),
             rev: table.get("rev").and_then(toml::Value::as_str).map(str::to_string),
             enabled: table
@@ -136,9 +145,18 @@ fn sync_entry(entry: &PluginEntry, workspace: &Path) -> Result<Option<String>, S
     if !plugin_dir.is_dir() {
         sync_repository(entry, &plugin_dir)?;
     }
-    let Some((crate_dir, dependency_name)) = find_plugin_manifest(&plugin_dir) else {
+    // 优先使用配置里显式声明的 crate 目录；未声明时才自动探测。
+    let declared = entry
+        .crate_dir
+        .as_ref()
+        .map(|dir| plugin_dir.join(dir))
+        .filter(|dir| dir.join("Cargo.toml").is_file());
+    let found = declared
+        .and_then(|dir| package_name(&dir.join("Cargo.toml")).map(|name| (dir, name)))
+        .or_else(|| find_plugin_manifest(&plugin_dir));
+    let Some((crate_dir, dependency_name)) = found else {
         eprintln!(
-            "跳过 {}：{} 下没找到插件 crate 的 Cargo.toml",
+            "跳过 {}：{} 下没找到插件 crate 的 Cargo.toml（可在 plugins.toml 里用 crate_dir 指定）",
             entry.name,
             plugin_dir.display()
         );
@@ -290,6 +308,7 @@ mod tests {
     const CONF: &str = r#"
 [plugin.flick-plugin-clipboard]
     path = "plugins/flick-plugin-clipboard"
+    crate_dir = "crates/flick-plugin-clipboard"
     url = "https://github.com/greenhand520/flick-plugin-clipboard.git"
     rev = "9f3c1ab"
     enabled = true
@@ -301,6 +320,10 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "flick-plugin-clipboard");
         assert_eq!(entries[0].path, "plugins/flick-plugin-clipboard");
+        assert_eq!(
+            entries[0].crate_dir.as_deref(),
+            Some("crates/flick-plugin-clipboard")
+        );
         assert_eq!(entries[0].rev.as_deref(), Some("9f3c1ab"));
         assert!(entries[0].enabled);
     }
@@ -316,6 +339,35 @@ mod tests {
     fn bridge_lib_references_dependency_identifier() {
         let lib = bridge_lib("demo", "demo-plugin");
         assert!(lib.contains("pub use demo_plugin as _plugin_bridge;"));
+    }
+
+    #[test]
+    fn sync_entry_uses_declared_crate_dir() {
+        let root = std::env::temp_dir().join(format!("flick-xtask-{}", std::process::id()));
+        let plugin_crate = root.join("plugrepo").join("crates").join("demo");
+        std::fs::create_dir_all(&plugin_crate).unwrap();
+        std::fs::write(
+            plugin_crate.join("Cargo.toml"),
+            "[package]\nname = \"demo-plugin\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let entry = PluginEntry {
+            name: "demo".into(),
+            path: root.join("plugrepo").display().to_string(),
+            crate_dir: Some("crates/demo".into()),
+            url: None,
+            rev: None,
+            enabled: true,
+        };
+        let package = sync_entry(&entry, &root).unwrap().expect("应生成桥接");
+        assert_eq!(package, "flick-plugin-bridge-demo");
+        let manifest = std::fs::read_to_string(
+            root.join("crates").join(&package).join("Cargo.toml"),
+        )
+        .unwrap();
+        assert!(manifest.contains("demo-plugin = { path = "));
+        assert!(manifest.contains("crates/demo"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
