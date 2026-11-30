@@ -243,6 +243,27 @@ fn sync_repository(entry: &PluginEntry, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// 校验聚合 crate 已包含全部桥接依赖（提示先跑 `cargo xtask plugins sync`）。
+fn verify_aggregator(workspace: &Path, packages: &[String]) -> Result<(), String> {
+    let lib = fs::read_to_string(
+        workspace
+            .join("crates")
+            .join("flick-plugin-bridges")
+            .join("src")
+            .join("lib.rs"),
+    )
+    .map_err(|error| error.to_string())?;
+    for package in packages {
+        let ident = package.replace('-', "_");
+        if !lib.contains(&format!("{ident}::plugins()")) {
+            return Err(format!(
+                "aggregator crate is out of date: missing {package}; run `cargo xtask plugins sync`"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// 替换文本中 `begin`/`end` 标记之间的内容（保留标记行本身）。
 fn replace_marked(text: &str, begin: &str, end: &str, body: &str) -> Result<String, String> {
     let body = if body.is_empty() || body.starts_with('\n') {
@@ -320,6 +341,8 @@ fn main() {
                 if entry.enabled && !expected {
                     eprintln!("missing bridge crate: {}", bridge_dir_name(&entry.name));
                     failed = true;
+                } else if expected {
+                    packages.push(bridge_package_name(&entry.name));
                 }
             }
             "test" => {
@@ -343,6 +366,12 @@ fn main() {
     if sub == "sync" && !failed {
         if let Err(error) = rewrite_aggregator(&workspace, &packages) {
             eprintln!("failed to update aggregator crate: {error}");
+            failed = true;
+        }
+    }
+    if sub == "--check" && !failed {
+        if let Err(error) = verify_aggregator(&workspace, &packages) {
+            eprintln!("{error}");
             failed = true;
         }
     }
