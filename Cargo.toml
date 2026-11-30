@@ -19,7 +19,6 @@ members = [
     "crates/flick-shell-gpui",
     "crates/flick-ui",
     "xtask",
-    "plugin-bridges/flick-plugin-bridge-flick-plugin-clipboard",
 ]
 
 [workspace.package]
