@@ -1,4 +1,4 @@
-//! 仓库维护任务：按 `plugins/plugins.conf` 管理外部插件桥接 crate。
+//! 仓库维护任务：按 `plugins/plugins.toml` 管理外部插件桥接 crate。
 //!
 //! 外部插件仓库不能作为本仓库的 workspace 成员（会报 wrong workspace），因此
 //! 这里生成一层极薄的桥接 crate，用**路径依赖**指向插件仓库里的插件 crate；
