@@ -1,0 +1,10 @@
+[package]
+name = "flick-builtins-gui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+flick-domain = { path = "../flick-domain" }
+flick-ui = { path = "../flick-ui", features = ["gpui"] }
+gpui-kit = "0.11"
+serde_json = { workspace = true }

@@ -9,6 +9,7 @@ members = [
     "crates/flick-plugin",
     "crates/flick-search",
     "crates/flick-builtins",
+    "crates/flick-builtins-gui",
     "crates/flick-ipc",
     "crates/flick-adapters-linux",
     "crates/flick-daemon",

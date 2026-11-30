@@ -1847,6 +1847,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "flick-builtins-gui"
+version = "0.2.0"
+dependencies = [
+ "flick-domain",
+ "flick-ui",
+ "gpui-kit",
+ "serde_json",
+]
+
+[[package]]
 name = "flick-cli"
 version = "0.2.0"
 dependencies = [
