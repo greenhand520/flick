@@ -270,6 +270,23 @@ fn sync_repository(entry: &PluginEntry, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// 确认注册 crate 已由 `scripts/bootstrap-plugins.sh` 初始化。
+///
+/// 真实 `Cargo.toml` / `src/lib.rs` 不入库，缺失时 workspace 根本加载不了，
+/// 因此这里给出可操作的提示后直接退出。
+fn ensure_bootstrapped(workspace: &Path) {
+    let dir = workspace.join("plugin-bridges").join("flick-plugin-register");
+    for relative in ["Cargo.toml", "src/lib.rs"] {
+        if !dir.join(relative).is_file() {
+            eprintln!(
+                "plugin register crate is not initialized (missing {}); run scripts/bootstrap-plugins.sh first",
+                dir.join(relative).display()
+            );
+            std::process::exit(1);
+        }
+    }
+}
+
 /// 校验聚合 crate 已包含全部桥接依赖（提示先跑 `cargo xtask plugins sync`）。
 fn verify_aggregator(workspace: &Path, packages: &[(String, bool)]) -> Result<(), String> {
     let lib = fs::read_to_string(
@@ -360,6 +377,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let workspace = std::env::current_dir().expect("current directory is unavailable");
     let sub = args.get(1).map(String::as_str).unwrap_or("sync");
+    ensure_bootstrapped(&workspace);
     // 优先 `plugins.toml`，兼容旧名 `plugins.conf`（两者内容都是 TOML）。
     let mut conf_path = workspace.join("plugins").join("plugins.toml");
     if !conf_path.is_file() {

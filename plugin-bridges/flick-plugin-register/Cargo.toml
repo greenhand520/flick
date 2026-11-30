@@ -10,6 +10,7 @@ flick-plugin = { path = "../../crates/flick-plugin" }
 tracing = { workspace = true }
 flick-ui = { path = "../../crates/flick-ui", features = ["gpui"], optional = true }
 # BEGIN GENERATED DEPS
+flick-plugin-bridge-flick-plugin-clipboard = { path = "../flick-plugin-bridge-flick-plugin-clipboard" }
 # END GENERATED DEPS
 
 [features]
