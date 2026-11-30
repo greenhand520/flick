@@ -293,7 +293,9 @@ fn verify_aggregator(workspace: &Path, packages: &[(String, bool)]) -> Result<()
 
 /// 替换文本中 `begin`/`end` 标记之间的内容（保留标记行本身）。
 fn replace_marked(text: &str, begin: &str, end: &str, body: &str) -> Result<String, String> {
-    let body = if body.is_empty() || body.starts_with('\n') {
+    let body = if body.is_empty() {
+        "\n".to_string()
+    } else if body.starts_with('\n') {
         body.to_string()
     } else {
         format!("\n{body}")
