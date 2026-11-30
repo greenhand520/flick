@@ -651,7 +651,7 @@ impl PanelState {
                 session_id: Some(current),
                 content: slot,
                 ..
-            }) = self.last_outcome.as_mut()
+        }) = self.last_outcome.as_mut()
             {
                 if *current == session {
                     *slot = content;
@@ -710,6 +710,8 @@ mod tests {
             content: make_content(text),
             session_id: Some(session),
             needs_search,
+            plugin_id: None,
+            params: std::collections::BTreeMap::new(),
         }
     }
 
@@ -782,8 +784,7 @@ mod tests {
             ActionOutcome::OpenSurface {
                 content,
                 session_id,
-                ..
-            } => {
+                .. } => {
                 assert_eq!(*content, new_content);
                 assert_eq!(*session_id, Some(session));
             }

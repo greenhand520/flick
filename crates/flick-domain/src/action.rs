@@ -396,6 +396,12 @@ pub enum ActionOutcome {
         /// 该动作所属插件是否需要宿主搜索框；由运行时按 manifest 回填。
         #[serde(default)]
         needs_search: bool,
+        /// 该 Surface 所属插件 id；插件构造时为 None，由运行时回填。
+        #[serde(default)]
+        plugin_id: Option<String>,
+        /// 打开 Surface 时携带的参数（如插件页的被查看插件 id）。
+        #[serde(default)]
+        params: std::collections::BTreeMap<String, String>,
     },
 }
 
@@ -413,6 +419,27 @@ impl ActionOutcome {
             content,
             session_id: None,
             needs_search: false,
+            plugin_id: None,
+            params: std::collections::BTreeMap::new(),
+        }
+    }
+
+    /// 构造一个携带打开参数的 `OpenSurface` 结果。
+    ///
+    /// 插件身份由运行时按 manifest 回填；参数会传入 `SurfaceSession.params`
+    /// 并随结果返回，供宿主与原生视图读取（如插件页的被查看插件 id）。
+    pub fn open_surface_with_params(
+        surface_id: impl Into<String>,
+        content: crate::surface::SurfaceContent,
+        params: std::collections::BTreeMap<String, String>,
+    ) -> Self {
+        Self::OpenSurface {
+            surface_id: surface_id.into(),
+            content,
+            session_id: None,
+            needs_search: false,
+            plugin_id: None,
+            params,
         }
     }
 }
@@ -514,8 +541,7 @@ mod tests {
                 surface_id,
                 session_id,
                 needs_search,
-                ..
-            } => {
+                .. } => {
                 assert_eq!(surface_id, "info");
                 assert!(session_id.is_none());
                 assert!(!needs_search);
@@ -538,8 +564,7 @@ mod tests {
             ActionOutcome::OpenSurface {
                 session_id,
                 needs_search,
-                ..
-            } => {
+                .. } => {
                 assert!(session_id.is_none());
                 assert!(!needs_search);
             }
@@ -554,6 +579,8 @@ mod tests {
             content: empty_surface(),
             session_id: Some(crate::id::SurfaceSessionId::new()),
             needs_search: true,
+            plugin_id: None,
+            params: std::collections::BTreeMap::new(),
         };
         let json = serde_json::to_string(&outcome).unwrap();
         let back: ActionOutcome = serde_json::from_str(&json).unwrap();

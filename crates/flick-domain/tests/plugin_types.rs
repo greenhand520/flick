@@ -105,6 +105,8 @@ fn action_outcome_new_variants_roundtrip() {
             },
             session_id: None,
             needs_search: false,
+            plugin_id: None,
+                    params: std::collections::BTreeMap::new(),
         },
     ];
     for c in cases {

@@ -140,8 +140,7 @@ impl IpcDispatcher for TestDispatcher {
                     ActionOutcome::OpenSurface {
                         surface_id,
                         content,
-                        ..
-                    } => IpcResult::Ok(
+                        .. } => IpcResult::Ok(
                         serde_json::json!({ "surface_id": surface_id, "content": content }),
                     ),
                     ActionOutcome::NeedsInput { placeholder, .. } => IpcResult::Error {

@@ -855,8 +855,7 @@ impl Render for AppView {
                         ActionOutcome::OpenSurface {
                             surface_id,
                             content,
-                            ..
-                        } => {
+                            .. } => {
                             let label = content.title.clone().unwrap_or_else(|| surface_id.clone());
                             results = results.child(
                                 row.flex()

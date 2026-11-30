@@ -304,6 +304,8 @@ impl ApplicationCoordinator {
                         session_id,
                         content,
                         needs_search,
+                        plugin_id,
+                        params,
                     } => {
                         let surface_id = target
                             .surface_id()
@@ -316,6 +318,8 @@ impl ApplicationCoordinator {
                                 content,
                                 session_id: Some(session_id),
                                 needs_search,
+                                plugin_id,
+                                params,
                             },
                         });
                     }
