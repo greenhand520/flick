@@ -52,6 +52,12 @@ sudo pacman -S --needed wayland libxkbcommon fontconfig \
 git clone <本仓库地址> flick
 cd flick
 
+# 初始化插件注册 crate（仓库只提交 .template，必须先生成真实文件）
+./scripts/bootstrap-plugins.sh
+
+# 同步外部插件（没有外部插件时可跳过）
+cargo xtask plugins sync
+
 # 编译守护进程与 CLI
 cargo build --release --bin flick-daemon --bin flick
 ```
@@ -60,6 +66,51 @@ cargo build --release --bin flick-daemon --bin flick
 
 - `target/release/flick-daemon`
 - `target/release/flick`
+
+## 外部插件
+
+外部插件是一个**独立的 Cargo 仓库**，通过路径依赖编进 Flick；仓库本身不存入插件代码，只保存插件清单 `plugins/plugins.toml` 与一个极薄的桥接 crate（由 `cargo xtask` 生成）。
+
+### 添加一个外部插件
+
+1. 在 `plugins/plugins.toml` 增加一段配置：
+
+   ```toml
+   [plugin.flick-plugin-clipboard]
+       # 插件仓库在本机的落盘位置（相对仓库根或绝对路径）
+       path = "plugins/flick-plugin-clipboard"
+       # 插件 crate 在插件仓库内的相对路径，留空则自动探测
+       crate_dir = "crates/flick-plugin-clipboard"
+       # 插件 crate 中实现了 `Plugin` 的类型名
+       plugins = ["ClipboardPlugin"]
+       # 仓库地址与固定版本（首次 sync 会用它们 clone）
+       url = "https://github.com/greenhand520/flick-plugin-clipboard.git"
+       rev = "<commit 或 tag>"
+       # 是否导出原生 GPUI Surface 工厂（插件需提供 `native_factories`）
+       # native = true
+       enabled = true
+   ```
+
+2. 同步并编译：
+
+   ```bash
+   cargo xtask plugins sync    # 必要时 git clone + checkout rev，然后生成桥接 crate
+   cargo build --release --bin flick-daemon
+   ```
+
+3. 校验（CI 可用）：
+
+   ```bash
+   cargo xtask plugins --check  # 生成结果与 plugins.toml 不一致时以非 0 退出
+   cargo xtask plugins test     # 逐个 cargo test 已启用的插件
+   ```
+
+### 说明
+
+- 插件仓库**不能**作为本仓库的 workspace 成员（Cargo 会报 `member of the wrong workspace`），所以 `sync` 会生成 `plugin-bridges/flick-plugin-bridge-<name>` 桥接 crate，用路径依赖指向插件 crate，并在 `plugin-bridges/flick-plugin-register` 的生成区里登记注册。
+- 生成物（桥接目录、`plugin-bridges/flick-plugin-register/{Cargo.toml,src/lib.rs}`、`Cargo.lock`）都在 `.gitignore` 里，**不要提交**。
+- 全新检出必须先跑 `./scripts/bootstrap-plugins.sh`，否则 `cargo` 无法加载 workspace（`plugin-bridges/flick-plugin-register/Cargo.toml` 由该脚本生成）。
+- 插件侧的 `flick-plugin` / `flick-domain` / `flick-ui` 依赖通过根 `Cargo.toml` 的 `[patch."https://github.com/greenhand520/flick.git"]` 指回本仓库，避免同一 crate 出现两份实例导致 `dyn Plugin` 类型不匹配。
 
 ## 安装
 
