@@ -23,6 +23,8 @@ fn action_source_for(source: &InvocationSource) -> ActionSource {
         InvocationSource::Hotkey => ActionSource::SystemEvent,
         InvocationSource::Cli => ActionSource::Cli,
         InvocationSource::Plugin { .. } => ActionSource::Plugin,
+        InvocationSource::SystemEvent => ActionSource::SystemEvent,
+        InvocationSource::Mcp => ActionSource::Mcp,
     }
 }
 
@@ -49,7 +51,6 @@ impl InvocationService {
                     invocation_id: request.invocation_id,
                     action_id: action_id.clone(),
                     input: input.clone(),
-                    caller: request.caller.clone(),
                     source: action_source_for(&request.source),
                     deadline: request.deadline,
                 };
@@ -98,7 +99,7 @@ mod tests {
 
     use async_trait::async_trait;
     use flick_domain::{
-        ActionId, ActionInput, ActionOutcome, Caller, Deadline, InvocationId, RouteItem,
+        ActionId, ActionInput, ActionOutcome, Deadline, InvocationId, RouteItem,
         SurfaceContent, SurfaceEventKind, SurfaceSessionId,
     };
 
@@ -177,7 +178,6 @@ mod tests {
                 ActionInput::plain_text("hi"),
             ),
             source,
-            caller: Caller::ui("search-panel"),
             deadline: Deadline::from_secs(30),
         }
     }
@@ -214,7 +214,6 @@ mod tests {
             invocation_id: InvocationId::new(),
             target: InvocationTarget::surface("flick.plugin.page"),
             source: InvocationSource::Search,
-            caller: Caller::ui("search-panel"),
             deadline: Deadline::from_secs(30),
         };
 
@@ -242,7 +241,6 @@ mod tests {
             invocation_id: InvocationId::new(),
             target: InvocationTarget::surface("flick.plugin.page"),
             source: InvocationSource::Search,
-            caller: Caller::ui("search-panel"),
             deadline: Deadline::from_secs(30),
         };
 

@@ -107,7 +107,7 @@ async fn setup(needs_search: bool) -> ActionRuntime {
 }
 
 async fn invoke_open(rt: &ActionRuntime) -> ActionOutcome {
-    let mut req = ActionRequest::new_echo("open", Caller::cli("test"));
+    let mut req = ActionRequest::new_echo("open");
     req.action_id = ActionId::from_static("demo.surface.open");
     rt.invoke(req).await
 }

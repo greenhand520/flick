@@ -3,7 +3,7 @@
 //! 每个 `#[test]` 对应一个具名的契约场景。
 
 use flick_domain::{
-    ActionDescriptor, ActionError, ActionId, ActionOutcome, ActionRequest, Caller,
+    ActionDescriptor, ActionError, ActionId, ActionOutcome, ActionRequest,
     ConcurrencyPolicy, Deadline, InputType, PluginContext,
 };
 use flick_runtime::{ActionHandler, ActionRuntime};
@@ -62,12 +62,11 @@ fn echo_descriptor() -> ActionDescriptor {
     )
 }
 
-fn echo_request(text: &str, caller: Caller) -> ActionRequest {
+fn echo_request(text: &str) -> ActionRequest {
     ActionRequest {
         invocation_id: flick_domain::InvocationId::new(),
         action_id: ActionId::from_static("flick.builtin.echo.v1.echo"),
         input: flick_domain::ActionInput::plain_text(text),
-        caller,
         source: flick_domain::ActionSource::Ui,
         deadline: Deadline::from_secs(5),
     }
@@ -98,7 +97,7 @@ async fn runtime_routes_echo_for_plain_text_and_executes_for_ui_and_cli() {
     );
 
     // ── 从 UI 调用方调用 ──
-    let ui_req = echo_request("echo hello from ui", Caller::ui("search-panel"));
+    let ui_req = echo_request("echo hello from ui");
     let outcome = rt.invoke(ui_req).await;
     match outcome {
         ActionOutcome::Data(val) => {
@@ -108,7 +107,7 @@ async fn runtime_routes_echo_for_plain_text_and_executes_for_ui_and_cli() {
     }
 
     // ── 从 CLI 调用方调用 ──
-    let cli_req = echo_request("echo hello from cli", Caller::cli("flick-cli"));
+    let cli_req = echo_request("echo hello from cli");
     let outcome = rt.invoke(cli_req).await;
     match outcome {
         ActionOutcome::Data(val) => {
@@ -138,7 +137,7 @@ async fn echo_keyword_routes_and_action_receives_full_query() {
     );
 
     // 运行时传完整 query；测试 handler 自行剥离前缀
-    let req = echo_request("echo hello", Caller::cli("test"));
+    let req = echo_request("echo hello");
     let outcome = rt.invoke(req).await;
     match outcome {
         ActionOutcome::Data(val) => {
@@ -182,7 +181,6 @@ async fn cancelling_an_invocation_returns_cancelled_outcome_or_stops_work() {
         invocation_id,
         action_id: slow_id,
         input: flick_domain::ActionInput::plain_text("slow"),
-        caller: Caller::cli("test"),
         source: flick_domain::ActionSource::Ui,
         deadline: Deadline::from_secs(60), // 较长的截止时间，以便我们先取消
     };
@@ -217,7 +215,6 @@ async fn unknown_action_is_structured_not_a_panic() {
         invocation_id: flick_domain::InvocationId::new(),
         action_id: ActionId::from_static("does.not.exist"),
         input: flick_domain::ActionInput::plain_text("anything"),
-        caller: Caller::cli("test"),
         source: flick_domain::ActionSource::Ui,
         deadline: Deadline::from_secs(5),
     };

@@ -110,7 +110,6 @@ impl IpcDispatcher for TestDispatcher {
                     invocation_id: InvocationId::new(),
                     action_id,
                     input: ActionInput::plain_text(&text),
-                    caller: Caller::cli("flick-cli"),
                     source: flick_domain::ActionSource::Ui,
                     deadline: Deadline::from_secs(30),
                 };

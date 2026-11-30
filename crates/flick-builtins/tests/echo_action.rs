@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use flick_builtins::echo::{ECHO_ACTION_ID, EchoHandler};
 use flick_domain::{
-    ActionOutcome, ActionRequest, Caller, ConfigSnapshot, HostInfo, NoopPaths, PluginContext,
+    ActionOutcome, ActionRequest, ConfigSnapshot, HostInfo, NoopPaths, PluginContext,
     SettingValue,
 };
 use flick_runtime::ActionHandler;
@@ -33,7 +33,7 @@ fn echo_action_id_constant_has_expected_value() {
 #[tokio::test]
 async fn echo_returns_data_with_text() {
     let handler = EchoHandler;
-    let request = ActionRequest::new_echo("hello world", Caller::cli("test"));
+    let request = ActionRequest::new_echo("hello world");
     let ctx = test_ctx();
     let outcome = handler
         .invoke(request, ctx)
@@ -50,7 +50,7 @@ async fn echo_returns_data_with_text() {
 #[tokio::test]
 async fn echo_preserves_empty_string() {
     let handler = EchoHandler;
-    let request = ActionRequest::new_echo("", Caller::ui("panel"));
+    let request = ActionRequest::new_echo("");
     let ctx = test_ctx();
     let outcome = handler
         .invoke(request, ctx)
@@ -69,8 +69,8 @@ async fn echo_does_not_vary_by_caller_kind() {
     let handler = EchoHandler;
     let ctx1 = test_ctx();
     let ctx2 = test_ctx();
-    let req_ui = ActionRequest::new_echo("same", Caller::ui("panel"));
-    let req_cli = ActionRequest::new_echo("same", Caller::cli("cli"));
+    let req_ui = ActionRequest::new_echo("same");
+    let req_cli = ActionRequest::new_echo("same");
     let out_ui = handler.invoke(req_ui, ctx1).await.expect("invoke ok");
     let out_cli = handler.invoke(req_cli, ctx2).await.expect("invoke ok");
     match (&out_ui, &out_cli) {
@@ -92,7 +92,7 @@ async fn echo_plugin_registers_and_routes() {
     assert_eq!(routes[0].action_id.as_str(), flick_builtins::ECHO_ACTION_ID);
 
     // 端到端：经插件注册后的运行时 invoke 仍返回同样的 Data 载荷。
-    let req = ActionRequest::new_echo("hi there", Caller::cli("test"));
+    let req = ActionRequest::new_echo("hi there");
     match rt.invoke(req).await {
         ActionOutcome::Data(val) => assert_eq!(val["echo"], "hi there"),
         other => panic!("expected ActionOutcome::Data, got {other:?}"),
@@ -166,7 +166,7 @@ async fn echo_applies_prefix_from_plugin_settings() {
     };
     let ctx = ctx_with_settings(snapshot);
     let handler = EchoHandler;
-    let request = ActionRequest::new_echo("hello", Caller::ui("panel"));
+    let request = ActionRequest::new_echo("hello");
     match handler.invoke(request, ctx).await.expect("invoke ok") {
         ActionOutcome::Data(val) => assert_eq!(val["echo"], "[flick] hello"),
         other => panic!("expected Data, got {other:?}"),
@@ -178,7 +178,7 @@ async fn echo_applies_prefix_from_plugin_settings() {
 async fn echo_falls_back_to_empty_prefix_without_settings() {
     let ctx = test_ctx();
     let handler = EchoHandler;
-    let request = ActionRequest::new_echo("hello", Caller::ui("panel"));
+    let request = ActionRequest::new_echo("hello");
     match handler.invoke(request, ctx).await.expect("invoke ok") {
         ActionOutcome::Data(val) => assert_eq!(val["echo"], "hello"),
         other => panic!("expected Data, got {other:?}"),

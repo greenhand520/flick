@@ -6,7 +6,6 @@
 //! 或 Unix Socket。
 
 pub mod action;
-pub mod caller;
 pub mod capability;
 pub mod catalog;
 pub mod descriptor;
@@ -42,7 +41,6 @@ pub use capability::{
     CapabilityDependency, CapabilityDescriptor, CapabilityError, CapabilityId, CapabilityRequest,
     CapabilityResponse, CapabilityVersion,
 };
-pub use caller::{Caller, CallerKind};
 pub use catalog::{
     PLUGIN_PAGE_BROWSE_ACTION_ID, PLUGIN_PAGE_OPEN_ACTION_ID, PLUGIN_PAGE_SURFACE_ID,
     PluginCatalog, PluginContributions,

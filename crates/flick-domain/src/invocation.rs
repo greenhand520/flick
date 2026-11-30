@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::action::{ActionInput, ActionOutcome, Deadline};
-use crate::caller::Caller;
 use crate::id::{ActionId, InvocationId, SurfaceSessionId};
 use crate::schema::{IconRef, InputSchema};
 use crate::surface::SurfaceContent;
@@ -95,6 +94,10 @@ pub enum InvocationSource {
         /// 调用方插件 id。
         plugin_id: String,
     },
+    /// 系统事件（剪贴板、文件监视器、定时器等）。
+    SystemEvent,
+    /// MCP 接口（外部智能体入口）。
+    Mcp,
 }
 
 /// 一次调用的完整请求。
@@ -104,10 +107,8 @@ pub struct InvocationRequest {
     pub invocation_id: InvocationId,
     /// 调用目标。
     pub target: InvocationTarget,
-    /// 调用来源。
+    /// 调用来源；同时承载调用方身份（插件场景带 `plugin_id`）。
     pub source: InvocationSource,
-    /// 调用方标识。
-    pub caller: Caller,
     /// 超时预算。
     pub deadline: Deadline,
 }
@@ -212,7 +213,6 @@ mod tests {
             invocation_id: InvocationId::new(),
             target: InvocationTarget::action(ActionId::from_static("flick.builtin.echo.v1.echo")),
             source: InvocationSource::Cli,
-            caller: Caller::cli("flick-cli"),
             deadline: Deadline::from_secs(5),
         };
         let json = serde_json::to_string(&request).expect("序列化");

@@ -458,7 +458,6 @@ mod tests {
             invocation_id: InvocationId::new(),
             action_id: ActionId::from_static(APP_SEARCH_ACTION_ID),
             input: ActionInput::plain_text("fire"),
-            caller: Caller::ui("test"),
             source: ActionSource::SearchRoute,
             deadline: Deadline::from_secs(1),
         };
@@ -478,7 +477,6 @@ mod tests {
             invocation_id: InvocationId::new(),
             action_id: ActionId::from_static(APP_SEARCH_ACTION_ID),
             input: ActionInput::plain_text("huo"),
-            caller: Caller::ui("test"),
             source: ActionSource::SearchRoute,
             deadline: Deadline::from_secs(1),
         };

@@ -6,7 +6,7 @@
 use std::sync::RwLock;
 
 use flick_domain::{
-    Caller, Deadline, HotkeyBinding, InvocationId, InvocationRequest, InvocationResult,
+    Deadline, HotkeyBinding, InvocationId, InvocationRequest, InvocationResult,
     InvocationSource,
 };
 
@@ -96,7 +96,6 @@ impl HotkeyService {
             invocation_id: InvocationId::new(),
             target: binding.target,
             source: InvocationSource::Hotkey,
-            caller: Caller::shortcut("hotkey"),
             deadline: Deadline::from_secs(30),
         };
         Some(self.invocation.invoke(request).await)
@@ -193,7 +192,7 @@ mod tests {
         let requests = runtime.requests.lock().unwrap();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].source, ActionSource::SystemEvent);
-        assert_eq!(requests[0].caller.kind, CallerKind::Shortcut);
+        assert_eq!(requests[0].source, flick_domain::ActionSource::SystemEvent);
     }
 
     #[tokio::test]

@@ -243,7 +243,7 @@ async fn headless_runtime_registers_echo() {
 async fn headless_echo_invoke_returns_data() {
     let (_, runtime, _) = build_test_stack().await;
 
-    let request = ActionRequest::new_echo("test", Caller::cli("test-cli"));
+    let request = ActionRequest::new_echo("test");
     let outcome = runtime.invoke(request).await;
     match outcome {
         ActionOutcome::Data(val) => assert_eq!(val["echo"], "test"),
@@ -561,7 +561,6 @@ async fn unknown_action_returns_structured_error() {
         invocation_id: InvocationId::new(),
         action_id: ActionId::new("nonexistent").unwrap(),
         input: ActionInput::plain_text(""),
-        caller: Caller::cli("test"),
         source: flick_domain::ActionSource::Ui,
         deadline: Deadline::from_secs(5),
     };

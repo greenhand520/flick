@@ -279,7 +279,7 @@ async fn invoke_from_ui_uses_ui_caller_and_forwards_completion() {
     {
         let invocs = invocations.lock().unwrap();
         assert_eq!(invocs.len(), 1);
-        assert_eq!(invocs[0].caller, Caller::ui("search-panel"));
+        assert_eq!(invocs[0].source, flick_domain::ActionSource::Ui);
         assert_eq!(invocs[0].invocation_id, inv_id);
         assert_eq!(invocs[0].action_id, action_id);
         assert_eq!(invocs[0].input.text, "hello");

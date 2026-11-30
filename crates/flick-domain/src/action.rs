@@ -1,6 +1,5 @@
 //! 核心动作类型：描述符、请求、输入、结果。
 
-use crate::caller::Caller;
 use crate::error::ActionError;
 use crate::execution::ActionSource;
 use crate::id::{ActionId, InvocationId};
@@ -213,7 +212,6 @@ pub struct ActionRequest {
     pub invocation_id: InvocationId,
     pub action_id: ActionId,
     pub input: ActionInput,
-    pub caller: Caller,
     /// 发起该请求的阶段，默认 UI。
     #[serde(default)]
     pub source: ActionSource,
@@ -222,12 +220,11 @@ pub struct ActionRequest {
 
 impl ActionRequest {
     /// 创建 Echo 动作请求（Phase 0 便捷方法）。
-    pub fn new_echo(text: &str, caller: Caller) -> Self {
+    pub fn new_echo(text: &str) -> Self {
         Self {
             invocation_id: InvocationId::new(),
             action_id: ActionId::from_static("flick.builtin.echo.v1.echo"),
             input: ActionInput::plain_text(text),
-            caller,
             source: ActionSource::Ui,
             deadline: Deadline::from_secs(30),
         }
@@ -447,7 +444,6 @@ impl ActionOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::caller::CallerKind;
 
     #[test]
     fn effective_permissions_inherit_plugin_permissions_and_dedupe() {
@@ -489,16 +485,15 @@ mod tests {
     }
 
     #[test]
-    fn action_request_echo_has_ui_caller() {
-        let req = ActionRequest::new_echo("hello", Caller::ui("search-panel"));
-        assert_eq!(req.caller.kind, CallerKind::Ui);
-        assert_eq!(req.caller.id, "search-panel");
+    fn action_request_echo_defaults_to_ui_source() {
+        let req = ActionRequest::new_echo("hello");
+        assert_eq!(req.source, crate::execution::ActionSource::Ui);
     }
 
     #[test]
     fn action_request_echo_has_unique_invocation() {
-        let a = ActionRequest::new_echo("test", Caller::cli("cli"));
-        let b = ActionRequest::new_echo("test", Caller::cli("cli"));
+        let a = ActionRequest::new_echo("test");
+        let b = ActionRequest::new_echo("test");
         assert_ne!(a.invocation_id, b.invocation_id);
     }
 

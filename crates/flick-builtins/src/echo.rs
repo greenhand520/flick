@@ -22,7 +22,7 @@ pub const PREFIX_SETTING_KEY: &str = "prefix";
 ///
 /// Phase 0 实现：仅接受 `PlainText` 输入，返回
 /// `ActionOutcome::Data({"echo": "<prefix><text>"})`。不执行任何
-/// 文件、网络或 UI 操作。不根据 `CallerKind` 改变输出。
+/// 文件、网络或 UI 操作。不根据调用来源改变输出。
 pub struct EchoHandler;
 
 #[async_trait::async_trait]

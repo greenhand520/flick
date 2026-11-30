@@ -419,7 +419,6 @@ impl ActionRuntime {
                     invocation_id,
                     action_id: action_id.clone(),
                     input,
-                    caller: flick_domain::Caller::ui("search-route"),
                     source: flick_domain::ActionSource::SearchRoute,
                     deadline: flick_domain::Deadline {
                         timeout: std::time::Duration::from_millis(SEARCH_INVOKE_TIMEOUT_MS),
@@ -1135,7 +1134,6 @@ mod active_guard_tests {
             invocation_id: InvocationId::new(),
             action_id: ActionId::from_static("flick.test.hang.v1.hang"),
             input: ActionInput::none(),
-            caller: Caller::ui("test"),
             source: ActionSource::Ui,
             deadline: Deadline::from_secs(30),
         };
@@ -1250,7 +1248,6 @@ mod path_input_tests {
                     })
                     .unwrap_or_default(),
             },
-            caller: Caller::ui("test"),
             source: ActionSource::Ui,
             deadline: Deadline::from_secs(5),
         }

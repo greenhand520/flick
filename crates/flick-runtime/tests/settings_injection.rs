@@ -256,7 +256,7 @@ impl SettingSecretReader for FakeSecrets {
 }
 
 fn request(action: &'static str) -> ActionRequest {
-    let mut req = ActionRequest::new_echo("x", Caller::cli("test"));
+    let mut req = ActionRequest::new_echo("x");
     req.action_id = ActionId::from_static(action);
     req
 }

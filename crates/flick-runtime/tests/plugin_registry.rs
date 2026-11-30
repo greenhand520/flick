@@ -241,7 +241,7 @@ async fn runtime_register_plugin_routes_and_invokes() {
     let routes = rt.route("x", InputType::PlainText).await;
     assert_eq!(routes.len(), 1);
     // 用真实 id 构造请求（new_echo 返回 Self，非 async）
-    let mut req = ActionRequest::new_echo("x", Caller::cli("test"));
+    let mut req = ActionRequest::new_echo("x");
     req.action_id = ActionId::from_static("demo.plugin.run");
     let outcome = rt.invoke(req).await;
     assert!(matches!(outcome, ActionOutcome::Data(_)));
