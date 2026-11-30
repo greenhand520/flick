@@ -7,6 +7,7 @@
 use flick_runtime::ActionRuntime;
 
 /// 注册全部外部插件，返回成功注册的数量。
+#[allow(unused_mut)]
 pub async fn register_all(runtime: &ActionRuntime) -> usize {
     let mut registered = 0usize;
     // BEGIN GENERATED

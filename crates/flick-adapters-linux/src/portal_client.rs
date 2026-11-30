@@ -217,7 +217,7 @@ impl AshpdPortalClient {
         match crate::portal_identity::register_portal_app_id_with_connection(connection).await {
             Ok(()) => {
                 self.app_id_registered.store(true, Ordering::SeqCst);
-                tracing::info!("portal host-app 身份已注册");
+                tracing::info!("portal host-app identity registered");
             }
             Err(error) => {
                 tracing::warn!(

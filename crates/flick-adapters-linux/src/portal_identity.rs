@@ -200,7 +200,7 @@ mod tests {
             crate::flick_icon::FLICK_ICON_SVG,
             &resvg::usvg::Options::default(),
         )
-        .expect("Built-in SVG should be able to resolve析");
+        .expect("built-in SVG should resolve");
         assert!(tree.size().width() > 0.0);
         assert_eq!(tree.size().width(), tree.size().height());
     }

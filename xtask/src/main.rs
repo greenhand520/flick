@@ -42,11 +42,11 @@ pub struct PluginEntry {
 
 /// 解析 `plugins.toml`。
 pub fn parse_conf(text: &str) -> Result<Vec<PluginEntry>, String> {
-    let value: toml::Value = toml::from_str(text).map_err(|error| format!("解析 plugins.toml 失败：{error}"))?;
+    let value: toml::Value = toml::from_str(text).map_err(|error| format!("failed to parse plugins.toml: {error}"))?;
     let plugins = value
         .get("plugin")
         .and_then(toml::Value::as_table)
-        .ok_or_else(|| "plugins.toml 缺少 [plugin.*] 段".to_string())?;
+        .ok_or_else(|| "plugins.toml has no [plugin.*] sections".to_string())?;
     let mut entries = Vec::new();
     for (name, table) in plugins {
         let table = table
@@ -55,7 +55,7 @@ pub fn parse_conf(text: &str) -> Result<Vec<PluginEntry>, String> {
         let path = table
             .get("path")
             .and_then(toml::Value::as_str)
-            .ok_or_else(|| format!("[plugin.{name}] 缺少 path"))?
+            .ok_or_else(|| format!("[plugin.{name}] is missing `path`"))?
             .to_string();
         entries.push(PluginEntry {
             name: name.clone(),
@@ -190,10 +190,10 @@ fn sync_entry(entry: &PluginEntry, workspace: &Path) -> Result<Option<String>, S
         return Ok(None);
     };
     let bridge_dir = workspace.join("plugin-bridges").join(bridge_dir_name(&entry.name));
-    fs::create_dir_all(&bridge_dir).map_err(|error| format!("创建 {} 失败：{error}", bridge_dir.display()))?;
+    fs::create_dir_all(&bridge_dir).map_err(|error| format!("failed to create {}: {error}", bridge_dir.display()))?;
     if entry.plugins.is_empty() {
         eprintln!(
-            "警告：{} 没有配置 plugins = [\"Type\"]，桥接 crate 不会注册任何插件",
+            "warning: {} declares no plugins = [\"Type\"]; the bridge crate will register nothing",
             entry.name
         );
     }
@@ -206,13 +206,13 @@ fn sync_entry(entry: &PluginEntry, workspace: &Path) -> Result<Option<String>, S
             &workspace.join("crates").join("flick-plugin"),
         ),
     )
-    .map_err(|error| format!("写入桥接 Cargo.toml 失败：{error}"))?;
+    .map_err(|error| format!("failed to write bridge Cargo.toml: {error}"))?;
     fs::create_dir_all(bridge_dir.join("src")).map_err(|error| error.to_string())?;
     fs::write(
         bridge_dir.join("src").join("lib.rs"),
         bridge_lib(&entry.name, &dependency_name, &entry.plugins),
     )
-        .map_err(|error| format!("写入桥接 lib.rs 失败：{error}"))?;
+        .map_err(|error| format!("failed to write bridge lib.rs: {error}"))?;
     Ok(Some(bridge_package_name(&entry.name)))
 }
 
@@ -225,9 +225,9 @@ fn sync_repository(entry: &PluginEntry, target: &Path) -> Result<(), String> {
         .args(["clone", url])
         .arg(target)
         .status()
-        .map_err(|error| format!("执行 git clone 失败：{error}"))?;
+        .map_err(|error| format!("git clone failed: {error}"))?;
     if !status.success() {
-        return Err(format!("git clone {url} 失败"));
+        return Err(format!("git clone {url} failed"));
     }
     if let Some(rev) = &entry.rev {
         let status = Command::new("git")
@@ -235,9 +235,9 @@ fn sync_repository(entry: &PluginEntry, target: &Path) -> Result<(), String> {
             .arg(target)
             .args(["checkout", rev])
             .status()
-            .map_err(|error| format!("执行 git checkout 失败：{error}"))?;
+            .map_err(|error| format!("git checkout failed: {error}"))?;
         if !status.success() {
-            return Err(format!("git checkout {rev} 失败"));
+            return Err(format!("git checkout {rev} failed"));
         }
     }
     Ok(())
@@ -250,11 +250,11 @@ fn replace_marked(text: &str, begin: &str, end: &str, body: &str) -> Result<Stri
     } else {
         format!("\n{body}")
     };
-    let start = text.find(begin).ok_or_else(|| format!("缺少标记 {begin}"))? + begin.len();
+    let start = text.find(begin).ok_or_else(|| format!("missing marker {begin}"))? + begin.len();
     let stop = text[start..]
         .find(end)
         .map(|offset| start + offset)
-        .ok_or_else(|| format!("缺少标记 {end}"))?;
+        .ok_or_else(|| format!("missing marker {end}"))?;
     Ok(format!("{}{}{}", &text[..start], body, &text[stop..]))
 }
 
@@ -278,7 +278,7 @@ fn rewrite_aggregator(workspace: &Path, packages: &[String]) -> Result<(), Strin
     for package in packages {
         let ident = package.replace('-', "_");
         body.push_str(&format!(
-            "    for plugin in {ident}::plugins() {{\n        match runtime.register_plugin(plugin.as_ref()).await {{\n            Ok(()) => registered += 1,\n            Err(error) => tracing::warn!(?error, \"外部插件注册失败\"),\n        }}\n    }}\n"
+            "    for plugin in {ident}::plugins() {{\n        match runtime.register_plugin(plugin.as_ref()).await {{\n            Ok(()) => registered += 1,\n            Err(error) => tracing::warn!(?error, \"failed to register external plugin\"),\n        }}\n    }}\n"
         ));
     }
     let lib = replace_marked(&lib, "// BEGIN GENERATED", "// END GENERATED", &body)?;
@@ -296,7 +296,7 @@ fn bridge_exists(workspace: &Path, entry: &PluginEntry) -> bool {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let workspace = std::env::current_dir().expect("当前目录不可用");
+    let workspace = std::env::current_dir().expect("current directory is unavailable");
     let sub = args.get(1).map(String::as_str).unwrap_or("sync");
     // 优先 `plugins.toml`，兼容旧名 `plugins.conf`（两者内容都是 TOML）。
     let mut conf_path = workspace.join("plugins").join("plugins.toml");
@@ -304,7 +304,7 @@ fn main() {
         conf_path = workspace.join("plugins").join("plugins.conf");
     }
     let text = fs::read_to_string(&conf_path).unwrap_or_else(|error| {
-        eprintln!("读取 {} 失败：{error}", conf_path.display());
+        eprintln!("failed to read {}: {error}", conf_path.display());
         std::process::exit(1);
     });
     let entries = parse_conf(&text).unwrap_or_else(|error| {
@@ -318,7 +318,7 @@ fn main() {
             "--check" => {
                 let expected = entry.enabled && bridge_exists(&workspace, entry);
                 if entry.enabled && !expected {
-                    eprintln!("缺少桥接 crate：{}", bridge_dir_name(&entry.name));
+                    eprintln!("missing bridge crate: {}", bridge_dir_name(&entry.name));
                     failed = true;
                 }
             }
@@ -329,7 +329,7 @@ fn main() {
             }
             _ => match sync_entry(entry, &workspace) {
                 Ok(Some(package)) => {
-                    println!("已生成 {package}");
+                    println!("generated {package}");
                     packages.push(package);
                 }
                 Ok(None) => {}
@@ -342,7 +342,7 @@ fn main() {
     }
     if sub == "sync" && !failed {
         if let Err(error) = rewrite_aggregator(&workspace, &packages) {
-            eprintln!("更新聚合 crate 失败：{error}");
+            eprintln!("failed to update aggregator crate: {error}");
             failed = true;
         }
     }
@@ -351,7 +351,7 @@ fn main() {
             let status = Command::new("cargo")
                 .args(["test", "-p", &package])
                 .status()
-                .expect("执行 cargo test 失败");
+                .expect("cargo test failed");
             failed |= !status.success();
         }
     }
@@ -376,7 +376,7 @@ mod tests {
 
     #[test]
     fn parses_table_style_conf() {
-        let entries = parse_conf(CONF).expect("应能解析");
+        let entries = parse_conf(CONF).expect("should parse");
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "flick-plugin-clipboard");
         assert_eq!(entries[0].path, "plugins/flick-plugin-clipboard");
@@ -426,7 +426,7 @@ mod tests {
             plugins: vec!["DemoPlugin".into()],
             enabled: true,
         };
-        let package = sync_entry(&entry, &root).unwrap().expect("应生成桥接");
+        let package = sync_entry(&entry, &root).unwrap().expect("should generate bridge");
         assert_eq!(package, "flick-plugin-bridge-demo");
         let manifest = std::fs::read_to_string(
             root.join("plugin-bridges").join(&package).join("Cargo.toml"),
