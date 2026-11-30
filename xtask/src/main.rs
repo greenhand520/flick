@@ -5,6 +5,8 @@
 //! 这样 `cargo build` 就会把插件编进来，插件自己的 workspace 配置也不受影响。
 //!
 //! 用法：
+//! 配置在 `plugins/plugins.toml`（TOML）。
+//!
 //! - `cargo xtask plugins sync`   同步（必要时克隆）并生成桥接 crate
 //! - `cargo xtask plugins --check` 校验生成结果是否与配置一致（CI 用）
 //! - `cargo xtask plugins test`   逐个 `cargo test` 已启用的插件
@@ -28,13 +30,13 @@ pub struct PluginEntry {
     pub enabled: bool,
 }
 
-/// 解析 `plugins.conf`。
+/// 解析 `plugins.toml`。
 pub fn parse_conf(text: &str) -> Result<Vec<PluginEntry>, String> {
-    let value: toml::Value = toml::from_str(text).map_err(|error| format!("解析 plugins.conf 失败：{error}"))?;
+    let value: toml::Value = toml::from_str(text).map_err(|error| format!("解析 plugins.toml 失败：{error}"))?;
     let plugins = value
         .get("plugin")
         .and_then(toml::Value::as_table)
-        .ok_or_else(|| "plugins.conf 缺少 [plugin.*] 段".to_string())?;
+        .ok_or_else(|| "plugins.toml 缺少 [plugin.*] 段".to_string())?;
     let mut entries = Vec::new();
     for (name, table) in plugins {
         let table = table
@@ -219,7 +221,11 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let workspace = std::env::current_dir().expect("当前目录不可用");
     let sub = args.get(1).map(String::as_str).unwrap_or("sync");
-    let conf_path = workspace.join("plugins").join("plugins.conf");
+    // 优先 `plugins.toml`，兼容旧名 `plugins.conf`（两者内容都是 TOML）。
+    let mut conf_path = workspace.join("plugins").join("plugins.toml");
+    if !conf_path.is_file() {
+        conf_path = workspace.join("plugins").join("plugins.conf");
+    }
     let text = fs::read_to_string(&conf_path).unwrap_or_else(|error| {
         eprintln!("读取 {} 失败：{error}", conf_path.display());
         std::process::exit(1);
