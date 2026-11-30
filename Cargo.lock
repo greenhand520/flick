@@ -1954,6 +1954,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "flick-plugin-bridge-flick-plugin-clipboard"
+version = "0.2.0"
+dependencies = [
+ "flick-plugin-clipboard",
+]
+
+[[package]]
+name = "flick-plugin-clipboard"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "flick-domain",
+ "flick-plugin",
+ "serde_json",
+]
+
+[[package]]
 name = "flick-runtime"
 version = "0.2.0"
 dependencies = [
