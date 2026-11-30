@@ -1,0 +1,319 @@
+//! 仓库维护任务：按 `plugins/plugins.conf` 管理外部插件桥接 crate。
+//!
+//! 外部插件仓库不能作为本仓库的 workspace 成员（会报 wrong workspace），因此
+//! 这里生成一层极薄的桥接 crate，用**路径依赖**指向插件仓库里的插件 crate；
+//! 这样 `cargo build` 就会把插件编进来，插件自己的 workspace 配置也不受影响。
+//!
+//! 用法：
+//! - `cargo xtask plugins sync`   同步（必要时克隆）并生成桥接 crate
+//! - `cargo xtask plugins --check` 校验生成结果是否与配置一致（CI 用）
+//! - `cargo xtask plugins test`   逐个 `cargo test` 已启用的插件
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// `plugins.conf` 中的一条插件配置。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginEntry {
+    /// 插件名（`[plugin.<name>]` 的表名）。
+    pub name: String,
+    /// 插件仓库相对/绝对路径。
+    pub path: String,
+    /// 仓库地址（缺失时不同步克隆）。
+    pub url: Option<String>,
+    /// 固定版本（commit / tag）。
+    pub rev: Option<String>,
+    /// 是否启用；只有启用的插件才生成桥接 crate。
+    pub enabled: bool,
+}
+
+/// 解析 `plugins.conf`。
+pub fn parse_conf(text: &str) -> Result<Vec<PluginEntry>, String> {
+    let value: toml::Value = toml::from_str(text).map_err(|error| format!("解析 plugins.conf 失败：{error}"))?;
+    let plugins = value
+        .get("plugin")
+        .and_then(toml::Value::as_table)
+        .ok_or_else(|| "plugins.conf 缺少 [plugin.*] 段".to_string())?;
+    let mut entries = Vec::new();
+    for (name, table) in plugins {
+        let table = table
+            .as_table()
+            .ok_or_else(|| format!("[plugin.{name}] 不是表"))?;
+        let path = table
+            .get("path")
+            .and_then(toml::Value::as_str)
+            .ok_or_else(|| format!("[plugin.{name}] 缺少 path"))?
+            .to_string();
+        entries.push(PluginEntry {
+            name: name.clone(),
+            path,
+            url: table.get("url").and_then(toml::Value::as_str).map(str::to_string),
+            rev: table.get("rev").and_then(toml::Value::as_str).map(str::to_string),
+            enabled: table
+                .get("enabled")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(true),
+        });
+    }
+    Ok(entries)
+}
+
+/// 桥接 crate 的目录名。
+pub fn bridge_dir_name(plugin_name: &str) -> String {
+    format!("flick-plugin-bridge-{}", plugin_name.replace(['/', '\\', ' '], "-"))
+}
+
+/// 桥接 crate 的包名（与目录名一致）。
+pub fn bridge_package_name(plugin_name: &str) -> String {
+    bridge_dir_name(plugin_name)
+}
+
+/// 生成桥接 crate 的 `Cargo.toml` 内容。
+pub fn bridge_manifest(plugin_name: &str, dependency_name: &str, dependency_dir: &Path) -> String {
+    format!(
+        "# 由 `cargo xtask plugins sync` 生成，请勿手工编辑。\n\
+         [package]\n\
+         name = \"{}\"\n\
+         version.workspace = true\n\
+         edition.workspace = true\n\
+         publish = false\n\n\
+         [dependencies]\n\
+         {} = {{ path = {:?} }}\n",
+        bridge_package_name(plugin_name),
+        dependency_name,
+        dependency_dir.display().to_string()
+    )
+}
+
+/// 生成桥接 crate 的 `lib.rs` 内容。
+pub fn bridge_lib(plugin_name: &str, dependency_name: &str) -> String {
+    let ident = dependency_name.replace('-', "_");
+    format!(
+        "//! 由 `cargo xtask plugins sync` 生成，请勿手工编辑。\n\
+         //! 桥接插件 `{plugin_name}`：`pub use` 保证该 crate 会被链接进二进制。\n\n\
+         pub use {ident} as _plugin_bridge;\n"
+    )
+}
+
+/// 在插件目录里找插件 crate（优先根目录，其次一层子目录）。
+fn find_plugin_manifest(plugin_dir: &Path) -> Option<(PathBuf, String)> {
+    let root = plugin_dir.join("Cargo.toml");
+    if let Some(name) = package_name(&root) {
+        return Some((plugin_dir.to_path_buf(), name));
+    }
+    let entries = fs::read_dir(plugin_dir).ok()?;
+    let mut found = None;
+    for entry in entries.flatten() {
+        let candidate = entry.path().join("Cargo.toml");
+        if let Some(name) = package_name(&candidate) {
+            found = Some((entry.path(), name));
+            break;
+        }
+    }
+    found
+}
+
+/// 读取 `Cargo.toml` 的 `[package] name`。
+fn package_name(manifest: &Path) -> Option<String> {
+    let text = fs::read_to_string(manifest).ok()?;
+    let value: toml::Value = toml::from_str(&text).ok()?;
+    value
+        .get("package")?
+        .get("name")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// 生成一条插件的桥接 crate（返回包名）。
+fn sync_entry(entry: &PluginEntry, workspace: &Path) -> Result<Option<String>, String> {
+    if !entry.enabled {
+        return Ok(None);
+    }
+    let plugin_dir = workspace.join(&entry.path);
+    if !plugin_dir.is_dir() {
+        sync_repository(entry, &plugin_dir)?;
+    }
+    let Some((crate_dir, dependency_name)) = find_plugin_manifest(&plugin_dir) else {
+        eprintln!(
+            "跳过 {}：{} 下没找到插件 crate 的 Cargo.toml",
+            entry.name,
+            plugin_dir.display()
+        );
+        return Ok(None);
+    };
+    let bridge_dir = workspace.join("crates").join(bridge_dir_name(&entry.name));
+    fs::create_dir_all(&bridge_dir).map_err(|error| format!("创建 {} 失败：{error}", bridge_dir.display()))?;
+    fs::write(
+        bridge_dir.join("Cargo.toml"),
+        bridge_manifest(&entry.name, &dependency_name, &crate_dir),
+    )
+    .map_err(|error| format!("写入桥接 Cargo.toml 失败：{error}"))?;
+    fs::create_dir_all(bridge_dir.join("src")).map_err(|error| error.to_string())?;
+    fs::write(bridge_dir.join("src").join("lib.rs"), bridge_lib(&entry.name, &dependency_name))
+        .map_err(|error| format!("写入桥接 lib.rs 失败：{error}"))?;
+    Ok(Some(bridge_package_name(&entry.name)))
+}
+
+/// 缺失插件仓库时按 `url`/`rev` 克隆。
+fn sync_repository(entry: &PluginEntry, target: &Path) -> Result<(), String> {
+    let Some(url) = &entry.url else {
+        return Err(format!("{} 不存在且未配置 url", target.display()));
+    };
+    let status = Command::new("git")
+        .args(["clone", url])
+        .arg(target)
+        .status()
+        .map_err(|error| format!("执行 git clone 失败：{error}"))?;
+    if !status.success() {
+        return Err(format!("git clone {url} 失败"));
+    }
+    if let Some(rev) = &entry.rev {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(target)
+            .args(["checkout", rev])
+            .status()
+            .map_err(|error| format!("执行 git checkout 失败：{error}"))?;
+        if !status.success() {
+            return Err(format!("git checkout {rev} 失败"));
+        }
+    }
+    Ok(())
+}
+
+/// 把桥接 crate 写进根 `Cargo.toml` 的 workspace members（幂等）。
+fn ensure_workspace_members(workspace: &Path, packages: &[String]) -> Result<(), String> {
+    let manifest_path = workspace.join("Cargo.toml");
+    let text = fs::read_to_string(&manifest_path).map_err(|error| error.to_string())?;
+    let start = text.find("members = [").ok_or("Cargo.toml 缺少 members 列表")?;
+    let end = text[start..]
+        .find(']')
+        .map(|offset| start + offset)
+        .ok_or("members 列表未闭合")?;
+    let block = &text[start..=end];
+    let mut lines: Vec<String> = block
+        .lines()
+        .filter(|line| !line.contains("flick-plugin-bridge-"))
+        .map(str::to_string)
+        .collect();
+    let insert_at = lines.len().saturating_sub(1);
+    for package in packages {
+        lines.insert(insert_at, format!("    \"crates/{package}\","));
+    }
+    let rebuilt = format!("{}{}", &text[..start], lines.join("\n"));
+    let rest = &text[end + 1..];
+    fs::write(&manifest_path, format!("{rebuilt}{rest}")).map_err(|error| error.to_string())
+}
+
+/// 判断桥接 crate 是否已存在（用于 `--check`）。
+fn bridge_exists(workspace: &Path, entry: &PluginEntry) -> bool {
+    workspace
+        .join("crates")
+        .join(bridge_dir_name(&entry.name))
+        .join("Cargo.toml")
+        .is_file()
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let workspace = std::env::current_dir().expect("当前目录不可用");
+    let sub = args.get(1).map(String::as_str).unwrap_or("sync");
+    let conf_path = workspace.join("plugins").join("plugins.conf");
+    let text = fs::read_to_string(&conf_path).unwrap_or_else(|error| {
+        eprintln!("读取 {} 失败：{error}", conf_path.display());
+        std::process::exit(1);
+    });
+    let entries = parse_conf(&text).unwrap_or_else(|error| {
+        eprintln!("{error}");
+        std::process::exit(1);
+    });
+    let mut failed = false;
+    let mut packages = Vec::new();
+    for entry in &entries {
+        match sub {
+            "--check" => {
+                let expected = entry.enabled && bridge_exists(&workspace, entry);
+                if entry.enabled && !expected {
+                    eprintln!("缺少桥接 crate：{}", bridge_dir_name(&entry.name));
+                    failed = true;
+                }
+            }
+            "test" => {
+                if entry.enabled && bridge_exists(&workspace, entry) {
+                    packages.push(bridge_package_name(&entry.name));
+                }
+            }
+            _ => match sync_entry(entry, &workspace) {
+                Ok(Some(package)) => {
+                    println!("已生成 {package}");
+                    packages.push(package);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    eprintln!("{error}");
+                    failed = true;
+                }
+            },
+        }
+    }
+    if sub == "sync" && !failed {
+        if let Err(error) = ensure_workspace_members(&workspace, &packages) {
+            eprintln!("更新 workspace members 失败：{error}");
+            failed = true;
+        }
+    }
+    if sub == "test" {
+        for package in packages {
+            let status = Command::new("cargo")
+                .args(["test", "-p", &package])
+                .status()
+                .expect("执行 cargo test 失败");
+            failed |= !status.success();
+        }
+    }
+    if failed {
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CONF: &str = r#"
+[plugin.flick-plugin-clipboard]
+    path = "plugins/flick-plugin-clipboard"
+    url = "https://github.com/greenhand520/flick-plugin-clipboard.git"
+    rev = "9f3c1ab"
+    enabled = true
+"#;
+
+    #[test]
+    fn parses_table_style_conf() {
+        let entries = parse_conf(CONF).expect("应能解析");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "flick-plugin-clipboard");
+        assert_eq!(entries[0].path, "plugins/flick-plugin-clipboard");
+        assert_eq!(entries[0].rev.as_deref(), Some("9f3c1ab"));
+        assert!(entries[0].enabled);
+    }
+
+    #[test]
+    fn bridge_manifest_points_at_plugin_crate() {
+        let manifest = bridge_manifest("demo", "demo-plugin", Path::new("/tmp/plugins/demo"));
+        assert!(manifest.contains("name = \"flick-plugin-bridge-demo\""));
+        assert!(manifest.contains("demo-plugin = { path = \"/tmp/plugins/demo\" }"));
+    }
+
+    #[test]
+    fn bridge_lib_references_dependency_identifier() {
+        let lib = bridge_lib("demo", "demo-plugin");
+        assert!(lib.contains("pub use demo_plugin as _plugin_bridge;"));
+    }
+
+    #[test]
+    fn bridge_dir_name_sanitizes_separators() {
+        assert_eq!(bridge_dir_name("a/b"), "flick-plugin-bridge-a-b");
+    }
+}

@@ -24,3 +24,8 @@ task_plan.md
 # local build cache (read-only ~/.cargo workaround)
 .cargo-home
 .gpui_probe
+
+# 外部插件克隆与生成的桥接 crate（本机产物）
+/plugins/*
+!/plugins/plugins.conf
+/crates/flick-plugin-bridge-*/
