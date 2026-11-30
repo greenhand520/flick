@@ -604,6 +604,8 @@ impl ActionRuntime {
             session_id,
             content,
             needs_search,
+            plugin_id: Some(plugin_id),
+            params: params.clone(),
         })
     }
 
@@ -813,13 +815,15 @@ impl InvocationCore {
         outcome: ActionOutcome,
         request: &ActionRequest,
     ) -> ActionOutcome {
-        let (surface_id, content) = match outcome {
+        let (surface_id, content, declared_plugin, params) = match outcome {
             ActionOutcome::OpenSurface {
                 surface_id,
                 content,
                 session_id: None,
+                plugin_id,
+                params,
                 ..
-            } => (surface_id, content),
+            } => (surface_id, content, plugin_id, params),
             other => return other,
         };
         let session_id = SurfaceSessionId::new();
@@ -838,9 +842,9 @@ impl InvocationCore {
         };
         let session = SurfaceSession {
             id: session_id,
-            plugin_id,
+            plugin_id: plugin_id.clone(),
             surface_id: surface_id.clone(),
-            params: std::collections::BTreeMap::new(),
+            params: params.clone(),
         };
         if let Some(h) = &handler {
             h.on_open(&session).await;
@@ -854,6 +858,8 @@ impl InvocationCore {
             content,
             session_id: Some(session_id),
             needs_search,
+            plugin_id: declared_plugin.or(Some(plugin_id)),
+            params,
         }
     }
 }

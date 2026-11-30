@@ -157,7 +157,7 @@ impl AppState {
                     session_id,
                     needs_search,
                     ..
-                }) = &self.panel.last_outcome
+        }) = &self.panel.last_outcome
                 {
                     let renderable = !content.body.is_empty() || content.title.is_some();
                     if let Some(session_id) = self.panel.surface_session().or(*session_id) {
@@ -403,6 +403,8 @@ mod tests {
             },
             session_id: None,
             needs_search: false,
+            plugin_id: None,
+                    params: std::collections::BTreeMap::new(),
         });
         assert!(active_surface(&s.panel).is_some());
         // `needs_search=false`：主搜索框隐藏，高度不再包含 input_height。
@@ -430,7 +432,9 @@ mod tests {
                     },
                     session_id: None,
                     needs_search,
-                },
+                            plugin_id: None,
+            params: std::collections::BTreeMap::new(),
+        },
             }));
             let (_w, h) = desired_size(&s.panel, &Metrics::default());
             h
@@ -457,6 +461,8 @@ mod tests {
             },
             session_id: None,
             needs_search: false,
+            plugin_id: None,
+                    params: std::collections::BTreeMap::new(),
         });
         // 仅有标题、body 为空的 Surface 也应可渲染。
         assert!(active_surface(&s.panel).is_some());
@@ -484,6 +490,8 @@ mod tests {
             content: content.clone(),
             session_id: Some(session_id),
             needs_search: true,
+            plugin_id: None,
+                    params: std::collections::BTreeMap::new(),
         });
         let effects = s.update(UiEvent::DetachRequested);
         let payload = effects
@@ -510,6 +518,8 @@ mod tests {
             },
             session_id: None,
             needs_search: false,
+            plugin_id: None,
+                    params: std::collections::BTreeMap::new(),
         });
         assert!(active_surface(&s.panel).is_none());
     }
@@ -553,7 +563,9 @@ mod tests {
                 content: surface_with_text("old"),
                 session_id: Some(session),
                 needs_search,
-            },
+                        plugin_id: None,
+            params: std::collections::BTreeMap::new(),
+        },
         }));
     }
 

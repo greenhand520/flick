@@ -8,6 +8,8 @@
 //! 注意：该 trait 只提供「按 id 取单个插件」与「列出 id」，不提供跨插件
 //! 的检索能力，避免成为绕过 C3 的后门。
 
+use serde::{Deserialize, Serialize};
+
 use crate::descriptor::{ActionMetadata, SearchProviderDescriptor, SurfaceDescriptor};
 
 /// 插件页 Surface 的稳定 id。
@@ -22,7 +24,7 @@ pub const PLUGIN_PAGE_BROWSE_ACTION_ID: &str = "flick.builtin.plugin_page.v1.bro
 /// 单个插件的贡献快照。
 ///
 /// 只在打开插件页时构造，字段都是可展示的静态信息，不含任何运行期句柄。
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct PluginContributions {
     /// 插件 id。
     pub plugin_id: String,

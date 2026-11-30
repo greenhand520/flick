@@ -83,8 +83,7 @@ async fn host_action_returns_open_surface() {
         ActionOutcome::OpenSurface {
             surface_id,
             content,
-            ..
-        } => {
+            .. } => {
             assert_eq!(surface_id, "info");
             assert_eq!(content.schema_version, flick_domain::SURFACE_SCHEMA_VERSION);
             assert!(!content.body.is_empty());

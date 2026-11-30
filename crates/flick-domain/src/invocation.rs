@@ -132,6 +132,10 @@ pub struct SurfaceOpen {
     pub content: SurfaceContent,
     /// 该 Surface 是否需要宿主搜索框。
     pub needs_search: bool,
+    /// 该 Surface 所属插件 id。
+    pub plugin_id: Option<String>,
+    /// 打开 Surface 时携带的参数。
+    pub params: std::collections::BTreeMap<String, String>,
 }
 
 /// 调用结果。
@@ -147,6 +151,10 @@ pub enum InvocationResult {
         content: SurfaceContent,
         /// 该 Surface 是否需要宿主搜索框。
         needs_search: bool,
+        /// 该 Surface 所属插件 id（供 GUI 查找原生工厂）。
+        plugin_id: Option<String>,
+        /// 打开 Surface 时携带的参数。
+        params: std::collections::BTreeMap<String, String>,
     },
     /// 目标不存在或不可用（动态结果失效、插件被禁用等）。
     TargetNotFound {

@@ -188,13 +188,22 @@ impl ActionHandler for OpenPageHandler {
     ) -> Result<ActionOutcome, ActionError> {
         let plugin_id = requested_plugin_id(&request)?;
         let contrib = contributions(&ctx, &plugin_id)?;
-        Ok(ActionOutcome::OpenSurface {
-            surface_id: PLUGIN_PAGE_SURFACE_ID.to_string(),
-            content: overview_content(&contrib),
-            session_id: None,
-            needs_search: true,
-        })
+        Ok(ActionOutcome::open_surface_with_params(
+            PLUGIN_PAGE_SURFACE_ID,
+            overview_content(&contrib),
+            page_params(&contrib),
+        ))
     }
+}
+
+/// 构造插件页参数：被查看插件 id + 序列化的贡献快照（供原生视图使用）。
+fn page_params(contrib: &flick_domain::catalog::PluginContributions) -> std::collections::BTreeMap<String, String> {
+    let mut params = std::collections::BTreeMap::new();
+    params.insert("plugin_id".to_string(), contrib.plugin_id.clone());
+    if let Ok(json) = serde_json::to_string(contrib) {
+        params.insert("contributions".to_string(), json);
+    }
+    params
 }
 
 /// 浏览插件动作的动作。
@@ -209,12 +218,11 @@ impl ActionHandler for BrowsePageHandler {
     ) -> Result<ActionOutcome, ActionError> {
         let plugin_id = requested_plugin_id(&request)?;
         let contrib = contributions(&ctx, &plugin_id)?;
-        Ok(ActionOutcome::OpenSurface {
-            surface_id: PLUGIN_PAGE_SURFACE_ID.to_string(),
-            content: browse_content(&contrib),
-            session_id: None,
-            needs_search: false,
-        })
+        Ok(ActionOutcome::open_surface_with_params(
+            PLUGIN_PAGE_SURFACE_ID,
+            browse_content(&contrib),
+            page_params(&contrib),
+        ))
     }
 }
 

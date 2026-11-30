@@ -80,6 +80,8 @@ impl InvocationService {
                         session_id: open.session_id,
                         content: open.content,
                         needs_search: open.needs_search,
+                        plugin_id: open.plugin_id,
+                        params: open.params,
                     },
                     Err(message) => InvocationResult::Invalid { message },
                 }
@@ -232,6 +234,8 @@ mod tests {
                 body: Vec::new(),
             },
             needs_search: false,
+            plugin_id: None,
+            params: std::collections::BTreeMap::new(),
         })));
         let service = InvocationService::new(runtime);
         let request = InvocationRequest {

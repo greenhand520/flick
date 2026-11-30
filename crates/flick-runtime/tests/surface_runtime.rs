@@ -119,8 +119,7 @@ async fn invoke_open_surface_creates_session_with_needs_search() {
         ActionOutcome::OpenSurface {
             session_id,
             needs_search,
-            ..
-        } => {
+            .. } => {
             assert!(
                 needs_search,
                 "needs_search should be backfilled from manifest"
@@ -146,8 +145,7 @@ async fn surface_event_routes_to_handler() {
     let sid = match invoke_open(&rt).await {
         ActionOutcome::OpenSurface {
             session_id: Some(id),
-            ..
-        } => id,
+            .. } => id,
         other => panic!("unexpected outcome: {other:?}"),
     };
     let content = rt
@@ -183,8 +181,7 @@ async fn surface_closed_is_idempotent_and_removes_session() {
     let sid = match invoke_open(&rt).await {
         ActionOutcome::OpenSurface {
             session_id: Some(id),
-            ..
-        } => id,
+            .. } => id,
         other => panic!("unexpected outcome: {other:?}"),
     };
     rt.surface_closed(sid).await;
@@ -201,4 +198,15 @@ async fn surface_closed_is_idempotent_and_removes_session() {
         .await
         .unwrap_err();
     assert_eq!(err.message, "surface session not found");
+}
+
+#[tokio::test]
+async fn open_surface_outcome_carries_provider_plugin_id() {
+    let rt = setup(false).await;
+    match invoke_open(&rt).await {
+        ActionOutcome::OpenSurface { plugin_id, .. } => {
+            assert_eq!(plugin_id.as_deref(), Some("demo.surface"));
+        }
+        other => panic!("unexpected outcome: {other:?}"),
+    }
 }

@@ -71,12 +71,22 @@ async fn open_action_lists_contributions_of_requested_plugin() {
         .await;
 
     let ActionOutcome::OpenSurface {
-        surface_id, content, ..
+        surface_id,
+        content,
+        plugin_id,
+        params,
+        ..
     } = outcome
     else {
         panic!("expected OpenSurface, got {outcome:?}");
     };
     assert_eq!(surface_id, "flick.plugin.page");
+    assert_eq!(plugin_id.as_deref(), Some("flick.builtin.plugin_page"));
+    assert_eq!(
+        params.get("plugin_id").map(String::as_str),
+        Some("flick.builtin.echo"),
+        "被查看插件 id 应放入 params"
+    );
     let text = flat_text(&content.body);
     // 插件基本信息与三类贡献的标题都应出现。
     assert!(text.contains("Echo"), "content: {text}");
