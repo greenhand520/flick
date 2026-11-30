@@ -1,5 +1,8 @@
 [plugin.flick-plugin-clipboard]
     path = "plugins/flick-plugin-clipboard"
+    # 插件 crate 在插件仓库内的相对路径；桥接 crate 只把它当路径依赖，
+    # 因此不会读取插件仓库根的 workspace。留空则自动探测。
+    crate_dir = "crates/flick-plugin-clipboard"
     url = "https://github.com/greenhand520/flick-plugin-clipboard.git"
-    rev = "9f3c1ab"        # 换成具体 commit；cargo xtask plugins update 负责 bump
+    rev = "c38c005f9582c69185ce1f3b170d0492db978a57"        # 换成具体 commit；cargo xtask plugins update 负责 bump
     enabled = true
