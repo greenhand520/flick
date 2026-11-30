@@ -274,8 +274,8 @@ fn sync_repository(entry: &PluginEntry, target: &Path) -> Result<(), String> {
 fn verify_aggregator(workspace: &Path, packages: &[(String, bool)]) -> Result<(), String> {
     let lib = fs::read_to_string(
         workspace
-            .join("crates")
-            .join("flick-plugin-bridges")
+            .join("plugin-bridges")
+            .join("flick-plugin-register")
             .join("src")
             .join("lib.rs"),
     )
@@ -308,13 +308,13 @@ fn replace_marked(text: &str, begin: &str, end: &str, body: &str) -> Result<Stri
 
 /// 重写聚合 crate 的依赖段与注册生成区（幂等）。
 fn rewrite_aggregator(workspace: &Path, packages: &[(String, bool)]) -> Result<(), String> {
-    let dir = workspace.join("crates").join("flick-plugin-bridges");
+    let dir = workspace.join("plugin-bridges").join("flick-plugin-register");
     let manifest_path = dir.join("Cargo.toml");
     let manifest = fs::read_to_string(&manifest_path).map_err(|error| error.to_string())?;
     let mut deps = String::new();
     for (package, _) in packages {
         deps.push_str(&format!(
-            "{package} = {{ path = \"../../plugin-bridges/{package}\" }}\n"
+            "{package} = {{ path = \"../{package}\" }}\n"
         ));
     }
     let manifest = replace_marked(&manifest, "# BEGIN GENERATED DEPS", "# END GENERATED DEPS", &deps)?;

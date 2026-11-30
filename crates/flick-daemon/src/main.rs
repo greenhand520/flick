@@ -187,7 +187,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                     .await
                     .expect("register builtin plugins");
                 // 外部插件（cargo xtask plugins sync 生成的桥接 crate）。
-                let external = flick_plugin_bridges::register_all(&runtime).await;
+                let external = flick_plugin_register::register_all(&runtime).await;
                 if external > 0 {
                     tracing::info!(count = external, "registered external plugins");
                 }
@@ -450,7 +450,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
     let mut native_registry = flick_ui::native::NativeSurfaceRegistry::new();
     flick_builtins_gui::register_native(&mut native_registry);
     // 外部插件的原生 Surface 工厂（由 `cargo xtask plugins sync` 生成）。
-    flick_plugin_bridges::register_native(&mut native_registry);
+    flick_plugin_register::register_native(&mut native_registry);
     flick_shell_gpui::run_with_config(
         ui_cmd_tx,
         host_event_rx,

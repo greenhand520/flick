@@ -28,4 +28,6 @@ task_plan.md
 # 外部插件克隆与生成的桥接 crate（本机产物）
 /plugins/*
 !/plugins/plugins.toml
-/plugin-bridges/
+/plugin-bridges/*
+!/plugin-bridges/flick-plugin-register/
+!/plugin-bridges/flick-plugin-register/**
