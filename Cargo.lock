@@ -1886,6 +1886,7 @@ dependencies = [
  "flick-domain",
  "flick-ipc",
  "flick-plugin",
+ "flick-plugin-bridges",
  "flick-runtime",
  "flick-search",
  "flick-settings",
@@ -1957,7 +1958,18 @@ dependencies = [
 name = "flick-plugin-bridge-flick-plugin-clipboard"
 version = "0.2.0"
 dependencies = [
+ "flick-plugin",
  "flick-plugin-clipboard",
+]
+
+[[package]]
+name = "flick-plugin-bridges"
+version = "0.2.0"
+dependencies = [
+ "flick-plugin",
+ "flick-plugin-bridge-flick-plugin-clipboard",
+ "flick-runtime",
+ "tracing",
 ]
 
 [[package]]

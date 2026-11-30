@@ -1,0 +1,12 @@
+[package]
+name = "flick-plugin-bridges"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+flick-runtime = { path = "../flick-runtime" }
+flick-plugin = { path = "../flick-plugin" }
+tracing = { workspace = true }
+# BEGIN GENERATED DEPS
+# END GENERATED DEPS

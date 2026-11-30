@@ -31,6 +31,11 @@ pub struct PluginEntry {
     pub url: Option<String>,
     /// 固定版本（commit / tag）。
     pub rev: Option<String>,
+    /// 插件 crate 里实现了 `Plugin` 的类型名（如 `ClipboardPlugin`）。
+    ///
+    /// 桥接 crate 按这些类型名实例化并交给聚合 crate 注册；空列表表示
+    /// 该插件不导出任何可注册插件。
+    pub plugins: Vec<String>,
     /// 是否启用；只有启用的插件才生成桥接 crate。
     pub enabled: bool,
 }
@@ -61,6 +66,17 @@ pub fn parse_conf(text: &str) -> Result<Vec<PluginEntry>, String> {
                 .map(str::to_string),
             url: table.get("url").and_then(toml::Value::as_str).map(str::to_string),
             rev: table.get("rev").and_then(toml::Value::as_str).map(str::to_string),
+            plugins: table
+                .get("plugins")
+                .and_then(toml::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(toml::Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default(),
             enabled: table
                 .get("enabled")
                 .and_then(toml::Value::as_bool)
@@ -81,7 +97,12 @@ pub fn bridge_package_name(plugin_name: &str) -> String {
 }
 
 /// 生成桥接 crate 的 `Cargo.toml` 内容。
-pub fn bridge_manifest(plugin_name: &str, dependency_name: &str, dependency_dir: &Path) -> String {
+pub fn bridge_manifest(
+    plugin_name: &str,
+    dependency_name: &str,
+    dependency_dir: &Path,
+    flick_plugin_dir: &Path,
+) -> String {
     format!(
         "# 由 `cargo xtask plugins sync` 生成，请勿手工编辑。\n\
          [package]\n\
@@ -90,20 +111,26 @@ pub fn bridge_manifest(plugin_name: &str, dependency_name: &str, dependency_dir:
          edition.workspace = true\n\
          publish = false\n\n\
          [dependencies]\n\
-         {} = {{ path = {:?} }}\n",
+         {} = {{ path = {:?} }}\n\
+         flick-plugin = {{ path = {:?} }}\n",
         bridge_package_name(plugin_name),
         dependency_name,
-        dependency_dir.display().to_string()
+        dependency_dir.display().to_string(),
+        flick_plugin_dir.display().to_string()
     )
 }
 
 /// 生成桥接 crate 的 `lib.rs` 内容。
-pub fn bridge_lib(plugin_name: &str, dependency_name: &str) -> String {
+pub fn bridge_lib(plugin_name: &str, dependency_name: &str, types: &[String]) -> String {
     let ident = dependency_name.replace('-', "_");
+    let mut body = String::new();
+    for ty in types {
+        body.push_str(&format!("        std::sync::Arc::new({ident}::{ty}),\n"));
+    }
     format!(
         "//! 由 `cargo xtask plugins sync` 生成，请勿手工编辑。\n\
-         //! 桥接插件 `{plugin_name}`：`pub use` 保证该 crate 会被链接进二进制。\n\n\
-         pub use {ident} as _plugin_bridge;\n"
+         //! 桥接插件 `{plugin_name}`：把插件 crate 导出的 `Plugin` 实例交给宿主。\n\n\
+         pub fn plugins() -> Vec<std::sync::Arc<dyn flick_plugin::Plugin>> {{\n    vec![\n{body}    ]\n}}\n"
     )
 }
 
@@ -164,13 +191,27 @@ fn sync_entry(entry: &PluginEntry, workspace: &Path) -> Result<Option<String>, S
     };
     let bridge_dir = workspace.join("crates").join(bridge_dir_name(&entry.name));
     fs::create_dir_all(&bridge_dir).map_err(|error| format!("创建 {} 失败：{error}", bridge_dir.display()))?;
+    if entry.plugins.is_empty() {
+        eprintln!(
+            "警告：{} 没有配置 plugins = [\"Type\"]，桥接 crate 不会注册任何插件",
+            entry.name
+        );
+    }
     fs::write(
         bridge_dir.join("Cargo.toml"),
-        bridge_manifest(&entry.name, &dependency_name, &crate_dir),
+        bridge_manifest(
+            &entry.name,
+            &dependency_name,
+            &crate_dir,
+            &workspace.join("crates").join("flick-plugin"),
+        ),
     )
     .map_err(|error| format!("写入桥接 Cargo.toml 失败：{error}"))?;
     fs::create_dir_all(bridge_dir.join("src")).map_err(|error| error.to_string())?;
-    fs::write(bridge_dir.join("src").join("lib.rs"), bridge_lib(&entry.name, &dependency_name))
+    fs::write(
+        bridge_dir.join("src").join("lib.rs"),
+        bridge_lib(&entry.name, &dependency_name, &entry.plugins),
+    )
         .map_err(|error| format!("写入桥接 lib.rs 失败：{error}"))?;
     Ok(Some(bridge_package_name(&entry.name)))
 }
@@ -224,6 +265,48 @@ fn ensure_workspace_members(workspace: &Path, packages: &[String]) -> Result<(),
     let rebuilt = format!("{}{}", &text[..start], lines.join("\n"));
     let rest = &text[end + 1..];
     fs::write(&manifest_path, format!("{rebuilt}{rest}")).map_err(|error| error.to_string())
+}
+
+/// 替换文本中 `begin`/`end` 标记之间的内容（保留标记行本身）。
+fn replace_marked(text: &str, begin: &str, end: &str, body: &str) -> Result<String, String> {
+    let body = if body.is_empty() || body.starts_with('\n') {
+        body.to_string()
+    } else {
+        format!("\n{body}")
+    };
+    let start = text.find(begin).ok_or_else(|| format!("缺少标记 {begin}"))? + begin.len();
+    let stop = text[start..]
+        .find(end)
+        .map(|offset| start + offset)
+        .ok_or_else(|| format!("缺少标记 {end}"))?;
+    Ok(format!("{}{}{}", &text[..start], body, &text[stop..]))
+}
+
+/// 重写聚合 crate 的依赖段与注册生成区（幂等）。
+fn rewrite_aggregator(workspace: &Path, packages: &[String]) -> Result<(), String> {
+    let dir = workspace.join("crates").join("flick-plugin-bridges");
+    let manifest_path = dir.join("Cargo.toml");
+    let manifest = fs::read_to_string(&manifest_path).map_err(|error| error.to_string())?;
+    let mut deps = String::new();
+    for package in packages {
+        deps.push_str(&format!(
+            "{package} = {{ path = \"../{package}\" }}\n"
+        ));
+    }
+    let manifest = replace_marked(&manifest, "# BEGIN GENERATED DEPS", "# END GENERATED DEPS", &deps)?;
+    fs::write(&manifest_path, manifest).map_err(|error| error.to_string())?;
+
+    let lib_path = dir.join("src").join("lib.rs");
+    let lib = fs::read_to_string(&lib_path).map_err(|error| error.to_string())?;
+    let mut body = String::new();
+    for package in packages {
+        let ident = package.replace('-', "_");
+        body.push_str(&format!(
+            "    for plugin in {ident}::plugins() {{\n        match runtime.register_plugin(plugin.as_ref()).await {{\n            Ok(()) => registered += 1,\n            Err(error) => tracing::warn!(?error, \"外部插件注册失败\"),\n        }}\n    }}\n"
+        ));
+    }
+    let lib = replace_marked(&lib, "// BEGIN GENERATED", "// END GENERATED", &body)?;
+    fs::write(&lib_path, lib).map_err(|error| error.to_string())
 }
 
 /// 判断桥接 crate 是否已存在（用于 `--check`）。
@@ -285,6 +368,9 @@ fn main() {
         if let Err(error) = ensure_workspace_members(&workspace, &packages) {
             eprintln!("更新 workspace members 失败：{error}");
             failed = true;
+        } else if let Err(error) = rewrite_aggregator(&workspace, &packages) {
+            eprintln!("更新聚合 crate 失败：{error}");
+            failed = true;
         }
     }
     if sub == "test" {
@@ -311,6 +397,7 @@ mod tests {
     crate_dir = "crates/flick-plugin-clipboard"
     url = "https://github.com/greenhand520/flick-plugin-clipboard.git"
     rev = "9f3c1ab"
+    plugins = ["ClipboardPlugin"]
     enabled = true
 "#;
 
@@ -325,20 +412,26 @@ mod tests {
             Some("crates/flick-plugin-clipboard")
         );
         assert_eq!(entries[0].rev.as_deref(), Some("9f3c1ab"));
+        assert_eq!(entries[0].plugins, vec!["ClipboardPlugin".to_string()]);
         assert!(entries[0].enabled);
     }
 
     #[test]
     fn bridge_manifest_points_at_plugin_crate() {
-        let manifest = bridge_manifest("demo", "demo-plugin", Path::new("/tmp/plugins/demo"));
+        let manifest = bridge_manifest(
+            "demo",
+            "demo-plugin",
+            Path::new("/tmp/plugins/demo"),
+            Path::new("/tmp/flick/crates/flick-plugin"),
+        );
         assert!(manifest.contains("name = \"flick-plugin-bridge-demo\""));
         assert!(manifest.contains("demo-plugin = { path = \"/tmp/plugins/demo\" }"));
     }
 
     #[test]
     fn bridge_lib_references_dependency_identifier() {
-        let lib = bridge_lib("demo", "demo-plugin");
-        assert!(lib.contains("pub use demo_plugin as _plugin_bridge;"));
+        let lib = bridge_lib("demo", "demo-plugin", &["DemoPlugin".to_string()]);
+        assert!(lib.contains("demo_plugin::DemoPlugin"));
     }
 
     #[test]
@@ -357,6 +450,7 @@ mod tests {
             crate_dir: Some("crates/demo".into()),
             url: None,
             rev: None,
+            plugins: vec!["DemoPlugin".into()],
             enabled: true,
         };
         let package = sync_entry(&entry, &root).unwrap().expect("应生成桥接");
@@ -368,6 +462,16 @@ mod tests {
         assert!(manifest.contains("demo-plugin = { path = "));
         assert!(manifest.contains("crates/demo"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn replace_marked_is_idempotent() {
+        let text = "a\n// BEGIN GENERATED\nold\n// END GENERATED\nb\n";
+        let once = replace_marked(text, "// BEGIN GENERATED", "// END GENERATED", "new\n").unwrap();
+        let twice = replace_marked(&once, "// BEGIN GENERATED", "// END GENERATED", "new\n").unwrap();
+        assert_eq!(once, twice);
+        assert!(once.contains("new"));
+        assert!(!once.contains("old"));
     }
 
     #[test]

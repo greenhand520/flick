@@ -186,6 +186,11 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                 flick_builtins::register_builtin(&runtime)
                     .await
                     .expect("register builtin plugins");
+                // 外部插件（cargo xtask plugins sync 生成的桥接 crate）。
+                let external = flick_plugin_bridges::register_all(&runtime).await;
+                if external > 0 {
+                    tracing::info!(count = external, "已注册外部插件");
+                }
                 runtime.activate_all_plugins().await;
 
                 let event_sink = Arc::new(bootstrap::ChannelEventSink {
