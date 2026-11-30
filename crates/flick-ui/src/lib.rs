@@ -5,6 +5,9 @@
 pub mod style;
 
 #[cfg(feature = "gpui")]
+pub mod native;
+
+#[cfg(feature = "gpui")]
 pub mod render;
 
 pub use flick_domain::surface::*;
