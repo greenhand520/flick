@@ -107,8 +107,8 @@ pub fn bridge_manifest(
         "# 由 `cargo xtask plugins sync` 生成，请勿手工编辑。\n\
          [package]\n\
          name = \"{}\"\n\
-         version.workspace = true\n\
-         edition.workspace = true\n\
+         version = \"0.1.0\"\n\
+         edition = \"2021\"\n\
          publish = false\n\n\
          [dependencies]\n\
          {} = {{ path = {:?} }}\n\
@@ -243,30 +243,6 @@ fn sync_repository(entry: &PluginEntry, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 把桥接 crate 写进根 `Cargo.toml` 的 workspace members（幂等）。
-fn ensure_workspace_members(workspace: &Path, packages: &[String]) -> Result<(), String> {
-    let manifest_path = workspace.join("Cargo.toml");
-    let text = fs::read_to_string(&manifest_path).map_err(|error| error.to_string())?;
-    let start = text.find("members = [").ok_or("Cargo.toml 缺少 members 列表")?;
-    let end = text[start..]
-        .find(']')
-        .map(|offset| start + offset)
-        .ok_or("members 列表未闭合")?;
-    let block = &text[start..=end];
-    let mut lines: Vec<String> = block
-        .lines()
-        .filter(|line| !line.contains("flick-plugin-bridge-"))
-        .map(str::to_string)
-        .collect();
-    let insert_at = lines.len().saturating_sub(1);
-    for package in packages {
-        lines.insert(insert_at, format!("    \"plugin-bridges/{package}\","));
-    }
-    let rebuilt = format!("{}{}", &text[..start], lines.join("\n"));
-    let rest = &text[end + 1..];
-    fs::write(&manifest_path, format!("{rebuilt}{rest}")).map_err(|error| error.to_string())
-}
-
 /// 替换文本中 `begin`/`end` 标记之间的内容（保留标记行本身）。
 fn replace_marked(text: &str, begin: &str, end: &str, body: &str) -> Result<String, String> {
     let body = if body.is_empty() || body.starts_with('\n') {
@@ -365,10 +341,7 @@ fn main() {
         }
     }
     if sub == "sync" && !failed {
-        if let Err(error) = ensure_workspace_members(&workspace, &packages) {
-            eprintln!("更新 workspace members 失败：{error}");
-            failed = true;
-        } else if let Err(error) = rewrite_aggregator(&workspace, &packages) {
+        if let Err(error) = rewrite_aggregator(&workspace, &packages) {
             eprintln!("更新聚合 crate 失败：{error}");
             failed = true;
         }
