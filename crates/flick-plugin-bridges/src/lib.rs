@@ -15,3 +15,11 @@ pub async fn register_all(runtime: &ActionRuntime) -> usize {
     let _ = runtime;
     registered
 }
+
+/// 注册插件声明的原生 GPUI Surface 工厂（需要 `native` feature）。
+#[cfg(feature = "native")]
+pub fn register_native(registry: &mut flick_ui::native::NativeSurfaceRegistry) {
+    let _ = registry;
+    // BEGIN GENERATED NATIVE
+    // END GENERATED NATIVE
+}

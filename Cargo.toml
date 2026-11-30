@@ -67,4 +67,5 @@ lto = "thin"
 # （否则插件实现的 trait 与宿主按 `dyn Plugin` 注册时的类型不一致）。
 [patch."https://github.com/greenhand520/flick.git"]
 flick-plugin = { path = "crates/flick-plugin" }
+flick-ui = { path = "crates/flick-ui" }
 flick-domain = { path = "crates/flick-domain" }
