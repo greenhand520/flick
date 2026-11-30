@@ -17,6 +17,7 @@ members = [
     "crates/flick-testkit",
     "crates/flick-shell-gpui",
     "crates/flick-ui",
+    "xtask",
 ]
 
 [workspace.package]
