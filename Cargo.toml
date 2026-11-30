@@ -18,6 +18,7 @@ members = [
     "crates/flick-shell-gpui",
     "crates/flick-ui",
     "xtask",
+    "crates/flick-plugin-bridge-flick-plugin-clipboard",
 ]
 
 [workspace.package]
@@ -61,3 +62,9 @@ opt-level = 0
 [profile.release]
 opt-level = 3
 lto = "thin"
+
+# 外部插件以 git 依赖引用本仓库时，统一指回本地路径，避免同一 crate 出现两份实例
+# （否则插件实现的 trait 与宿主按 `dyn Plugin` 注册时的类型不一致）。
+[patch."https://github.com/greenhand520/flick.git"]
+flick-plugin = { path = "crates/flick-plugin" }
+flick-domain = { path = "crates/flick-domain" }
