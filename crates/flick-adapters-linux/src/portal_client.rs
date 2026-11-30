@@ -104,7 +104,7 @@ pub trait PortalClient: Send + Sync {
     /// 返回提供规范化 Portal 事件的唯一接收端。
     ///
     /// 返回 `None` 表示客户端内部出现生命周期/编程错误。
-    fn take_event_receiver(&self) -> Option<tokio::sync::mpsc::UnboundedReceiver<PortalEvent>>;
+    fn take_event_receiver(&self) -> Option<mpsc::UnboundedReceiver<PortalEvent>>;
 }
 
 type ActivatedStream = Pin<Box<dyn Stream<Item = Activated> + Send>>;

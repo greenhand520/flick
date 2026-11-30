@@ -54,10 +54,10 @@ pub fn ensure_icons(app_id: &str) -> io::Result<Vec<PathBuf>> {
 fn ensure_icons_into(data_home: &Path, app_id: &str) -> io::Result<Vec<PathBuf>> {
     let options = resvg::usvg::Options::default();
     let tree = resvg::usvg::Tree::from_str(crate::flick_icon::FLICK_ICON_SVG, &options)
-        .map_err(|error| io::Error::other(format!("解析内置 Flick 图标 SVG 失败: {error}")))?;
+        .map_err(|error| io::Error::other(format!("Failed to parse the built-in Flick icon SVG: {error}")))?;
     let source = tree.size();
     if source.width() <= 0.0 || source.height() <= 0.0 {
-        return Err(io::Error::other("内置 Flick 图标尺寸无效"));
+        return Err(io::Error::other("Built-in Flick icon size invalid"));
     }
 
     let hicolor = data_home.join("icons").join("hicolor");
@@ -68,7 +68,7 @@ fn ensure_icons_into(data_home: &Path, app_id: &str) -> io::Result<Vec<PathBuf>>
         fs::create_dir_all(&dir)?;
 
         let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size)
-            .ok_or_else(|| io::Error::other(format!("创建 {size}x{size} 图标位图失败")))?;
+            .ok_or_else(|| io::Error::other(format!("Failed to create {size}x{size} icon bitmap")))?;
         let scale_x = size as f32 / source.width();
         let scale_y = size as f32 / source.height();
         resvg::render(
@@ -80,7 +80,7 @@ fn ensure_icons_into(data_home: &Path, app_id: &str) -> io::Result<Vec<PathBuf>>
         let path = dir.join(format!("{app_id}.png"));
         pixmap
             .save_png(&path)
-            .map_err(|error| io::Error::other(format!("写出 {} 失败: {error}", path.display())))?;
+            .map_err(|error| io::Error::other(format!("Writing {} failed: {error}", path.display())))?;
         written.push(path);
     }
 
@@ -91,7 +91,7 @@ fn ensure_icons_into(data_home: &Path, app_id: &str) -> io::Result<Vec<PathBuf>>
 ///
 /// 使用运行时绝对路径（`std::env::current_exe`）而不是依赖 PATH，这样即使
 /// 二进制被移动，GIO 也能解析该入口，`Register` 才不会报 "App info not found"。
-pub fn ensure_desktop_entry(app_id: &str) -> std::io::Result<PathBuf> {
+pub fn ensure_desktop_entry(app_id: &str) -> io::Result<PathBuf> {
     let dir = data_home().join("applications");
     fs::create_dir_all(&dir)?;
     let exec = env::current_exe()?.display().to_string();
@@ -109,12 +109,12 @@ fn prepare_identity_files() -> Result<String, ShortcutError> {
     let app_id_str = resolve_app_id();
 
     match ensure_icons(&app_id_str) {
-        Ok(paths) => tracing::info!(count = paths.len(), "已安装 Flick 图标到 hicolor 主题"),
-        Err(error) => tracing::warn!(%error, "安装 Flick 图标失败，将使用系统默认图标"),
+        Ok(paths) => tracing::info!(count = paths.len(), "The Flick icon has been installed in the hicolor theme."),
+        Err(error) => tracing::warn!(%error, "Failed to install the Flick icon; the system default icon will be used instead."),
     }
 
     if let Err(error) = ensure_desktop_entry(&app_id_str) {
-        tracing::warn!(%error, app_id = %app_id_str, "无法写入 portal app-id 的 .desktop 入口");
+        tracing::warn!(%error, app_id = %app_id_str, "Unable to write to the .desktop entry point of the portal app-id.");
     }
 
     Ok(app_id_str)
@@ -122,7 +122,7 @@ fn prepare_identity_files() -> Result<String, ShortcutError> {
 
 fn parse_app_id(app_id_str: &str) -> Result<AppID, ShortcutError> {
     AppID::from_str(app_id_str).map_err(|error| ShortcutError::Internal {
-        message: format!("无效的 portal app id: {error}"),
+        message: format!("Invalid portal app id: {error}"),
     })
 }
 
@@ -140,12 +140,12 @@ fn map_register_result(
         Err(error) if is_already_associated(&error) => {
             tracing::debug!(
                 app_id = %app_id_str,
-                "portal 主机应用连接已关联 app id，跳过重复注册"
+                "The portal host application connection is already associated with the app ID, skipping duplicate registration."
             );
             Ok(())
         }
         Err(error) => Err(ShortcutError::Internal {
-            message: format!("register_host_app 失败: {error}"),
+            message: format!("register_host_app failed: {error}"),
         }),
     }
 }
@@ -200,17 +200,17 @@ mod tests {
             crate::flick_icon::FLICK_ICON_SVG,
             &resvg::usvg::Options::default(),
         )
-        .expect("内置 SVG 应可解析");
+        .expect("Built-in SVG should be able to resolve析");
         assert!(tree.size().width() > 0.0);
         assert_eq!(tree.size().width(), tree.size().height());
     }
 
     #[test]
     fn ensure_icons_writes_pngs_for_all_sizes() {
-        let base = std::env::temp_dir().join(format!("flick-icon-test-{}", std::process::id()));
+        let base = env::temp_dir().join(format!("flick-icon-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
 
-        let paths = ensure_icons_into(&base, "io.github.flick.Flick").expect("生成图标应成功");
+        let paths = ensure_icons_into(&base, "io.github.flick.Flick").expect("Icon generation should succeed.");
         assert_eq!(paths.len(), ICON_SIZES.len());
 
         const PNG_SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
@@ -224,21 +224,21 @@ mod tests {
                     .join("apps")
                     .join("io.github.flick.Flick.png")
             );
-            let bytes = fs::read(path).expect("读取 PNG");
+            let bytes = fs::read(path).expect("Read PNG");
             assert!(bytes.len() > 8);
-            assert_eq!(&bytes[..8], &PNG_SIG, "{} 不是有效 PNG", path.display());
+            assert_eq!(&bytes[..8], &PNG_SIG, "{} is not invalid PNG", path.display());
 
             // 背景必须透明：四角 alpha=0，中心不透明。
-            let png = resvg::tiny_skia::Pixmap::load_png(path).expect("解码 PNG");
+            let png = resvg::tiny_skia::Pixmap::load_png(path).expect("Decode PNG");
             assert_eq!(
                 png.pixel(0, 0).expect("corner pixel").alpha(),
                 0,
-                "{} 左上角应透明",
+                "The top left corner of {} should be transparent.",
                 path.display()
             );
             assert!(
                 png.pixel(size / 2, size / 2).expect("center pixel").alpha() > 0,
-                "{} 中心应不透明",
+                "The center of {} should be opaque.",
                 path.display()
             );
         }
