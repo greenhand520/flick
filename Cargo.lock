@@ -1886,7 +1886,7 @@ dependencies = [
  "flick-domain",
  "flick-ipc",
  "flick-plugin",
- "flick-plugin-bridges",
+ "flick-plugin-register",
  "flick-runtime",
  "flick-search",
  "flick-settings",
@@ -1955,7 +1955,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "flick-plugin-bridges"
+name = "flick-plugin-register"
 version = "0.2.0"
 dependencies = [
  "flick-plugin",
