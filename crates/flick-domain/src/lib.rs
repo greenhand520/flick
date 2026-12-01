@@ -36,8 +36,7 @@ pub const APP_ID: &str = "io.github.greenhand520.Flick";
 pub use action::PluginContext;
 pub use action::{
     ActionDescriptor, ActionInput, ActionOutcome, ActionRequest, ActionVisibility,
-    ConcurrencyPolicy, Deadline, FileInput, FileRef, ImageData, InputType, InvocationPolicy,
-    OutputType,
+    ConcurrencyPolicy, Deadline, FileInput, FileRef, ImageData, InputType, OutputType,
 };
 pub use capability::{
     CapabilityDependency, CapabilityDescriptor, CapabilityError, CapabilityId, CapabilityRequest,

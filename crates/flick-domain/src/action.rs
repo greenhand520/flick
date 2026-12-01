@@ -31,7 +31,6 @@ pub struct ActionDescriptor {
     /// 动作额外声明的权限；实际生效权限 = 插件权限 ∪ 动作权限。
     #[serde(default)]
     pub permissions: Vec<String>,
-    pub invocation_policy: InvocationPolicy,
 }
 
 impl ActionDescriptor {
@@ -54,7 +53,6 @@ impl ActionDescriptor {
             output_types: vec![OutputType::Data],
             visibility: ActionVisibility::Public,
             permissions: Vec::new(),
-            invocation_policy: InvocationPolicy::NonInteractive,
         }
     }
 
@@ -193,15 +191,6 @@ pub enum ActionVisibility {
     #[default]
     Public,
     Internal,
-}
-
-/// 动作的调用策略（是否需要交互）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum InvocationPolicy {
-    #[default]
-    NonInteractive,
-    InteractiveOptional,
-    InteractiveRequired,
 }
 
 // ─── 请求 ──────────────────────────────────────────────────────────────────
