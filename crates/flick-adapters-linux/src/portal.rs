@@ -4,7 +4,7 @@
 //! Portal/D-Bus 对象，并且只向本适配器报告规范化后的绑定、错误和事件。
 
 use crate::portal_client::{PortalClient, PortalEvent, PortalSessionId};
-use crate::session::{ShortcutBinding, ShortcutError, show_search_shortcut_id};
+use crate::session::{ShortcutBinding, ShortcutError, toggle_search_shortcut_id};
 use crate::shortcut_state::{
     PortalDiagnosticError, PortalSnapshot, RecoveryBackoff, ShortcutState,
 };
@@ -29,7 +29,7 @@ pub trait IntentSink: Send + Sync {
     /// 默认行为保持 Phase 0 语义：只有 `show-search` 会切换搜索面板，
     /// 其它 id 一律忽略。宿主可覆盖此方法以分派用户自定义绑定。
     fn activate_shortcut(&self, shortcut_id: &str) {
-        if shortcut_id == show_search_shortcut_id() {
+        if shortcut_id == toggle_search_shortcut_id() {
             // 快捷键是切换语义：可见则收起、不可见则唤起。
             self.send_intent(UiIntent::ToggleSearchPanel);
         }
@@ -203,8 +203,8 @@ impl PortalShortcutAdapter {
         preferred_trigger: &str,
     ) -> Result<ShortcutBinding, ShortcutError> {
         let spec = ShortcutBinding {
-            id: show_search_shortcut_id().to_string(),
-            description: crate::session::show_search_shortcut_description().to_string(),
+            id: toggle_search_shortcut_id().to_string(),
+            description: crate::session::toggle_search_shortcut_description().to_string(),
             preferred_trigger: preferred_trigger.to_string(),
             actual_trigger: None,
         };
@@ -327,7 +327,7 @@ impl PortalShortcutAdapter {
     }
 
     /// 显式打开一个新的 Portal 会话并列出当前绑定。
-    /// 此方法有意绝不调用 `bind_show_search`。
+    /// 此方法有意绝不调用 `bind_toggle_search`。
     pub async fn reconnect(&self) -> Result<PortalSnapshot, ShortcutError> {
         let _operation = self.operation_lock.lock().await;
         self.ensure_running().await?;
@@ -470,10 +470,10 @@ impl PortalShortcutAdapter {
 
         match list_result {
             Ok(session) => {
-                let has_show_search = session
+                let has_toggle_search = session
                     .bindings
                     .iter()
-                    .any(|binding| binding.id == show_search_shortcut_id());
+                    .any(|binding| binding.id == toggle_search_shortcut_id());
                 let published = {
                     let mut inner = self.state.lock().await;
                     if self.lifecycle.is_cancelled()
@@ -481,7 +481,7 @@ impl PortalShortcutAdapter {
                     {
                         false
                     } else {
-                        inner.state = if has_show_search {
+                        inner.state = if has_toggle_search {
                             ShortcutState::Bound
                         } else {
                             ShortcutState::Unconfigured
@@ -883,7 +883,7 @@ impl PortalClient for UnavailablePortalClient {
         })
     }
 
-    async fn bind_show_search(
+    async fn bind_toggle_search(
         &self,
         _preferred_trigger: &str,
     ) -> Result<Vec<ShortcutBinding>, ShortcutError> {
@@ -903,7 +903,7 @@ impl PortalClient for UnavailablePortalClient {
 mod tests {
     use super::*;
     use crate::portal_client::PortalSession;
-    use crate::session::show_search_shortcut_description;
+    use crate::session::toggle_search_shortcut_description;
     use async_trait::async_trait;
     use std::collections::VecDeque;
     use std::sync::Mutex as StdMutex;
@@ -937,7 +937,7 @@ mod tests {
 
         fn activate_shortcut(&self, shortcut_id: &str) {
             self.activated.lock().unwrap().push(shortcut_id.to_string());
-            if shortcut_id == show_search_shortcut_id() {
+            if shortcut_id == toggle_search_shortcut_id() {
                 self.send_intent(UiIntent::ToggleSearchPanel);
             }
         }
@@ -1019,7 +1019,7 @@ mod tests {
                 .collect())
         }
 
-        async fn bind_show_search(
+        async fn bind_toggle_search(
             &self,
             _preferred_trigger: &str,
         ) -> Result<Vec<ShortcutBinding>, ShortcutError> {
@@ -1050,8 +1050,8 @@ mod tests {
 
     fn show_search_binding(trigger: &str) -> ShortcutBinding {
         ShortcutBinding {
-            id: show_search_shortcut_id().into(),
-            description: show_search_shortcut_description().into(),
+            id: toggle_search_shortcut_id().into(),
+            description: toggle_search_shortcut_description().into(),
             preferred_trigger: trigger.into(),
             actual_trigger: Some(trigger.into()),
         }
@@ -1127,12 +1127,12 @@ mod tests {
         });
         client.emit(PortalEvent::Activated {
             session_id: session_a,
-            shortcut_id: show_search_shortcut_id().into(),
+            shortcut_id: toggle_search_shortcut_id().into(),
             activation_token: None,
         });
         client.emit(PortalEvent::Activated {
             session_id: session_b,
-            shortcut_id: show_search_shortcut_id().into(),
+            shortcut_id: toggle_search_shortcut_id().into(),
             activation_token: None,
         });
 

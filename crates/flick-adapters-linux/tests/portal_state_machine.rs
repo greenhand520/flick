@@ -6,7 +6,7 @@ use flick_adapters_linux::portal_client::{
     PortalClient, PortalEvent, PortalSession, PortalSessionId,
 };
 use flick_adapters_linux::session::{
-    ShortcutBinding, ShortcutError, show_search_shortcut_description, show_search_shortcut_id,
+    ShortcutBinding, ShortcutError, toggle_search_shortcut_description, toggle_search_shortcut_id,
 };
 use flick_adapters_linux::shortcut_state::ShortcutState;
 use flick_domain::UiIntent;
@@ -235,7 +235,7 @@ impl PortalClient for FakePortalClient {
         Ok(Vec::new())
     }
 
-    async fn bind_show_search(
+    async fn bind_toggle_search(
         &self,
         preferred_trigger: &str,
     ) -> Result<Vec<ShortcutBinding>, ShortcutError> {
@@ -271,8 +271,8 @@ impl PortalClient for FakePortalClient {
 
 fn show_search_binding(preferred_trigger: &str) -> ShortcutBinding {
     ShortcutBinding {
-        id: show_search_shortcut_id().into(),
-        description: show_search_shortcut_description().into(),
+        id: toggle_search_shortcut_id().into(),
+        description: toggle_search_shortcut_description().into(),
         preferred_trigger: preferred_trigger.into(),
         actual_trigger: Some(preferred_trigger.into()),
     }
@@ -430,7 +430,7 @@ async fn show_search_activation_creates_exactly_one_show_intent() {
     let activation_observed = intent_sink.observe_next_intent();
     fake.emit(PortalEvent::Activated {
         session_id: fake.active_session_id(),
-        shortcut_id: show_search_shortcut_id().into(),
+        shortcut_id: toggle_search_shortcut_id().into(),
         activation_token: Some("activation-token".into()),
     });
     activation_observed

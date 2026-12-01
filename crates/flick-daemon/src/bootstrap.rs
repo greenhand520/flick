@@ -224,7 +224,7 @@ impl IntentSink for ChannelIntentSink {
 
     fn activate_shortcut(&self, shortcut_id: &str) {
         // show-search 保持切换面板语义，不进入快捷键服务。
-        if shortcut_id == flick_adapters_linux::session::show_search_shortcut_id() {
+        if shortcut_id == flick_adapters_linux::session::toggle_search_shortcut_id() {
             let _ = self.tx.send(UiIntent::ToggleSearchPanel);
             return;
         }
@@ -245,18 +245,18 @@ impl IntentSink for ChannelIntentSink {
     }
 }
 
-/// 构造 Portal 需要的快捷键清单：show-search 加全部自定义绑定。
+/// 构造 Portal 需要的快捷键清单：toggle-search 加全部自定义绑定。
 pub fn shortcut_specs(
     bindings: &[HotkeyBinding],
-    show_search_trigger: &str,
+    toggle_search_trigger: &str,
 ) -> Vec<flick_adapters_linux::session::ShortcutBinding> {
     use flick_adapters_linux::session::{
-        ShortcutBinding, show_search_shortcut_description, show_search_shortcut_id,
+        ShortcutBinding, toggle_search_shortcut_description, toggle_search_shortcut_id,
     };
     let mut specs = vec![ShortcutBinding {
-        id: show_search_shortcut_id().to_string(),
-        description: show_search_shortcut_description().to_string(),
-        preferred_trigger: show_search_trigger.to_string(),
+        id: toggle_search_shortcut_id().to_string(),
+        description: toggle_search_shortcut_description().to_string(),
+        preferred_trigger: toggle_search_trigger.to_string(),
         actual_trigger: None,
     }];
     specs.extend(bindings.iter().map(|binding| ShortcutBinding {
@@ -603,7 +603,7 @@ impl DaemonIpcDispatcher {
         // 设置系统是唯一真相；不可用时回默认触发器。
         let trigger = match &self.settings {
             Some(service) => show_search_shortcut(service),
-            None => flick_adapters_linux::session::show_search_preferred_trigger().to_string(),
+            None => flick_adapters_linux::session::toggle_search_preferred_trigger().to_string(),
         };
         let specs = shortcut_specs(&hotkeys.bindings(), &trigger);
         match portal.bind_all(specs).await {
@@ -1396,7 +1396,7 @@ pub fn show_search_shortcut(service: &SettingsService) -> String {
     let key = SettingKey::new(SettingNamespace::Core, "shortcut.show_search");
     match service.resolved(&key) {
         Ok(SettingValue::Accelerator(value)) if !value.is_empty() => value,
-        _ => flick_adapters_linux::session::show_search_preferred_trigger().to_string(),
+        _ => flick_adapters_linux::session::toggle_search_preferred_trigger().to_string(),
     }
 }
 

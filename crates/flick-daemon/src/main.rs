@@ -127,7 +127,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
             let trigger = match &settings {
                 Some(service) => crate::bootstrap::show_search_shortcut(service),
                 None => {
-                    flick_adapters_linux::session::show_search_preferred_trigger().to_string()
+                    flick_adapters_linux::session::toggle_search_preferred_trigger().to_string()
                 }
             };
             let specs = crate::bootstrap::shortcut_specs(&hotkeys.bindings(), &trigger);
@@ -436,7 +436,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                         }
                         let trigger = match &worker_settings {
                             Some(service) => crate::bootstrap::show_search_shortcut(service),
-                            None => flick_adapters_linux::session::show_search_preferred_trigger()
+                            None => flick_adapters_linux::session::toggle_search_preferred_trigger()
                                 .to_string(),
                         };
                         let specs = crate::bootstrap::shortcut_specs(
@@ -504,7 +504,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                                             crate::bootstrap::show_search_shortcut(service)
                                                         }
                                                         None => flick_adapters_linux::session::
-                                                            show_search_preferred_trigger()
+                                                            toggle_search_preferred_trigger()
                                                             .to_string(),
                                                     };
                                                     let specs = crate::bootstrap::shortcut_specs(

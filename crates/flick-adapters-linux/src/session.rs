@@ -75,18 +75,18 @@ impl fmt::Display for ShortcutError {
 impl std::error::Error for ShortcutError {}
 
 // 以函数形式定义快捷键（Rust 不支持 const String）。
-pub fn show_search_shortcut_id() -> &'static str {
-    "show-search"
+pub fn toggle_search_shortcut_id() -> &'static str {
+    "toggle-search"
 }
 
-pub fn show_search_shortcut_description() -> &'static str {
-    "显示 Flick 搜索面板"
+pub fn toggle_search_shortcut_description() -> &'static str {
+    "切换 Flick 搜索面板"
 }
 
-/// 唤出搜索面板的默认首选触发器。
+/// 切换搜索面板的默认首选触发器。
 ///
-/// 设置系统是唯一真相（`core.shortcut.show_search`）；本函数只作为
-/// 「设置不可用 / 值为非法」时的兜底。
-pub fn show_search_preferred_trigger() -> &'static str {
+/// 设置系统是唯一真相（`core.shortcut.toggle_search`）；本函数只作为
+/// 「系统未注册、库里也未配置」时的兜底（首次安装会用它自动注册）。
+pub fn toggle_search_preferred_trigger() -> &'static str {
     "Alt+Space"
 }

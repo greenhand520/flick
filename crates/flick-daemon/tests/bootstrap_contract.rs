@@ -12,7 +12,7 @@ use flick_adapters_linux::portal_client::{
     PortalClient, PortalEvent, PortalSession, PortalSessionId,
 };
 use flick_adapters_linux::session::{
-    ShortcutBinding, ShortcutError, show_search_shortcut_description, show_search_shortcut_id,
+    ShortcutBinding, ShortcutError, toggle_search_shortcut_description, toggle_search_shortcut_id,
 };
 use flick_application::coordinator::ApplicationCoordinator;
 use flick_application::ports::{HostEventSink, RuntimePort};
@@ -140,7 +140,7 @@ impl PortalClient for ConfigurePortalClient {
         Ok(Vec::new())
     }
 
-    async fn bind_show_search(
+    async fn bind_toggle_search(
         &self,
         preferred_trigger: &str,
     ) -> Result<Vec<ShortcutBinding>, ShortcutError> {
@@ -167,8 +167,8 @@ impl IntentSink for NoopIntentSink {
 
 fn show_search_binding(actual_trigger: &str) -> ShortcutBinding {
     ShortcutBinding {
-        id: show_search_shortcut_id().into(),
-        description: show_search_shortcut_description().into(),
+        id: toggle_search_shortcut_id().into(),
+        description: toggle_search_shortcut_description().into(),
         preferred_trigger: actual_trigger.into(),
         actual_trigger: Some(actual_trigger.into()),
     }
@@ -404,7 +404,7 @@ async fn shortcuts_configure_awaits_portal_and_returns_bound_state_without_showi
     match result {
         IpcResult::Ok(value) => {
             assert_eq!(value["state"], "bound");
-            assert_eq!(value["shortcut"]["id"], "show-search");
+            assert_eq!(value["shortcut"]["id"], "toggle-search");
             assert_eq!(value["shortcut"]["actual_trigger"], "Ctrl+Space");
         }
         other => panic!("expected shortcut configuration success, got {other:?}"),
