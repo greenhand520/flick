@@ -251,18 +251,25 @@ pub fn shortcut_specs(
     toggle_search_trigger: &str,
 ) -> Vec<flick_adapters_linux::session::ShortcutBinding> {
     use flick_adapters_linux::session::{
-        ShortcutBinding, toggle_search_shortcut_description, toggle_search_shortcut_id,
+        ShortcutBinding, accelerator_to_portal_trigger, toggle_search_shortcut_description,
+        toggle_search_shortcut_id,
+    };
+    // Portal 的 `preferred_trigger` 必须是 shortcuts XDG 规范格式
+    // （修饰键大写、主键小写 keysym），这里把用户友好串（`Alt+Space`）
+    // 转成规范形式（`ALT+space`）；无法解析时保留原值，交由 Portal 报错。
+    let to_portal = |trigger: &str| {
+        accelerator_to_portal_trigger(trigger).unwrap_or_else(|| trigger.to_string())
     };
     let mut specs = vec![ShortcutBinding {
         id: toggle_search_shortcut_id().to_string(),
         description: toggle_search_shortcut_description().to_string(),
-        preferred_trigger: toggle_search_trigger.to_string(),
+        preferred_trigger: to_portal(toggle_search_trigger),
         actual_trigger: None,
     }];
     specs.extend(bindings.iter().map(|binding| ShortcutBinding {
         id: binding.id.as_str().to_string(),
         description: binding.label.clone(),
-        preferred_trigger: binding.shortcut.clone(),
+        preferred_trigger: to_portal(&binding.shortcut),
         actual_trigger: None,
     }));
     specs

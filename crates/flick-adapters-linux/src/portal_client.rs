@@ -708,7 +708,13 @@ fn shortcut_bindings(shortcuts: &[Shortcut]) -> Vec<ShortcutBinding> {
             id: shortcut.id().to_owned(),
             description: shortcut.description().to_owned(),
             preferred_trigger: String::new(),
-            actual_trigger: Some(shortcut.trigger_description().to_owned()),
+            actual_trigger: crate::session::portal_trigger_to_accelerator(
+                shortcut.trigger_description(),
+            )
+            .or_else(|| {
+                let description = shortcut.trigger_description();
+                (!description.is_empty()).then(|| description.to_owned())
+            }),
         })
         .collect()
 }
@@ -772,7 +778,10 @@ fn validate_bind_response(
         Ok(bindings)
     } else {
         Err(ShortcutError::RequestEnded {
-            reason: "BindShortcuts response did not include show-search".into(),
+            reason: format!(
+                "BindShortcuts response did not include {}",
+                toggle_search_shortcut_id()
+            ),
         })
     }
 }
@@ -824,11 +833,14 @@ mod tests {
     }
 
     #[test]
-    fn bind_response_without_show_search_is_request_ended() {
+    fn bind_response_without_toggle_search_is_request_ended() {
+        let expected = format!(
+            "BindShortcuts response did not include {}",
+            toggle_search_shortcut_id()
+        );
         assert!(matches!(
             validate_bind_response(Vec::new()),
-            Err(ShortcutError::RequestEnded { ref reason })
-                if reason == "BindShortcuts response did not include show-search"
+            Err(ShortcutError::RequestEnded { ref reason }) if reason == &expected
         ));
     }
 }
