@@ -1537,10 +1537,7 @@ impl AppView {
                 .gap(px(6.0))
                 .child(
                     Label::new(secret_hint(
-                        entry
-                            .configured
-                            .iter()
-                            .any(|key| key == &declaration.key),
+                        entry.configured.iter().any(|key| key == &declaration.key),
                     ))
                     .text_size(px(12.0))
                     .text_color(col(ui.text_muted)),
@@ -1827,7 +1824,9 @@ pub(crate) fn setting_value_from_text(
     match kind {
         SettingKind::Integer { min, max } => {
             let number = text.trim().parse::<i64>().ok()?;
-            (*min..=*max).contains(&number).then_some(SettingValue::Integer(number))
+            (*min..=*max)
+                .contains(&number)
+                .then_some(SettingValue::Integer(number))
         }
         SettingKind::String => Some(SettingValue::String(text.to_string())),
         SettingKind::Path => Some(SettingValue::Path(text.to_string())),
@@ -2085,10 +2084,7 @@ mod tests {
     /// 整数设置项只在范围内才提交，越界与非法文本都丢弃。
     #[test]
     fn integer_setting_rejects_out_of_range_and_garbage() {
-        let kind = SettingKind::Integer {
-            min: 1,
-            max: 20,
-        };
+        let kind = SettingKind::Integer { min: 1, max: 20 };
         assert_eq!(
             setting_value_from_text(&kind, "5"),
             Some(SettingValue::Integer(5))
