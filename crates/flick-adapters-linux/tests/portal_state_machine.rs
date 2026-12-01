@@ -625,3 +625,52 @@ async fn shutdown_cancels_a_blocked_bind_without_resurrecting_live_state() {
     assert!(!matches!(snapshot.state, ShortcutState::Bound));
     assert_eq!(fake.close_calls(), 1);
 }
+
+#[tokio::test]
+async fn toggle_search_trigger_reflects_listed_binding() {
+    let fake = Arc::new(FakePortalClient::with_listed(vec![show_search_binding(
+        "Ctrl+Space",
+    )]));
+    let adapter = PortalShortcutAdapter::new_with_client(sink(), fake);
+
+    // 未开会话前没有绑定。
+    assert_eq!(adapter.toggle_search_trigger().await, None);
+    adapter.initialize().await.unwrap();
+    // 会列出已注册的 toggle-search 绑定。
+    assert_eq!(
+        adapter.toggle_search_trigger().await.as_deref(),
+        Some("Ctrl+Space")
+    );
+}
+
+#[tokio::test]
+async fn release_session_unbinds_and_stays_usable() {
+    let fake = Arc::new(FakePortalClient::with_listed(vec![show_search_binding(
+        "Alt+Space",
+    )]));
+    let adapter = PortalShortcutAdapter::new_with_client(sink(), fake);
+
+    adapter.initialize().await.unwrap();
+    assert!(matches!(adapter.state().await, ShortcutState::Bound));
+
+    adapter.release_session().await.unwrap();
+    assert!(matches!(
+        adapter.state().await,
+        ShortcutState::Unconfigured
+    ));
+    assert!(adapter.bindings().await.is_empty());
+    // 释放是主动行为，不应被当成掉线触发恢复。
+    yield_runtime().await;
+    assert!(!matches!(
+        adapter.state().await,
+        ShortcutState::Recovering { .. }
+    ));
+
+    // 之后仍可重新绑定。
+    let bound = adapter
+        .bind_all(vec![show_search_binding("Ctrl+Space")])
+        .await
+        .unwrap();
+    assert_eq!(bound.len(), 1);
+    assert!(matches!(adapter.state().await, ShortcutState::Bound));
+}
