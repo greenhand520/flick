@@ -436,7 +436,9 @@ pub fn run_with_config(
     let initial = config.theme;
     let result_limit = config.result_limit;
     application()
-        .with_assets(assets::Assets)
+        // 主页导航用到 `puzzle`/`keyboard`/`list-checks`，它们不在默认的 106 图标组件包里，
+        // 因此注册全量 Lucide 图标包（1830 个），避免 debug 下刷 `warn_missing_icon`。
+        .with_assets(assets::AllAssets)
         // 隐藏时会销毁唯一的窗口；用 Explicit 防止「最后一个窗口关闭 -> 进程退出」。
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx| {

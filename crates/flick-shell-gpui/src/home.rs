@@ -230,10 +230,26 @@ pub fn bar_segments(size: &PluginSize, max_total: u64) -> Vec<(usize, f32)> {
         .collect()
 }
 
+/// 概览页统计卡片：`(插件数, 动作数, Surface 数)`。
+pub fn overview_counters(snapshot: &HomeSnapshot) -> (usize, usize, usize) {
+    let plugins = snapshot.plugins.len();
+    let actions = snapshot
+        .plugins
+        .iter()
+        .map(|plugin| plugin.action_count)
+        .sum();
+    let surfaces = snapshot
+        .plugins
+        .iter()
+        .map(|plugin| plugin.surface_count)
+        .sum();
+    (plugins, actions, surfaces)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flick_domain::{ActionEntry, ActionId};
+    use flick_domain::{ActionEntry, ActionId, PluginUsage};
 
     /// 六页顺序固定，导航栏依赖它。
     #[test]
@@ -323,6 +339,41 @@ mod tests {
         assert_eq!(state.refresh_delay_ms(now), 0);
         state.last_refresh = Some(now);
         assert_eq!(state.refresh_delay_ms(now), HOME_REFRESH_THROTTLE_MS);
+    }
+
+    /// 概览页统计卡片的三个数字来自快照。
+    #[test]
+    fn overview_counters_sum_snapshot() {
+        let snapshot = HomeSnapshot {
+            plugins: vec![
+                PluginUsage {
+                    plugin_id: "a".into(),
+                    name: "A".into(),
+                    version: "1".into(),
+                    author: "x".into(),
+                    action_count: 2,
+                    surface_count: 1,
+                    size: PluginSize::default(),
+                },
+                PluginUsage {
+                    plugin_id: "b".into(),
+                    name: "B".into(),
+                    version: "1".into(),
+                    author: "y".into(),
+                    action_count: 3,
+                    surface_count: 0,
+                    size: PluginSize::default(),
+                },
+            ],
+            ..HomeSnapshot::default()
+        };
+        assert_eq!(overview_counters(&snapshot), (2, 5, 1));
+    }
+
+    /// 空快照的统计全为 0。
+    #[test]
+    fn overview_counters_handle_empty_snapshot() {
+        assert_eq!(overview_counters(&HomeSnapshot::default()), (0, 0, 0));
     }
 
     /// 面板最大高度小于主页下限时仍返回下限，不 panic。

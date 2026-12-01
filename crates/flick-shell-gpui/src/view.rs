@@ -20,16 +20,22 @@ use flick_domain::{
     SurfaceEventKind, SurfaceNode, UiInputKind, UiToHost,
 };
 use flick_ui::native::{NativeSurface, NativeSurfaceRegistry};
-use flick_ui::render::{InputWidgetSpec, col, render_surface_with_inputs};
+use flick_ui::render::{col, render_surface_with_inputs, InputWidgetSpec};
 use flick_ui::style::SurfaceStyle;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{Icon, IconName, Sizable};
 use gpui_kit::*;
 use tokio::sync::mpsc;
 
-use crate::app::{AppState, DEBOUNCE_MILLIS, DetachPayload, Effect, UiEvent, desired_size};
+use crate::app::{desired_size, AppState, DetachPayload, Effect, UiEvent, DEBOUNCE_MILLIS};
 use crate::clipboard_watch::ClipboardWatch;
+use crate::home::{
+    bar_segments, format_size, overview_counters, relative_time, HomePage, PanelView,
+    HOME_ABOUT_ROW_HEIGHT, HOME_ACTION_ROW_HEIGHT, HOME_BAR_ROW_HEIGHT, HOME_CHART_HEIGHT,
+    HOME_NAV_ROW_HEIGHT, HOME_NAV_WIDTH, HOME_PADDING, HOME_ROW_HEIGHT, HOME_SETTING_ROW_HEIGHT,
+};
 use crate::theme::{self, Metrics, ThemeMode};
 
 actions!(
@@ -277,6 +283,10 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // 统一搜索框：不可搜索的 Surface 下不接受附件操作。
+        if crate::app::search_disabled(&self.state) {
+            return;
+        }
         let key = event.keystroke.key.as_str();
         if (key == "backspace" || key == "delete")
             && !self.attachments.is_empty()
@@ -323,6 +333,10 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // 统一搜索框：不可搜索的 Surface 下不接受拖放附件。
+        if crate::app::search_disabled(&self.state) {
+            return;
+        }
         let Some(snapshot) =
             crate::input_capture::snapshot_from_paths(paths, InputSource::DragDrop)
         else {
@@ -549,7 +563,7 @@ impl AppView {
 }
 
 impl Render for AppView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 隐藏态：不渲染任何东西（此时窗口通常已被 remove_window 销毁）。
         if !self.state.panel.visible {
             return div().id("flick-root").size_full().into_any_element();
@@ -630,67 +644,90 @@ impl Render for AppView {
             panel = panel.pb(px(self.metrics.padding_bottom));
         }
 
-        // `needs_search=false` 的 Surface：搜索阶段已结束，主搜索框必须隐藏，
-        // 不得在 Surface 上方保留空搜索框（设计文档「输入搜索、路由与结果输出」§7.3）。
-        let hide_search = crate::app::active_surface(&self.state.panel).is_some()
-            && !self.state.panel.surface_search();
+        // 统一搜索框（设计文档 §4.2）：搜索视图下按 `search_disabled` 分四态渲染。
+        // 主页视图整条不画，搜索框的进入/返回由主页自身的导航承担。
+        if self.state.view == PanelView::Search {
+            let search_disabled = crate::app::search_disabled(&self.state);
+            let icon_button = div()
+                .id("flick-search-icon")
+                .w(px(28.0))
+                .h(px(28.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .cursor_pointer()
+                .hover(|style| style.bg(col(ui.hover_bg)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.dispatch(UiEvent::OpenHome, window, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(
+                    Icon::new(IconName::Search)
+                        .with_size(gpui_kit::component::Size::Small)
+                        .text_color(col(ui.text_muted)),
+                );
 
-        // 搜索行：占满条高、垂直居中，大号字号（参考 gpui-shell/awari 的 query row）。
-        if !hide_search {
+            let input = Input::new(&self.input)
+                .appearance(false)
+                .cleanable(!search_disabled)
+                .disabled(search_disabled)
+                .with_size(gpui_kit::component::Size::Large)
+                .w_full()
+                .px(px(self.metrics.input_padding_h))
+                .on_paste({
+                    let weak = self.weak_self.clone();
+                    let pending = Rc::clone(&self.paste_text_pending);
+                    move |item: &ClipboardItem, window, cx| {
+                        let Some(snapshot) = crate::input_capture::snapshot_from_clipboard_item(
+                            item,
+                            InputSource::Paste,
+                        ) else {
+                            return false;
+                        };
+                        if snapshot.kind == UiInputKind::Text {
+                            pending.set(true);
+                            return false;
+                        }
+                        let _ = weak.update(cx, |view, view_cx| {
+                            view.apply_captured_input(snapshot, window, view_cx);
+                        });
+                        true
+                    }
+                });
+
+            let mut row = div()
+                .h(px(self.metrics.input_height))
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(icon_button)
+                .child(div().flex_1().child(input));
+            if search_disabled {
+                row = row.child(
+                    Label::new("此页面不支持搜索")
+                        .text_size(px(12.0))
+                        .text_color(col(ui.text_muted)),
+                );
+            }
             panel = panel.child(
                 div()
-                    .h(px(self.metrics.input_height))
                     .w_full()
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .w_full()
-                            // 让输入区吞掉鼠标按下，避免点击输入框时触发窗口拖动。
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                            )
-                            .child(
-                                Input::new(&self.input)
-                                    .appearance(false)
-                                    .cleanable(true)
-                                    .with_size(gpui_kit::component::Size::Large)
-                                    .w_full()
-                                    // 覆盖 gpui Input Large 默认的 12px 左右内边距，
-                                    // 保留字号，只把图标/文字拉近卡片边缘。
-                                    .px(px(self.metrics.input_padding_h))
-                                    .prefix(Icon::new(IconName::Search))
-                                    .on_paste({
-                                        let weak = self.weak_self.clone();
-                                        let pending = Rc::clone(&self.paste_text_pending);
-                                        move |item: &ClipboardItem, window, cx| {
-                                            let Some(snapshot) =
-                                                crate::input_capture::snapshot_from_clipboard_item(
-                                                    item,
-                                                    InputSource::Paste,
-                                                )
-                                            else {
-                                                return false;
-                                            };
-                                            if snapshot.kind == UiInputKind::Text {
-                                                pending.set(true);
-                                                return false;
-                                            }
-                                            let _ = weak.update(cx, |view, view_cx| {
-                                                view.apply_captured_input(
-                                                    snapshot, window, view_cx,
-                                                );
-                                            });
-                                            true
-                                        }
-                                    }),
-                            ),
-                    ),
+                    // 让输入区吞掉鼠标按下，避免点击输入框时触发窗口拖动。
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                    )
+                    .child(row),
             );
         }
 
-        if !hide_search {
+        if self.state.view == PanelView::Search {
             if let Some(chips) = render_attachment_chips(&self.attachments, &ui, &self.metrics) {
                 panel = panel.child(chips);
             }
@@ -713,7 +750,10 @@ impl Render for AppView {
 
         // 结果区 + 结果/通知行：整体限制在 results_max_height 内并可纵向滚动，
         // 避免行数超过 ~7 时溢出/裁切。若存在活动 Surface，则内联渲染该 Surface 取代结果列表。
-        if let Some(surface) = crate::app::active_surface(&self.state.panel).cloned() {
+        // 主页视图占据同一块主体区域，但渲染的是六页之一。
+        if self.state.view == PanelView::Home {
+            panel = panel.child(self.render_home(window, &ui, cx));
+        } else if let Some(surface) = crate::app::active_surface(&self.state.panel).cloned() {
             // 交互失败的错误提示（红色）显示在 Surface 顶部。
             if let Some(err) = self.state.surface_error().map(str::to_owned) {
                 panel = panel.child(
@@ -879,12 +919,10 @@ impl Render for AppView {
                         );
 
                     // 标题：有 `matched_range` 时把命中片段单独染成高亮块。
-                    if let Some((before, matched, after)) =
-                        split_title_by_range(
+                    if let Some((before, matched, after)) = split_title_by_range(
                         &item.title,
                         item.highlight.as_ref().map(|h| (h.start, h.end)),
-                    )
-                    {
+                    ) {
                         // 选中行背景本身即 `selected_bg`，高亮块改用 `surface` 反衬，避免同色。
                         let chip_bg = if selected { ui.surface } else { ui.selected_bg };
                         let mut title_row = div().flex().items_center();
@@ -943,7 +981,8 @@ impl Render for AppView {
                         ActionOutcome::OpenSurface {
                             surface_id,
                             content,
-                            .. } => {
+                            ..
+                        } => {
                             let label = content.title.clone().unwrap_or_else(|| surface_id.clone());
                             results = results.child(
                                 row.flex()
@@ -988,6 +1027,630 @@ impl Render for AppView {
         root = root.child(panel);
         root.into_any_element()
     }
+}
+
+impl AppView {
+    /// 主页整体：左侧导航 + 右侧内容。
+    fn render_home(
+        &mut self,
+        window: &mut Window,
+        ui: &theme::UiTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .id("flick-home")
+            .w_full()
+            .flex_1()
+            .flex()
+            .flex_row()
+            .gap(px(12.0))
+            .px(px(HOME_PADDING))
+            .pb(px(HOME_PADDING))
+            .child(self.render_home_nav(ui, cx))
+            .child(self.render_home_content(window, ui, cx))
+            .into_any_element()
+    }
+
+    /// 左侧导航：六项 + 选中态。
+    fn render_home_nav(&self, ui: &theme::UiTheme, cx: &mut Context<Self>) -> AnyElement {
+        let mut nav = div()
+            .id("flick-home-nav")
+            .w(px(HOME_NAV_WIDTH))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(2.0));
+        for (index, page) in HomePage::all().into_iter().enumerate() {
+            let selected = self.state.home.page == page;
+            let (bg, fg) = if selected {
+                (ui.selected_bg, ui.selected_fg)
+            } else {
+                ((0, 0, 0, 0), ui.text)
+            };
+            let mut row = div()
+                .id(("flick-home-nav-row", index))
+                .h(px(HOME_NAV_ROW_HEIGHT))
+                .w_full()
+                .px(px(10.0))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .rounded(px(8.0))
+                .cursor_pointer()
+                .bg(col(bg))
+                .text_color(col(fg))
+                .child(Icon::new(page.icon()).with_size(gpui_kit::component::Size::Small))
+                .child(Label::new(page.title()))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        this.dispatch(UiEvent::SelectHomePage(page), window, cx);
+                        cx.stop_propagation();
+                    }),
+                );
+            if !selected {
+                row = row.hover(|style| style.bg(col(ui.hover_bg)));
+            }
+            nav = nav.child(row);
+        }
+        nav.into_any_element()
+    }
+
+    /// 右侧内容区：标题行（返回箭头）+ 当前页面。
+    fn render_home_content(
+        &mut self,
+        window: &mut Window,
+        ui: &theme::UiTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let header = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .pb(px(8.0))
+            .child(
+                div()
+                    .id("flick-home-back")
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(col(ui.hover_bg)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            this.dispatch(UiEvent::BackToSearch, window, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(
+                        Icon::new(IconName::ArrowLeft)
+                            .with_size(gpui_kit::component::Size::Small)
+                            .text_color(col(ui.text_muted)),
+                    ),
+            )
+            .child(
+                Label::new(self.state.home.page.title())
+                    .text_size(px(16.0))
+                    .text_color(col(ui.text)),
+            );
+
+        let body: AnyElement = if let Some(error) = &self.state.home.error {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(Label::new(error.clone()).text_color(col(ui.text_muted)))
+                .into_any_element()
+        } else if self.state.home.snapshot.is_none() {
+            div()
+                .child(Label::new("正在加载…").text_color(col(ui.text_muted)))
+                .into_any_element()
+        } else {
+            match self.state.home.page {
+                HomePage::Overview => self.render_home_overview(ui, cx),
+                HomePage::Plugins => self.render_home_plugins(ui),
+                HomePage::Shortcuts => self.render_home_shortcuts(ui),
+                HomePage::Actions => self.render_home_actions(ui),
+                HomePage::Preferences => self.render_home_preferences(window, ui, cx),
+                HomePage::About => self.render_home_about(ui),
+            }
+        };
+
+        div()
+            .id("flick-home-content")
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(
+                div()
+                    .id("flick-home-scroll")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
+    /// 概览：最近使用 + 统计卡片 + 磁盘条形图 + 备份入口。
+    fn render_home_overview(&self, ui: &theme::UiTheme, cx: &mut Context<Self>) -> AnyElement {
+        let Some(snapshot) = &self.state.home.snapshot else {
+            return div().into_any_element();
+        };
+        let mut column = div().flex().flex_col().gap(px(12.0)).w_full();
+
+        // 统计卡片
+        let (plugins, actions, surfaces) = overview_counters(snapshot);
+        column = column.child(
+            div()
+                .w_full()
+                .flex()
+                .gap(px(8.0))
+                .child(stat_card("插件", plugins, ui))
+                .child(stat_card("动作", actions, ui))
+                .child(stat_card("Surface", surfaces, ui)),
+        );
+
+        // 最近使用
+        let mut recent = div().flex().flex_col().gap(px(2.0)).w_full();
+        recent = recent.child(Label::new("最近使用").text_color(col(ui.text_muted)));
+        if snapshot.recent.is_empty() {
+            recent = recent.child(Label::new("还没有使用记录").text_color(col(ui.text_muted)));
+        } else {
+            let now = flick_domain::now_secs();
+            for entry in snapshot.recent.iter().take(8) {
+                let action_id = entry.action_id.clone();
+                recent = recent.child(
+                    div()
+                        .id(format!("flick-recent-{}", entry.action_id))
+                        .h(px(HOME_ROW_HEIGHT))
+                        .w_full()
+                        .px(px(8.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .rounded(px(8.0))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(col(ui.hover_bg)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                // 主页条目直接执行：走独立的 `InvokeHomeAction` 通道
+                                // （不参与候选身份校验，因为主页条目没有查询代次）。
+                                this.dispatch(
+                                    UiEvent::InvokeHomeAction(action_id.clone()),
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        )
+                        .child(Label::new(entry.title.clone()).text_color(col(ui.text)))
+                        .child(
+                            Label::new(entry.plugin_id.clone())
+                                .text_size(px(11.0))
+                                .text_color(col(ui.text_muted)),
+                        )
+                        .child(
+                            Label::new(relative_time(entry.used_at_secs, now))
+                                .text_size(px(11.0))
+                                .text_color(col(ui.text_muted)),
+                        ),
+                );
+            }
+        }
+        column = column.child(recent);
+
+        // 磁盘条形图
+        column = column.child(self.render_home_chart(ui));
+
+        // 备份/恢复入口
+        column = column.child(
+            div()
+                .flex()
+                .gap(px(8.0))
+                .child(
+                    Button::new("flick-home-backup")
+                        .outline()
+                        .label("备份")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state.home.notice = Some("备份功能即将支持".to_string());
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("flick-home-restore")
+                        .outline()
+                        .label("恢复")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state.home.notice = Some("恢复功能即将支持".to_string());
+                            cx.notify();
+                        })),
+                ),
+        );
+
+        if let Some(notice) = &self.state.home.notice {
+            column = column.child(
+                Label::new(notice.clone())
+                    .text_size(px(12.0))
+                    .text_color(col(ui.text_muted)),
+            );
+        }
+
+        column.into_any_element()
+    }
+
+    /// 磁盘占用横向条形图：每行一个插件，内部分段按四类占用堆叠。
+    fn render_home_chart(&self, ui: &theme::UiTheme) -> AnyElement {
+        let Some(snapshot) = &self.state.home.snapshot else {
+            return div().into_any_element();
+        };
+        let max_total = snapshot
+            .plugins
+            .iter()
+            .map(|plugin| plugin.size.total())
+            .max()
+            .unwrap_or(0);
+        let mut chart = div()
+            .id("flick-home-chart")
+            .w_full()
+            .h(px(HOME_CHART_HEIGHT))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(2.0));
+        if max_total == 0 {
+            chart = chart.child(Label::new("暂无占用数据").text_color(col(ui.text_muted)));
+            return chart.into_any_element();
+        }
+        for plugin in &snapshot.plugins {
+            let mut bar = div()
+                .flex()
+                .h(px(14.0))
+                .w_full()
+                .rounded(px(4.0))
+                .overflow_hidden();
+            for (index, ratio) in bar_segments(&plugin.size, max_total) {
+                let color = match index {
+                    0 => ui.chart_data,
+                    1 => ui.chart_cache,
+                    2 => ui.chart_tmp,
+                    _ => ui.chart_body,
+                };
+                bar = bar.child(
+                    div()
+                        .h_full()
+                        // `relative(f32)` 来自 gpui 的 geometry 模块（`use gpui_kit::*;` 已带入）。
+                        .flex_basis(relative(ratio))
+                        .bg(col(color)),
+                );
+            }
+            chart = chart.child(
+                div()
+                    .h(px(HOME_BAR_ROW_HEIGHT))
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .w(px(96.0))
+                            .flex_none()
+                            .child(Label::new(plugin.name.clone()).text_size(px(12.0))),
+                    )
+                    .child(div().flex_1().child(bar))
+                    .child(
+                        div().w(px(72.0)).flex_none().child(
+                            Label::new(format_size(plugin.size.total()))
+                                .text_size(px(11.0))
+                                .text_color(col(ui.text_muted)),
+                        ),
+                    ),
+            );
+        }
+        // 图例
+        chart = chart.child(
+            div()
+                .flex()
+                .gap(px(10.0))
+                .pt(px(6.0))
+                .child(legend(ui.chart_data, "数据", ui))
+                .child(legend(ui.chart_cache, "缓存", ui))
+                .child(legend(ui.chart_tmp, "临时", ui))
+                .child(legend(ui.chart_body, "本体", ui)),
+        );
+        chart.into_any_element()
+    }
+
+    /// 我的插件（只读）。
+    fn render_home_plugins(&self, ui: &theme::UiTheme) -> AnyElement {
+        let Some(snapshot) = &self.state.home.snapshot else {
+            return div().into_any_element();
+        };
+        let mut column = div().flex().flex_col().gap(px(2.0)).w_full();
+        if snapshot.plugins.is_empty() {
+            return Label::new("还没有安装任何插件")
+                .text_color(col(ui.text_muted))
+                .into_any_element();
+        }
+        for plugin in &snapshot.plugins {
+            column = column.child(
+                div()
+                    .h(px(HOME_ROW_HEIGHT))
+                    .w_full()
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(Label::new(plugin.name.clone()).text_color(col(ui.text)))
+                    .child(
+                        Label::new(format!("v{}", plugin.version))
+                            .text_size(px(11.0))
+                            .text_color(col(ui.text_muted)),
+                    )
+                    .child(
+                        Label::new(plugin.author.clone())
+                            .text_size(px(11.0))
+                            .text_color(col(ui.text_muted)),
+                    )
+                    .child(
+                        Label::new(format!(
+                            "{} 动作 · {} Surface · {}",
+                            plugin.action_count,
+                            plugin.surface_count,
+                            format_size(plugin.size.total())
+                        ))
+                        .text_size(px(11.0))
+                        .text_color(col(ui.text_muted)),
+                    ),
+            );
+        }
+        column.into_any_element()
+    }
+
+    /// 快捷方式（只读）。
+    fn render_home_shortcuts(&self, ui: &theme::UiTheme) -> AnyElement {
+        let Some(snapshot) = &self.state.home.snapshot else {
+            return div().into_any_element();
+        };
+        if snapshot.shortcuts.is_empty() {
+            return Label::new("还没有绑定快捷键")
+                .text_color(col(ui.text_muted))
+                .into_any_element();
+        }
+        let mut column = div().flex().flex_col().gap(px(2.0)).w_full();
+        for binding in &snapshot.shortcuts {
+            column = column.child(
+                div()
+                    .h(px(HOME_ROW_HEIGHT))
+                    .w_full()
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(Label::new(binding.shortcut.clone()).text_color(col(ui.text)))
+                    .child(
+                        Label::new(binding.label.clone())
+                            .text_size(px(11.0))
+                            .text_color(col(ui.text_muted)),
+                    ),
+            );
+        }
+        column.into_any_element()
+    }
+
+    /// 所有功能（只读）。
+    fn render_home_actions(&self, ui: &theme::UiTheme) -> AnyElement {
+        let Some(snapshot) = &self.state.home.snapshot else {
+            return div().into_any_element();
+        };
+        if snapshot.actions.is_empty() {
+            return Label::new("还没有注册任何动作")
+                .text_color(col(ui.text_muted))
+                .into_any_element();
+        }
+        let mut column = div().flex().flex_col().gap(px(2.0)).w_full();
+        for entry in &snapshot.actions {
+            column = column.child(
+                div()
+                    .h(px(HOME_ACTION_ROW_HEIGHT))
+                    .w_full()
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(Label::new(entry.title.clone()).text_color(col(ui.text)))
+                    .child(
+                        Label::new(entry.plugin_id.clone())
+                            .text_size(px(11.0))
+                            .text_color(col(ui.text_muted)),
+                    ),
+            );
+        }
+        column.into_any_element()
+    }
+
+    /// 偏好设置：按命名空间分组列出声明（Task 12 之前只读）。
+    fn render_home_preferences(
+        &mut self,
+        _window: &mut Window,
+        ui: &theme::UiTheme,
+        _cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(snapshot) = &self.state.home.snapshot else {
+            return div().into_any_element();
+        };
+        if snapshot.settings.is_empty() {
+            return Label::new("没有可配置的设置项")
+                .text_color(col(ui.text_muted))
+                .into_any_element();
+        }
+        let mut column = div().flex().flex_col().gap(px(12.0)).w_full();
+        for entry in &snapshot.settings {
+            let mut group = div().flex().flex_col().gap(px(4.0)).w_full();
+            group = group.child(
+                Label::new(entry.label.clone())
+                    .text_size(px(13.0))
+                    .text_color(col(ui.text_muted)),
+            );
+            for declaration in &entry.declarations {
+                let current = entry
+                    .values
+                    .get(&declaration.key)
+                    .map(|value| format!("{value:?}"))
+                    .unwrap_or_else(|| {
+                        if entry.configured.contains(&declaration.key) {
+                            "已设置".to_string()
+                        } else {
+                            "未设置".to_string()
+                        }
+                    });
+                group = group.child(
+                    div()
+                        .h(px(HOME_SETTING_ROW_HEIGHT))
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div().w(px(160.0)).flex_none().child(
+                                Label::new(declaration.label.clone())
+                                    .text_size(px(12.0))
+                                    .text_color(col(ui.text)),
+                            ),
+                        )
+                        .child(
+                            Label::new(current)
+                                .text_size(px(11.0))
+                                .text_color(col(ui.text_muted)),
+                        ),
+                );
+            }
+            column = column.child(group);
+        }
+        column.into_any_element()
+    }
+
+    /// 关于（只读）。
+    fn render_home_about(&self, ui: &theme::UiTheme) -> AnyElement {
+        let Some(snapshot) = &self.state.home.snapshot else {
+            return div().into_any_element();
+        };
+        let (plugins, actions, _) = overview_counters(snapshot);
+        let rows = [
+            ("应用", flick_domain::APP_ID.to_string()),
+            ("版本", env!("CARGO_PKG_VERSION").to_string()),
+            (
+                "构建",
+                if cfg!(debug_assertions) {
+                    "debug"
+                } else {
+                    "release"
+                }
+                .to_string(),
+            ),
+            ("插件数", plugins.to_string()),
+            ("动作数", actions.to_string()),
+        ];
+        let mut column = div().flex().flex_col().gap(px(2.0)).w_full();
+        for (label, value) in rows {
+            column = column.child(
+                div()
+                    .h(px(HOME_ABOUT_ROW_HEIGHT))
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div().w(px(72.0)).flex_none().child(
+                            Label::new(label)
+                                .text_size(px(12.0))
+                                .text_color(col(ui.text_muted)),
+                        ),
+                    )
+                    .child(
+                        Label::new(value)
+                            .text_size(px(12.0))
+                            .text_color(col(ui.text)),
+                    ),
+            );
+        }
+        for (name, path) in &snapshot.paths {
+            column = column.child(
+                div()
+                    .h(px(HOME_ABOUT_ROW_HEIGHT))
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div().w(px(72.0)).flex_none().child(
+                            Label::new(name.clone())
+                                .text_size(px(12.0))
+                                .text_color(col(ui.text_muted)),
+                        ),
+                    )
+                    .child(
+                        Label::new(path.clone())
+                            .text_size(px(12.0))
+                            .text_color(col(ui.text)),
+                    ),
+            );
+        }
+        column.into_any_element()
+    }
+}
+
+/// 概览页统计卡片。
+fn stat_card(label: &'static str, value: usize, ui: &theme::UiTheme) -> AnyElement {
+    div()
+        .flex_1()
+        .h(px(64.0))
+        .rounded(px(10.0))
+        .bg(col(ui.surface))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(2.0))
+        .child(
+            Label::new(value.to_string())
+                .text_size(px(18.0))
+                .text_color(col(ui.text)),
+        )
+        .child(
+            Label::new(label)
+                .text_size(px(11.0))
+                .text_color(col(ui.text_muted)),
+        )
+        .into_any_element()
+}
+
+/// 条形图图例项。
+fn legend(color: (u8, u8, u8, u8), label: &'static str, ui: &theme::UiTheme) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .child(
+            div()
+                .w(px(10.0))
+                .h(px(10.0))
+                .rounded(px(2.0))
+                .bg(col(color)),
+        )
+        .child(
+            Label::new(label)
+                .text_size(px(11.0))
+                .text_color(col(ui.text_muted)),
+        )
+        .into_any_element()
 }
 
 /// 渲染文件/图片附件 chip；没有附件时返回 `None`（完全不占高度）。
