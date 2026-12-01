@@ -2,6 +2,7 @@
 
 mod bootstrap;
 mod headless;
+mod home;
 mod lifecycle;
 
 use clap::Parser;
@@ -213,6 +214,10 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                     hotkey_bindings,
                 ));
 
+                // 主页服务需要数据目录统计插件体积；`init_settings` 会消费 `dirs`，
+                // 所以先克隆一份留给 HomeService。
+                let home_dirs = dirs.clone();
+
                 // 设置系统先于 UI 工作线程初始化：UI 线程要处理 `SetTheme`，
                 // 还要把设置变更热转发给 shell（主题、结果条数上限）。
                 let settings = bootstrap::init_settings(&runtime, Some(dirs)).await;
@@ -226,9 +231,22 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                     );
                 }
 
+                // 主页服务：ui_worker 处理主页快照/动作/设置写入的唯一入口。
+                // `use flick_domain::*` 也导入了 `home` 模块，这里用 `crate::` 显式指向本 crate 的服务。
+                let home_service = Arc::new(crate::home::HomeService::new(
+                    Arc::clone(&runtime),
+                    flick_application::invocation::InvocationService::new(Arc::clone(&runtime_port)),
+                    settings.clone(),
+                    home_dirs,
+                    Arc::clone(&hotkey_store),
+                    coordinator.usage_store(),
+                ));
+
                 let ui_worker_lifecycle = lifecycle.clone();
                 let ui_coordinator = coordinator.clone();
                 let ui_settings = settings.clone();
+                let ui_home = Arc::clone(&home_service);
+                let ui_host_tx = host_event_tx.clone();
                 let ui_worker = tokio::spawn(async move {
                     let mut rx = ui_cmd_rx;
                     loop {
@@ -248,6 +266,45 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                         if let Err(error) = service.set(&key, value) {
                                             tracing::warn!(%error, "failed to persist theme setting");
                                         }
+                                    }
+                                }
+                                // 主页快照聚合可能扫目录，放后台任务，不阻塞 ui_worker。
+                                Some(UiToHost::HomeRequest { request_id }) => {
+                                    let service = Arc::clone(&ui_home);
+                                    let tx = ui_host_tx.clone();
+                                    tokio::spawn(async move {
+                                        let event = match service.snapshot().await {
+                                            Ok(snapshot) => HostToUi::HomeSnapshot { request_id, snapshot },
+                                            Err(message) => HostToUi::HomeSnapshotFailed { request_id, message },
+                                        };
+                                        let _ = tx.send(event);
+                                    });
+                                }
+                                Some(UiToHost::InvokeAction { invocation_id, action_id }) => {
+                                    let service = Arc::clone(&ui_home);
+                                    let tx = ui_host_tx.clone();
+                                    tokio::spawn(async move {
+                                        let event = service.invoke_action(invocation_id, action_id).await;
+                                        let _ = tx.send(event);
+                                    });
+                                }
+                                // 设置写入统一走 `HomeService`：它与主页快照共用
+                                // 「未初始化设置系统」的错误文案，避免两套实现漂移。
+                                Some(UiToHost::SetSetting { key, value }) => {
+                                    if let Err(error) = ui_home.set_setting(&key, value) {
+                                        tracing::warn!(%error, "failed to persist setting from home page");
+                                        // 写失败也要让外壳重拉，否则界面会停留在用户以为成功的状态。
+                                        let _ = ui_host_tx.send(HostToUi::SettingsChanged {
+                                            namespace: key.namespace.as_str().to_string(),
+                                        });
+                                    }
+                                }
+                                Some(UiToHost::ResetSetting { key }) => {
+                                    if let Err(error) = ui_home.reset_setting(&key) {
+                                        tracing::warn!(%error, "failed to reset setting from home page");
+                                        let _ = ui_host_tx.send(HostToUi::SettingsChanged {
+                                            namespace: key.namespace.as_str().to_string(),
+                                        });
                                     }
                                 }
                                 Some(command) => ui_coordinator.handle_ui(command).await,
