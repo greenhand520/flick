@@ -290,22 +290,33 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                 }
                                 // 设置写入统一走 `HomeService`：它与主页快照共用
                                 // 「未初始化设置系统」的错误文案，避免两套实现漂移。
+                                // 这里用 `spawn_blocking` 而不是 `spawn`：`SettingsService::set`
+                                // 会同步拿 SQLite 的 `Mutex<Connection>` 并开 Immediate 事务，
+                                // 放在 ui_worker 上会卡住其余 UI 命令。
                                 Some(UiToHost::SetSetting { key, value }) => {
-                                    if let Err(error) = ui_home.set_setting(&key, value) {
-                                        tracing::warn!(%error, "failed to persist setting from home page");
-                                        // 写失败也要让外壳重拉，否则界面会停留在用户以为成功的状态。
-                                        let _ = ui_host_tx.send(HostToUi::SettingsChanged {
-                                            namespace: key.namespace.as_str().to_string(),
-                                        });
-                                    }
+                                    let service = Arc::clone(&ui_home);
+                                    let tx = ui_host_tx.clone();
+                                    tokio::task::spawn_blocking(move || {
+                                        if let Err(error) = service.set_setting(&key, value) {
+                                            tracing::warn!(%error, "failed to persist setting from home page");
+                                            // 写失败也要让外壳重拉，否则界面会停留在用户以为成功的状态。
+                                            let _ = tx.send(HostToUi::SettingsChanged {
+                                                namespace: key.namespace.as_str().to_string(),
+                                            });
+                                        }
+                                    });
                                 }
                                 Some(UiToHost::ResetSetting { key }) => {
-                                    if let Err(error) = ui_home.reset_setting(&key) {
-                                        tracing::warn!(%error, "failed to reset setting from home page");
-                                        let _ = ui_host_tx.send(HostToUi::SettingsChanged {
-                                            namespace: key.namespace.as_str().to_string(),
-                                        });
-                                    }
+                                    let service = Arc::clone(&ui_home);
+                                    let tx = ui_host_tx.clone();
+                                    tokio::task::spawn_blocking(move || {
+                                        if let Err(error) = service.reset_setting(&key) {
+                                            tracing::warn!(%error, "failed to reset setting from home page");
+                                            let _ = tx.send(HostToUi::SettingsChanged {
+                                                namespace: key.namespace.as_str().to_string(),
+                                            });
+                                        }
+                                    });
                                 }
                                 Some(command) => ui_coordinator.handle_ui(command).await,
                                 None => break,

@@ -605,8 +605,10 @@ impl SettingSecretReader for SettingsAdapter {
 /// 避免 SQLite 读写阻塞异步执行器。
 /// 把设置系统的变更事件转发给 UI（主题、结果条数上限热生效）。
 ///
-/// 只有 `core` 命名空间的变化才会重读受 UI 关注的键；且仅当值真的变了才发事件，
-/// 避免每次写入都触发一次无谓的重绘。任务在 `cancel` 触发或广播通道关闭时退出。
+/// 任何命名空间的变化都会发 `SettingsChanged`，供偏好设置页重拉主页快照；
+/// 其中只有 `core` 命名空间会继续重读受 UI 关注的键，且仅当值真的变了才发
+/// `ThemeChanged` / `ResultLimitChanged`，避免每次写入都触发一次无谓的重绘。
+/// 任务在 `cancel` 触发或广播通道关闭时退出。
 pub fn spawn_settings_forwarder(
     service: Arc<SettingsService>,
     host_tx: mpsc::UnboundedSender<HostToUi>,
