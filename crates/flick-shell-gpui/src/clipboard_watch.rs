@@ -1,5 +1,5 @@
 //! 应用级剪贴板观察器：只记录内容变化时刻，不解析内容。
-//! 轮询任务持有 `&mut AsyncApp`，因此窗口销毁/重建不会丢失 5 秒窗口。
+//! 轮询任务持有 `&mut AsyncApp`，因此窗口销毁/重建不会丢失观察窗口。
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -32,8 +32,6 @@ pub(crate) struct ClipboardWatch {
 }
 
 impl ClipboardWatch {
-    /// 判定窗口打开时是否应自动带入剪贴板：`observe` 后变化时刻仍在 5 秒内。
-    pub const RECENT_WINDOW: Duration = Duration::from_secs(5);
     /// 轮询周期；只用于发现“内容刚变化”。
     const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -94,11 +92,14 @@ impl ClipboardWatch {
         }
     }
 
-    /// 若最近一次变化仍在 5 秒窗口内，返回其记录；否则返回 `None`。
-    pub(crate) fn recent_at(&self, now: Instant) -> Option<ClipboardRecent> {
+    /// 若最近一次变化仍在 `window` 内，返回其记录；`window` 为零表示关闭自动粘贴。
+    pub(crate) fn recent_at(&self, now: Instant, window: Duration) -> Option<ClipboardRecent> {
+        if window.is_zero() {
+            return None;
+        }
         let guard = self.state.lock().unwrap();
         let changed_at = guard.last_change_at?;
-        let recent = now.saturating_duration_since(changed_at) <= Self::RECENT_WINDOW;
+        let recent = now.saturating_duration_since(changed_at) <= window;
         recent.then(|| ClipboardRecent {
             fingerprint: guard.last_fingerprint.unwrap_or_default(),
             changed_at,
@@ -127,12 +128,20 @@ mod tests {
         let first = watch.observe(&a, base);
         assert_eq!(first.changed_at, base);
         assert_eq!(watch.observe(&a, base + Duration::from_millis(100)), first);
-        assert!(watch.recent_at(base + Duration::from_secs(4)).is_some());
+        assert!(
+            watch
+                .recent_at(base + Duration::from_secs(4), Duration::from_secs(5))
+                .is_some()
+        );
 
         let second = watch.observe(&b, base + Duration::from_secs(6));
         assert_eq!(second.changed_at, base + Duration::from_secs(6));
         assert_ne!(first.fingerprint, second.fingerprint);
-        assert!(watch.recent_at(base + Duration::from_secs(12)).is_none());
+        assert!(
+            watch
+                .recent_at(base + Duration::from_secs(12), Duration::from_secs(5))
+                .is_none()
+        );
     }
 
     #[test]
@@ -146,6 +155,31 @@ mod tests {
         let first = watch.observe(&old, base);
         assert_eq!(first.changed_at, base);
         // 首次成功读取只建立基线，不算“最近变化”。
-        assert!(watch.recent_at(base + Duration::from_secs(1)).is_none());
+        assert!(
+            watch
+                .recent_at(base + Duration::from_secs(1), Duration::from_secs(5))
+                .is_none()
+        );
+    }
+
+    /// 窗口为零时永远不算「最近」，用于关闭自动粘贴。
+    #[test]
+    fn zero_autopaste_disables_clipboard_import() {
+        let base = Instant::now();
+        let watch = ClipboardWatch {
+            state: Arc::new(Mutex::new(WatchState {
+                last_fingerprint: None,
+                last_change_at: None,
+                baseline_known: true,
+            })),
+        };
+        let item = ClipboardItem::new_string("zero-window".into());
+        watch.observe(&item, base);
+        assert!(watch.recent_at(base, Duration::ZERO).is_none());
+        assert!(
+            watch
+                .recent_at(base, Duration::from_secs(5))
+                .is_some()
+        );
     }
 }

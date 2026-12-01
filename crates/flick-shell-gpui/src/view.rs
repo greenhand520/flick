@@ -306,17 +306,21 @@ impl AppView {
         }
     }
 
-    /// 开窗时若剪贴板在最近 5 秒内变化，自动带入并立刻触发路由。
+    /// 开窗时若剪贴板在配置窗口内变化，自动带入并立刻触发路由。
+    ///
+    /// `window` 为零表示用户关闭了自动粘贴：**完全不读剪贴板**。
     fn try_import_recent_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let autopaste = self.state.autopaste;
+        if autopaste.is_zero() {
+            return false;
+        }
         let Some(item) = cx.read_from_clipboard() else {
             return false;
         };
         let now = std::time::Instant::now();
         self.clipboard_watch.observe(&item, now);
-        let within_window = self.clipboard_watch.recent_at(now).is_some_and(|recent| {
-            now.saturating_duration_since(recent.changed_at) <= ClipboardWatch::RECENT_WINDOW
-        });
-        if !within_window {
+        // 这里只关心「窗口内有没有变化」，不读 fingerprint / changed_at。
+        if self.clipboard_watch.recent_at(now, autopaste).is_none() {
             return false;
         }
         let Some(snapshot) =
