@@ -599,10 +599,6 @@ impl SettingSecretReader for SettingsAdapter {
     }
 }
 
-/// 每日清理一次过期卸载数据的后台任务。
-///
-/// 返回的句柄在 `cancel` 触发后结束；每次清理放到 blocking 线程池，
-/// 避免 SQLite 读写阻塞异步执行器。
 /// 把设置系统的变更事件转发给 UI（主题、结果条数上限热生效）。
 ///
 /// 任何命名空间的变化都会发 `SettingsChanged`，供偏好设置页重拉主页快照；
@@ -653,6 +649,10 @@ pub fn spawn_settings_forwarder(
     })
 }
 
+/// 每日清理一次过期卸载数据的后台任务。
+///
+/// 返回的句柄在 `cancel` 触发后结束；每次清理放到 blocking 线程池，
+/// 避免 SQLite 读写阻塞异步执行器。
 pub fn spawn_retention_worker(
     service: Arc<SettingsService>,
     cancel: CancellationToken,
