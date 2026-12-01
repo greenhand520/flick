@@ -851,7 +851,7 @@ async fn execution_activated_forwards_to_parent_and_emits_completion() {
             parent,
             "app:firefox".into(),
             ExecutionEventKind::Activate,
-            ActionInput::none(),
+            ActionInput::plain_text("fire"),
         )]
     );
     let emitted = events.lock().unwrap();
@@ -865,6 +865,87 @@ async fn execution_activated_forwards_to_parent_and_emits_completion() {
         }
         other => panic!("expected InvocationCompleted, got {other:?}"),
     }
+}
+
+/// 附件输入随代次保存：执行项激活时 handler 拿到同一份附件。
+#[tokio::test]
+async fn execution_activated_receives_attachment_input_of_its_generation() {
+    let runtime = Arc::new(ExecutionRuntime::new());
+    let calls = runtime.calls.clone();
+    let parent = runtime.parent.clone();
+    let (sink, _events) = FakeSink::new();
+    let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
+    let file = FileInput {
+        uri: "file:///tmp/a.txt".into(),
+        display_name: "a.txt".into(),
+        extension: Some("txt".into()),
+        is_dir: false,
+        mime: Some("text/plain".into()),
+    };
+    let snapshot = SearchInputSnapshot::files(vec![file.clone()], InputSource::DragDrop);
+
+    coord
+        .handle_ui(UiToHost::QueryChanged {
+            generation: QueryGeneration::INITIAL,
+            input: snapshot,
+        })
+        .await;
+    coord
+        .handle_ui(UiToHost::ExecutionActivated {
+            generation: QueryGeneration::INITIAL,
+            parent_action_id: parent,
+            invocation_id: InvocationId::new(),
+            item_id: Some("app:firefox".into()),
+            event: ExecutionEventKind::Activate,
+        })
+        .await;
+
+    let recorded = calls.lock().unwrap();
+    let (_, _, _, input) = recorded.last().expect("recorded call");
+    assert_eq!(input.files, vec![file]);
+}
+
+/// 代次被新查询取代后，旧代次的执行项激活必须被拦在协调器入口。
+#[tokio::test]
+async fn execution_activated_after_new_generation_gets_empty_input() {
+    let runtime = Arc::new(ExecutionRuntime::new());
+    let calls = runtime.calls.clone();
+    let parent = runtime.parent.clone();
+    let (sink, _events) = FakeSink::new();
+    let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
+    let file = FileInput {
+        uri: "file:///tmp/a.txt".into(),
+        display_name: "a.txt".into(),
+        extension: Some("txt".into()),
+        is_dir: false,
+        mime: Some("text/plain".into()),
+    };
+
+    coord
+        .handle_ui(UiToHost::QueryChanged {
+            generation: QueryGeneration::INITIAL,
+            input: SearchInputSnapshot::files(vec![file], InputSource::DragDrop),
+        })
+        .await;
+    // 新查询把最新代次推进到 INITIAL.next()，旧代次的输入被覆盖。
+    coord
+        .handle_ui(text_query(QueryGeneration::INITIAL.next(), "fire"))
+        .await;
+    coord
+        .handle_ui(UiToHost::ExecutionActivated {
+            generation: QueryGeneration::INITIAL,
+            parent_action_id: parent,
+            invocation_id: InvocationId::new(),
+            item_id: Some("app:firefox".into()),
+            event: ExecutionEventKind::Activate,
+        })
+        .await;
+
+    // 旧代次已被 `is_current` 挡在协调器入口，handler 根本不会被调用。
+    assert!(
+        calls.lock().unwrap().is_empty(),
+        "stale generation must not reach the handler"
+    );
 }
 
 // ─── 按代次取消在途搜索 ───────────────────────────────────────────────

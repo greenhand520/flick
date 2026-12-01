@@ -63,6 +63,11 @@ struct RouteSnapshot {
     entries: Vec<SnapshotEntry>,
     /// 见过的最大代次，用于拒绝 UI 不可能持有的「未来代次」。
     latest_generation: Option<QueryGeneration>,
+    /// 最近一次查询的输入，按代次保存；`ExecutionActivated` 靠它取回附件。
+    ///
+    /// 只保留最新代次：旧代次的执行项已被新查询替换，其激活会被代次校验
+    /// 挡掉，因此不需要历史累积。
+    input: Option<(QueryGeneration, ActionInput)>,
 }
 
 /// 目标是否指向同一实体。
@@ -132,10 +137,24 @@ impl RouteSnapshot {
         })
     }
 
+    /// 记录本次查询的输入，供同代次的执行项激活时取用。
+    fn record_input(&mut self, generation: QueryGeneration, input: ActionInput) {
+        self.input = Some((generation, input));
+    }
+
+    /// 取指定代次的输入；代次不匹配或尚未记录时返回 `None`。
+    fn input_for(&self, generation: QueryGeneration) -> Option<ActionInput> {
+        match &self.input {
+            Some((stored, input)) if *stored == generation => Some(input.clone()),
+            _ => None,
+        }
+    }
+
     /// 面板会话结束时清空。
     fn clear(&mut self) {
         self.entries.clear();
         self.latest_generation = None;
+        self.input = None;
     }
 }
 
@@ -192,6 +211,8 @@ impl ApplicationCoordinator {
                 // 快照只记录 action candidates：执行项走 `ExecutionActivated` 分支。
                 if let Ok(mut snapshot) = self.routes.lock() {
                     snapshot.record(generation, &results);
+                    // 附件按代次保管：执行项激活时按同代次取回，UI 不参与。
+                    snapshot.record_input(generation, action_input.clone());
                 }
                 self.sink.send(HostToUi::Routes {
                     generation,
@@ -229,14 +250,17 @@ impl ApplicationCoordinator {
                     return;
                 }
                 let item_id = item_id.unwrap_or_default();
+                // 取回产生该条目的那次查询的输入；取不到时退化为「无输入」，
+                // 与不带附件的行为一致，不新增错误路径。
+                let input = self
+                    .routes
+                    .lock()
+                    .ok()
+                    .and_then(|snapshot| snapshot.input_for(generation))
+                    .unwrap_or_else(ActionInput::none);
                 if let Some(outcome) = self
                     .runtime
-                    .execution_event(
-                        parent_action_id.clone(),
-                        &item_id,
-                        event,
-                        ActionInput::none(),
-                    )
+                    .execution_event(parent_action_id.clone(), &item_id, event, input)
                     .await
                 {
                     self.record_usage_on_success(&parent_action_id, &outcome);
