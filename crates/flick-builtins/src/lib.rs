@@ -27,6 +27,10 @@ pub use host::{HOST_ACTION_ID, HostPlugin};
 /// 三个插件注册完成后统一解析依赖：插件声明的必需依赖若缺失，该插件会被
 /// 标记为不可用并移除其动作，但不中断启动（一个第三方插件写错依赖不应
 /// 让整个 Flick 起不来）。
+///
+/// 动态搜索来源（如网页搜索的 DuckDuckGo Provider）由各插件通过
+/// [`flick_runtime::Plugin::search_providers`] 自带，随插件注册一并收编，
+/// 宿主不再手动注册。
 pub async fn register_builtin(runtime: &ActionRuntime) -> Result<(), PluginRegistrationError> {
     runtime.register_plugin(&EchoPlugin).await?;
     runtime.register_plugin(&HostPlugin).await?;
@@ -37,11 +41,6 @@ pub async fn register_builtin(runtime: &ActionRuntime) -> Result<(), PluginRegis
     // 全部注册完成后再解析，使结果与注册顺序无关。
     for error in runtime.resolve_dependencies().await {
         tracing::warn!(?error, "plugin dependency unresolved");
-    }
-    // 动态搜索来源：注册失败只告警，不影响启动。
-    if let Err(error) = runtime.register_provider(std::sync::Arc::new(WebSearchProvider::default()))
-    {
-        tracing::warn!(%error, "web search provider registration failed");
     }
     Ok(())
 }
