@@ -2,7 +2,7 @@
 
 use crate::action::ActionOutcome;
 use crate::execution::ExecutionEventKind;
-use crate::home::{HomeSnapshot, HomeTab};
+use crate::home::{HomeSnapshot, HomeTab, RecentEntry};
 use crate::invocation::InvocationTarget;
 use crate::id::{ActionId, InvocationId, QueryGeneration, SurfaceSessionId};
 use crate::input::SearchInputSnapshot;
@@ -10,6 +10,7 @@ use crate::search::SearchResult;
 use crate::settings::{SettingKey, SettingValue};
 use crate::surface::{SurfaceContent, SurfaceEventKind};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 /// 主题模式，取值与设置系统 `core.theme.mode` 一致。
 ///
@@ -287,6 +288,26 @@ pub enum HostToUi {
     SettingsChanged {
         /// 命名空间字符串（`core` 或插件 id）。
         namespace: String,
+    },
+    /// 「显示最近使用」开关变化（`core.search.show_recent`）。
+    ShowRecentChanged {
+        /// 是否在搜索框下方显示最近使用一行。
+        enabled: bool,
+    },
+    /// 自动粘贴窗口变化（`core.search.autopaste_secs`）。
+    AutoPasteChanged {
+        /// 新的窗口时长；`Duration::ZERO` 表示关闭（完全不读剪贴板）。
+        window: Duration,
+    },
+    /// 自动清空窗口变化（`core.search.autoclear_minutes`）。
+    AutoClearChanged {
+        /// 新的窗口时长；`Duration::ZERO` 表示永不自动清空。
+        window: Duration,
+    },
+    /// 最近使用一行（由宿主推送，外壳只负责渲染）。
+    RecentUsed {
+        /// 最多 10 条，按使用时间降序。
+        items: Vec<RecentEntry>,
     },
 }
 

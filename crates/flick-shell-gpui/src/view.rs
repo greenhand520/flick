@@ -132,8 +132,7 @@ impl AppView {
         detach_tx: mpsc::UnboundedSender<(DetachPayload, ThemeMode)>,
         theme_tx: mpsc::UnboundedSender<ThemeMode>,
         clipboard_watch: ClipboardWatch,
-        initial: ThemeMode,
-        result_limit: usize,
+        config: crate::ShellConfig,
         native_surfaces: Arc<NativeSurfaceRegistry>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -174,9 +173,13 @@ impl AppView {
             },
         );
 
-        let mut app_state = AppState::new(initial);
-        // 结果条数上限来自设置系统，启动时由守护进程注入。
-        app_state.panel.set_result_limit(result_limit);
+        let mut app_state = AppState::new(config.theme);
+        // 结果条数上限、自动清空窗口、最近使用开关与自动粘贴窗口都来自设置系统，
+        // 启动时由守护进程经 `ShellConfig` 注入。
+        app_state.panel.set_result_limit(config.result_limit);
+        app_state.panel.set_autoclear(config.autoclear);
+        app_state.show_recent = config.show_recent;
+        app_state.autopaste = config.autopaste;
         let mut view = Self {
             state: app_state,
             metrics: Metrics::default(),

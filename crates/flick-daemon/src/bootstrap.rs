@@ -20,6 +20,7 @@ use flick_runtime::ActionRuntime;
 use flick_settings::{SettingsService, core_schema};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
@@ -623,6 +624,9 @@ pub fn spawn_settings_forwarder(
     let mut rx = service.subscribe();
     let mut last_theme = theme_mode(&service);
     let mut last_limit = result_limit(&service);
+    let mut last_show_recent = show_recent(&service);
+    let mut last_autopaste = autopaste_window(&service);
+    let mut last_autoclear = autoclear_window(&service);
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -647,6 +651,21 @@ pub fn spawn_settings_forwarder(
                         if limit != last_limit {
                             last_limit = limit;
                             let _ = host_tx.send(HostToUi::ResultLimitChanged { limit });
+                        }
+                        let enabled = show_recent(&service);
+                        if enabled != last_show_recent {
+                            last_show_recent = enabled;
+                            let _ = host_tx.send(HostToUi::ShowRecentChanged { enabled });
+                        }
+                        let autopaste = autopaste_window(&service);
+                        if autopaste != last_autopaste {
+                            last_autopaste = autopaste;
+                            let _ = host_tx.send(HostToUi::AutoPasteChanged { window: autopaste });
+                        }
+                        let autoclear = autoclear_window(&service);
+                        if autoclear != last_autoclear {
+                            last_autoclear = autoclear;
+                            let _ = host_tx.send(HostToUi::AutoClearChanged { window: autoclear });
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
@@ -986,6 +1005,19 @@ pub fn spawn_headless_event_worker(
                     Some(HostToUi::SettingsChanged { namespace }) => {
                         debug!(%namespace, "ignoring settings change in headless mode");
                     }
+                    // 外壳配置项与最近使用列表在 headless 下同样没有消费者。
+                    Some(HostToUi::ShowRecentChanged { enabled }) => {
+                        debug!(enabled, "ignoring show-recent change in headless mode");
+                    }
+                    Some(HostToUi::AutoPasteChanged { window }) => {
+                        debug!(?window, "ignoring autopaste change in headless mode");
+                    }
+                    Some(HostToUi::AutoClearChanged { window }) => {
+                        debug!(?window, "ignoring autoclear change in headless mode");
+                    }
+                    Some(HostToUi::RecentUsed { items }) => {
+                        debug!(count = items.len(), "ignoring recent list in headless mode");
+                    }
                 }
             }
         }
@@ -1204,6 +1236,36 @@ pub fn shell_config_at(
     flick_shell_gpui::ShellConfig {
         theme: theme_mode(&service).unwrap_or_else(flick_shell_gpui::detect_initial_theme),
         result_limit: result_limit(&service),
+        show_recent: show_recent(&service),
+        autopaste: autopaste_window(&service),
+        autoclear: autoclear_window(&service),
+    }
+}
+
+/// 从设置系统读取「显示最近使用」开关；未设置或取值非法时返回默认开启。
+pub fn show_recent(service: &SettingsService) -> bool {
+    let key = SettingKey::new(SettingNamespace::Core, "search.show_recent");
+    match service.resolved(&key) {
+        Ok(SettingValue::Bool(enabled)) => enabled,
+        _ => true,
+    }
+}
+
+/// 从设置系统读取自动粘贴窗口（秒）；0 表示关闭。
+pub fn autopaste_window(service: &SettingsService) -> Duration {
+    let key = SettingKey::new(SettingNamespace::Core, "search.autopaste_secs");
+    match service.resolved(&key) {
+        Ok(SettingValue::Integer(secs)) if secs >= 0 => Duration::from_secs(secs as u64),
+        _ => Duration::from_secs(6),
+    }
+}
+
+/// 从设置系统读取自动清空窗口（分钟）；0 表示永不自动清空。
+pub fn autoclear_window(service: &SettingsService) -> Duration {
+    let key = SettingKey::new(SettingNamespace::Core, "search.autoclear_minutes");
+    match service.resolved(&key) {
+        Ok(SettingValue::Integer(minutes)) if minutes >= 0 => Duration::from_secs(minutes as u64 * 60),
+        _ => Duration::from_secs(60),
     }
 }
 
@@ -1293,6 +1355,50 @@ mod init_settings_tests {
         match rx.recv().await {
             Some(HostToUi::ResultLimitChanged { limit }) => assert_eq!(limit, 5),
             other => panic!("Expected ResultLimitChanged, but actually {other:?}"),
+        }
+
+        // 最近使用开关 → SettingsChanged(core) 之后跟 ShowRecentChanged。
+        let recent_key = SettingKey::new(SettingNamespace::Core, "search.show_recent");
+        service
+            .set(&recent_key, SettingValue::Bool(false))
+            .unwrap();
+        match rx.recv().await {
+            Some(HostToUi::SettingsChanged { namespace }) => assert_eq!(namespace, "core"),
+            other => panic!("Expected SettingsChanged, actually {other:?}"),
+        }
+        match rx.recv().await {
+            Some(HostToUi::ShowRecentChanged { enabled }) => assert!(!enabled),
+            other => panic!("Expected ShowRecentChanged, but actually {other:?}"),
+        }
+
+        // 自动粘贴窗口变化 → SettingsChanged(core) 之后跟 AutoPasteChanged。
+        let autopaste_key = SettingKey::new(SettingNamespace::Core, "search.autopaste_secs");
+        service
+            .set(&autopaste_key, SettingValue::Integer(0))
+            .unwrap();
+        match rx.recv().await {
+            Some(HostToUi::SettingsChanged { namespace }) => assert_eq!(namespace, "core"),
+            other => panic!("Expected SettingsChanged, actually {other:?}"),
+        }
+        match rx.recv().await {
+            Some(HostToUi::AutoPasteChanged { window }) => assert!(window.is_zero()),
+            other => panic!("Expected AutoPasteChanged, but actually {other:?}"),
+        }
+
+        // 自动清空窗口变化 → SettingsChanged(core) 之后跟 AutoClearChanged。
+        let autoclear_key = SettingKey::new(SettingNamespace::Core, "search.autoclear_minutes");
+        service
+            .set(&autoclear_key, SettingValue::Integer(3))
+            .unwrap();
+        match rx.recv().await {
+            Some(HostToUi::SettingsChanged { namespace }) => assert_eq!(namespace, "core"),
+            other => panic!("Expected SettingsChanged, actually {other:?}"),
+        }
+        match rx.recv().await {
+            Some(HostToUi::AutoClearChanged { window }) => {
+                assert_eq!(window, Duration::from_secs(180))
+            }
+            other => panic!("Expected AutoClearChanged, but actually {other:?}"),
         }
 
         cancel.cancel();

@@ -8,7 +8,7 @@ use flick_domain::{
     ActionOutcome, HostToUi, SearchInputSnapshot, SurfaceContent, SurfaceSessionId, UiToHost,
 };
 use flick_ui::style::{SurfaceStyle, estimate_height};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// 输入防抖窗口（毫秒）。仅决定何时发协议，不决定显示。
 pub const DEBOUNCE_MILLIS: u64 = 150;
@@ -71,6 +71,12 @@ pub struct AppState {
     pub view: PanelView,
     /// 主页视图状态。
     pub home: HomeState,
+    /// 是否显示「最近使用」一行（`core.search.show_recent`）。
+    pub show_recent: bool,
+    /// 自动粘贴窗口（`core.search.autopaste_secs`）；`Duration::ZERO` 表示关闭。
+    pub autopaste: Duration,
+    /// 最近使用列表（由 `HostToUi::RecentUsed` 覆盖）。
+    pub recent: Vec<flick_domain::RecentEntry>,
 }
 
 impl AppState {
@@ -81,6 +87,9 @@ impl AppState {
             surface_error: None,
             view: PanelView::Search,
             home: HomeState::new(),
+            show_recent: true,
+            autopaste: Duration::from_secs(6),
+            recent: Vec::new(),
         }
     }
 
@@ -247,6 +256,22 @@ impl AppState {
                         }
                         return vec![Effect::HomeRefresh { delay_ms }];
                     }
+                    HostToUi::ShowRecentChanged { enabled } => {
+                        self.show_recent = enabled;
+                        return Vec::new();
+                    }
+                    HostToUi::AutoPasteChanged { window } => {
+                        self.autopaste = window;
+                        return Vec::new();
+                    }
+                    HostToUi::AutoClearChanged { window } => {
+                        self.panel.set_autoclear(window);
+                        return Vec::new();
+                    }
+                    HostToUi::RecentUsed { items } => {
+                        self.recent = items;
+                        return Vec::new();
+                    }
                     HostToUi::Shutdown => unreachable!("handled above"),
                 };
                 self.apply_panel_event(panel_event)
@@ -367,6 +392,9 @@ pub fn search_disabled(state: &AppState) -> bool {
     }
 }
 
+/// 「最近使用」一行的高度（逻辑像素）；`show_recent` 为假或列表为空时不占高度。
+pub const RECENT_ROW_HEIGHT: f32 = 28.0;
+
 /// 附件 chip 行固定高度（文件/图片存在时占用）。
 pub const ATTACHMENT_ROW_HEIGHT: f32 = 24.0;
 /// 剪贴板图片预览的最大高度（逻辑像素）；宽度在 view 层按 96 等比布局。
@@ -393,15 +421,22 @@ pub fn desired_size(state: &AppState, m: &Metrics) -> (f32, f32) {
     }
     let panel = &state.panel;
     let attachments_h = attachment_height(panel);
+    // 「最近使用」一行只在搜索视图、开关打开且有数据时占高度。
+    let recent_h = if state.show_recent && !state.recent.is_empty() {
+        RECENT_ROW_HEIGHT
+    } else {
+        0.0
+    };
     // Surface 优先：内容即当前动作的输出视图，替换结果列表。
     if let Some(surface) = active_surface(panel) {
         let content_h = estimate_height(surface, &SurfaceStyle::default());
         // 统一搜索框之后，Surface 无论 `needs_search` 与否都保留一行输入高度，
         // 只是 `needs_search=false` 时输入框禁用（见 view.rs 的搜索行渲染）。
         let input_h = m.input_height;
-        let height = (input_h + m.content_gap + content_h + m.padding_bottom + attachments_h)
-            .min(m.panel_max_height);
-        return (m.width, height.max(input_h + attachments_h));
+        let height =
+            (input_h + recent_h + m.content_gap + content_h + m.padding_bottom + attachments_h)
+                .min(m.panel_max_height);
+        return (m.width, height.max(input_h + recent_h + attachments_h));
     }
     let has_results = !(panel.routes.is_empty() && panel.last_outcome.is_none());
     let results_h = if has_results {
@@ -418,9 +453,9 @@ pub fn desired_size(state: &AppState, m: &Metrics) -> (f32, f32) {
     } else {
         0.0
     };
-    let height =
-        (m.input_height + gap + results_h + bottom + attachments_h).min(m.panel_max_height);
-    (m.width, height.max(m.input_height + attachments_h + bottom))
+    let height = (m.input_height + recent_h + gap + results_h + bottom + attachments_h)
+        .min(m.panel_max_height);
+    (m.width, height.max(m.input_height + recent_h + attachments_h + bottom))
 }
 
 #[cfg(test)]
@@ -1011,5 +1046,56 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, Effect::StartDebounce { .. }))
         );
+    }
+
+    /// 最近使用事件整体替换 chip 行数据，且不产生副作用。
+    #[test]
+    fn recent_used_event_replaces_chip_row() {
+        let mut s = state();
+        assert!(s.recent.is_empty());
+        let first = vec![flick_domain::RecentEntry {
+            action_id: ActionId::from_static("demo.plugin.a"),
+            title: "示例 A".into(),
+            plugin_id: "demo.plugin".into(),
+            used_at_secs: 1_700_000_000,
+        }];
+        let effects = s.update(UiEvent::Host(HostToUi::RecentUsed { items: first }));
+        assert!(effects.is_empty());
+        assert_eq!(s.recent.len(), 1);
+        // 第二次推送整体替换，不做追加。
+        let second = vec![
+            flick_domain::RecentEntry {
+                action_id: ActionId::from_static("demo.plugin.b"),
+                title: "示例 B".into(),
+                plugin_id: "demo.plugin".into(),
+                used_at_secs: 1_700_000_100,
+            },
+            flick_domain::RecentEntry {
+                action_id: ActionId::from_static("demo.plugin.c"),
+                title: "示例 C".into(),
+                plugin_id: "demo.plugin".into(),
+                used_at_secs: 1_700_000_050,
+            },
+        ];
+        s.update(UiEvent::Host(HostToUi::RecentUsed { items: second }));
+        assert_eq!(s.recent.len(), 2);
+        assert_eq!(s.recent[0].action_id.as_str(), "demo.plugin.b");
+    }
+
+    /// 开关与自动粘贴窗口事件只改状态，不产生副作用。
+    #[test]
+    fn shell_config_events_update_state() {
+        let mut s = state();
+        let effects = s.update(UiEvent::Host(HostToUi::ShowRecentChanged { enabled: false }));
+        assert!(effects.is_empty());
+        assert!(!s.show_recent);
+        s.update(UiEvent::Host(HostToUi::AutoPasteChanged {
+            window: Duration::ZERO,
+        }));
+        assert!(s.autopaste.is_zero());
+        s.update(UiEvent::Host(HostToUi::AutoClearChanged {
+            window: Duration::from_secs(30),
+        }));
+        assert_eq!(s.panel.autoclear(), Duration::from_secs(30));
     }
 }
