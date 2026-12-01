@@ -3,8 +3,8 @@
 /// 面板与独立 Surface 窗口共用的逻辑宽度（单一来源）。
 ///
 /// `Metrics::default().width` 与 `detached::DETACHED_WIDTH`
-/// 全部派生自这里，避免三处字面量各写一份 666.0 而漂移。
-pub const PANEL_WIDTH: f32 = 666.0;
+/// 全部派生自这里，避免三处字面量各写一份 800.0 而漂移。
+pub const PANEL_WIDTH: f32 = 800.0;
 
 /// 暗/亮主题。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

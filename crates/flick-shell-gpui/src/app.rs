@@ -396,6 +396,7 @@ mod tests {
     use crate::home::HOME_MIN_HEIGHT;
     use flick_domain::{ActionId, RouteItem};
     use flick_domain::{ActionOutcome, SURFACE_SCHEMA_VERSION, SurfaceContent, SurfaceNode};
+    use crate::theme::PANEL_WIDTH;
 
     fn state() -> AppState {
         AppState::new(ThemeMode::Dark)
@@ -416,7 +417,7 @@ mod tests {
     fn empty_panel_is_input_only_height() {
         let s = state();
         let (w, h) = desired_size(&s, &Metrics::default());
-        assert_eq!(w, 666.0);
+        assert_eq!(w, PANEL_WIDTH);
         assert_eq!(h, 64.0);
     }
 
