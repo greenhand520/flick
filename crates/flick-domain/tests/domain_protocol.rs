@@ -162,6 +162,8 @@ fn ui_to_host_round_trips() {
                 "theme.mode",
             ),
         },
+        UiToHost::SuspendShortcuts { suspended: true },
+        UiToHost::SuspendShortcuts { suspended: false },
     ];
     for msg in messages {
         let json = serde_json::to_string(&msg).unwrap();

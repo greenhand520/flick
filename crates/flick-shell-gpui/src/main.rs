@@ -139,7 +139,8 @@ async fn fake_host(
             UiToHost::HomeRequest { .. }
             | UiToHost::InvokeAction { .. }
             | UiToHost::SetSetting { .. }
-            | UiToHost::ResetSetting { .. } => {}
+            | UiToHost::ResetSetting { .. }
+            | UiToHost::SuspendShortcuts { .. } => {}
         }
     }
 }
