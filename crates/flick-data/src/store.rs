@@ -217,7 +217,8 @@ impl StorageManager {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT key, renamed_from, label, description, type_tag, min_value, max_value,
-                    variants_json, default_tag, default_text, secret, schema_version, state
+                    variants_json, default_tag, default_text, secret, schema_version, state,
+                    step_value, unit_text
              FROM setting_decls WHERE namespace = ?1 ORDER BY key",
         )?;
         let rows = stmt.query_map(params![namespace], row_to_decl)?;
@@ -625,14 +626,15 @@ fn upsert_decl(
     decl: &SettingDecl,
     schema_version: u32,
 ) -> Result<(), DataError> {
-    let (min, max, variants) = match &decl.kind {
-        SettingKind::Integer { min, max, .. } => (Some(*min), Some(*max), None),
+    let (min, max, step, variants) = match &decl.kind {
+        SettingKind::Integer { min, max, step } => (Some(*min), Some(*max), *step, None),
         SettingKind::Enum { variants } => (
+            None,
             None,
             None,
             Some(serde_json::to_string(variants).unwrap_or_else(|_| "[]".to_string())),
         ),
-        _ => (None, None, None),
+        _ => (None, None, None, None),
     };
     let (default_tag, default_text) = match &decl.default {
         Some(value) => {
@@ -644,15 +646,17 @@ fn upsert_decl(
     tx.execute(
         "INSERT INTO setting_decls
             (namespace, key, label, description, type_tag, min_value, max_value, variants_json,
-             default_tag, default_text, secret, schema_version, renamed_from, state)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'active')
+             default_tag, default_text, secret, schema_version, renamed_from, state,
+             step_value, unit_text)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'active', ?14, ?15)
          ON CONFLICT(namespace, key) DO UPDATE SET
             label = excluded.label, description = excluded.description,
             type_tag = excluded.type_tag, min_value = excluded.min_value,
             max_value = excluded.max_value, variants_json = excluded.variants_json,
             default_tag = excluded.default_tag, default_text = excluded.default_text,
             secret = excluded.secret, schema_version = excluded.schema_version,
-            renamed_from = excluded.renamed_from, state = 'active'",
+            renamed_from = excluded.renamed_from, step_value = excluded.step_value,
+            unit_text = excluded.unit_text, state = 'active'",
         params![
             namespace,
             decl.key,
@@ -667,6 +671,8 @@ fn upsert_decl(
             decl.secret as i64,
             schema_version as i64,
             decl.renamed_from,
+            step,
+            decl.unit,
         ],
     )?;
     Ok(())
@@ -678,9 +684,11 @@ fn row_to_decl(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredDecl> {
     let min: Option<i64> = row.get(5)?;
     let max: Option<i64> = row.get(6)?;
     let variants: Option<String> = row.get(7)?;
+    let step: Option<i64> = row.get(13)?;
+    let unit: Option<String> = row.get(14)?;
     let default_tag: Option<String> = row.get(8)?;
     let default_text: Option<String> = row.get(9)?;
-    let kind = kind_from_row(&type_tag, min, max, variants.as_deref()).map_err(|err| {
+    let kind = kind_from_row(&type_tag, min, max, step, variants.as_deref()).map_err(|err| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(err))
     })?;
     let default = match (default_tag, default_text) {
@@ -698,8 +706,7 @@ fn row_to_decl(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredDecl> {
             kind,
             default,
             secret: row.get::<_, i64>(10)? != 0,
-            // 单位列在 Task 2 的 v2 迁移中落地，此处先保持无单位。
-            unit: None,
+            unit,
         },
         schema_version: row.get(11)?,
         state: row.get(12)?,
@@ -711,6 +718,7 @@ fn kind_from_row(
     type_tag: &str,
     min: Option<i64>,
     max: Option<i64>,
+    step: Option<i64>,
     variants: Option<&str>,
 ) -> Result<SettingKind, DataError> {
     match type_tag {
@@ -718,8 +726,7 @@ fn kind_from_row(
         "Integer" => Ok(SettingKind::Integer {
             min: min.unwrap_or(i64::MIN),
             max: max.unwrap_or(i64::MAX),
-            // 步进列在 Task 2 的 v2 迁移中落地，此处先按无步进处理。
-            step: None,
+            step,
         }),
         "String" => Ok(SettingKind::String),
         "Enum" => Ok(SettingKind::Enum {

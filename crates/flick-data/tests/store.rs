@@ -395,3 +395,39 @@ fn rotate_master_key_reencrypts_existing_secrets() {
         Some(SettingValue::String("abc".into()))
     );
 }
+
+#[test]
+fn upsert_decl_roundtrips_step_and_unit() {
+    let temp = tempfile::tempdir().unwrap();
+    let mgr = manager(&temp);
+    let decl = SettingDecl {
+        key: "limit".to_string(),
+        renamed_from: None,
+        label: "上限".to_string(),
+        description: String::new(),
+        kind: SettingKind::Integer {
+            min: 5,
+            max: 30,
+            step: Some(5),
+        },
+        default: Some(SettingValue::Integer(20)),
+        secret: false,
+        unit: Some("条".to_string()),
+    };
+    mgr.replace_decls("core", std::slice::from_ref(&decl), 1)
+        .expect("replace decls");
+    let loaded = mgr.load_decls("core").expect("load decls");
+    let stored = loaded
+        .iter()
+        .find(|item| item.decl.key == "limit")
+        .expect("decl");
+    assert_eq!(
+        stored.decl.kind,
+        SettingKind::Integer {
+            min: 5,
+            max: 30,
+            step: Some(5)
+        }
+    );
+    assert_eq!(stored.decl.unit.as_deref(), Some("条"));
+}
