@@ -2,10 +2,12 @@
 
 use crate::action::ActionOutcome;
 use crate::execution::ExecutionEventKind;
+use crate::home::HomeSnapshot;
 use crate::invocation::InvocationTarget;
 use crate::id::{ActionId, InvocationId, QueryGeneration, SurfaceSessionId};
 use crate::input::SearchInputSnapshot;
 use crate::search::SearchResult;
+use crate::settings::{SettingKey, SettingValue};
 use crate::surface::{SurfaceContent, SurfaceEventKind};
 use serde::{Deserialize, Serialize};
 
@@ -130,6 +132,36 @@ pub enum UiToHost {
         /// 目标主题模式。
         mode: ThemeMode,
     },
+    /// 请求一次主页快照。
+    ///
+    /// `request_id` 由外壳单调递增；外壳只接受不小于当前 `request_id` 的
+    /// [`HostToUi::HomeSnapshot`]，用于丢弃过期响应（设计文档 §10）。
+    HomeRequest {
+        /// 请求序号。
+        request_id: u64,
+    },
+    /// 从主页条目直接执行一个动作。
+    ///
+    /// 主页条目没有查询代次，因此不复用 [`UiToHost::Invoke`]（后者必须通过
+    /// 候选身份校验）。宿主仍会把完成结果回成 [`HostToUi::InvocationCompleted`]。
+    InvokeAction {
+        /// 本次调用标识。
+        invocation_id: InvocationId,
+        /// 要执行的动作。
+        action_id: ActionId,
+    },
+    /// 主页偏好设置页写入一个设置值。
+    SetSetting {
+        /// 目标设置项。
+        key: SettingKey,
+        /// 新值；类型必须与声明一致，否则宿主拒绝并广播刷新。
+        value: SettingValue,
+    },
+    /// 主页偏好设置页重置一个设置项为声明默认值。
+    ResetSetting {
+        /// 目标设置项。
+        key: SettingKey,
+    },
 }
 
 // ─── Host → UI 消息 ──────────────────────────────────────────────────────
@@ -185,6 +217,25 @@ pub enum HostToUi {
     ResultLimitChanged {
         /// 新的上限（已保证 >= 1）。
         limit: usize,
+    },
+    /// 主页快照响应。
+    HomeSnapshot {
+        /// 对应的请求序号。
+        request_id: u64,
+        /// 聚合结果。
+        snapshot: HomeSnapshot,
+    },
+    /// 主页快照聚合失败。
+    HomeSnapshotFailed {
+        /// 对应的请求序号。
+        request_id: u64,
+        /// 用户可读的失败原因。
+        message: String,
+    },
+    /// 某个命名空间的设置发生变化，外壳应按需重拉主页快照。
+    SettingsChanged {
+        /// 命名空间字符串（`core` 或插件 id）。
+        namespace: String,
     },
 }
 
