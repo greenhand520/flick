@@ -448,6 +448,11 @@ impl ApplicationCoordinator {
                 self.sink
                     .send(HostToUi::ShowSearchPanel { activation_token });
             }
+            UiIntent::ShowHome { tab } => {
+                // 托盘「主页」「设置」：先让面板出现，再由外壳切到目标页签。
+                self.panel_visible.store(true, Ordering::SeqCst);
+                self.sink.send(HostToUi::ShowHome { tab });
+            }
             UiIntent::HideSearchPanel => {
                 self.panel_visible.store(false, Ordering::SeqCst);
                 self.sink.send(HostToUi::HideSearchPanel);

@@ -513,7 +513,13 @@ pub fn run_with_config(
                                     cx.update(|app| app.quit());
                                     break;
                                 }
-                                HostToUi::ShowSearchPanel { activation_token } => {
+                                ev @ (HostToUi::ShowSearchPanel { .. }
+                                | HostToUi::ShowHome { .. }) => {
+                                    // 两个入口共用同一套「确保窗口存在 → 激活 → 转发」：
+                                    // 区别只在转发的事件内容，以及是否把焦点交给搜索框
+                                    // （主页视图不画搜索框，聚焦它没有意义）。
+                                    let focus_search =
+                                        matches!(ev, HostToUi::ShowSearchPanel { .. });
                                     let alive = cx.update(|app| {
                                         handle.map_or(false, |h| h.update(app, |_, _, _| {}).is_ok())
                                     });
@@ -539,7 +545,6 @@ pub fn run_with_config(
                                         }
                                     }
                                     if let Some(h) = handle {
-                                        let show = HostToUi::ShowSearchPanel { activation_token };
                                         let _ = cx.update(|app| {
                                             let _ = h.update(app, |anyview, window, app2| {
                                                 let viewport = window.viewport_size();
@@ -556,14 +561,17 @@ pub fn run_with_config(
                                                 window.activate_window();
                                                 if let Ok(view) = anyview.downcast::<AppView>() {
                                                     view.update(app2, |v, cx2| {
-                                                        v.on_host(show, window, cx2);
-                                                        v.focus_input(window, cx2);
+                                                        v.on_host(ev, window, cx2);
+                                                        if focus_search {
+                                                            v.focus_input(window, cx2);
+                                                        }
                                                     });
                                                 }
                                             });
                                         });
                                     }
                                 }
+
                                 HostToUi::HideSearchPanel => {
                                     if let Some(h) = handle.take() {
                                         close_window(cx, h);

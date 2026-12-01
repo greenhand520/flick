@@ -571,6 +571,31 @@ fn portal_show_search_emits_host_to_ui_without_invoking_runtime() {
     assert!(invocations.lock().unwrap().is_empty());
 }
 
+/// 托盘「主页」「设置」走 `ShowHome`：发出带页签的事件，且不触碰运行时。
+#[test]
+fn show_home_intent_emits_host_event_without_invoking_runtime() {
+    let runtime = Arc::new(FakeRuntime::new());
+    let invocations = runtime.invocations.clone();
+    let (sink, events) = FakeSink::new();
+    let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
+
+    coord.handle_intent(UiIntent::ShowHome {
+        tab: flick_domain::HomeTab::Preferences,
+    });
+
+    {
+        let emitted = events.lock().unwrap();
+        assert_eq!(emitted.len(), 1);
+        match &emitted[0] {
+            HostToUi::ShowHome { tab } => {
+                assert_eq!(*tab, flick_domain::HomeTab::Preferences);
+            }
+            other => panic!("expected ShowHome, got {other:?}"),
+        }
+    }
+    assert!(invocations.lock().unwrap().is_empty());
+}
+
 /// 连续两次切换必须依次发出 Show 和 Hide，且运行时
 /// 必须保持未被触碰。
 #[test]

@@ -6,6 +6,7 @@ mod home;
 mod lifecycle;
 
 use clap::Parser;
+use flick_domain::HomeTab;
 use std::path::PathBuf;
 use std::process;
 
@@ -76,10 +77,10 @@ fn main() {
 enum TrayAction {
     /// 唤起搜索面板。
     ShowPanel,
+    /// 唤起面板并切到主页的指定页签。
+    ShowHome(HomeTab),
     /// 请求退出 daemon。
     Shutdown,
-    /// 占位菜单项，仅记日志。
-    Placeholder(&'static str),
 }
 
 /// 把托盘事件映射成 daemon 动作（纯函数，便于单测）。
@@ -88,9 +89,9 @@ fn tray_action(event: flick_adapters_linux::tray::TrayEvent) -> TrayAction {
     match event {
         TrayEvent::Activate => TrayAction::ShowPanel,
         TrayEvent::Quit => TrayAction::Shutdown,
-        TrayEvent::Home => TrayAction::Placeholder("主页"),
-        TrayEvent::Settings => TrayAction::Placeholder("设置"),
-        TrayEvent::About => TrayAction::Placeholder("关于"),
+        TrayEvent::Home => TrayAction::ShowHome(HomeTab::Overview),
+        TrayEvent::Settings => TrayAction::ShowHome(HomeTab::Preferences),
+        TrayEvent::About => TrayAction::ShowHome(HomeTab::About),
     }
 }
 
@@ -345,13 +346,13 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                                         activation_token: None,
                                                     });
                                                 }
+                                                TrayAction::ShowHome(tab) => {
+                                                    let _ = tray_intents.send(UiIntent::ShowHome { tab });
+                                                }
                                                 TrayAction::Shutdown => {
                                                     tray_lifecycle
                                                         .request_shutdown(ShutdownReason::TrayQuit);
                                                     break;
-                                                }
-                                                TrayAction::Placeholder(name) => {
-                                                    tracing::info!(menu = name, "tray menu item not implemented yet");
                                                 }
                                             },
                                             None => break,
@@ -545,6 +546,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
 mod tray_tests {
     use super::{TrayAction, tray_action};
     use flick_adapters_linux::tray::TrayEvent;
+    use flick_domain::HomeTab;
 
     #[test]
     fn activate_shows_panel() {
@@ -557,18 +559,26 @@ mod tray_tests {
     }
 
     #[test]
-    fn placeholders_are_logged_only() {
+    fn home_menu_opens_overview_page() {
         assert_eq!(
             tray_action(TrayEvent::Home),
-            TrayAction::Placeholder("主页")
+            TrayAction::ShowHome(HomeTab::Overview)
         );
+    }
+
+    #[test]
+    fn settings_menu_opens_preferences_page() {
         assert_eq!(
             tray_action(TrayEvent::Settings),
-            TrayAction::Placeholder("设置")
+            TrayAction::ShowHome(HomeTab::Preferences)
         );
+    }
+
+    #[test]
+    fn about_menu_opens_about_page() {
         assert_eq!(
             tray_action(TrayEvent::About),
-            TrayAction::Placeholder("关于")
+            TrayAction::ShowHome(HomeTab::About)
         );
     }
 }

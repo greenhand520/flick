@@ -142,6 +142,17 @@ impl AppState {
                         self.surface_error = None;
                         PanelEvent::Show { activation_token }
                     }
+                    HostToUi::ShowHome { tab } => {
+                        // 托盘「主页」「设置」：先让面板可见，再切到目标页。
+                        // 顺序不能反 —— `enter_home` 只有在可见状态下才会发快照
+                        // 请求；窗口尚未创建时也靠这一步一次到位。
+                        self.surface_error = None;
+                        let mut effects = self.apply_panel_event(PanelEvent::Show {
+                            activation_token: None,
+                        });
+                        effects.extend(self.enter_home(tab.into()));
+                        return effects;
+                    }
                     HostToUi::HideSearchPanel => PanelEvent::Hide,
                     HostToUi::Routes { generation, items } => {
                         PanelEvent::Routes { generation, items }
@@ -262,7 +273,7 @@ impl AppState {
                     session_id,
                     needs_search,
                     ..
-        }) = &self.panel.last_outcome
+                }) = &self.panel.last_outcome
                 {
                     let renderable = !content.body.is_empty() || content.title.is_some();
                     if let Some(session_id) = self.panel.surface_session().or(*session_id) {
@@ -286,16 +297,37 @@ impl AppState {
         }
     }
 
-    /// 进入主页：只在面板可见且查询为空时生效；同时发一次快照请求。
-    fn open_home(&mut self) -> Vec<Effect> {
-        if !self.panel.visible || self.view == PanelView::Home {
+    /// 进入主页的概览页；同时发一次快照请求。
+    ///
+    /// 输入框里有文字时也允许进入：主页与搜索是并列视图，不是「空查询才可用」
+    /// 的附属页面。进入前清空查询与附件，回到搜索视图时是干净的初始态。
+    pub fn open_home(&mut self) -> Vec<Effect> {
+        self.enter_home(HomePage::Overview)
+    }
+
+    /// 进入主页并切到指定页。
+    ///
+    /// 面板不可见时也照常切视图：托盘菜单可能在窗口尚未创建时就要求「打开主页」，
+    /// 窗口随后的首次渲染会直接落在目标页上。
+    pub fn enter_home(&mut self, page: HomePage) -> Vec<Effect> {
+        if !self.panel.visible {
+            // 不可见时仍先切视图，等 `Show` 事件到达后按此视图渲染。
+            self.view = PanelView::Home;
+            self.home.page = page;
+            self.home.scroll = 0.0;
+            self.home.error = None;
             return Vec::new();
         }
-        if !self.panel.query.is_empty() {
+        if self.view == PanelView::Home && self.home.page == page {
             return Vec::new();
         }
+        // 清空查询与附件：主页不显示搜索框，残留的输入会污染返回搜索后的状态。
+        self.panel.query.clear();
+        self.panel.pending_query.clear();
+        self.panel.input =
+            SearchInputSnapshot::text(String::new(), flick_domain::InputSource::Manual);
         self.view = PanelView::Home;
-        self.home.page = HomePage::Overview;
+        self.home.page = page;
         self.home.scroll = 0.0;
         self.home.error = None;
         let request_id = self.home.next_request_id();
@@ -353,10 +385,11 @@ pub(crate) fn attachment_height(panel: &PanelState) -> f32 {
 
 /// 由内容计算逻辑窗口尺寸（宽, 高）。修复 iced 缺陷 #2/#4 的核心公式。
 ///
-/// 主页视图只按主页内容算高；搜索视图沿用搜索框 / 结果 / Surface 的口径。
+/// 主页视图高度固定（不随导航页与内容变化）；搜索视图沿用搜索框 / 结果 /
+/// Surface 的口径。
 pub fn desired_size(state: &AppState, m: &Metrics) -> (f32, f32) {
     if state.view == PanelView::Home {
-        return (m.width, home_height(&state.home, m));
+        return (m.width, home_height(m));
     }
     let panel = &state.panel;
     let attachments_h = attachment_height(panel);
@@ -393,7 +426,6 @@ pub fn desired_size(state: &AppState, m: &Metrics) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::home::HOME_MIN_HEIGHT;
     use flick_domain::{ActionId, RouteItem};
     use flick_domain::{ActionOutcome, SURFACE_SCHEMA_VERSION, SurfaceContent, SurfaceNode};
     use crate::theme::PANEL_WIDTH;
@@ -499,6 +531,40 @@ mod tests {
         );
     }
 
+    /// 托盘「设置」：面板出现并直接落在偏好设置页，且请求一次快照。
+    #[test]
+    fn host_show_home_opens_requested_page() {
+        let mut s = state();
+        let effects = s.update(UiEvent::Host(HostToUi::ShowHome {
+            tab: flick_domain::HomeTab::Preferences,
+        }));
+        assert_eq!(s.view, PanelView::Home);
+        assert_eq!(s.home.page, HomePage::Preferences);
+        assert!(s.panel.visible);
+        assert!(
+            effects
+                .iter()
+                .any(|e| matches!(e, Effect::Send(UiToHost::HomeRequest { .. })))
+        );
+    }
+
+    /// 已在同一页时重复打开不再重复请求快照。
+    #[test]
+    fn host_show_home_is_idempotent_for_same_page() {
+        let mut s = state();
+        s.update(UiEvent::Host(HostToUi::ShowHome {
+            tab: flick_domain::HomeTab::Overview,
+        }));
+        let effects = s.update(UiEvent::Host(HostToUi::ShowHome {
+            tab: flick_domain::HomeTab::Overview,
+        }));
+        assert!(
+            !effects
+                .iter()
+                .any(|e| matches!(e, Effect::Send(UiToHost::HomeRequest { .. })))
+        );
+    }
+
     #[test]
     fn obsolete_debounce_does_not_send_query() {
         let mut s = state();
@@ -545,7 +611,7 @@ mod tests {
             session_id: None,
             needs_search: false,
             plugin_id: None,
-                    params: std::collections::BTreeMap::new(),
+            params: std::collections::BTreeMap::new(),
         });
         assert!(active_surface(&s.panel).is_some());
         // `needs_search=false`：主搜索框隐藏，高度不再包含 input_height。
@@ -598,7 +664,7 @@ mod tests {
         );
     }
 
-    /// 主页视图不画搜索框，但仍有最小高度。
+    /// 主页视图不画搜索框，高度固定为面板最大高度。
     #[test]
     fn home_view_uses_home_height() {
         let mut s = state();
@@ -607,21 +673,18 @@ mod tests {
         let metrics = Metrics::default();
         let (width, height) = desired_size(&s, &metrics);
         assert_eq!(width, metrics.width);
-        assert_eq!(height, HOME_MIN_HEIGHT);
+        assert_eq!(height, metrics.panel_max_height);
     }
 
-    /// 空查询时点搜索图标进入主页并发一次请求；非空查询不进入。
+    /// 点搜索图标进入主页并发一次请求；查询非空时也进入（先清空输入）。
     #[test]
-    fn open_home_requires_empty_query() {
+    fn open_home_clears_query_and_requests_snapshot() {
         let mut s = state();
         s.panel.visible = true;
         s.panel.query = "git".into();
-        assert!(s.update(UiEvent::OpenHome).is_empty());
-        assert_eq!(s.view, PanelView::Search);
-
-        s.panel.query.clear();
         let effects = s.update(UiEvent::OpenHome);
         assert_eq!(s.view, PanelView::Home);
+        assert_eq!(s.panel.query, "");
         assert!(matches!(
             effects.as_slice(),
             [Effect::Send(UiToHost::HomeRequest { request_id: 1 })]
@@ -638,10 +701,12 @@ mod tests {
         let effects = s.update(UiEvent::InvokeHomeAction(ActionId::from_static(
             "demo.action",
         )));
-        let [Effect::Send(UiToHost::InvokeAction {
-            invocation_id,
-            action_id,
-        })] = effects.as_slice()
+        let [
+            Effect::Send(UiToHost::InvokeAction {
+                invocation_id,
+                action_id,
+            }),
+        ] = effects.as_slice()
         else {
             panic!("expected InvokeAction, got {effects:?}");
         };
@@ -757,7 +822,7 @@ mod tests {
             session_id: None,
             needs_search: false,
             plugin_id: None,
-                    params: std::collections::BTreeMap::new(),
+            params: std::collections::BTreeMap::new(),
         });
         // 仅有标题、body 为空的 Surface 也应可渲染。
         assert!(active_surface(&s.panel).is_some());
@@ -786,7 +851,7 @@ mod tests {
             session_id: Some(session_id),
             needs_search: true,
             plugin_id: None,
-                    params: std::collections::BTreeMap::new(),
+            params: std::collections::BTreeMap::new(),
         });
         let effects = s.update(UiEvent::DetachRequested);
         let payload = effects
@@ -814,7 +879,7 @@ mod tests {
             session_id: None,
             needs_search: false,
             plugin_id: None,
-                    params: std::collections::BTreeMap::new(),
+            params: std::collections::BTreeMap::new(),
         });
         assert!(active_surface(&s.panel).is_none());
     }
@@ -858,9 +923,9 @@ mod tests {
                 content: surface_with_text("old"),
                 session_id: Some(session),
                 needs_search,
-                        plugin_id: None,
-            params: std::collections::BTreeMap::new(),
-        },
+                plugin_id: None,
+                params: std::collections::BTreeMap::new(),
+            },
         }));
     }
 

@@ -5,24 +5,39 @@ use flick_domain::{ButtonTone, SpacerSize, SurfaceContent, SurfaceNode};
 /// 一套 Surface 呈现样式（颜色 + 尺寸）。默认值仅为高度估算服务时使用。
 #[derive(Debug, Clone, Copy)]
 pub struct SurfaceStyle {
+    /// 面板底色（Surface 根容器的背景，通常近不透明）。
     pub panel_bg: (u8, u8, u8, u8),
+    /// 卡片/输入框等次级表面背景（半透明叠加在 `panel_bg` 之上）。
     pub surface: (u8, u8, u8, u8),
+    /// 正文文字颜色。
     pub text: (u8, u8, u8, u8),
+    /// 次要文字颜色（说明、占位、计数等弱化信息）。
     pub text_muted: (u8, u8, u8, u8),
+    /// 描边/分隔线颜色。
     pub border: (u8, u8, u8, u8),
+    /// 中性徽标颜色（无明确语义的标签）。
     pub badge_neutral: (u8, u8, u8, u8),
+    /// 信息类徽标颜色（提示、说明）。
     pub badge_info: (u8, u8, u8, u8),
+    /// 成功类徽标颜色（完成、可用）。
     pub badge_success: (u8, u8, u8, u8),
+    /// 警告类徽标颜色（需注意但未失败）。
     pub badge_warning: (u8, u8, u8, u8),
+    /// 危险类徽标颜色（错误、失败、破坏性操作）。
     pub badge_danger: (u8, u8, u8, u8),
     /// 主按钮背景（通常取主题 primary/selected 背景）。
     pub primary: (u8, u8, u8, u8),
     /// 主按钮前景（通常取主题 selected 前景）。
     pub primary_fg: (u8, u8, u8, u8),
+    /// 行圆角半径（卡片、按钮、行背景共用）。
     pub radius_row: f32,
+    /// 块内水平内边距（卡片、代码块左右留白）。
     pub pad: f32,
+    /// 行间距（同一分组内相邻行之间的垂直间隔）。
     pub row_gap: f32,
+    /// 单行文字高度（代码块按行数估算高度时使用）。
     pub line_height: f32,
+    /// 分组间距（不同 section 之间的垂直间隔）。
     pub section_gap: f32,
 }
 

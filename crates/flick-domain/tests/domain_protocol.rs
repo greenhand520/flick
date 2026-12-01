@@ -170,11 +170,31 @@ fn ui_to_host_round_trips() {
     }
 }
 
+/// 托盘「设置」用 `ShowHome` 指定页签；该意图同样不是动作调用。
+#[test]
+fn show_home_intent_is_not_an_action_request() {
+    let intent = UiIntent::ShowHome {
+        tab: flick_domain::HomeTab::Preferences,
+    };
+    assert!(!intent.is_action_invocation());
+    let json = serde_json::to_string(&intent).unwrap();
+    let back: UiIntent = serde_json::from_str(&json).unwrap();
+    assert!(matches!(
+        back,
+        UiIntent::ShowHome {
+            tab: flick_domain::HomeTab::Preferences
+        }
+    ));
+}
+
 #[test]
 fn host_to_ui_round_trips() {
     let messages = vec![
         HostToUi::ShowSearchPanel {
             activation_token: Some("token123".into()),
+        },
+        HostToUi::ShowHome {
+            tab: flick_domain::HomeTab::Preferences,
         },
         HostToUi::HideSearchPanel,
         HostToUi::Shutdown,

@@ -50,7 +50,7 @@ pub use descriptor::{ActionMetadata, SearchProviderDescriptor, SurfaceDescriptor
 pub use error::ActionError;
 pub use execution::{ActionSource, ExecutionEventKind, ExecutionItem};
 pub use home::{
-    ActionEntry, HomeSnapshot, PluginSize, PluginUsage, RecentEntry, SettingsPageEntry,
+    ActionEntry, HomeSnapshot, HomeTab, PluginSize, PluginUsage, RecentEntry, SettingsPageEntry,
 };
 pub use host::HostInfo;
 pub use hotkey::{HotkeyBinding, HotkeyBindingId, HotkeyError, normalize_shortcut};

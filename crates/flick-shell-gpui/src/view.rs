@@ -20,7 +20,7 @@ use flick_domain::{
     SurfaceEventKind, SurfaceNode, UiInputKind, UiToHost,
 };
 use flick_ui::native::{NativeSurface, NativeSurfaceRegistry};
-use flick_ui::render::{col, render_surface_with_inputs, InputWidgetSpec};
+use flick_ui::render::{InputWidgetSpec, col, render_surface_with_inputs};
 use flick_ui::style::SurfaceStyle;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -30,13 +30,13 @@ use gpui_kit::component::{Icon, IconName, Sizable};
 use gpui_kit::*;
 use tokio::sync::mpsc;
 
-use crate::app::{desired_size, AppState, DetachPayload, Effect, UiEvent, DEBOUNCE_MILLIS};
+use crate::app::{AppState, DEBOUNCE_MILLIS, DetachPayload, Effect, UiEvent, desired_size};
 use crate::clipboard_watch::ClipboardWatch;
 use crate::home::{
-    bar_segments, enum_index, format_size, overview_counters, parse_json_value, relative_time,
-    secret_hint, HomePage, PanelView,
     HOME_ABOUT_ROW_HEIGHT, HOME_ACTION_ROW_HEIGHT, HOME_BAR_ROW_HEIGHT, HOME_CHART_HEIGHT,
     HOME_NAV_ROW_HEIGHT, HOME_NAV_WIDTH, HOME_PADDING, HOME_ROW_HEIGHT, HOME_SETTING_ROW_HEIGHT,
+    HomePage, PanelView, bar_segments, enum_index, format_size, overview_counters,
+    parse_json_value, relative_time, secret_hint,
 };
 use crate::theme::{self, Metrics, ThemeMode};
 
@@ -360,6 +360,11 @@ impl AppView {
         }
         let effects = self.state.update(event);
         self.apply(effects, window, cx);
+        // 主页视图不渲染搜索框，但受控 `Input` 仍留着旧文本；面板状态里的查询
+        // 已被清空，这里同步清掉控件，回到搜索视图时才是干净的初始态。
+        if self.state.view == PanelView::Home && !self.input.read(cx).value().is_empty() {
+            self.set_input_text(String::new(), window, cx);
+        }
         // 面板已隐藏时窗口即将被应用级泵销毁，不再为它 resize/调度下一帧，
         // 避免对「已删除窗口」调度帧引发 "window not found"。
         if self.state.panel.visible {
@@ -1049,8 +1054,8 @@ impl AppView {
             .flex()
             .flex_row()
             .gap(px(12.0))
-            .px(px(HOME_PADDING))
-            .pb(px(HOME_PADDING))
+            // 四边内边距保持一致：主页与面板顶部之间也留 16px。
+            .p(px(HOME_PADDING))
             .child(self.render_home_nav(ui, cx))
             .child(self.render_home_content(window, ui, cx))
             .into_any_element()
@@ -1167,9 +1172,12 @@ impl AppView {
             }
         };
 
+        // `min_w(0)` 是关键：flex item 的 min-width 默认是 auto，内容固有宽度
+        // （长设置说明、Enum 多 chip 行）会顶住父容器，让内容溢出面板右边界。
         div()
             .id("flick-home-content")
             .flex_1()
+            .min_w(px(0.0))
             .h_full()
             .flex()
             .flex_col()
@@ -1178,6 +1186,7 @@ impl AppView {
                 div()
                     .id("flick-home-scroll")
                     .flex_1()
+                    .min_w(px(0.0))
                     .overflow_y_scroll()
                     .child(body),
             )
@@ -1568,7 +1577,15 @@ impl AppView {
                 SettingKind::Enum { variants } => {
                     let selected =
                         enum_index(variants, current.as_ref().and_then(SettingValue::as_str));
-                    let mut row = div().flex().gap(px(4.0));
+                    // 变体多时在 320px 内换行，而不是把整行撑出面板右边界；
+                    // 没有 `max_w` 时容器会按内容取宽，`flex_wrap` 永远不会触发。
+                    let mut row = div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_end()
+                        .gap(px(4.0))
+                        .max_w(px(320.0))
+                        .min_w(px(0.0));
                     for (index, variant) in variants.iter().enumerate() {
                         let key_for_click = key.clone();
                         let value = variant.clone();
@@ -1616,7 +1633,8 @@ impl AppView {
                         .unwrap_or_default();
                     let input = self.setting_input(&key, &declaration.kind, &initial, window, cx);
                     div()
-                        .w(px(220.0))
+                        .w(px(200.0))
+                        .flex_none()
                         .child(
                             Input::new(&input)
                                 .appearance(false)
@@ -1634,7 +1652,8 @@ impl AppView {
                         .unwrap_or_default();
                     let input = self.setting_input(&key, &declaration.kind, &initial, window, cx);
                     div()
-                        .w(px(220.0))
+                        .w(px(200.0))
+                        .flex_none()
                         .child(
                             Input::new(&input)
                                 .appearance(false)
@@ -1649,22 +1668,31 @@ impl AppView {
         div()
             .h(px(HOME_SETTING_ROW_HEIGHT))
             .w_full()
+            .min_w(px(0.0))
             .flex()
             .items_center()
             .gap(px(8.0))
             .child(
+                // `min_w(0)` + `truncate`：说明文字再长也只截断显示，
+                // 不会把右侧控件推出面板。
                 div()
                     .flex_1()
+                    .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .child(Label::new(declaration.label.clone()).text_color(col(ui.text)))
+                    .child(
+                        Label::new(declaration.label.clone())
+                            .truncate()
+                            .text_color(col(ui.text)),
+                    )
                     .child(
                         Label::new(declaration.description.clone())
+                            .truncate()
                             .text_size(px(11.0))
                             .text_color(col(ui.text_muted)),
                     ),
             )
-            .child(control)
+            .child(div().flex_none().child(control))
             .child(
                 div()
                     .id(format!("flick-setting-reset-{}", declaration.key))
