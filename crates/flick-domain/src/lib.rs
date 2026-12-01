@@ -76,4 +76,4 @@ pub use surface::{
     SurfaceEventKind, SurfaceNode,
 };
 pub use ui::{HostToUi, RuntimeStatus, ThemeMode, UiIntent, UiToHost};
-pub use usage::{UsageStat, UsageStore, now_secs};
+pub use usage::{UsageRecord, UsageStat, UsageStore, now_secs};

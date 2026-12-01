@@ -49,6 +49,18 @@ impl UsageStat {
     }
 }
 
+/// 「最近使用」的一条记录；与 [`UsageStat`] 不同，它只保留渲染需要的字段，
+/// 且保证 `last_used_secs` 一定存在。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageRecord {
+    /// 被使用的动作。
+    pub action_id: ActionId,
+    /// 最近一次使用的 Unix 秒。
+    pub last_used_secs: u64,
+    /// 累计使用次数。
+    pub count: u64,
+}
+
 /// 当前 Unix 秒。
 pub fn now_secs() -> u64 {
     SystemTime::now()
@@ -65,6 +77,13 @@ pub trait UsageStore: Send + Sync {
     fn frecency_boost(&self, action_id: &ActionId) -> f64;
     /// 记录一次成功使用。
     fn record_use(&self, action_id: &ActionId);
+    /// 返回最近使用过的动作，按时间降序。
+    ///
+    /// 默认实现返回空列表：未接入持久化统计时主页显示空态，
+    /// 不需要每个实现都关心这个可选能力。
+    fn recent(&self, _limit: usize) -> Vec<UsageRecord> {
+        Vec::new()
+    }
 }
 
 #[cfg(test)]
@@ -107,5 +126,18 @@ mod tests {
     #[test]
     fn unused_action_has_no_boost() {
         assert_eq!(UsageStat::default().frecency_boost(1_000), 0.0);
+    }
+
+    /// 默认实现不返回任何记录（未启用持久化时主页显示空态）。
+    #[test]
+    fn default_recent_is_empty() {
+        struct NullStore;
+        impl UsageStore for NullStore {
+            fn frecency_boost(&self, _: &ActionId) -> f64 {
+                0.0
+            }
+            fn record_use(&self, _: &ActionId) {}
+        }
+        assert!(NullStore.recent(10).is_empty());
     }
 }
