@@ -25,6 +25,7 @@ use flick_ui::style::SurfaceStyle;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Icon, IconName, Sizable};
 use gpui_kit::*;
 use tokio::sync::mpsc;
@@ -32,7 +33,8 @@ use tokio::sync::mpsc;
 use crate::app::{desired_size, AppState, DetachPayload, Effect, UiEvent, DEBOUNCE_MILLIS};
 use crate::clipboard_watch::ClipboardWatch;
 use crate::home::{
-    bar_segments, format_size, overview_counters, relative_time, HomePage, PanelView,
+    bar_segments, enum_index, format_size, overview_counters, parse_json_value, relative_time,
+    secret_hint, HomePage, PanelView,
     HOME_ABOUT_ROW_HEIGHT, HOME_ACTION_ROW_HEIGHT, HOME_BAR_ROW_HEIGHT, HOME_CHART_HEIGHT,
     HOME_NAV_ROW_HEIGHT, HOME_NAV_WIDTH, HOME_PADDING, HOME_ROW_HEIGHT, HOME_SETTING_ROW_HEIGHT,
 };
@@ -71,6 +73,8 @@ pub struct AppView {
     widgets: HashMap<String, Entity<InputState>>,
     /// 各控件订阅的句柄，随视图存活。
     _widget_subs: Vec<Subscription>,
+    /// 偏好设置页按 `SettingKey::qualified()` 缓存的文本输入控件，切页不重建。
+    home_inputs: HashMap<String, Entity<InputState>>,
     _debounce: Option<Task<()>>,
     /// 开框后延迟重试读取剪贴板的任务（部分 Wayland compositor 要等窗口获得焦点后才能读）。
     _clipboard_import: Option<Task<()>>,
@@ -186,6 +190,7 @@ impl AppView {
             _subscriptions: vec![input_sub],
             widgets: HashMap::new(),
             _widget_subs: Vec::new(),
+            home_inputs: HashMap::new(),
             _debounce: None,
             _clipboard_import: None,
             was_visible: false,
@@ -1476,23 +1481,26 @@ impl AppView {
         column.into_any_element()
     }
 
-    /// 偏好设置：按命名空间分组列出声明（Task 12 之前只读）。
+    /// 偏好设置：按命名空间分组，逐项渲染控件；改动即时提交。
     fn render_home_preferences(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         ui: &theme::UiTheme,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(snapshot) = &self.state.home.snapshot else {
-            return div().into_any_element();
+        // 先克隆出设置分组：下面要调 `&mut self` 的 `render_setting_row`，
+        // 直接借用 `self.state.home.snapshot` 会和可变借用冲突。
+        let entries = match &self.state.home.snapshot {
+            Some(snapshot) => snapshot.settings.clone(),
+            None => return div().into_any_element(),
         };
-        if snapshot.settings.is_empty() {
+        if entries.is_empty() {
             return Label::new("没有可配置的设置项")
                 .text_color(col(ui.text_muted))
                 .into_any_element();
         }
         let mut column = div().flex().flex_col().gap(px(12.0)).w_full();
-        for entry in &snapshot.settings {
+        for entry in &entries {
             let mut group = div().flex().flex_col().gap(px(4.0)).w_full();
             group = group.child(
                 Label::new(entry.label.clone())
@@ -1500,41 +1508,242 @@ impl AppView {
                     .text_color(col(ui.text_muted)),
             );
             for declaration in &entry.declarations {
-                let current = entry
-                    .values
-                    .get(&declaration.key)
-                    .map(|value| format!("{value:?}"))
-                    .unwrap_or_else(|| {
-                        if entry.configured.contains(&declaration.key) {
-                            "已设置".to_string()
-                        } else {
-                            "未设置".to_string()
-                        }
-                    });
-                group = group.child(
-                    div()
-                        .h(px(HOME_SETTING_ROW_HEIGHT))
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div().w(px(160.0)).flex_none().child(
-                                Label::new(declaration.label.clone())
-                                    .text_size(px(12.0))
-                                    .text_color(col(ui.text)),
-                            ),
-                        )
-                        .child(
-                            Label::new(current)
-                                .text_size(px(11.0))
-                                .text_color(col(ui.text_muted)),
-                        ),
-                );
+                group = group.child(self.render_setting_row(entry, declaration, window, ui, cx));
             }
             column = column.child(group);
         }
         column.into_any_element()
+    }
+
+    /// 单个设置项：左标题 + 右控件 + 重置按钮。
+    fn render_setting_row(
+        &mut self,
+        entry: &flick_domain::SettingsPageEntry,
+        declaration: &flick_domain::SettingDecl,
+        window: &mut Window,
+        ui: &theme::UiTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use flick_domain::{SettingKind, SettingValue};
+
+        let key = flick_domain::SettingKey::new(entry.namespace.clone(), declaration.key.clone());
+        let current = entry.values.get(&declaration.key).cloned();
+
+        let control: AnyElement = if declaration.secret {
+            // secret 永不回显：只显示是否已设置。
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    Label::new(secret_hint(
+                        entry
+                            .configured
+                            .iter()
+                            .any(|key| key == &declaration.key),
+                    ))
+                    .text_size(px(12.0))
+                    .text_color(col(ui.text_muted)),
+                )
+                .into_any_element()
+        } else {
+            match &declaration.kind {
+                SettingKind::Bool => {
+                    let checked = matches!(current, Some(SettingValue::Bool(true)));
+                    let key_for_click = key.clone();
+                    // `ElementId` 只对 `(&'static str, usize/u64/u32/EntityId)` 有
+                    // `From` 实现，`(&'static str, &str)` 没有；设置项的 key 是
+                    // 运行时字符串，因此用 `String` 走 `From<String>`。
+                    Switch::new(format!("flick-setting-switch-{}", declaration.key))
+                        .checked(checked)
+                        // `Switch` 的回调签名是 `Fn(&bool, &mut Window, &mut App)`，
+                        // 自带 window，直接交给 `cx.listener` 即可。
+                        .on_click(cx.listener(move |this, value: &bool, _window, _cx| {
+                            // 设置写入是「发消息给宿主」，不是本地 UI 事件，
+                            // 因此直接走 `host_tx`，不进 `UiEvent::Host`（后者承载 HostToUi）。
+                            let _ = this.host_tx.send(UiToHost::SetSetting {
+                                key: key_for_click.clone(),
+                                value: SettingValue::Bool(*value),
+                            });
+                        }))
+                        .into_any_element()
+                }
+                SettingKind::Enum { variants } => {
+                    let selected =
+                        enum_index(variants, current.as_ref().and_then(SettingValue::as_str));
+                    let mut row = div().flex().gap(px(4.0));
+                    for (index, variant) in variants.iter().enumerate() {
+                        let key_for_click = key.clone();
+                        let value = variant.clone();
+                        let mut chip = div()
+                            .id(format!("flick-setting-{}-{index}", declaration.key))
+                            .px(px(8.0))
+                            .py(px(2.0))
+                            .rounded(px(6.0))
+                            .cursor_pointer()
+                            .bg(col(if index == selected {
+                                ui.selected_bg
+                            } else {
+                                ui.surface
+                            }))
+                            .text_color(col(if index == selected {
+                                ui.selected_fg
+                            } else {
+                                ui.text
+                            }))
+                            .child(Label::new(variant.clone()).text_size(px(12.0)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _window, cx| {
+                                    let _ = this.host_tx.send(UiToHost::SetSetting {
+                                        key: key_for_click.clone(),
+                                        value: SettingValue::Enum(value.clone()),
+                                    });
+                                    cx.stop_propagation();
+                                }),
+                            );
+                        if index != selected {
+                            chip = chip.hover(|style| style.bg(col(ui.hover_bg)));
+                        }
+                        row = row.child(chip);
+                    }
+                    row.into_any_element()
+                }
+                SettingKind::Integer { .. } | SettingKind::String | SettingKind::Path => {
+                    let initial = current
+                        .as_ref()
+                        .and_then(|value| match value {
+                            SettingValue::Integer(number) => Some(number.to_string()),
+                            other => other.as_str().map(str::to_string),
+                        })
+                        .unwrap_or_default();
+                    let input = self.setting_input(&key, &declaration.kind, &initial, window, cx);
+                    div()
+                        .w(px(220.0))
+                        .child(
+                            Input::new(&input)
+                                .appearance(false)
+                                .with_size(gpui_kit::component::Size::Small),
+                        )
+                        .into_any_element()
+                }
+                SettingKind::Json => {
+                    let initial = current
+                        .as_ref()
+                        .and_then(|value| match value {
+                            SettingValue::Json(json) => serde_json::to_string(json).ok(),
+                            other => other.as_str().map(str::to_string),
+                        })
+                        .unwrap_or_default();
+                    let input = self.setting_input(&key, &declaration.kind, &initial, window, cx);
+                    div()
+                        .w(px(220.0))
+                        .child(
+                            Input::new(&input)
+                                .appearance(false)
+                                .with_size(gpui_kit::component::Size::Small),
+                        )
+                        .into_any_element()
+                }
+            }
+        };
+
+        let key_for_reset = key;
+        div()
+            .h(px(HOME_SETTING_ROW_HEIGHT))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .child(Label::new(declaration.label.clone()).text_color(col(ui.text)))
+                    .child(
+                        Label::new(declaration.description.clone())
+                            .text_size(px(11.0))
+                            .text_color(col(ui.text_muted)),
+                    ),
+            )
+            .child(control)
+            .child(
+                div()
+                    .id(format!("flick-setting-reset-{}", declaration.key))
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(col(ui.hover_bg)))
+                    .child(
+                        Icon::new(IconName::Undo)
+                            .with_size(gpui_kit::component::Size::XSmall)
+                            .text_color(col(ui.text_muted)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _window, cx| {
+                            let _ = this.host_tx.send(UiToHost::ResetSetting {
+                                key: key_for_reset.clone(),
+                            });
+                            cx.stop_propagation();
+                        }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// 取（或惰性创建）某个设置项的文本输入控件。
+    ///
+    /// `Input` 没有 `on_change` 构建器（gpui-component 0.11），改动事件走
+    /// `cx.subscribe_in` 订阅 `InputEvent::Change`，与主搜索框同一套做法；
+    /// `set_value` 内部会关闭事件发射，因此回填初值不会触发提交。
+    fn setting_input(
+        &mut self,
+        key: &flick_domain::SettingKey,
+        kind: &flick_domain::SettingKind,
+        initial: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let cache_key = key.qualified();
+        if let Some(input) = self.home_inputs.get(&cache_key).cloned() {
+            // 快照刷新（重置、外部改动）后同步回控件；正在编辑时不打断用户输入。
+            let w = &mut *window;
+            input.update(cx, |state, cx| {
+                if !state.focus_handle(cx).is_focused(w) && state.value().to_string() != initial {
+                    state.set_value(initial.to_string(), w, cx);
+                }
+            });
+            return input;
+        }
+        let input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx);
+            state.set_value(initial.to_string(), window, cx);
+            state
+        });
+        let key_for_change = key.clone();
+        let kind = kind.clone();
+        let sub = cx.subscribe_in(&input, window, move |this, state, event, _window, cx| {
+            if let InputEvent::Change = event {
+                let text = state.read(cx).value().to_string();
+                // 类型不符或越界时只丢弃本次改动，界面上保留用户输入。
+                if let Some(value) = setting_value_from_text(&kind, &text) {
+                    let _ = this.host_tx.send(UiToHost::SetSetting {
+                        key: key_for_change.clone(),
+                        value,
+                    });
+                }
+            }
+        });
+        self._widget_subs.push(sub);
+        self.home_inputs.insert(cache_key, input.clone());
+        input
     }
 
     /// 关于（只读）。
@@ -1604,6 +1813,26 @@ impl AppView {
             );
         }
         column.into_any_element()
+    }
+}
+
+/// 把设置项的输入文本转成领域值；类型不符或越界时返回 `None`。
+///
+/// `Bool`/`Enum` 不走文本输入，因此这里只处理其余四种。
+pub(crate) fn setting_value_from_text(
+    kind: &flick_domain::SettingKind,
+    text: &str,
+) -> Option<flick_domain::SettingValue> {
+    use flick_domain::{SettingKind, SettingValue};
+    match kind {
+        SettingKind::Integer { min, max } => {
+            let number = text.trim().parse::<i64>().ok()?;
+            (*min..=*max).contains(&number).then_some(SettingValue::Integer(number))
+        }
+        SettingKind::String => Some(SettingValue::String(text.to_string())),
+        SettingKind::Path => Some(SettingValue::Path(text.to_string())),
+        SettingKind::Json => parse_json_value(text).map(SettingValue::Json),
+        SettingKind::Bool | SettingKind::Enum { .. } => None,
     }
 }
 
@@ -1848,8 +2077,51 @@ pub(crate) fn collect_inputs(nodes: &[SurfaceNode], out: &mut Vec<InputSpec>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{estimated_label_width, split_title_by_range, visible_file_count};
-    use flick_domain::FileInput;
+    use super::{
+        estimated_label_width, setting_value_from_text, split_title_by_range, visible_file_count,
+    };
+    use flick_domain::{FileInput, SettingKind, SettingValue};
+
+    /// 整数设置项只在范围内才提交，越界与非法文本都丢弃。
+    #[test]
+    fn integer_setting_rejects_out_of_range_and_garbage() {
+        let kind = SettingKind::Integer {
+            min: 1,
+            max: 20,
+        };
+        assert_eq!(
+            setting_value_from_text(&kind, "5"),
+            Some(SettingValue::Integer(5))
+        );
+        assert_eq!(setting_value_from_text(&kind, "21"), None);
+        assert_eq!(setting_value_from_text(&kind, "abc"), None);
+    }
+
+    /// Json 设置项要求能解析，纯文本不提交。
+    #[test]
+    fn json_setting_requires_parseable_text() {
+        let kind = SettingKind::Json;
+        assert!(matches!(
+            setting_value_from_text(&kind, "{\"a\":1}"),
+            Some(SettingValue::Json(_))
+        ));
+        assert_eq!(setting_value_from_text(&kind, "oops"), None);
+    }
+
+    /// Bool / Enum 由专用控件处理，文本通道一律返回 None。
+    #[test]
+    fn text_channel_ignores_bool_and_enum() {
+        assert_eq!(setting_value_from_text(&SettingKind::Bool, "true"), None);
+        assert_eq!(
+            setting_value_from_text(
+                &SettingKind::Enum {
+                    variants: vec!["dark".to_string()]
+                },
+                "dark"
+            ),
+            None
+        );
+    }
 
     fn file(name: &str) -> FileInput {
         FileInput {
