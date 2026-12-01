@@ -4,8 +4,8 @@ use flick_domain::settings::{
     SettingDecl, SettingKind, SettingNamespace, SettingSchema, SettingValue,
 };
 
-/// `core` schema 当前版本。
-pub const CORE_SCHEMA_VERSION: u32 = 1;
+/// `core` schema 当前版本。v2 增加快捷键、最近使用、自动粘贴、自动清空。
+pub const CORE_SCHEMA_VERSION: u32 = 2;
 
 /// 构造宿主默认 schema。
 pub fn core_schema() -> SettingSchema {
@@ -28,13 +28,103 @@ pub fn core_schema() -> SettingSchema {
                 key: "search.result_limit".to_string(),
                 renamed_from: None,
                 label: "搜索结果上限".to_string(),
-                description: "单次展示的结果条数上限（展开更多之外的默认值）。".to_string(),
-                kind: SettingKind::Integer { min: 1, max: 100, step: None },
+                description: "单次展示的结果条数上限。".to_string(),
+                kind: SettingKind::Integer {
+                    min: 5,
+                    max: 30,
+                    step: Some(5),
+                },
                 default: Some(SettingValue::Integer(20)),
+                secret: false,
+                unit: Some("条".to_string()),
+            },
+            SettingDecl {
+                key: "shortcut.show_search".to_string(),
+                renamed_from: None,
+                label: "唤出快捷键".to_string(),
+                description: "显示搜索面板的全局快捷键。".to_string(),
+                kind: SettingKind::Accelerator,
+                default: Some(SettingValue::Accelerator("Alt+Space".to_string())),
                 secret: false,
                 unit: None,
             },
+            SettingDecl {
+                key: "search.show_recent".to_string(),
+                renamed_from: None,
+                label: "显示最近使用".to_string(),
+                description: "搜索面板顶部显示最近使用过的动作。".to_string(),
+                kind: SettingKind::Bool,
+                default: Some(SettingValue::Bool(true)),
+                secret: false,
+                unit: None,
+            },
+            SettingDecl {
+                key: "search.autopaste_secs".to_string(),
+                renamed_from: None,
+                label: "自动粘贴剪贴板".to_string(),
+                description: "唤出面板时自动带入最近复制的文本或图片；0 表示关闭。".to_string(),
+                kind: SettingKind::Integer {
+                    min: 0,
+                    max: 30,
+                    step: Some(2),
+                },
+                default: Some(SettingValue::Integer(6)),
+                secret: false,
+                unit: Some("秒".to_string()),
+            },
+            SettingDecl {
+                key: "search.autoclear_minutes".to_string(),
+                renamed_from: None,
+                label: "自动清空输入".to_string(),
+                description: "面板隐藏超过该时长后，下次唤出清空上次的输入与结果；0 表示永不自动清空。"
+                    .to_string(),
+                kind: SettingKind::Integer {
+                    min: 0,
+                    max: 10,
+                    step: Some(1),
+                },
+                default: Some(SettingValue::Integer(1)),
+                secret: false,
+                unit: Some("分钟".to_string()),
+            },
         ],
         schema_version: CORE_SCHEMA_VERSION,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn core_schema_declares_six_keys() {
+        let schema = core_schema();
+        let keys: Vec<&str> = schema
+            .declarations
+            .iter()
+            .map(|decl| decl.key.as_str())
+            .collect();
+        assert_eq!(
+            keys,
+            vec![
+                "theme.mode",
+                "search.result_limit",
+                "shortcut.show_search",
+                "search.show_recent",
+                "search.autopaste_secs",
+                "search.autoclear_minutes",
+            ]
+        );
+        assert_eq!(schema.schema_version, 2);
+    }
+
+    #[test]
+    fn core_schema_defaults_pass_validation() {
+        for decl in core_schema().declarations {
+            let default = decl.default.as_ref().expect("default value");
+            decl.kind
+                .validate(default)
+                .unwrap_or_else(|error| panic!("{}: {error}", decl.key));
+        }
     }
 }

@@ -1384,10 +1384,11 @@ mod init_settings_tests {
                 .register_schema(core_schema(), version, version)
                 .unwrap();
             let key = SettingKey::new(SettingNamespace::Core, "search.result_limit");
-            service.set(&key, SettingValue::Integer(7)).unwrap();
+            // 结果上限的合法区间是 [5, 30] 且步进 5，所以取 10 而不是 7。
+            service.set(&key, SettingValue::Integer(10)).unwrap();
         }
         let config = shell_config_at(dirs, keys);
-        assert_eq!(config.result_limit, 7);
+        assert_eq!(config.result_limit, 10);
     }
 
     fn adapter_service(temp: &tempfile::TempDir) -> Arc<SettingsService> {
