@@ -117,13 +117,20 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
     fn spawn_startup_auto_bind(
         portal: Arc<PortalShortcutAdapter>,
         hotkeys: Arc<flick_application::HotkeyService>,
+        settings: Option<Arc<flick_settings::SettingsService>>,
     ) {
         if std::env::var_os("FLICK_DISABLE_AUTO_BIND").is_some() {
             return;
         }
         tokio::spawn(async move {
-            let trigger = flick_adapters_linux::session::show_search_preferred_trigger();
-            let specs = crate::bootstrap::shortcut_specs(&hotkeys.bindings(), trigger);
+            // 设置系统是唯一真相；不可用时回默认触发器。
+            let trigger = match &settings {
+                Some(service) => crate::bootstrap::show_search_shortcut(service),
+                None => {
+                    flick_adapters_linux::session::show_search_preferred_trigger().to_string()
+                }
+            };
+            let specs = crate::bootstrap::shortcut_specs(&hotkeys.bindings(), &trigger);
             match portal.bind_all(specs).await {
                 Ok(bindings) => {
                     tracing::info!(count = bindings.len(), "Portal shortcuts bound at startup")
@@ -259,6 +266,10 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                     Arc::clone(&usage),
                 ));
 
+                // 快捷键重绑信号：forwarder 只发通知，绑定由 portal 就绪后的 worker 执行。
+                // `Notify` 用 `notify_one`（会留 permit），worker 晚一步开始等待也不会丢信号。
+                let rebind_notify = Arc::new(tokio::sync::Notify::new());
+
                 if let Some(service) = &settings {
                     bootstrap::wire_settings(&runtime, service);
                     bootstrap::spawn_retention_worker(Arc::clone(service), lifecycle.token());
@@ -266,6 +277,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                         Arc::clone(service),
                         host_event_tx.clone(),
                         lifecycle.token(),
+                        Arc::clone(&rebind_notify),
                     );
                 }
 
@@ -404,7 +416,46 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                         // BindShortcuts，会弹一次系统授权对话框。放到后台任务里
                         // 执行，避免阻塞 IPC/UI 启动。设置 FLICK_DISABLE_AUTO_BIND=1
                         // 可关闭自动绑定（改用 `flick shortcuts configure`）。
-                        spawn_startup_auto_bind(Arc::clone(&portal), Arc::clone(&hotkeys));
+                        spawn_startup_auto_bind(
+                            Arc::clone(&portal),
+                            Arc::clone(&hotkeys),
+                            settings.clone(),
+                        );
+                // 设置里的唤出快捷键变化后重绑；与启动绑定共用同一套 specs 构造。
+                // 两个初始化分支（首次成功 / 重试成功）互斥，只会起一条 worker。
+                let worker_portal = Arc::clone(&portal);
+                let worker_hotkeys = Arc::clone(&hotkeys);
+                let worker_settings = settings.clone();
+                let worker_rebind = Arc::clone(&rebind_notify);
+                let worker_lifecycle = lifecycle.clone();
+                tokio::spawn(async move {
+                    loop {
+                        tokio::select! {
+                            _ = worker_lifecycle.cancelled() => break,
+                            _ = worker_rebind.notified() => {}
+                        }
+                        let trigger = match &worker_settings {
+                            Some(service) => crate::bootstrap::show_search_shortcut(service),
+                            None => flick_adapters_linux::session::show_search_preferred_trigger()
+                                .to_string(),
+                        };
+                        let specs = crate::bootstrap::shortcut_specs(
+                            &worker_hotkeys.bindings(),
+                            &trigger,
+                        );
+                        match worker_portal.bind_all(specs).await {
+                            Ok(bound) => tracing::info!(
+                                count = bound.len(),
+                                "shortcuts rebound after settings change"
+                            ),
+                            Err(error) => tracing::warn!(
+                                ?error,
+                                "rebinding shortcuts after settings change failed"
+                            ),
+                        }
+                    }
+                });
+
                     }
                     Err(error) => {
                         let snapshot = portal.diagnostics().await;
@@ -419,6 +470,11 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                         if std::env::var_os("FLICK_DISABLE_PORTAL_RETRY").is_none() {
                             let retry_portal = Arc::clone(&portal);
                             let retry_hotkeys = Arc::clone(&hotkeys);
+                            let retry_settings = settings.clone();
+                            let retry_settings_for_rebind = settings.clone();
+                            let retry_rebind = Arc::clone(&rebind_notify);
+                            let retry_portal_for_rebind = Arc::clone(&portal);
+                            let retry_hotkeys_for_rebind = Arc::clone(&hotkeys);
                             tokio::spawn(async move {
                                 for attempt in 1..=10u32 {
                                     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
@@ -429,7 +485,45 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                                 attempt,
                                                 "Portal reconnected after startup race"
                                             );
-                                            spawn_startup_auto_bind(retry_portal, retry_hotkeys);
+                                            spawn_startup_auto_bind(
+                                                retry_portal,
+                                                retry_hotkeys,
+                                                retry_settings,
+                                            );
+                                            // 同上：设置变更后重绑（重试分支里没有 lifecycle 句柄，
+                                            // 用 portal 生命周期兜底即可）。
+                                            let worker_portal = Arc::clone(&retry_portal_for_rebind);
+                                            let worker_hotkeys = Arc::clone(&retry_hotkeys_for_rebind);
+                                            let worker_settings = retry_settings_for_rebind.clone();
+                                            let worker_rebind = Arc::clone(&retry_rebind);
+                                            tokio::spawn(async move {
+                                                loop {
+                                                    worker_rebind.notified().await;
+                                                    let trigger = match &worker_settings {
+                                                        Some(service) => {
+                                                            crate::bootstrap::show_search_shortcut(service)
+                                                        }
+                                                        None => flick_adapters_linux::session::
+                                                            show_search_preferred_trigger()
+                                                            .to_string(),
+                                                    };
+                                                    let specs = crate::bootstrap::shortcut_specs(
+                                                        &worker_hotkeys.bindings(),
+                                                        &trigger,
+                                                    );
+                                                    match worker_portal.bind_all(specs).await {
+                                                        Ok(bound) => tracing::info!(
+                                                            count = bound.len(),
+                                                            "shortcuts rebound after settings change"
+                                                        ),
+                                                        Err(error) => tracing::warn!(
+                                                            ?error,
+                                                            "rebinding shortcuts after settings change failed"
+                                                        ),
+                                                    }
+                                                }
+                                            });
+
                                             return;
                                         }
                                         Err(retry_error) => tracing::debug!(

@@ -83,6 +83,10 @@ pub fn show_search_shortcut_description() -> &'static str {
     "显示 Flick 搜索面板"
 }
 
+/// 唤出搜索面板的默认首选触发器。
+///
+/// 设置系统是唯一真相（`core.shortcut.show_search`）；本函数只作为
+/// 「设置不可用 / 值为非法」时的兜底。
 pub fn show_search_preferred_trigger() -> &'static str {
-    "Super+Space"
+    "Alt+Space"
 }

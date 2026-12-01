@@ -355,6 +355,22 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                     };
                 };
 
+                // 设置系统是唯一真相：先落库，失败就直接拒绝（避免「绑上了但重启丢失」）。
+                // 设置系统不可用时跳过，仅本次生效。
+                if let Some(service) = &self.settings {
+                    let key = SettingKey::new(SettingNamespace::Core, "shortcut.show_search");
+                    if let Err(error) = service.set(
+                        &key,
+                        SettingValue::Accelerator(preferred_trigger.clone()),
+                    ) {
+                        warn!(%error, "failed to persist show-search shortcut");
+                        return IpcResult::Error {
+                            code: IpcErrorCode::InvalidInput,
+                            message: format!("Shortcut was not saved: {error}"),
+                        };
+                    }
+                }
+
                 let specs = match &self.hotkeys {
                     Some(hotkeys) => shortcut_specs(&hotkeys.bindings(), &preferred_trigger),
                     None => shortcut_specs(&[], &preferred_trigger),
@@ -584,10 +600,12 @@ impl DaemonIpcDispatcher {
         let (Some(portal), Some(hotkeys)) = (&self.portal, &self.hotkeys) else {
             return;
         };
-        let specs = shortcut_specs(
-            &hotkeys.bindings(),
-            flick_adapters_linux::session::show_search_preferred_trigger(),
-        );
+        // 设置系统是唯一真相；不可用时回默认触发器。
+        let trigger = match &self.settings {
+            Some(service) => show_search_shortcut(service),
+            None => flick_adapters_linux::session::show_search_preferred_trigger().to_string(),
+        };
+        let specs = shortcut_specs(&hotkeys.bindings(), &trigger);
         match portal.bind_all(specs).await {
             Ok(bound) => info!(count = bound.len(), "快捷键已重新绑定"),
             Err(error) => warn!(?error, "重新绑定快捷键失败"),
@@ -714,6 +732,8 @@ pub fn spawn_settings_forwarder(
     service: Arc<SettingsService>,
     host_tx: mpsc::UnboundedSender<HostToUi>,
     cancel: CancellationToken,
+    // 唤出快捷键变化时通知调用方重绑（`notify_one`，不阻塞）。
+    rebind: Arc<tokio::sync::Notify>,
 ) -> tokio::task::JoinHandle<()> {
     // 同步订阅：若在任务体内订阅，调用方在 spawn 之后立刻写设置可能先于订阅发布，
     // 变更会被广播丢弃（没有接收者）。
@@ -723,6 +743,7 @@ pub fn spawn_settings_forwarder(
     let mut last_show_recent = show_recent(&service);
     let mut last_autopaste = autopaste_window(&service);
     let mut last_autoclear = autoclear_window(&service);
+    let mut last_shortcut = show_search_shortcut(&service);
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -762,6 +783,11 @@ pub fn spawn_settings_forwarder(
                         if autoclear != last_autoclear {
                             last_autoclear = autoclear;
                             let _ = host_tx.send(HostToUi::AutoClearChanged { window: autoclear });
+                        }
+                        let shortcut = show_search_shortcut(&service);
+                        if shortcut != last_shortcut {
+                            last_shortcut = shortcut;
+                            rebind.notify_one();
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
@@ -1365,6 +1391,15 @@ pub fn autoclear_window(service: &SettingsService) -> Duration {
     }
 }
 
+/// 从设置系统读取唤出快捷键；未设置或取值非法时回默认触发器。
+pub fn show_search_shortcut(service: &SettingsService) -> String {
+    let key = SettingKey::new(SettingNamespace::Core, "shortcut.show_search");
+    match service.resolved(&key) {
+        Ok(SettingValue::Accelerator(value)) if !value.is_empty() => value,
+        _ => flick_adapters_linux::session::show_search_preferred_trigger().to_string(),
+    }
+}
+
 /// 从设置系统读取结果条数上限；未设置或取值非法时返回声明默认值。
 pub fn result_limit(service: &SettingsService) -> usize {
     let key = SettingKey::new(SettingNamespace::Core, "search.result_limit");
@@ -1423,7 +1458,12 @@ mod init_settings_tests {
 
         let (tx, mut rx) = mpsc::unbounded_channel::<HostToUi>();
         let cancel = CancellationToken::new();
-        let worker = spawn_settings_forwarder(Arc::clone(&service), tx, cancel.clone());
+        let worker = spawn_settings_forwarder(
+            Arc::clone(&service),
+            tx,
+            cancel.clone(),
+            Arc::new(tokio::sync::Notify::new()),
+        );
 
         // 主题变化 → SettingsChanged(core) 之后跟 ThemeChanged。
         let theme_key = SettingKey::new(SettingNamespace::Core, "theme.mode");
@@ -1512,6 +1552,38 @@ mod init_settings_tests {
         }
     }
 
+    /// 唤出快捷键从设置系统读取；未设置时回落到默认触发器。
+    #[test]
+    fn show_search_shortcut_reads_setting() {
+        // 用临时目录，绝不能碰真实用户数据目录。
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dirs = flick_data::DataDirectories::with_roots(
+            root.join("config"),
+            root.join("data"),
+            root.join("cache"),
+            root.join("runtime"),
+        );
+        let keys: flick_data::SharedKeySource =
+            Arc::new(flick_data::FixedMasterKeySource(flick_data::MasterKey {
+                key_id: "test".into(),
+                bytes: [5u8; 32],
+            }));
+        let service = build_settings_at(Vec::new(), dirs, keys).expect("settings service");
+
+        // 默认值是 Alt+Space。
+        assert_eq!(show_search_shortcut(&service), "Alt+Space");
+        // 写入新值后读回。
+        let key = SettingKey::new(SettingNamespace::Core, "shortcut.show_search");
+        service
+            .set(
+                &key,
+                SettingValue::Accelerator("Ctrl+Shift+Space".to_string()),
+            )
+            .expect("set");
+        assert_eq!(show_search_shortcut(&service), "Ctrl+Shift+Space");
+    }
+
     #[test]
     fn recent_refreshing_sink_dedupes_identical_lists() {
         let last = std::sync::Mutex::new(None);
@@ -1577,7 +1649,12 @@ mod init_settings_tests {
 
         let (tx, mut rx) = mpsc::unbounded_channel::<HostToUi>();
         let cancel = CancellationToken::new();
-        let worker = spawn_settings_forwarder(Arc::clone(&service), tx, cancel.clone());
+        let worker = spawn_settings_forwarder(
+            Arc::clone(&service),
+            tx,
+            cancel.clone(),
+            Arc::new(tokio::sync::Notify::new()),
+        );
 
         let key = SettingKey::new(SettingNamespace::Plugin("demo".into()), "flag");
         service.set(&key, SettingValue::Bool(true)).unwrap();

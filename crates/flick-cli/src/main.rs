@@ -143,10 +143,10 @@ enum SettingsAction {
 #[derive(Subcommand)]
 enum ShortcutsAction {
     /// 通过 Portal 配置搜索快捷键（打开 Portal 绑定界面）。
-    /// 默认首选触发器：Super+Space。
+    /// 默认首选触发器：Alt+Space（设置系统 `core.shortcut.show_search` 是唯一真相）。
     Configure {
-        /// show-search 的首选按键触发器（例如 "Super+Space"、"Ctrl+Space"）
-        #[arg(long = "show-search", default_value = "Super+Space")]
+        /// show-search 的首选按键触发器（例如 "Alt+Space"、"Ctrl+Space"）
+        #[arg(long = "show-search", default_value = "Alt+Space")]
         preferred_trigger: String,
     },
     /// 重新连接到 Portal 会话（仅用于恢复，无绑定界面）
