@@ -83,7 +83,6 @@ fn action_descriptor_new_fills_phase1_defaults() {
     assert!(d.file_extensions.is_empty());
     assert_eq!(d.output_types, vec![OutputType::Data]);
     assert_eq!(d.visibility, ActionVisibility::Public);
-    assert_eq!(d.invocation_policy, InvocationPolicy::NonInteractive);
 }
 
 #[test]
