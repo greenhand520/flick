@@ -113,8 +113,9 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
     use tokio::signal::unix::{SignalKind, signal};
     use tokio::sync::mpsc;
 
-    /// 启动时自动绑定 show-search（会弹一次系统授权；可用 FLICK_DISABLE_AUTO_BIND=1 关闭）。
-    fn spawn_startup_auto_bind(
+    /// 启动时把 toggle-search 快捷键同步到 Portal（system-first：系统已注册优先），
+    /// 并把系统实际值镜像回设置库。可用 FLICK_DISABLE_AUTO_BIND=1 关闭。
+    fn spawn_startup_shortcut_sync(
         portal: Arc<PortalShortcutAdapter>,
         hotkeys: Arc<flick_application::HotkeyService>,
         settings: Option<Arc<flick_settings::SettingsService>>,
@@ -123,23 +124,26 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
             return;
         }
         tokio::spawn(async move {
-            // 设置系统是唯一真相；不可用时回默认触发器。
-            let trigger = match &settings {
-                Some(service) => crate::bootstrap::show_search_shortcut(service),
-                None => {
-                    flick_adapters_linux::session::toggle_search_preferred_trigger().to_string()
-                }
+            // system-first：系统已注册优先，其次库中显式配置，最后默认。
+            let desired = match portal.toggle_search_trigger().await {
+                Some(actual) => actual,
+                None => match &settings {
+                    Some(service) => crate::bootstrap::stored_toggle_shortcut(service)
+                        .unwrap_or_else(|| {
+                            flick_adapters_linux::session::toggle_search_preferred_trigger()
+                                .to_string()
+                        }),
+                    None => flick_adapters_linux::session::toggle_search_preferred_trigger()
+                        .to_string(),
+                },
             };
-            let specs = crate::bootstrap::shortcut_specs(&hotkeys.bindings(), &trigger);
-            match portal.bind_all(specs).await {
-                Ok(bindings) => {
-                    tracing::info!(count = bindings.len(), "Portal shortcuts bound at startup")
-                }
-                Err(error) => tracing::warn!(
-                    ?error,
-                    "Portal startup binding failed; run `flick shortcuts configure` to bind manually"
-                ),
-            }
+            crate::bootstrap::apply_toggle_shortcut(
+                portal.as_ref(),
+                Some(hotkeys.as_ref()),
+                settings.as_deref(),
+                Some(desired),
+            )
+            .await;
         });
     }
 
@@ -416,7 +420,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                         // BindShortcuts，会弹一次系统授权对话框。放到后台任务里
                         // 执行，避免阻塞 IPC/UI 启动。设置 FLICK_DISABLE_AUTO_BIND=1
                         // 可关闭自动绑定（改用 `flick shortcuts configure`）。
-                        spawn_startup_auto_bind(
+                        spawn_startup_shortcut_sync(
                             Arc::clone(&portal),
                             Arc::clone(&hotkeys),
                             settings.clone(),
@@ -434,25 +438,22 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                             _ = worker_lifecycle.cancelled() => break,
                             _ = worker_rebind.notified() => {}
                         }
-                        let trigger = match &worker_settings {
-                            Some(service) => crate::bootstrap::show_search_shortcut(service),
+                        let desired = match &worker_settings {
+                            Some(service) => crate::bootstrap::stored_toggle_shortcut(service)
+                                .unwrap_or_else(|| {
+                                    flick_adapters_linux::session::toggle_search_preferred_trigger()
+                                        .to_string()
+                                }),
                             None => flick_adapters_linux::session::toggle_search_preferred_trigger()
                                 .to_string(),
                         };
-                        let specs = crate::bootstrap::shortcut_specs(
-                            &worker_hotkeys.bindings(),
-                            &trigger,
-                        );
-                        match worker_portal.bind_all(specs).await {
-                            Ok(bound) => tracing::info!(
-                                count = bound.len(),
-                                "shortcuts rebound after settings change"
-                            ),
-                            Err(error) => tracing::warn!(
-                                ?error,
-                                "rebinding shortcuts after settings change failed"
-                            ),
-                        }
+                        crate::bootstrap::apply_toggle_shortcut(
+                            worker_portal.as_ref(),
+                            Some(worker_hotkeys.as_ref()),
+                            worker_settings.as_deref(),
+                            Some(desired),
+                        )
+                        .await;
                     }
                 });
 
@@ -485,7 +486,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                                 attempt,
                                                 "Portal reconnected after startup race"
                                             );
-                                            spawn_startup_auto_bind(
+                                            spawn_startup_shortcut_sync(
                                                 retry_portal,
                                                 retry_hotkeys,
                                                 retry_settings,
@@ -499,28 +500,25 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                             tokio::spawn(async move {
                                                 loop {
                                                     worker_rebind.notified().await;
-                                                    let trigger = match &worker_settings {
+                                                    let desired = match &worker_settings {
                                                         Some(service) => {
-                                                            crate::bootstrap::show_search_shortcut(service)
+                                                            crate::bootstrap::stored_toggle_shortcut(service)
+                                                                .unwrap_or_else(|| {
+                                                                    flick_adapters_linux::session::toggle_search_preferred_trigger()
+                                                                        .to_string()
+                                                                })
                                                         }
                                                         None => flick_adapters_linux::session::
                                                             toggle_search_preferred_trigger()
                                                             .to_string(),
                                                     };
-                                                    let specs = crate::bootstrap::shortcut_specs(
-                                                        &worker_hotkeys.bindings(),
-                                                        &trigger,
-                                                    );
-                                                    match worker_portal.bind_all(specs).await {
-                                                        Ok(bound) => tracing::info!(
-                                                            count = bound.len(),
-                                                            "shortcuts rebound after settings change"
-                                                        ),
-                                                        Err(error) => tracing::warn!(
-                                                            ?error,
-                                                            "rebinding shortcuts after settings change failed"
-                                                        ),
-                                                    }
+                                                    crate::bootstrap::apply_toggle_shortcut(
+                                                        worker_portal.as_ref(),
+                                                        Some(worker_hotkeys.as_ref()),
+                                                        worker_settings.as_deref(),
+                                                        Some(desired),
+                                                    )
+                                                    .await;
                                                 }
                                             });
 

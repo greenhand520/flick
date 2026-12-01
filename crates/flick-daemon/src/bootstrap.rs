@@ -358,12 +358,12 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                 // 设置系统是唯一真相：先落库，失败就直接拒绝（避免「绑上了但重启丢失」）。
                 // 设置系统不可用时跳过，仅本次生效。
                 if let Some(service) = &self.settings {
-                    let key = SettingKey::new(SettingNamespace::Core, "shortcut.toggle_search");
+                    let key = toggle_search_setting_key();
                     if let Err(error) = service.set(
                         &key,
                         SettingValue::Accelerator(preferred_trigger.clone()),
                     ) {
-                        warn!(%error, "failed to persist show-search shortcut");
+                        warn!(%error, "failed to persist toggle-search shortcut");
                         return IpcResult::Error {
                             code: IpcErrorCode::InvalidInput,
                             message: format!("Shortcut was not saved: {error}"),
@@ -377,6 +377,13 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                 };
                 match portal.bind_all(specs).await {
                     Ok(bindings) => {
+                        if let Some(binding) = bindings.first() {
+                            let actual = binding
+                                .actual_trigger
+                                .clone()
+                                .unwrap_or_else(|| binding.preferred_trigger.clone());
+                            mirror_toggle_shortcut(self.settings.as_deref(), &actual);
+                        }
                         info!(count = bindings.len(), "Portal shortcuts configured");
                         IpcResult::Ok(serde_json::json!({
                             "state": "bound",
@@ -600,16 +607,20 @@ impl DaemonIpcDispatcher {
         let (Some(portal), Some(hotkeys)) = (&self.portal, &self.hotkeys) else {
             return;
         };
-        // 设置系统是唯一真相；不可用时回默认触发器。
-        let trigger = match &self.settings {
-            Some(service) => show_search_shortcut(service),
+        // 用户显式配置优先，未配置回落默认。
+        let desired = match &self.settings {
+            Some(service) => stored_toggle_shortcut(service).unwrap_or_else(|| {
+                flick_adapters_linux::session::toggle_search_preferred_trigger().to_string()
+            }),
             None => flick_adapters_linux::session::toggle_search_preferred_trigger().to_string(),
         };
-        let specs = shortcut_specs(&hotkeys.bindings(), &trigger);
-        match portal.bind_all(specs).await {
-            Ok(bound) => info!(count = bound.len(), "快捷键已重新绑定"),
-            Err(error) => warn!(?error, "重新绑定快捷键失败"),
-        }
+        apply_toggle_shortcut(
+            portal.as_ref(),
+            Some(hotkeys.as_ref()),
+            self.settings.as_deref(),
+            Some(desired),
+        )
+        .await;
     }
     /// 以 CLI 来源执行一次统一调用，并把结果映射为 IPC 结果。
     async fn invoke_cli(&self, target: InvocationTarget) -> IpcResult {
@@ -743,7 +754,7 @@ pub fn spawn_settings_forwarder(
     let mut last_show_recent = show_recent(&service);
     let mut last_autopaste = autopaste_window(&service);
     let mut last_autoclear = autoclear_window(&service);
-    let mut last_shortcut = show_search_shortcut(&service);
+    let mut last_shortcut = stored_toggle_shortcut(&service);
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -784,7 +795,7 @@ pub fn spawn_settings_forwarder(
                             last_autoclear = autoclear;
                             let _ = host_tx.send(HostToUi::AutoClearChanged { window: autoclear });
                         }
-                        let shortcut = show_search_shortcut(&service);
+                        let shortcut = stored_toggle_shortcut(&service);
                         if shortcut != last_shortcut {
                             last_shortcut = shortcut;
                             rebind.notify_one();
@@ -1391,12 +1402,87 @@ pub fn autoclear_window(service: &SettingsService) -> Duration {
     }
 }
 
-/// 从设置系统读取唤出快捷键；未设置或取值非法时回默认触发器。
-pub fn show_search_shortcut(service: &SettingsService) -> String {
-    let key = SettingKey::new(SettingNamespace::Core, "shortcut.toggle_search");
-    match service.resolved(&key) {
-        Ok(SettingValue::Accelerator(value)) if !value.is_empty() => value,
-        _ => flick_adapters_linux::session::toggle_search_preferred_trigger().to_string(),
+/// `core.shortcut.toggle_search` 的设置键。
+pub(crate) fn toggle_search_setting_key() -> SettingKey {
+    SettingKey::new(SettingNamespace::Core, "shortcut.toggle_search")
+}
+
+/// 读取库中显式配置的 toggle-search 快捷键；未配置返回 `None`。
+/// 注意：不走 `resolved()`，默认值不算「已配置」。
+pub(crate) fn stored_toggle_shortcut(service: &SettingsService) -> Option<String> {
+    match service.get(&toggle_search_setting_key()) {
+        Ok(Some(SettingValue::Accelerator(value))) if !value.is_empty() => Some(value),
+        _ => None,
+    }
+}
+
+/// 把系统实际注册的 toggle-search 触发器写回设置库（系统状态的镜像）。
+fn mirror_toggle_shortcut(settings: Option<&SettingsService>, actual: &str) {
+    let Some(settings) = settings else {
+        return;
+    };
+    let key = toggle_search_setting_key();
+    let current = match settings.get(&key) {
+        Ok(Some(SettingValue::Accelerator(value))) => Some(value),
+        _ => None,
+    };
+    if current.as_deref() == Some(actual) {
+        return;
+    }
+    if let Err(error) = settings.set(&key, SettingValue::Accelerator(actual.to_string())) {
+        warn!(%error, "failed to mirror toggle-search shortcut into settings");
+    }
+}
+
+/// 把期望的 toggle-search 触发器应用到 Portal，并把实际结果镜像回设置库。
+///
+/// - `desired == None` 表示不绑定。
+/// - 系统当前已注册值与期望一致时只做镜像、不重复绑定（避免重复弹授权）。
+/// - 绑定失败时清空库值，让设置页显示为空（注册失败即真相）。
+pub(crate) async fn apply_toggle_shortcut(
+    portal: &PortalShortcutAdapter,
+    hotkeys: Option<&HotkeyService>,
+    settings: Option<&SettingsService>,
+    desired: Option<String>,
+) {
+    let Some(desired) = desired else {
+        return;
+    };
+    if let Some(existing) = portal.toggle_search_trigger().await {
+        if existing == desired {
+            mirror_toggle_shortcut(settings, &existing);
+            return;
+        }
+    }
+    let bindings = hotkeys.map(|service| service.bindings()).unwrap_or_default();
+    let specs = shortcut_specs(&bindings, &desired);
+    match portal.bind_all(specs).await {
+        Ok(bound) => {
+            let actual = bound
+                .iter()
+                .find(|binding| {
+                    binding.id == flick_adapters_linux::session::toggle_search_shortcut_id()
+                })
+                .map(|binding| {
+                    binding
+                        .actual_trigger
+                        .clone()
+                        .unwrap_or_else(|| binding.preferred_trigger.clone())
+                })
+                .filter(|trigger| !trigger.is_empty());
+            match actual {
+                Some(actual) => mirror_toggle_shortcut(settings, &actual),
+                None => warn!("toggle-search binding missing from Portal response"),
+            }
+        }
+        Err(error) => {
+            warn!(?error, "failed to bind toggle-search shortcut");
+            if let Some(settings) = settings {
+                if let Err(error) = settings.reset_key(&toggle_search_setting_key()) {
+                    warn!(%error, "failed to clear toggle-search shortcut after bind failure");
+                }
+            }
+        }
     }
 }
 
@@ -1554,7 +1640,7 @@ mod init_settings_tests {
 
     /// 唤出快捷键从设置系统读取；未设置时回落到默认触发器。
     #[test]
-    fn show_search_shortcut_reads_setting() {
+    fn stored_toggle_shortcut_reads_setting() {
         // 用临时目录，绝不能碰真实用户数据目录。
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -1571,17 +1657,49 @@ mod init_settings_tests {
             }));
         let service = build_settings_at(Vec::new(), dirs, keys).expect("settings service");
 
-        // 默认值是 Alt+Space。
-        assert_eq!(show_search_shortcut(&service), "Alt+Space");
+        // 未配置时为空，不把声明默认值当成「已配置」。
+        assert_eq!(stored_toggle_shortcut(&service), None);
         // 写入新值后读回。
-        let key = SettingKey::new(SettingNamespace::Core, "shortcut.toggle_search");
         service
             .set(
-                &key,
+                &toggle_search_setting_key(),
                 SettingValue::Accelerator("Ctrl+Shift+Space".to_string()),
             )
             .expect("set");
-        assert_eq!(show_search_shortcut(&service), "Ctrl+Shift+Space");
+        assert_eq!(
+            stored_toggle_shortcut(&service).as_deref(),
+            Some("Ctrl+Shift+Space")
+        );
+    }
+
+    #[test]
+    fn mirror_toggle_shortcut_writes_actual_value() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dirs = flick_data::DataDirectories::with_roots(
+            root.join("config"),
+            root.join("data"),
+            root.join("cache"),
+            root.join("runtime"),
+        );
+        let keys: flick_data::SharedKeySource =
+            Arc::new(flick_data::FixedMasterKeySource(flick_data::MasterKey {
+                key_id: "test".into(),
+                bytes: [5u8; 32],
+            }));
+        let service = build_settings_at(Vec::new(), dirs, keys).expect("settings service");
+
+        mirror_toggle_shortcut(Some(&service), "Super+Space");
+        assert_eq!(
+            stored_toggle_shortcut(&service).as_deref(),
+            Some("Super+Space")
+        );
+        // 重复镜像同一值保持幂等。
+        mirror_toggle_shortcut(Some(&service), "Super+Space");
+        assert_eq!(
+            stored_toggle_shortcut(&service).as_deref(),
+            Some("Super+Space")
+        );
     }
 
     #[test]
