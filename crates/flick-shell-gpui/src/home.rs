@@ -246,6 +246,23 @@ pub fn overview_counters(snapshot: &HomeSnapshot) -> (usize, usize, usize) {
     (plugins, actions, surfaces)
 }
 
+/// 当前枚举值在变体列表里的下标；缺失或不匹配时返回 0。
+pub fn enum_index(variants: &[String], current: Option<&str>) -> usize {
+    current
+        .and_then(|value| variants.iter().position(|variant| variant == value))
+        .unwrap_or(0)
+}
+
+/// secret 设置项的展示文案。
+pub fn secret_hint(configured: bool) -> &'static str {
+    if configured { "已设置" } else { "未设置" }
+}
+
+/// 解析 Json 设置值；失败返回 `None`（调用方只提示，不提交）。
+pub fn parse_json_value(text: &str) -> Option<serde_json::Value> {
+    serde_json::from_str(text).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,6 +391,29 @@ mod tests {
     #[test]
     fn overview_counters_handle_empty_snapshot() {
         assert_eq!(overview_counters(&HomeSnapshot::default()), (0, 0, 0));
+    }
+
+    /// 枚举控件需要把当前值放到正确下标，值缺失时退回默认值。
+    #[test]
+    fn enum_index_finds_current_variant() {
+        let variants = vec!["dark".to_string(), "light".to_string()];
+        assert_eq!(enum_index(&variants, Some("light")), 1);
+        assert_eq!(enum_index(&variants, None), 0);
+        assert_eq!(enum_index(&variants, Some("missing")), 0);
+    }
+
+    /// secret 项的展示文案。
+    #[test]
+    fn secret_hint_reports_configured_state() {
+        assert_eq!(secret_hint(true), "已设置");
+        assert_eq!(secret_hint(false), "未设置");
+    }
+
+    /// Json 输入校验：能解析才允许提交。
+    #[test]
+    fn json_value_parses_only_valid_json() {
+        assert!(parse_json_value("{\"a\":1}").is_some());
+        assert!(parse_json_value("{oops").is_none());
     }
 
     /// 面板最大高度小于主页下限时仍返回下限，不 panic。
