@@ -4,8 +4,8 @@ use crate::registry::ActionRegistry;
 use flick_domain::settings::{ConfigSnapshot, SettingSecretReader};
 use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionInput, ActionOutcome, ActionRequest,
-    DependencyStatus, InputContext, InputType, InvocationId, PluginContext, PluginPaths,
-    QueryGeneration, RouteItem, SurfaceContent, SurfaceEventKind, SurfaceSessionId,
+    ConcurrencyPolicy, DependencyStatus, InputContext, InputType, InvocationId, PluginContext,
+    PluginPaths, QueryGeneration, RouteItem, SurfaceContent, SurfaceEventKind, SurfaceSessionId,
 };
 use flick_plugin::{
     ActionHandler, Plugin, PluginRegistrationError, SettingsProvider, SurfaceError, SurfaceSession,
@@ -98,6 +98,8 @@ fn normalize_path_input(input: &mut ActionInput) {
 /// `invoke()` 局部，并在 `tokio::select!` 中等待。
 struct ActiveEntry {
     cancel_token: CancellationToken,
+    /// 该条目对应的动作；`Exclusive` 门禁据此识别「同动作已有调用在途」。
+    action_id: ActionId,
 }
 
 /// `active` 表的自动清理守卫。
@@ -717,7 +719,12 @@ impl InvocationCore {
         }
 
         // ── 1. 查找处理器（仅短暂持有读锁） ────────
-        let (handler, accepts_no_input, plugin_id): (Arc<dyn ActionHandler>, bool, String) = {
+        let (handler, accepts_no_input, plugin_id, concurrency): (
+            Arc<dyn ActionHandler>,
+            bool,
+            String,
+            ConcurrencyPolicy,
+        ) = {
             let reg = self.registry.read().await;
             match reg.find_by_id(&request.action_id) {
                 Some((desc, h)) => {
@@ -733,7 +740,12 @@ impl InvocationCore {
                             action_id: request.action_id.to_string(),
                         });
                     };
-                    (Arc::clone(h), no_input, plugin_id.to_string())
+                    (
+                        Arc::clone(h),
+                        no_input,
+                        plugin_id.to_string(),
+                        desc.concurrency,
+                    )
                 }
                 None => {
                     return ActionOutcome::Error(ActionError::UnknownAction {
@@ -780,10 +792,28 @@ impl InvocationCore {
         };
         {
             let mut active = self.active.lock().await;
+            // 独占动作的门禁：检查与占位必须在同一把锁内完成，否则两个并发
+            // 调用会同时通过检查。搜索阶段的批量调用豁免，其并发由
+            // `SEARCH_INVOKE_TIMEOUT_MS` 与 `MAX_EXECUTION_ITEMS_PER_ACTION` 控制。
+            //
+            // 拒绝时 `_active_guard` 已在上面构造，`return` 会触发它执行一次
+            // `Drop`；此时本 `invocation_id` 从未插入，`remove` 是空操作，
+            // 不会误删他人的条目。
+            if concurrency == ConcurrencyPolicy::Exclusive
+                && request.source != flick_domain::ActionSource::SearchRoute
+                && active
+                    .values()
+                    .any(|entry| entry.action_id == request.action_id)
+            {
+                return ActionOutcome::Error(ActionError::Busy {
+                    action_id: request.action_id.to_string(),
+                });
+            }
             active.insert(
                 invocation_id,
                 ActiveEntry {
                     cancel_token: token.clone(),
+                    action_id: request.action_id.clone(),
                 },
             );
         }
@@ -1355,6 +1385,315 @@ mod path_input_tests {
             *seen.0.lock().unwrap(),
             Some(InputType::PathCandidate),
             "不存在的路径保持 PathCandidate"
+        );
+    }
+}
+
+#[cfg(test)]
+mod concurrency_tests {
+    //! 校验 [`ConcurrencyPolicy::Exclusive`] 的并发门禁。
+
+    use super::*;
+    use flick_domain::*;
+    use flick_plugin::ActionSpec;
+    use std::time::Duration;
+
+    /// 慢处理器：睡 100ms 后返回，用于让首个调用短暂占住门禁。
+    struct SlowHandler;
+
+    #[async_trait::async_trait]
+    impl ActionHandler for SlowHandler {
+        async fn invoke(
+            &self,
+            _request: ActionRequest,
+            _ctx: PluginContext,
+        ) -> Result<ActionOutcome, ActionError> {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            Ok(ActionOutcome::Text("slow".into()))
+        }
+    }
+
+    /// 立刻返回的处理器，并累计调用次数。
+    struct QuickHandler(Arc<std::sync::Mutex<usize>>);
+
+    #[async_trait::async_trait]
+    impl ActionHandler for QuickHandler {
+        async fn invoke(
+            &self,
+            _request: ActionRequest,
+            _ctx: PluginContext,
+        ) -> Result<ActionOutcome, ActionError> {
+            *self.0.lock().unwrap() += 1;
+            Ok(ActionOutcome::Text("quick".into()))
+        }
+    }
+
+    /// 按指定并发策略注册单个动作的插件。
+    struct PolicyPlugin {
+        /// 插件 id（必须与动作命名空间一致）。
+        id: &'static str,
+        /// 动作 id。
+        action_id: &'static str,
+        /// 该动作的并发策略。
+        concurrency: ConcurrencyPolicy,
+        /// 该动作的处理器。
+        handler: Arc<dyn ActionHandler>,
+    }
+
+    impl Plugin for PolicyPlugin {
+        fn manifest(&self) -> PluginManifest {
+            PluginManifest {
+                id: self.id.into(),
+                name: "Policy".into(),
+                author: "Flick".into(),
+                version: "1.0.0".into(),
+                kind: PluginKind::BuiltInRust,
+                keywords: vec![],
+                icon: None,
+                profile: PluginProfile::default(),
+                permissions: vec![],
+                plugin_dependencies: vec![],
+                settings: vec![],
+                surfaces: vec![],
+                supported_os: vec![],
+                supported_architectures: vec![],
+                needs_search: true,
+                capabilities: vec![],
+                capability_dependencies: vec![],
+            }
+        }
+
+        fn actions(&self) -> Vec<ActionSpec> {
+            let mut descriptor = ActionDescriptor::new(
+                ActionId::from_static(self.action_id),
+                "策略动作",
+                vec![],
+                self.concurrency,
+            );
+            descriptor.supported_inputs = vec![InputType::None];
+            vec![ActionSpec {
+                descriptor,
+                handler: Arc::clone(&self.handler),
+            }]
+        }
+    }
+
+    /// 构造一个指向给定动作的调用请求。
+    fn request(action_id: &'static str, source: ActionSource) -> ActionRequest {
+        ActionRequest {
+            invocation_id: InvocationId::new(),
+            action_id: ActionId::from_static(action_id),
+            input: ActionInput::none(),
+            source,
+            deadline: Deadline::from_secs(30),
+        }
+    }
+
+    /// 轮询等待首个调用真正进入 `active` 表，避免依赖固定睡眠时长。
+    ///
+    /// 固定 `sleep` 在慢机器上会让「首个调用还没开始」被误判成「门禁没生效」，
+    /// 在快机器上则白等。轮询把等待收敛到「状态确实到位」这一刻。
+    async fn wait_until_active(runtime: &ActionRuntime) {
+        for _ in 0..200 {
+            if !runtime.active.lock().await.is_empty() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("首个调用未在预期时间内进入 active 表");
+    }
+
+    /// `Exclusive` 动作在首次调用未结束时，第二个调用必须被立即拒绝。
+    #[tokio::test]
+    async fn exclusive_action_rejects_concurrent_invocation() {
+        let runtime = Arc::new(ActionRuntime::default());
+        runtime
+            .register_plugin(&PolicyPlugin {
+                id: "flick.test.exclusive",
+                action_id: "flick.test.exclusive.v1.run",
+                concurrency: ConcurrencyPolicy::Exclusive,
+                handler: Arc::new(SlowHandler),
+            })
+            .await
+            .unwrap();
+
+        let first = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move {
+                runtime
+                    .invoke(request("flick.test.exclusive.v1.run", ActionSource::Ui))
+                    .await
+            }
+        });
+
+        wait_until_active(&runtime).await;
+
+        let second = runtime
+            .invoke(request("flick.test.exclusive.v1.run", ActionSource::Ui))
+            .await;
+
+        assert!(
+            matches!(second, ActionOutcome::Error(ActionError::Busy { .. })),
+            "第二个调用应被拒绝，实际: {second:?}"
+        );
+
+        let first = first.await.unwrap();
+        assert!(
+            matches!(first, ActionOutcome::Text(ref text) if text == "slow"),
+            "首个调用应正常完成，实际: {first:?}"
+        );
+    }
+
+    /// 默认 `Parallel` 动作不受门禁影响。
+    #[tokio::test]
+    async fn parallel_action_allows_concurrent_invocations() {
+        let runtime = Arc::new(ActionRuntime::default());
+        runtime
+            .register_plugin(&PolicyPlugin {
+                id: "flick.test.parallel",
+                action_id: "flick.test.parallel.v1.run",
+                concurrency: ConcurrencyPolicy::Parallel,
+                handler: Arc::new(SlowHandler),
+            })
+            .await
+            .unwrap();
+
+        let first = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move {
+                runtime
+                    .invoke(request("flick.test.parallel.v1.run", ActionSource::Ui))
+                    .await
+            }
+        });
+
+        wait_until_active(&runtime).await;
+
+        let second = runtime
+            .invoke(request("flick.test.parallel.v1.run", ActionSource::Ui))
+            .await;
+
+        assert!(
+            !matches!(second, ActionOutcome::Error(ActionError::Busy { .. })),
+            "并行动作不应被拒绝，实际: {second:?}"
+        );
+
+        first.await.unwrap();
+    }
+
+    /// 首次调用结束后，`Exclusive` 动作允许下一次调用。
+    #[tokio::test]
+    async fn exclusive_action_allows_sequential_invocations() {
+        let hits = Arc::new(std::sync::Mutex::new(0usize));
+        let runtime = ActionRuntime::default();
+        runtime
+            .register_plugin(&PolicyPlugin {
+                id: "flick.test.sequential",
+                action_id: "flick.test.sequential.v1.run",
+                concurrency: ConcurrencyPolicy::Exclusive,
+                handler: Arc::new(QuickHandler(Arc::clone(&hits))),
+            })
+            .await
+            .unwrap();
+
+        for _ in 0..2 {
+            let outcome = runtime
+                .invoke(request("flick.test.sequential.v1.run", ActionSource::Ui))
+                .await;
+            assert!(
+                !matches!(outcome, ActionOutcome::Error(ActionError::Busy { .. })),
+                "顺序调用不应被拒绝，实际: {outcome:?}"
+            );
+        }
+
+        assert_eq!(*hits.lock().unwrap(), 2, "两次调用都应真正执行");
+    }
+
+    /// 搜索阶段的批量调用豁免门禁。
+    #[tokio::test]
+    async fn exclusive_gate_skips_search_route() {
+        let runtime = Arc::new(ActionRuntime::default());
+        runtime
+            .register_plugin(&PolicyPlugin {
+                id: "flick.test.searchgate",
+                action_id: "flick.test.searchgate.v1.run",
+                concurrency: ConcurrencyPolicy::Exclusive,
+                handler: Arc::new(SlowHandler),
+            })
+            .await
+            .unwrap();
+
+        let first = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move {
+                runtime
+                    .invoke(request("flick.test.searchgate.v1.run", ActionSource::Ui))
+                    .await
+            }
+        });
+
+        wait_until_active(&runtime).await;
+
+        let search = runtime
+            .invoke(request(
+                "flick.test.searchgate.v1.run",
+                ActionSource::SearchRoute,
+            ))
+            .await;
+
+        assert!(
+            !matches!(search, ActionOutcome::Error(ActionError::Busy { .. })),
+            "搜索阶段不应被门禁拦截，实际: {search:?}"
+        );
+
+        first.await.unwrap();
+    }
+
+    /// 被拒绝的调用不能污染 `active` 表。
+    #[tokio::test]
+    async fn busy_rejection_does_not_leak_active_entry() {
+        let runtime = Arc::new(ActionRuntime::default());
+        runtime
+            .register_plugin(&PolicyPlugin {
+                id: "flick.test.noleak",
+                action_id: "flick.test.noleak.v1.run",
+                concurrency: ConcurrencyPolicy::Exclusive,
+                handler: Arc::new(SlowHandler),
+            })
+            .await
+            .unwrap();
+
+        let first = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move {
+                runtime
+                    .invoke(request("flick.test.noleak.v1.run", ActionSource::Ui))
+                    .await
+            }
+        });
+
+        wait_until_active(&runtime).await;
+
+        let second = runtime
+            .invoke(request("flick.test.noleak.v1.run", ActionSource::Ui))
+            .await;
+        assert!(
+            matches!(second, ActionOutcome::Error(ActionError::Busy { .. })),
+            "第二个调用应被拒绝，实际: {second:?}"
+        );
+
+        first.await.unwrap();
+
+        // 清理可能由后台任务异步完成，轮询等待而不是假定立即为空。
+        for _ in 0..50 {
+            if runtime.active.lock().await.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            runtime.active.lock().await.is_empty(),
+            "所有调用结束后 active 表应为空"
         );
     }
 }
