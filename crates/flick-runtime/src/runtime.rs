@@ -23,6 +23,13 @@ pub const MAX_EXECUTION_ITEMS_PER_ACTION: usize = 20;
 /// 由宿主固定，插件不能通过 manifest 或 descriptor 延长（设计文档 §9 约束 9）。
 pub const SEARCH_INVOKE_TIMEOUT_MS: u64 = 150;
 
+/// 单个搜索 Provider 的执行上限（毫秒）。
+///
+/// 与 [`SEARCH_INVOKE_TIMEOUT_MS`] 同值：两者都在首屏路径上，叠加后最坏
+/// 仍是 150ms 量级（Provider 之间并发）。超时的 Provider 本次查询静默缺席，
+/// 不阻塞其它结果。
+pub const SEARCH_PROVIDER_TIMEOUT_MS: u64 = 150;
+
 /// 把 `file://` URI 转为本地路径；非该前缀或含非法字符时返回 `None`。
 ///
 /// 只做最小编码处理：去掉 `file://`、`file://localhost` 前缀，并做一次
@@ -948,12 +955,43 @@ impl ActionRuntime {
             })
             .collect();
 
-        // 动态 Provider：按触发词匹配后执行，结果追加在插件行之后。
-        // Provider 与 actions 同源于注册表，插件依赖失效时二者同步消失。
+        // 动态 Provider：按触发词匹配后并发执行，结果追加在插件行之后。
+        //
+        // 四个安全点：①并发（总耗时约等于最慢那个）；②每个任务 150ms 硬超时；
+        // ③单任务 panic/超时只让自己缺席（`join_next` 的 `Err` 被跳过）；
+        // ④结果按 `descriptor.max_results` 截断，数量不受插件控制。
         let providers = self.registry.read().await.providers_for_query(context);
-        for provider in providers {
-            let mut results = provider.search(context).await;
-            plugin_results.append(&mut results);
+        if !providers.is_empty() {
+            let mut set = tokio::task::JoinSet::new();
+            for provider in providers {
+                let context = context.clone();
+                let limit = provider.descriptor().max_results;
+                set.spawn(async move {
+                    match tokio::time::timeout(
+                        std::time::Duration::from_millis(SEARCH_PROVIDER_TIMEOUT_MS),
+                        provider.search(&context),
+                    )
+                    .await
+                    {
+                        Ok(mut rows) => {
+                            rows.truncate(limit);
+                            rows
+                        }
+                        Err(_) => {
+                            tracing::warn!(
+                                provider = %provider.descriptor().id,
+                                "provider search timed out"
+                            );
+                            Vec::new()
+                        }
+                    }
+                });
+            }
+            while let Some(joined) = set.join_next().await {
+                if let Ok(mut rows) = joined {
+                    plugin_results.append(&mut rows);
+                }
+            }
         }
         plugin_results
     }

@@ -30,4 +30,7 @@ pub use flick_plugin::{
 };
 pub use catalog::CatalogSnapshot;
 pub use registry::{ActionRegistry, CapabilityEntry, MAX_ACTION_RESULTS};
-pub use runtime::{ActionRuntime, MAX_EXECUTION_ITEMS_PER_ACTION, SEARCH_INVOKE_TIMEOUT_MS};
+pub use runtime::{
+    ActionRuntime, MAX_EXECUTION_ITEMS_PER_ACTION, SEARCH_INVOKE_TIMEOUT_MS,
+    SEARCH_PROVIDER_TIMEOUT_MS,
+};
