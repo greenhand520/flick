@@ -87,6 +87,7 @@ impl Plugin for EchoPlugin {
                 kind: SettingKind::String,
                 default: Some(SettingValue::String(String::new())),
                 secret: false,
+                unit: None,
             }],
             surfaces: vec![],
             // 纯逻辑插件：不限平台与架构。

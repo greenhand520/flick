@@ -28,9 +28,10 @@ fn plugin_manifest_roundtrips_via_json() {
             renamed_from: None,
             label: "Max items".into(),
             description: "上限".into(),
-            kind: SettingKind::Integer { min: 1, max: 100 },
+            kind: SettingKind::Integer { min: 1, max: 100, step: None },
             default: Some(SettingValue::Integer(20)),
             secret: false,
+            unit: None,
         }],
         surfaces: vec![UiSurfaceDecl {
             id: "main".into(),

@@ -626,7 +626,7 @@ fn upsert_decl(
     schema_version: u32,
 ) -> Result<(), DataError> {
     let (min, max, variants) = match &decl.kind {
-        SettingKind::Integer { min, max } => (Some(*min), Some(*max), None),
+        SettingKind::Integer { min, max, .. } => (Some(*min), Some(*max), None),
         SettingKind::Enum { variants } => (
             None,
             None,
@@ -698,6 +698,8 @@ fn row_to_decl(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredDecl> {
             kind,
             default,
             secret: row.get::<_, i64>(10)? != 0,
+            // 单位列在 Task 2 的 v2 迁移中落地，此处先保持无单位。
+            unit: None,
         },
         schema_version: row.get(11)?,
         state: row.get(12)?,
@@ -716,6 +718,8 @@ fn kind_from_row(
         "Integer" => Ok(SettingKind::Integer {
             min: min.unwrap_or(i64::MIN),
             max: max.unwrap_or(i64::MAX),
+            // 步进列在 Task 2 的 v2 迁移中落地，此处先按无步进处理。
+            step: None,
         }),
         "String" => Ok(SettingKind::String),
         "Enum" => Ok(SettingKind::Enum {
@@ -725,6 +729,7 @@ fn kind_from_row(
         }),
         "Path" => Ok(SettingKind::Path),
         "Json" => Ok(SettingKind::Json),
+        "Accelerator" => Ok(SettingKind::Accelerator),
         other => Err(DataError::InvalidStored(format!("未知类型标签 {other}"))),
     }
 }
@@ -735,7 +740,10 @@ fn encode_value(value: &SettingValue) -> Result<(String, String), DataError> {
     let text = match value {
         SettingValue::Bool(v) => v.to_string(),
         SettingValue::Integer(v) => v.to_string(),
-        SettingValue::String(v) | SettingValue::Enum(v) | SettingValue::Path(v) => v.clone(),
+        SettingValue::String(v)
+        | SettingValue::Enum(v)
+        | SettingValue::Path(v)
+        | SettingValue::Accelerator(v) => v.clone(),
         SettingValue::Json(v) => {
             serde_json::to_string(v).map_err(|err| DataError::InvalidStored(err.to_string()))?
         }
@@ -764,6 +772,7 @@ fn decode_value(kind: &SettingKind, tag: &str, text: &str) -> Result<SettingValu
         SettingKind::String => Ok(SettingValue::String(text.to_string())),
         SettingKind::Enum { .. } => Ok(SettingValue::Enum(text.to_string())),
         SettingKind::Path => Ok(SettingValue::Path(text.to_string())),
+        SettingKind::Accelerator => Ok(SettingValue::Accelerator(text.to_string())),
         SettingKind::Json => serde_json::from_str(text)
             .map(SettingValue::Json)
             .map_err(|err| DataError::InvalidStored(err.to_string())),

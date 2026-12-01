@@ -40,6 +40,7 @@ fn decl(key: &str, kind: SettingKind) -> SettingDecl {
         kind,
         default: None,
         secret: false,
+        unit: None,
     }
 }
 

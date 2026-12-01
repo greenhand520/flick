@@ -33,6 +33,7 @@ fn bool_decl(key: &str) -> SettingDecl {
         kind: SettingKind::Bool,
         default: Some(SettingValue::Bool(false)),
         secret: false,
+        unit: None,
     }
 }
 
@@ -49,7 +50,7 @@ fn migrates_and_sets_pragmas() {
 fn plain_values_round_trip_and_bump_revision() {
     let temp = tempfile::tempdir().unwrap();
     let mgr = manager(&temp);
-    let kind = SettingKind::Integer { min: 0, max: 10 };
+    let kind = SettingKind::Integer { min: 0, max: 10, step: None };
     let rev1 = mgr
         .set_value(
             "core",

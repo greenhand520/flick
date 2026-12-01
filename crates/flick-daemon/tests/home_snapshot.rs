@@ -166,6 +166,7 @@ fn string_decl(key: &str, secret: bool) -> SettingDecl {
         kind: SettingKind::String,
         default: None,
         secret,
+        unit: None,
     }
 }
 
@@ -434,6 +435,7 @@ fn settings_page_entry_strips_secret_values() {
         kind: SettingKind::String,
         default: None,
         secret: true,
+        unit: None,
     };
     let plain = SettingDecl {
         key: "api.endpoint".into(),
@@ -443,6 +445,7 @@ fn settings_page_entry_strips_secret_values() {
         kind: SettingKind::String,
         default: None,
         secret: false,
+        unit: None,
     };
     let namespace = SettingNamespace::Plugin("demo.plugin".into());
     let schema = SettingSchema {

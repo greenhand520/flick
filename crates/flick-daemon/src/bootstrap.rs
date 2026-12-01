@@ -1334,6 +1334,7 @@ mod init_settings_tests {
                         kind: SettingKind::Bool,
                         default: Some(SettingValue::Bool(false)),
                         secret: false,
+                        unit: None,
                     }],
                     schema_version: 1,
                 },
@@ -1417,6 +1418,7 @@ mod init_settings_tests {
             kind,
             default: None,
             secret,
+            unit: None,
         };
         SettingSchema {
             namespace: SettingNamespace::Plugin("flick.demo".into()),
