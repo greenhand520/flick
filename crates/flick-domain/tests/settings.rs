@@ -12,12 +12,12 @@ fn validate_covers_every_kind() {
         (SettingKind::Bool, SettingValue::Bool(true), true),
         (SettingKind::Bool, SettingValue::Integer(1), false),
         (
-            SettingKind::Integer { min: 0, max: 10 },
+            SettingKind::Integer { min: 0, max: 10, step: None },
             SettingValue::Integer(10),
             true,
         ),
         (
-            SettingKind::Integer { min: 0, max: 10 },
+            SettingKind::Integer { min: 0, max: 10, step: None },
             SettingValue::Integer(11),
             false,
         ),
@@ -59,7 +59,7 @@ fn fallback_values_follow_design_table() {
         SettingValue::Bool(false)
     );
     assert_eq!(
-        SettingKind::Integer { min: 3, max: 9 }.fallback_value(),
+        SettingKind::Integer { min: 3, max: 9, step: None }.fallback_value(),
         SettingValue::Integer(3)
     );
     assert_eq!(
@@ -131,6 +131,7 @@ fn schema_validation_rules() {
         kind: SettingKind::Bool,
         default: None,
         secret: false,
+        unit: None,
     };
 
     // 插件命名空间：短 key 不得含 `.`
@@ -179,9 +180,10 @@ fn declaration_rejects_default_of_wrong_kind() {
         renamed_from: None,
         label: String::new(),
         description: String::new(),
-        kind: SettingKind::Integer { min: 0, max: 10 },
+        kind: SettingKind::Integer { min: 0, max: 10, step: None },
         default: Some(SettingValue::String("ten".into())),
         secret: false,
+        unit: None,
     };
     assert!(matches!(
         decl.validate(),
@@ -196,7 +198,7 @@ fn empty_enum_and_bad_range_are_rejected() {
         Err(SettingValueError::EmptyVariants)
     );
     assert_eq!(
-        SettingKind::Integer { min: 5, max: 1 }.validate_declaration(),
+        SettingKind::Integer { min: 5, max: 1, step: None }.validate_declaration(),
         Err(SettingValueError::InvalidRange { min: 5, max: 1 })
     );
 }

@@ -1623,7 +1623,10 @@ impl AppView {
                     }
                     row.into_any_element()
                 }
-                SettingKind::Integer { .. } | SettingKind::String | SettingKind::Path => {
+                SettingKind::Integer { .. }
+                | SettingKind::String
+                | SettingKind::Path
+                | SettingKind::Accelerator => {
                     let initial = current
                         .as_ref()
                         .and_then(|value| match value {
@@ -1850,16 +1853,23 @@ pub(crate) fn setting_value_from_text(
 ) -> Option<flick_domain::SettingValue> {
     use flick_domain::{SettingKind, SettingValue};
     match kind {
-        SettingKind::Integer { min, max } => {
+        SettingKind::Integer { min, max, step } => {
             let number = text.trim().parse::<i64>().ok()?;
-            (*min..=*max)
-                .contains(&number)
-                .then_some(SettingValue::Integer(number))
+            if !(*min..=*max).contains(&number) {
+                return None;
+            }
+            if let Some(step) = step {
+                if *step <= 0 || (number - min) % step != 0 {
+                    return None;
+                }
+            }
+            Some(SettingValue::Integer(number))
         }
         SettingKind::String => Some(SettingValue::String(text.to_string())),
         SettingKind::Path => Some(SettingValue::Path(text.to_string())),
         SettingKind::Json => parse_json_value(text).map(SettingValue::Json),
-        SettingKind::Bool | SettingKind::Enum { .. } => None,
+        // 快捷键走捕获框（Task 9），不从文本输入解析。
+        SettingKind::Bool | SettingKind::Enum { .. } | SettingKind::Accelerator => None,
     }
 }
 
@@ -2112,7 +2122,7 @@ mod tests {
     /// 整数设置项只在范围内才提交，越界与非法文本都丢弃。
     #[test]
     fn integer_setting_rejects_out_of_range_and_garbage() {
-        let kind = SettingKind::Integer { min: 1, max: 20 };
+        let kind = SettingKind::Integer { min: 1, max: 20, step: None };
         assert_eq!(
             setting_value_from_text(&kind, "5"),
             Some(SettingValue::Integer(5))

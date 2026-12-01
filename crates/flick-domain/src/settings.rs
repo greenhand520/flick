@@ -64,8 +64,15 @@ impl SettingNamespace {
 pub enum SettingKind {
     /// 布尔值。
     Bool,
-    /// 整数，闭区间 `[min, max]`。
-    Integer { min: i64, max: i64 },
+    /// 整数，闭区间 `[min, max]`，可限定步进。
+    Integer {
+        /// 允许的最小值。
+        min: i64,
+        /// 允许的最大值。
+        max: i64,
+        /// 步进；`None` 表示不限制步进。
+        step: Option<i64>,
+    },
     /// 字符串。
     String,
     /// 枚举，取值必须是 `variants` 之一。
@@ -74,6 +81,8 @@ pub enum SettingKind {
     Path,
     /// 结构化 JSON 值。
     Json,
+    /// 全局快捷键组合，例如 `Alt+Space`。
+    Accelerator,
 }
 
 impl SettingKind {
@@ -86,6 +95,7 @@ impl SettingKind {
             Self::Enum { .. } => "Enum",
             Self::Path => "Path",
             Self::Json => "Json",
+            Self::Accelerator => "Accelerator",
         }
     }
 
@@ -95,10 +105,13 @@ impl SettingKind {
     pub fn validate_declaration(&self) -> Result<(), SettingValueError> {
         match self {
             Self::Enum { variants } if variants.is_empty() => Err(SettingValueError::EmptyVariants),
-            Self::Integer { min, max } if min > max => Err(SettingValueError::InvalidRange {
+            Self::Integer { min, max, .. } if min > max => Err(SettingValueError::InvalidRange {
                 min: *min,
                 max: *max,
             }),
+            Self::Integer {
+                step: Some(step), ..
+            } if *step <= 0 => Err(SettingValueError::InvalidStep { step: *step }),
             _ => Ok(()),
         }
     }
@@ -107,13 +120,22 @@ impl SettingKind {
     pub fn validate(&self, value: &SettingValue) -> Result<(), SettingValueError> {
         match (self, value) {
             (Self::Bool, SettingValue::Bool(_)) => Ok(()),
-            (Self::Integer { min, max }, SettingValue::Integer(v)) => {
+            (Self::Integer { min, max, step }, SettingValue::Integer(v)) => {
                 if v < min || v > max {
                     return Err(SettingValueError::IntegerOutOfRange {
                         value: *v,
                         min: *min,
                         max: *max,
                     });
+                }
+                if let Some(step) = step {
+                    if *step <= 0 || (v - min) % step != 0 {
+                        return Err(SettingValueError::IntegerStepMismatch {
+                            value: *v,
+                            min: *min,
+                            step: *step,
+                        });
+                    }
                 }
                 Ok(())
             }
@@ -127,6 +149,19 @@ impl SettingKind {
             }
             (Self::Path, SettingValue::Path(_)) => Ok(()),
             (Self::Json, SettingValue::Json(_)) => Ok(()),
+            (Self::Accelerator, SettingValue::Accelerator(value)) => {
+                // 快捷键必须能归一化，且至少含一个修饰键，避免单键抢走全局输入。
+                let invalid = || SettingValueError::InvalidAccelerator {
+                    value: value.clone(),
+                };
+                let normalized =
+                    crate::hotkey::normalize_shortcut(value).map_err(|_| invalid())?;
+                if normalized.split('+').count() > 1 {
+                    Ok(())
+                } else {
+                    Err(invalid())
+                }
+            }
             (kind, value) => Err(SettingValueError::TypeMismatch {
                 expected: kind.type_tag(),
                 got: value.type_tag(),
@@ -145,6 +180,7 @@ impl SettingKind {
             }
             Self::Path => SettingValue::Path(String::new()),
             Self::Json => SettingValue::Json(serde_json::Value::Null),
+            Self::Accelerator => SettingValue::Accelerator(String::new()),
         }
     }
 }
@@ -162,6 +198,8 @@ pub enum SettingValue {
     Enum(String),
     /// 文件路径，`file://` URI 字符串。
     Path(String),
+    /// 全局快捷键组合的规范串，例如 `Alt+Space`。
+    Accelerator(String),
     /// 结构化 JSON 值。
     Json(serde_json::Value),
 }
@@ -175,6 +213,7 @@ impl SettingValue {
             Self::String(_) => "String",
             Self::Enum(_) => "Enum",
             Self::Path(_) => "Path",
+            Self::Accelerator(_) => "Accelerator",
             Self::Json(_) => "Json",
         }
     }
@@ -198,7 +237,9 @@ impl SettingValue {
     /// 以字符串形式取值（String / Enum / Path）；JSON 与整数返回 `None`。
     pub fn as_str(&self) -> Option<&str> {
         match self {
-            Self::String(v) | Self::Enum(v) | Self::Path(v) => Some(v.as_str()),
+            Self::String(v) | Self::Enum(v) | Self::Path(v) | Self::Accelerator(v) => {
+                Some(v.as_str())
+            }
             _ => None,
         }
     }
@@ -221,6 +262,8 @@ pub struct SettingDecl {
     pub default: Option<SettingValue>,
     /// 是否敏感值（密文存储，绝不进明文表/日志/IPC）。
     pub secret: bool,
+    /// 展示单位，例如「秒」「分钟」；`None` 表示无单位。
+    pub unit: Option<String>,
 }
 
 impl SettingDecl {
@@ -314,9 +357,11 @@ impl SettingSchema {
             .map(|decl| {
                 let kind = match &decl.kind {
                     SettingKind::Bool => "{\"tag\":\"Bool\"}".to_string(),
-                    SettingKind::Integer { min, max } => {
-                        format!("{{\"tag\":\"Integer\",\"min\":{min},\"max\":{max}}}")
-                    }
+                    SettingKind::Integer { min, max, step } => format!(
+                        "{{\"tag\":\"Integer\",\"min\":{min},\"max\":{max},\"step\":{}}}",
+                        step.map(|value| value.to_string())
+                            .unwrap_or_else(|| "null".to_string())
+                    ),
                     SettingKind::String => "{\"tag\":\"String\"}".to_string(),
                     SettingKind::Enum { variants } => {
                         let list = variants
@@ -328,6 +373,7 @@ impl SettingSchema {
                     }
                     SettingKind::Path => "{\"tag\":\"Path\"}".to_string(),
                     SettingKind::Json => "{\"tag\":\"Json\"}".to_string(),
+                    SettingKind::Accelerator => "{\"tag\":\"Accelerator\"}".to_string(),
                 };
                 let default = decl
                     .default
@@ -340,14 +386,15 @@ impl SettingSchema {
                     .map(|old| serde_json::to_string(old).unwrap_or_default())
                     .unwrap_or_else(|| "null".to_string());
                 format!(
-                    "{{\"key\":{},\"renamed_from\":{},\"label\":{},\"description\":{},\"kind\":{},\"default\":{},\"secret\":{}}}",
+                    "{{\"key\":{},\"renamed_from\":{},\"label\":{},\"description\":{},\"kind\":{},\"default\":{},\"secret\":{},\"unit\":{}}}",
                     serde_json::to_string(&decl.key).unwrap_or_default(),
                     renamed,
                     serde_json::to_string(&decl.label).unwrap_or_default(),
                     serde_json::to_string(&decl.description).unwrap_or_default(),
                     kind,
                     default,
-                    decl.secret
+                    decl.secret,
+                    serde_json::to_string(&decl.unit).unwrap_or_default()
                 )
             })
             .collect();
@@ -564,6 +611,28 @@ pub enum SettingValueError {
     /// 整数声明区间非法。
     #[error("invalid integer range: min {min} > max {max}")]
     InvalidRange { min: i64, max: i64 },
+    /// 整数步进非法（必须为正数）。
+    #[error("integer step must be positive, got {step}")]
+    InvalidStep {
+        /// 非法的步进值。
+        step: i64,
+    },
+    /// 整数值未对齐到步进网格。
+    #[error("integer {value} does not align to step {step} from {min}")]
+    IntegerStepMismatch {
+        /// 实际取值。
+        value: i64,
+        /// 区间下界。
+        min: i64,
+        /// 步进。
+        step: i64,
+    },
+    /// 快捷键组合非法（无法归一化或不含修饰键）。
+    #[error("invalid accelerator '{value}': must be a modifier combination")]
+    InvalidAccelerator {
+        /// 非法输入。
+        value: String,
+    },
     /// 同一 namespace 内短 key 重复。
     #[error("duplicate setting key '{key}' in namespace")]
     DuplicateKey { key: String },
@@ -609,15 +678,16 @@ mod tests {
             renamed_from: None,
             label: key.to_string(),
             description: String::new(),
-            kind: SettingKind::Integer { min: 1, max: 100 },
+            kind: SettingKind::Integer { min: 1, max: 100, step: None },
             default: Some(SettingValue::Integer(20)),
             secret: false,
+            unit: None,
         }
     }
 
     #[test]
     fn integer_validation_rejects_out_of_range() {
-        let kind = SettingKind::Integer { min: 1, max: 10 };
+        let kind = SettingKind::Integer { min: 1, max: 10, step: None };
         assert_eq!(kind.validate(&SettingValue::Integer(5)), Ok(()));
         assert_eq!(
             kind.validate(&SettingValue::Integer(11)),
@@ -671,5 +741,119 @@ mod tests {
             schema_version: 1,
         };
         assert!(schema.validate().is_ok());
+    }
+
+    #[test]
+    fn integer_step_must_be_positive() {
+        let zero = SettingKind::Integer {
+            min: 0,
+            max: 10,
+            step: Some(0),
+        };
+        assert_eq!(
+            zero.validate_declaration(),
+            Err(SettingValueError::InvalidStep { step: 0 })
+        );
+        let ok = SettingKind::Integer {
+            min: 0,
+            max: 10,
+            step: Some(5),
+        };
+        assert_eq!(ok.validate_declaration(), Ok(()));
+    }
+
+    #[test]
+    fn integer_value_must_align_to_step() {
+        let stepped = SettingKind::Integer {
+            min: 0,
+            max: 10,
+            step: Some(2),
+        };
+        assert_eq!(stepped.validate(&SettingValue::Integer(4)), Ok(()));
+        assert_eq!(
+            stepped.validate(&SettingValue::Integer(5)),
+            Err(SettingValueError::IntegerStepMismatch {
+                value: 5,
+                min: 0,
+                step: 2,
+            })
+        );
+        let free = SettingKind::Integer {
+            min: 0,
+            max: 10,
+            step: None,
+        };
+        assert_eq!(free.validate(&SettingValue::Integer(5)), Ok(()));
+    }
+
+    #[test]
+    fn accelerator_requires_modifier() {
+        assert_eq!(
+            SettingKind::Accelerator.validate(&SettingValue::Accelerator("Alt+Space".to_string())),
+            Ok(())
+        );
+        assert_eq!(
+            SettingKind::Accelerator.validate(&SettingValue::Accelerator("A".to_string())),
+            Err(SettingValueError::InvalidAccelerator {
+                value: "A".to_string(),
+            })
+        );
+        assert_eq!(
+            SettingKind::Accelerator.validate(&SettingValue::Accelerator("Alt+".to_string())),
+            Err(SettingValueError::InvalidAccelerator {
+                value: "Alt+".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn accelerator_is_normalized() {
+        // 校验接受任意大小写，写入路径负责归一化。
+        assert_eq!(
+            SettingKind::Accelerator.validate(&SettingValue::Accelerator("alt+space".to_string())),
+            Ok(())
+        );
+        assert_eq!(
+            crate::hotkey::normalize_shortcut("alt+space").unwrap(),
+            "Alt+Space"
+        );
+    }
+
+    #[test]
+    fn fingerprint_changes_when_step_changes() {
+        let mut stepped = int_decl("limit");
+        stepped.kind = SettingKind::Integer {
+            min: 1,
+            max: 100,
+            step: Some(5),
+        };
+        let with_step = SettingSchema {
+            namespace: SettingNamespace::Core,
+            declarations: vec![stepped],
+            schema_version: 1,
+        };
+        let without = SettingSchema {
+            namespace: SettingNamespace::Core,
+            declarations: vec![int_decl("limit")],
+            schema_version: 1,
+        };
+        assert_ne!(with_step.fingerprint(), without.fingerprint());
+    }
+
+    #[test]
+    fn fingerprint_changes_when_unit_changes() {
+        let mut seconds = int_decl("limit");
+        seconds.unit = Some("秒".to_string());
+        let with_unit = SettingSchema {
+            namespace: SettingNamespace::Core,
+            declarations: vec![seconds],
+            schema_version: 1,
+        };
+        let without = SettingSchema {
+            namespace: SettingNamespace::Core,
+            declarations: vec![int_decl("limit")],
+            schema_version: 1,
+        };
+        assert_ne!(with_unit.fingerprint(), without.fingerprint());
     }
 }

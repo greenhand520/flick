@@ -185,6 +185,7 @@ fn register_plugin_rejects_duplicate_setting_key() {
             kind: SettingKind::Bool,
             default: None,
             secret: false,
+            unit: None,
         },
         SettingDecl {
             key: "k".into(),
@@ -194,6 +195,7 @@ fn register_plugin_rejects_duplicate_setting_key() {
             kind: SettingKind::Bool,
             default: None,
             secret: false,
+            unit: None,
         },
     ];
     let p = P {
