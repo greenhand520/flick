@@ -28,12 +28,13 @@ pub struct ActionMetadata {
 }
 
 /// 动态搜索贡献（如应用列表、网页搜索）的描述符。
+///
+/// 这里**没有**所属插件字段：归属由宿主在注册时从 `manifest.id` 记录。
+/// 删字段而不是「保留 + 校验」，是为了让「插件自述归属」这个错误无法表达。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchProviderDescriptor {
     /// Provider id。
     pub id: String,
-    /// 所属插件 id。
-    pub plugin_id: String,
     /// 展示名称。
     pub title: String,
     /// 触发词（例如 `duck`）；为空表示参与全部查询。
@@ -87,7 +88,6 @@ mod tests {
     fn search_provider_trigger_is_optional() {
         let descriptor = SearchProviderDescriptor {
             id: "flick.builtin.web-search.provider".to_string(),
-            plugin_id: "flick.builtin.web-search".to_string(),
             title: "网页搜索".to_string(),
             trigger: None,
             debounce_ms: 120,

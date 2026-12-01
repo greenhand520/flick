@@ -136,7 +136,6 @@ impl Default for WebSearchProvider {
         Self {
             descriptor: SearchProviderDescriptor {
                 id: WEB_SEARCH_PROVIDER_ID.into(),
-                plugin_id: "flick.builtin.web_search".into(),
                 title: "网页搜索".into(),
                 trigger: Some("duck".into()),
                 debounce_ms: 300,
