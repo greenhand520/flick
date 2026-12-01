@@ -9,8 +9,10 @@ use std::sync::Arc;
 
 use flick_application::invocation::InvocationService;
 use flick_domain::{
-    ActionEntry, HomeSnapshot, PluginCatalog, PluginSize, PluginUsage, RecentEntry,
-    SettingsPageEntry, SettingNamespace, SettingSchema, SettingSnapshot, UsageStore,
+    ActionEntry, ActionError, ActionId, ActionOutcome, Deadline, HomeSnapshot, HostToUi,
+    InvocationId, InvocationRequest, InvocationResult, InvocationSource, InvocationTarget,
+    PluginCatalog, PluginSize, PluginUsage, RecentEntry, SettingKey, SettingNamespace,
+    SettingSchema, SettingSnapshot, SettingValue, SettingsPageEntry, UsageStore,
 };
 use flick_runtime::ActionRuntime;
 use flick_settings::SettingsService;
@@ -166,6 +168,82 @@ impl HomeService {
                 ),
             ],
         })
+    }
+
+    /// 执行主页条目上的一个动作。
+    ///
+    /// 主页条目没有查询代次，因此不复用协调器的候选身份校验；但仍然走
+    /// [`InvocationService`]，保证 Surface/NeedsInput 等结果与搜索路径一致。
+    pub async fn invoke_action(
+        &self,
+        invocation_id: InvocationId,
+        action_id: ActionId,
+    ) -> HostToUi {
+        let request = InvocationRequest {
+            invocation_id,
+            target: InvocationTarget::action(action_id.clone()),
+            source: InvocationSource::Internal,
+            deadline: Deadline::from_secs(30),
+        };
+        let outcome = match self.invocation.invoke(request).await {
+            InvocationResult::Completed(outcome) => outcome,
+            InvocationResult::SurfaceOpened {
+                session_id,
+                content,
+                needs_search,
+                plugin_id,
+                params,
+            } => ActionOutcome::OpenSurface {
+                // 主页只执行 Action，Surface 分支的 id 由运行时给出，这里留空。
+                surface_id: String::new(),
+                content,
+                session_id: Some(session_id),
+                needs_search,
+                plugin_id,
+                params,
+            },
+            InvocationResult::NeedsInput { ui, prefill, .. } => ActionOutcome::NeedsInput {
+                field: ui.label.clone(),
+                label: ui.label,
+                placeholder: ui.placeholder,
+                prefill,
+            },
+            InvocationResult::TargetNotFound { .. } | InvocationResult::Invalid { .. } => {
+                ActionOutcome::Error(ActionError::UnknownAction {
+                    action_id: action_id.to_string(),
+                })
+            }
+        };
+        // 与协调器一致：非错误结果都记一次使用，主页「最近使用」才有数据。
+        if !matches!(outcome, ActionOutcome::Error(_)) {
+            self.usage.record_use(&action_id);
+        }
+        HostToUi::InvocationCompleted {
+            invocation_id,
+            outcome,
+        }
+    }
+
+    /// 写入一个设置值；失败时把 `SettingsError` 转成可读字符串。
+    pub fn set_setting(&self, key: &SettingKey, value: SettingValue) -> Result<(), String> {
+        let Some(service) = &self.settings else {
+            return Err("settings service is not initialized".to_string());
+        };
+        service
+            .set(key, value)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    /// 把一个设置项重置为声明默认值。
+    pub fn reset_setting(&self, key: &SettingKey) -> Result<(), String> {
+        let Some(service) = &self.settings else {
+            return Err("settings service is not initialized".to_string());
+        };
+        service
+            .reset_key(key)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
     }
 
     /// 组装设置分组：`core` 在前，插件按 id 升序；secret 值一律剔除。

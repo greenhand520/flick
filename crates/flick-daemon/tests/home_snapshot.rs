@@ -130,6 +130,20 @@ async fn runtime_with_plugins() -> Arc<ActionRuntime> {
     Arc::new(runtime)
 }
 
+/// 构造只带一个动作 `demo.plugin.run` 的 runtime；该动作返回 `Data`。
+async fn runtime_with_plugin() -> Arc<ActionRuntime> {
+    let runtime = ActionRuntime::default();
+    runtime
+        .register_plugin(&test_plugin(
+            "demo.plugin",
+            "Demo",
+            &[("demo.plugin.run", "Run")],
+        ))
+        .await
+        .unwrap();
+    Arc::new(runtime)
+}
+
 /// 构造只落在临时目录里的数据目录。
 fn temp_dirs() -> (tempfile::TempDir, DataDirectories) {
     let root = tempfile::tempdir().unwrap();
@@ -496,4 +510,113 @@ impl flick_application::RuntimePort for StubPort {
     async fn surface_closed(&self, session: SurfaceSessionId) {
         self.0.surface_closed(session).await;
     }
+}
+
+/// 主页直接执行动作会回一个 `InvocationCompleted`。
+#[tokio::test]
+async fn invoke_action_returns_completion() {
+    let runtime = runtime_with_plugin().await;
+    let (_root, dirs) = temp_dirs();
+    let service = home::HomeService::new(
+        Arc::clone(&runtime),
+        InvocationService::new(Arc::new(StubPort(runtime))),
+        None,
+        dirs,
+        Arc::new(flick_data::HotkeyStore::with_path(
+            tempfile::tempdir().unwrap().path().join("hotkeys.json"),
+        )),
+        Arc::new(InMemoryUsageStore::new()),
+    );
+
+    let invocation_id = InvocationId::new();
+    let event = service
+        .invoke_action(invocation_id, ActionId::new("demo.plugin.run").unwrap())
+        .await;
+    match event {
+        HostToUi::InvocationCompleted {
+            invocation_id: got,
+            outcome,
+        } => {
+            assert_eq!(got, invocation_id);
+            assert!(matches!(outcome, ActionOutcome::Data(_)));
+        }
+        other => panic!("expected InvocationCompleted, got {other:?}"),
+    }
+}
+
+/// 未初始化设置系统时写设置返回错误而不是 panic。
+#[tokio::test]
+async fn set_setting_without_service_is_error() {
+    let rt = runtime_with_plugin().await;
+    let (_root, dirs) = temp_dirs();
+    let service = home::HomeService::new(
+        Arc::clone(&rt),
+        InvocationService::new(Arc::new(StubPort(rt))),
+        None,
+        dirs,
+        Arc::new(flick_data::HotkeyStore::with_path(
+            tempfile::tempdir().unwrap().path().join("hotkeys.json"),
+        )),
+        Arc::new(InMemoryUsageStore::new()),
+    );
+    let key = SettingKey::new(SettingNamespace::Core, "theme.mode");
+    let error = service
+        .set_setting(&key, SettingValue::Enum("dark".into()))
+        .unwrap_err();
+    assert_eq!(error, "settings service is not initialized");
+}
+
+/// 接了真实设置服务时，写入与重置都会落库，并各自广播一次变更。
+#[test]
+fn set_and_reset_setting_write_through_service() {
+    let (_root, dirs) = temp_dirs();
+    let settings = settings_service(&dirs);
+    let mut changes = settings.subscribe();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let runtime = rt.block_on(runtime_with_plugin());
+    let service = home::HomeService::new(
+        Arc::clone(&runtime),
+        InvocationService::new(Arc::new(StubPort(runtime))),
+        Some(Arc::clone(&settings)),
+        dirs,
+        Arc::new(flick_data::HotkeyStore::with_path(
+            tempfile::tempdir().unwrap().path().join("hotkeys.json"),
+        )),
+        Arc::new(InMemoryUsageStore::new()),
+    );
+    let key = SettingKey::new(SettingNamespace::Core, "theme.mode");
+
+    // 写入后能从设置服务读回，且广播一次 `core` 变更（Task 7 依赖这条事件）。
+    service
+        .set_setting(&key, SettingValue::Enum("light".into()))
+        .unwrap();
+    let listed = settings.list("core").unwrap();
+    assert_eq!(
+        listed.values.get("theme.mode"),
+        Some(&SettingValue::Enum("light".into()))
+    );
+    assert_eq!(
+        changes.try_recv().unwrap().namespace,
+        SettingNamespace::Core
+    );
+
+    // 重置后值消失，回到声明默认值，同样广播一次。
+    service.reset_setting(&key).unwrap();
+    assert!(
+        !settings
+            .list("core")
+            .unwrap()
+            .values
+            .contains_key("theme.mode")
+    );
+    assert_eq!(
+        changes.try_recv().unwrap().namespace,
+        SettingNamespace::Core
+    );
+
+    // 类型不符时把设置系统的错误原文透出，而不是吞掉。
+    let error = service
+        .set_setting(&key, SettingValue::Enum("bogus".into()))
+        .unwrap_err();
+    assert!(error.contains("bogus"), "unexpected error: {error}");
 }
