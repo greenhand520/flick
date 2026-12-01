@@ -34,7 +34,10 @@ pub const SEARCH_PROVIDER_TIMEOUT_MS: u64 = 150;
 ///
 /// 只做最小编码处理：去掉 `file://`、`file://localhost` 前缀，并做一次
 /// 常见百分号解码（`%20` 等），不引入 URL 解析依赖。
-fn uri_to_path(uri: &str) -> Option<std::path::PathBuf> {
+///
+/// 公开是给插件层复用（`flick.builtin.apps` 把附件 URI 转成启动参数），
+/// 避免在插件里复制一套解码逻辑。
+pub fn uri_to_path(uri: &str) -> Option<std::path::PathBuf> {
     let rest = uri
         .strip_prefix("file://localhost")
         .or_else(|| uri.strip_prefix("file://"))?;
