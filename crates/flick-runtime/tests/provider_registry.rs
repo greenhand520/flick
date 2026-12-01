@@ -25,10 +25,14 @@ impl ActionHandler for NoopHandler {
     }
 }
 
-/// 返回 `rows` 条结果的测试 Provider。
+/// 可配置行为的测试 Provider。
 struct TestProvider {
     descriptor: SearchProviderDescriptor,
     rows: usize,
+    /// `search` 的模拟耗时。
+    delay: std::time::Duration,
+    /// 是否在 `search` 里 panic。
+    panics: bool,
 }
 
 impl TestProvider {
@@ -42,7 +46,24 @@ impl TestProvider {
                 max_results: 10,
             },
             rows,
+            delay: std::time::Duration::ZERO,
+            panics: false,
         }
+    }
+
+    fn with_max_results(mut self, max_results: usize) -> Self {
+        self.descriptor.max_results = max_results;
+        self
+    }
+
+    fn with_delay(mut self, delay: std::time::Duration) -> Self {
+        self.delay = delay;
+        self
+    }
+
+    fn panicking(mut self) -> Self {
+        self.panics = true;
+        self
     }
 }
 
@@ -53,6 +74,12 @@ impl SearchProvider for TestProvider {
     }
 
     async fn search(&self, _context: &InputContext) -> Vec<SearchResult> {
+        if self.panics {
+            panic!("test provider panicked on purpose");
+        }
+        if !self.delay.is_zero() {
+            tokio::time::sleep(self.delay).await;
+        }
         (0..self.rows)
             .map(|index| SearchResult {
                 id: format!("{}:{index}", self.descriptor.id),
@@ -212,4 +239,78 @@ async fn provider_of_unavailable_plugin_is_unregistered() {
     );
     let rows = runtime.search_plugins(&context("hello")).await;
     assert!(!rows.iter().any(|row| row.id == "demo.provider:0"));
+}
+
+/// 慢 Provider 不应拖住首屏：其它 Provider 在 150ms 超时后立即可见。
+#[tokio::test]
+async fn slow_provider_does_not_block_others() {
+    let runtime = ActionRuntime::default();
+    runtime
+        .register_plugin(&plugin(
+            "demo.plugin",
+            vec![
+                Arc::new(TestProvider::new("fast.provider", 1)),
+                Arc::new(
+                    TestProvider::new("slow.provider", 1)
+                        .with_delay(std::time::Duration::from_millis(1000)),
+                ),
+            ],
+        ))
+        .await
+        .expect("register plugin");
+
+    let started = std::time::Instant::now();
+    let rows = runtime.search_plugins(&context("hello")).await;
+    let elapsed = started.elapsed();
+
+    // 串行实现是 ~1000ms；并发实现是 150ms 超时 + 调度开销。
+    // 阈值取 700ms：既能稳定区分两者，又不会在高负载机器上 flaky。
+    assert!(
+        elapsed < std::time::Duration::from_millis(700),
+        "elapsed: {elapsed:?}"
+    );
+    assert!(rows.iter().any(|row| row.id == "fast.provider:0"));
+    assert!(!rows.iter().any(|row| row.id == "slow.provider:0"));
+}
+
+/// 单个 Provider panic 只让自己缺席。
+#[tokio::test]
+async fn panicking_provider_does_not_break_others() {
+    let runtime = ActionRuntime::default();
+    runtime
+        .register_plugin(&plugin(
+            "demo.plugin",
+            vec![
+                Arc::new(TestProvider::new("good.provider", 1)),
+                Arc::new(TestProvider::new("bad.provider", 1).panicking()),
+            ],
+        ))
+        .await
+        .expect("register plugin");
+
+    let rows = runtime.search_plugins(&context("hello")).await;
+    assert!(rows.iter().any(|row| row.id == "good.provider:0"));
+    assert!(!rows.iter().any(|row| row.id == "bad.provider:0"));
+}
+
+/// Provider 结果按 `descriptor.max_results` 截断。
+#[tokio::test]
+async fn provider_results_are_truncated_to_max_results() {
+    let runtime = ActionRuntime::default();
+    runtime
+        .register_plugin(&plugin(
+            "demo.plugin",
+            vec![Arc::new(
+                TestProvider::new("many.provider", 20).with_max_results(3),
+            )],
+        ))
+        .await
+        .expect("register plugin");
+
+    let rows = runtime.search_plugins(&context("hello")).await;
+    let count = rows
+        .iter()
+        .filter(|row| row.id.starts_with("many.provider:"))
+        .count();
+    assert_eq!(count, 3);
 }
