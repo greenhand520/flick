@@ -45,7 +45,7 @@ impl RuntimePort for RuntimeAdapter {
     ) -> Vec<RouteItem> {
         self.runtime.search_invoke(generation, input).await
     }
-    async fn search_plugins(&self, context: &InputContext) -> Vec<flick_domain::SearchResult> {
+    async fn search_plugins(&self, context: &InputContext) -> Vec<SearchResult> {
         self.runtime.search_plugins(context).await
     }
     fn set_usage_store(&self, store: Arc<dyn UsageStore>) {
@@ -56,9 +56,10 @@ impl RuntimePort for RuntimeAdapter {
         parent_action_id: ActionId,
         item_id: &str,
         event: ExecutionEventKind,
+        input: ActionInput,
     ) -> Option<ActionOutcome> {
         self.runtime
-            .execution_event(parent_action_id, item_id, event)
+            .execution_event(parent_action_id, item_id, event, input)
             .await
     }
     async fn invoke(&self, request: ActionRequest) -> ActionOutcome {
@@ -81,7 +82,7 @@ impl RuntimePort for RuntimeAdapter {
         &self,
         surface_id: &str,
         params: &std::collections::BTreeMap<String, String>,
-    ) -> Result<flick_domain::SurfaceOpen, String> {
+    ) -> Result<SurfaceOpen, String> {
         self.runtime.open_surface(surface_id, params).await
     }
     async fn surface_closed(&self, session: SurfaceSessionId) {
@@ -95,6 +96,14 @@ impl RuntimePort for RuntimeAdapter {
     }
 }
 
+/// 应用层发给 UI 的输出事件 HostToUi，不是用户输入
+/// 它是 `flick-application::ports::HostEventSink` 的 daemon 实现——协调器只持有 `Arc<dyn HostEventSink>`，
+/// 通过这个端口把结果推给外壳，从而让 UI 后端可替换。
+// 下游怎么消费：事件经 mpsc::UnboundedSender 送到 host_event_rx，按运行模式不同：
+// 图形模式（main.rs:196）：转发给 GPUI 外壳窗口，驱动面板渲染；
+// 无头模式（bootstrap.rs:951-1000）：event_worker 只把每种事件打到日志（UI: Routes for gen …）。
+// 注意方向：UiToHost（用户输入、Invoke 等）走的是另一个通道 ui_cmd_rx；
+// ChannelEventSink 只负责「宿主 → UI」这一侧，且 send 是非阻塞的，通道关闭时错误被忽略。
 pub struct ChannelEventSink {
     pub tx: mpsc::UnboundedSender<HostToUi>,
 }
@@ -278,12 +287,12 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                 }
             }
             IpcCommand::Search { query } => {
-                let snapshot = flick_domain::SearchInputSnapshot::text(
+                let snapshot = SearchInputSnapshot::text(
                     query,
-                    flick_domain::InputSource::Manual,
+                    InputSource::Manual,
                 );
                 let context = InputContext::from_snapshot(
-                    flick_domain::QueryGeneration::INITIAL,
+                    QueryGeneration::INITIAL,
                     &snapshot,
                 );
                 let mut results = self.runtime.search_plugins(&context).await;

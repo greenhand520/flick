@@ -52,6 +52,7 @@ async fn apps_execution_item_activates_through_runtime() {
             ActionId::from_static("flick.builtin.apps.search"),
             &items[0].item_id,
             ExecutionEventKind::Activate,
+            flick_domain::ActionInput::none(),
         )
         .await
         .expect("activation outcome");

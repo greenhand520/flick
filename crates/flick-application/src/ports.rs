@@ -69,12 +69,14 @@ pub trait RuntimePort: Send + Sync {
 
     /// 把 Execution 项的激活事件交给父 Action 处理。
     ///
+    /// `input` 是产生该条目那次查询的输入（附件随代次由协调器保管）。
     /// 返回 `None` 表示父 Action 未实现该事件（no-op）。默认实现即 no-op。
     async fn execution_event(
         &self,
         _parent_action_id: ActionId,
         _item_id: &str,
         _event: ExecutionEventKind,
+        _input: ActionInput,
     ) -> Option<ActionOutcome> {
         None
     }
@@ -130,7 +132,7 @@ pub trait RuntimePort: Send + Sync {
 
 /// 协调器发出的 `HostToUi` 事件的接收器。
 ///
-/// UI 外壳（Iced）或测试框架实现此 trait 以接收
+/// UI 外壳（GPUI）或测试框架实现此 trait 以接收
 /// 来自应用层的消息。
 pub trait HostEventSink: Send + Sync {
     /// 向 UI 发送单个事件。
