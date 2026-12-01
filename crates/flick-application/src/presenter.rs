@@ -13,9 +13,6 @@ use std::time::{Duration, Instant};
 
 use flick_search::merge_execution_results;
 
-/// 隐藏的面板在此持续时间内保留其逻辑会话。
-pub const PANEL_RESUME_WINDOW: Duration = Duration::from_secs(10);
-
 /// 结果区默认展示条数上限（与核心设置 `search.result_limit` 的声明默认值一致）。
 ///
 /// 外壳启动时会用 [`PanelState::set_result_limit`] 覆盖为设置系统中的实际值。
@@ -140,6 +137,8 @@ pub struct PanelState {
     hidden_at: Option<Instant>,
     /// 结果区一次展示的最大条数（来自核心设置 `search.result_limit`）。
     result_limit: usize,
+    /// 面板隐藏多久后自动清空输入；`Duration::ZERO` 表示永不自动清空。
+    autoclear: Duration,
     /// 面板搜索模式：动作缺参时进入，输入只补参不再触发全局查询。
     search_mode: Option<SearchModeState>,
     /// 最近一次发起调用的 Action 标识（缺参重提时用来重建目标）。
@@ -183,6 +182,7 @@ impl PanelState {
             flushed_debounce_revision: None,
             hidden_at: None,
             result_limit: DEFAULT_RESULT_LIMIT,
+            autoclear: Duration::ZERO,
             search_mode: None,
             last_invoke_action: None,
         }
@@ -196,6 +196,16 @@ impl PanelState {
     /// 当前生效的结果条数上限。
     pub fn result_limit(&self) -> usize {
         self.result_limit
+    }
+
+    /// 设置自动清空窗口。
+    pub fn set_autoclear(&mut self, window: Duration) {
+        self.autoclear = window;
+    }
+
+    /// 当前自动清空窗口。
+    pub fn autoclear(&self) -> Duration {
+        self.autoclear
     }
 
     /// 当前的输入防抖 revision，供 UI 任务接线和测试使用。
@@ -263,10 +273,10 @@ impl PanelState {
         } else {
             self.cancel_active_invocation()
         };
-        if self
-            .hidden_at
-            .is_some_and(|hidden| now.saturating_duration_since(hidden) > PANEL_RESUME_WINDOW)
-        {
+        // 惰性判定：隐藏超过窗口才复位，不依赖任何定时器。
+        if self.hidden_at.is_some_and(|hidden| {
+            !self.autoclear.is_zero() && now.saturating_duration_since(hidden) >= self.autoclear
+        }) {
             self.reset_expired_session();
         }
 
@@ -1157,6 +1167,48 @@ mod tests {
 
     /// 展示列表应被 `search.result_limit` 截断。
     #[test]
+    fn hidden_panel_keeps_input_within_autoclear_window() {
+        let mut st = visible_manual_panel();
+        st.set_autoclear(Duration::from_secs(60));
+        let base = Instant::now();
+        st.update_at(PanelEvent::InputChanged("hello".into()), base);
+        st.update_at(PanelEvent::Hide, base);
+        st.update_at(
+            PanelEvent::Show { activation_token: None },
+            base + Duration::from_secs(30),
+        );
+        assert_eq!(st.query, "hello");
+    }
+
+    #[test]
+    fn hidden_panel_resets_input_after_autoclear_window() {
+        let mut st = visible_manual_panel();
+        st.set_autoclear(Duration::from_secs(60));
+        let base = Instant::now();
+        st.update_at(PanelEvent::InputChanged("hello".into()), base);
+        st.update_at(PanelEvent::Hide, base);
+        st.update_at(
+            PanelEvent::Show { activation_token: None },
+            base + Duration::from_secs(90),
+        );
+        assert!(st.query.is_empty());
+    }
+
+    #[test]
+    fn zero_autoclear_never_resets() {
+        let mut st = visible_manual_panel();
+        st.set_autoclear(Duration::ZERO);
+        let base = Instant::now();
+        st.update_at(PanelEvent::InputChanged("hello".into()), base);
+        st.update_at(PanelEvent::Hide, base);
+        st.update_at(
+            PanelEvent::Show { activation_token: None },
+            base + Duration::from_secs(86_400),
+        );
+        assert_eq!(st.query, "hello");
+    }
+
+    #[test]
     fn routes_are_truncated_to_result_limit() {
         let mut st = visible_manual_panel();
         st.set_result_limit(2);
@@ -1395,6 +1447,7 @@ mod tests {
     #[test]
     fn resume_within_window_invalidates_old_execution_results() {
         let mut st = visible_manual_panel();
+        st.set_autoclear(Duration::from_secs(10));
         let now = Instant::now();
         let stale_gen = st.generation;
 
@@ -1409,7 +1462,7 @@ mod tests {
         assert_eq!(st.routes.len(), 1);
 
         st.update_at(PanelEvent::Hide, now);
-        // 1s 后重开，仍在 PANEL_RESUME_WINDOW 内（不触发 reset_expired_session）。
+        // 1s 后重开，仍在 10s 自动清空窗口内（不触发 reset_expired_session）。
         // 重开视为新会话：旧候选被清空，不再点亮结果区。
         let actions = st.update_at(
             PanelEvent::Show {
@@ -1447,6 +1500,7 @@ mod tests {
     #[test]
     fn resume_within_window_requeries_and_clears_routes() {
         let mut st = visible_manual_panel();
+        st.set_autoclear(Duration::from_secs(10));
         let now = Instant::now();
 
         st.update_at(PanelEvent::InputChanged("ho".into()), now);
