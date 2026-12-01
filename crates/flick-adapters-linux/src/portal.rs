@@ -94,6 +94,8 @@ struct PortalInner {
     reconnect_attempt: Option<u32>,
     backoff: RecoveryBackoff,
     bind_attempted_in_current_session: bool,
+    /// 当前会话已注册的快捷键绑定快照，供宿主读取系统真实值。
+    bindings: Vec<ShortcutBinding>,
     /// 可能影响当前状态的会话的稳定宿主标识。
     active_portal_session_id: Option<PortalSessionId>,
     /// 每当会话被打开或失效时都会变化。绑定完成操作必须与此代次匹配，
@@ -156,6 +158,7 @@ impl PortalShortcutAdapter {
                 reconnect_attempt: None,
                 backoff: RecoveryBackoff::new(),
                 bind_attempted_in_current_session: false,
+                bindings: Vec::new(),
                 active_portal_session_id: None,
                 session_generation: 0,
                 recovery_generation: 0,
@@ -292,6 +295,7 @@ impl PortalShortcutAdapter {
                 }
                 inner.state = ShortcutState::Bound;
                 inner.shortcut_count = bindings.len() as u32;
+                inner.bindings = bindings.clone();
                 info!(count = bindings.len(), "Portal shortcuts configured");
                 Ok(bindings)
             }
@@ -324,6 +328,56 @@ impl PortalShortcutAdapter {
                 Err(error)
             }
         }
+    }
+
+    /// 返回当前会话已注册的全部快捷键绑定（只读快照）。
+    pub async fn bindings(&self) -> Vec<ShortcutBinding> {
+        self.state.lock().await.bindings.clone()
+    }
+
+    /// 返回 toggle-search 快捷键当前实际注册的触发器；未注册返回 `None`。
+    pub async fn toggle_search_trigger(&self) -> Option<String> {
+        let inner = self.state.lock().await;
+        inner
+            .bindings
+            .iter()
+            .find(|binding| binding.id == toggle_search_shortcut_id())
+            .and_then(|binding| {
+                binding
+                    .actual_trigger
+                    .clone()
+                    .or_else(|| Some(binding.preferred_trigger.clone()))
+            })
+            .filter(|trigger| !trigger.is_empty())
+    }
+
+    /// 关闭当前 Portal 会话以注销本进程注册的全部全局快捷键，但保持适配器可用：
+    /// 之后的 `bind_all` 会重新开会话。
+    ///
+    /// 先清会话身份再关会话，确保 `close_session()` 触发的 `SessionClosed`
+    /// 不会被当成掉线而安排自动恢复。
+    pub async fn release_session(&self) -> Result<PortalSnapshot, ShortcutError> {
+        let _operation = self.operation_lock.lock().await;
+        if self.lifecycle.is_cancelled() {
+            return Err(shutdown_error());
+        }
+        self.invalidate_pending_recovery_locked().await;
+        let snapshot = {
+            let mut inner = self.state.lock().await;
+            if inner.shutting_down {
+                return Err(shutdown_error());
+            }
+            inner.session_generation = inner.session_generation.wrapping_add(1);
+            inner.session_active = false;
+            inner.active_portal_session_id = None;
+            inner.bind_attempted_in_current_session = false;
+            inner.shortcut_count = 0;
+            inner.bindings.clear();
+            inner.state = ShortcutState::Unconfigured;
+            inner.snapshot()
+        };
+        self.client.close_session().await;
+        Ok(snapshot)
     }
 
     /// 显式打开一个新的 Portal 会话并列出当前绑定。
@@ -488,6 +542,7 @@ impl PortalShortcutAdapter {
                         };
                         inner.session_active = true;
                         inner.shortcut_count = session.bindings.len() as u32;
+                        inner.bindings = session.bindings.clone();
                         inner.active_portal_session_id = Some(session.id);
                         inner.reconnect_attempt = None;
                         inner.bind_attempted_in_current_session = false;
