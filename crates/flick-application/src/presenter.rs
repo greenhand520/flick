@@ -257,6 +257,12 @@ impl PanelState {
 
     fn on_show(&mut self, activation_token: Option<String>, now: Instant) -> Vec<PanelAction> {
         let was_visible = self.visible;
+        // 面板重开（含会话过期复位）会丢弃上一会话的在途调用，先请求取消。
+        let mut pending = if was_visible {
+            Vec::new()
+        } else {
+            self.cancel_active_invocation()
+        };
         if self
             .hidden_at
             .is_some_and(|hidden| now.saturating_duration_since(hidden) > PANEL_RESUME_WINDOW)
@@ -276,35 +282,48 @@ impl PanelState {
             self.generation = self.generation.next();
             self.routes.clear();
             self.selection.set_total(0);
-            self.active_invocation = None;
             self.last_outcome = None;
             // 让宿主按当前输入重新查询，重建本会话的候选（快照与展示保持一致）。
             if self.surface_search {
                 // `surface_search` 为真但会话为空时不发 SurfaceEvent（不硬造 id）。
                 if let Some(session_id) = self.surface_session {
                     if !self.query.is_empty() {
-                        return vec![PanelAction::SendToHost(UiToHost::SurfaceEvent {
+                        pending.push(PanelAction::SendToHost(UiToHost::SurfaceEvent {
                             session_id,
                             kind: flick_domain::SurfaceEventKind::SearchChanged {
                                 text: self.query.clone(),
                             },
-                        })];
+                        }));
                     }
                 }
             } else if !self.input.text.is_empty()
                 || !self.input.files.is_empty()
                 || self.input.image.is_some()
             {
-                return vec![PanelAction::SendToHost(UiToHost::QueryChanged {
+                pending.push(PanelAction::SendToHost(UiToHost::QueryChanged {
                     generation: self.generation,
                     input: self.input.clone(),
-                })];
+                }));
             }
-            return vec![];
+            return pending;
         }
 
         // 已可见（例如重复 Show）：沿用当前结果，等新批次到达后替换。
-        vec![]
+        pending
+    }
+
+    /// 取走进行中的调用并生成一条 `Cancel`；没有进行中的调用时返回空。
+    ///
+    /// 取消是协作式的：这里只发出请求，不等待运行时回应。被取消的调用之后会
+    /// 以 `ActionError::Cancelled` 收尾，那时 `active_invocation` 已被清空，
+    /// `on_invocation_completed` 的守卫会丢弃该结果，因此不会弹出错误提示。
+    fn cancel_active_invocation(&mut self) -> Vec<PanelAction> {
+        match self.active_invocation.take() {
+            Some(invocation_id) => {
+                vec![PanelAction::SendToHost(UiToHost::Cancel { invocation_id })]
+            }
+            None => Vec::new(),
+        }
     }
 
     fn on_hide(&mut self, now: Instant) -> Vec<PanelAction> {
@@ -314,6 +333,8 @@ impl PanelState {
             return vec![];
         }
 
+        // 面板关闭后旧调用的结果不再有人接收，先请求取消。
+        let mut actions = self.cancel_active_invocation();
         self.visible = false;
         self.hidden_at = Some(now);
         // 尚未完成的 UI 防抖任务无法取消。使它们的 revision
@@ -321,7 +342,7 @@ impl PanelState {
         self.debounce_revision = self.debounce_revision.wrapping_add(1);
         self.flushed_debounce_revision = None;
 
-        let mut actions = vec![PanelAction::SendToHost(UiToHost::SearchPanelClosed)];
+        actions.push(PanelAction::SendToHost(UiToHost::SearchPanelClosed));
         // Surface 会话随面板隐藏而关闭；清空本地会话状态。
         if let Some(session) = self.surface_session.take() {
             self.surface_search = false;
@@ -375,11 +396,12 @@ impl PanelState {
         // 新一次查询的结果会整批替换旧结果（不再跨批次累积），
         // 因此这里保留旧行避免输入过程中结果区闪烁，等新批次到达后覆盖。
         self.last_outcome = None;
-        self.active_invocation = None;
-
-        vec![PanelAction::StartDebounce {
+        // 新查询取代旧调用：先请求取消，再清空本地跟踪。
+        let mut actions = self.cancel_active_invocation();
+        actions.push(PanelAction::StartDebounce {
             revision: self.debounce_revision,
-        }]
+        });
+        actions
     }
 
     /// 应用一次完整输入快照：文件/图片输入也能推进查询代次并触发防抖。
@@ -404,11 +426,12 @@ impl PanelState {
             self.selection.set_total(0);
         }
         self.last_outcome = None;
-        self.active_invocation = None;
-
-        vec![PanelAction::StartDebounce {
+        // 新输入取代旧调用：先请求取消，再清空本地跟踪。
+        let mut actions = self.cancel_active_invocation();
+        actions.push(PanelAction::StartDebounce {
             revision: self.debounce_revision,
-        }]
+        });
+        actions
     }
 
     fn on_debounce_flush(&mut self, revision: u64) -> Vec<PanelAction> {
@@ -1008,6 +1031,128 @@ mod tests {
             Instant::now(),
         );
         st
+    }
+
+    /// 构造一个「面板可见且有进行中调用」的状态。
+    fn panel_with_active_invocation() -> (PanelState, InvocationId) {
+        let mut st = visible_manual_panel();
+        let invocation_id = InvocationId::new();
+        st.active_invocation = Some(invocation_id);
+        (st, invocation_id)
+    }
+
+    /// 输入变化使旧调用失效：先发 Cancel，再清空本地跟踪。
+    #[test]
+    fn input_change_cancels_active_invocation() {
+        let (mut st, invocation_id) = panel_with_active_invocation();
+
+        let actions = st.update_at(PanelEvent::InputChanged("ho".into()), Instant::now());
+
+        assert!(
+            actions.contains(&PanelAction::SendToHost(UiToHost::Cancel { invocation_id })),
+            "expected Cancel, got {actions:?}"
+        );
+        assert_eq!(st.active_invocation, None);
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, PanelAction::StartDebounce { .. })),
+            "debounce must still start"
+        );
+    }
+
+    /// 附件输入同样要取消旧调用。
+    #[test]
+    fn captured_input_cancels_active_invocation() {
+        let (mut st, invocation_id) = panel_with_active_invocation();
+        let file = FileInput {
+            uri: "file:///tmp/a.txt".into(),
+            display_name: "a.txt".into(),
+            extension: Some("txt".into()),
+            is_dir: false,
+            mime: Some("text/plain".into()),
+        };
+
+        let actions = st.update_at(
+            PanelEvent::InputCaptured(SearchInputSnapshot::files(vec![file], InputSource::DragDrop)),
+            Instant::now(),
+        );
+
+        assert!(
+            actions.contains(&PanelAction::SendToHost(UiToHost::Cancel { invocation_id })),
+            "expected Cancel, got {actions:?}"
+        );
+        assert_eq!(st.active_invocation, None);
+    }
+
+    /// 隐藏面板时取消在途调用，同时照常上报关闭。
+    #[test]
+    fn hide_cancels_active_invocation() {
+        let (mut st, invocation_id) = panel_with_active_invocation();
+
+        let actions = st.update_at(PanelEvent::Hide, Instant::now());
+
+        assert!(
+            actions.contains(&PanelAction::SendToHost(UiToHost::Cancel { invocation_id })),
+            "expected Cancel, got {actions:?}"
+        );
+        assert!(actions.contains(&PanelAction::SendToHost(UiToHost::SearchPanelClosed)));
+        assert_eq!(st.active_invocation, None);
+    }
+
+    /// Esc 走同一条隐藏路径，也要取消。
+    #[test]
+    fn escape_cancels_active_invocation() {
+        let (mut st, invocation_id) = panel_with_active_invocation();
+
+        let actions = st.update_at(PanelEvent::EscapePressed, Instant::now());
+
+        assert!(
+            actions.contains(&PanelAction::SendToHost(UiToHost::Cancel { invocation_id })),
+            "expected Cancel, got {actions:?}"
+        );
+        assert_eq!(st.active_invocation, None);
+    }
+
+    /// 面板重开视为新会话：上一会话的在途调用必须取消。
+    #[test]
+    fn reopen_cancels_active_invocation() {
+        let (mut st, invocation_id) = panel_with_active_invocation();
+        let now = Instant::now();
+        st.update_at(PanelEvent::Hide, now);
+        st.active_invocation = Some(invocation_id);
+
+        let actions = st.update_at(
+            PanelEvent::Show {
+                activation_token: None,
+            },
+            now + Duration::from_secs(1),
+        );
+
+        assert!(
+            actions.contains(&PanelAction::SendToHost(UiToHost::Cancel { invocation_id })),
+            "expected Cancel on reopen, got {actions:?}"
+        );
+        assert_eq!(st.active_invocation, None);
+    }
+
+    /// 没有进行中的调用时不得凭空发 Cancel。
+    #[test]
+    fn no_cancel_without_active_invocation() {
+        let mut st = visible_manual_panel();
+
+        for event in [
+            PanelEvent::InputChanged("ho".into()),
+            PanelEvent::EscapePressed,
+        ] {
+            let actions = st.update_at(event, Instant::now());
+            assert!(
+                !actions
+                    .iter()
+                    .any(|a| matches!(a, PanelAction::SendToHost(UiToHost::Cancel { .. }))),
+                "unexpected Cancel: {actions:?}"
+            );
+        }
     }
 
     /// 展示列表应被 `search.result_limit` 截断。
