@@ -114,9 +114,12 @@ impl AppState {
                 return vec![Effect::Send(UiToHost::HomeRequest { request_id })];
             }
             // 主页条目直接执行：主页没有查询代次，因此走独立消息而不是 `Invoke`。
+            // 仍要登记 `active_invocation`，否则 presenter 会把完成结果当成过期调用丢弃。
             UiEvent::InvokeHomeAction(action_id) => {
+                let invocation_id = flick_domain::InvocationId::new();
+                self.panel.active_invocation = Some(invocation_id);
                 return vec![Effect::Send(UiToHost::InvokeAction {
-                    invocation_id: flick_domain::InvocationId::new(),
+                    invocation_id,
                     action_id,
                 })];
             }
@@ -149,10 +152,23 @@ impl AppState {
                     HostToUi::InvocationCompleted {
                         invocation_id,
                         outcome,
-                    } => PanelEvent::InvocationCompleted {
-                        invocation_id,
-                        outcome,
-                    },
+                    } => {
+                        // 主页执行的动作若产生了要展示的结果（Surface / 缺参），
+                        // 必须切回搜索视图，否则结果落在主页背后看不见。
+                        if self.view == PanelView::Home
+                            && matches!(
+                                outcome,
+                                ActionOutcome::OpenSurface { .. } | ActionOutcome::NeedsInput { .. }
+                            )
+                        {
+                            self.view = PanelView::Search;
+                            self.home.scroll = 0.0;
+                        }
+                        PanelEvent::InvocationCompleted {
+                            invocation_id,
+                            outcome,
+                        }
+                    }
                     HostToUi::RuntimeStatus(status) => PanelEvent::RuntimeStatus(status),
                     HostToUi::SurfaceUpdated {
                         session_id,
@@ -609,6 +625,48 @@ mod tests {
             effects.as_slice(),
             [Effect::Send(UiToHost::HomeRequest { request_id: 1 })]
         ));
+    }
+
+    /// 主页条目执行后必须登记 `active_invocation`，否则完成结果会被
+    /// presenter 的「过期调用」守卫丢弃（主页没有查询代次，只能靠这里登记）。
+    #[test]
+    fn home_action_records_active_invocation() {
+        let mut s = state();
+        s.panel.visible = true;
+        s.view = PanelView::Home;
+        let effects = s.update(UiEvent::InvokeHomeAction(ActionId::from_static(
+            "demo.action",
+        )));
+        let [Effect::Send(UiToHost::InvokeAction {
+            invocation_id,
+            action_id,
+        })] = effects.as_slice()
+        else {
+            panic!("expected InvokeAction, got {effects:?}");
+        };
+        assert_eq!(action_id.as_str(), "demo.action");
+        assert_eq!(s.panel.active_invocation, Some(*invocation_id));
+    }
+
+    /// 主页执行动作后，完成结果要回到搜索视图，Surface 才能被看见。
+    #[test]
+    fn home_action_completion_returns_to_search() {
+        let mut s = state();
+        s.panel.visible = true;
+        s.view = PanelView::Home;
+        let effects = s.update(UiEvent::InvokeHomeAction(ActionId::from_static(
+            "demo.action",
+        )));
+        let [Effect::Send(UiToHost::InvokeAction { invocation_id, .. })] = effects.as_slice()
+        else {
+            panic!("expected InvokeAction");
+        };
+        s.update(UiEvent::Host(HostToUi::InvocationCompleted {
+            invocation_id: *invocation_id,
+            outcome: surface_outcome(true),
+        }));
+        assert_eq!(s.view, PanelView::Search);
+        assert!(active_surface(&s.panel).is_some());
     }
 
     /// Esc 在主页先回搜索页，再按一次才隐藏面板。
