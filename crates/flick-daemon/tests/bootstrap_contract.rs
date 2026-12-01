@@ -756,3 +756,101 @@ async fn headless_event_worker_tolerates_home_messages() {
     handle.await.unwrap();
     assert!(!cancel.is_cancelled());
 }
+
+// ─── Busy 错误码端到端 ──────────────────────────────────────────────────────
+
+/// 直接返回 `ActionError::Busy` 的处理器，用于验证 IPC 错误码映射。
+struct BusyHandler;
+
+#[async_trait]
+impl flick_plugin::ActionHandler for BusyHandler {
+    async fn invoke(
+        &self,
+        request: ActionRequest,
+        _ctx: PluginContext,
+    ) -> Result<ActionOutcome, ActionError> {
+        Err(ActionError::Busy {
+            action_id: request.action_id.to_string(),
+        })
+    }
+}
+
+/// 注册单个 Busy 动作的插件。
+struct BusyPlugin;
+
+impl flick_plugin::Plugin for BusyPlugin {
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest {
+            id: "flick.test.busy".into(),
+            name: "Busy".into(),
+            author: "Flick".into(),
+            version: "1.0.0".into(),
+            kind: PluginKind::BuiltInRust,
+            keywords: vec![],
+            icon: None,
+            profile: PluginProfile::default(),
+            permissions: vec![],
+            plugin_dependencies: vec![],
+            settings: vec![],
+            surfaces: vec![],
+            supported_os: vec![],
+            supported_architectures: vec![],
+            needs_search: false,
+            capabilities: vec![],
+            capability_dependencies: vec![],
+        }
+    }
+
+    fn actions(&self) -> Vec<flick_plugin::ActionSpec> {
+        let mut descriptor = ActionDescriptor::new(
+            ActionId::from_static("flick.test.busy.v1.act"),
+            "占用中",
+            vec![],
+            ConcurrencyPolicy::Exclusive,
+        );
+        descriptor.supported_inputs = vec![InputType::None];
+        vec![flick_plugin::ActionSpec {
+            descriptor,
+            handler: Arc::new(BusyHandler),
+        }]
+    }
+}
+
+#[tokio::test]
+async fn busy_action_maps_to_busy_ipc_code() {
+    let (coordinator, runtime, _events) = build_test_stack().await;
+    runtime.register_plugin(&BusyPlugin).await.unwrap();
+    runtime.activate_all_plugins().await;
+
+    let runtime = Arc::new(TestRuntimeAdapter { runtime }) as Arc<dyn RuntimePort>;
+    let (intent_tx, _intent_rx) = mpsc::unbounded_channel();
+    let dispatcher = bootstrap::DaemonIpcDispatcher {
+        invocation: flick_application::invocation::InvocationService::new(Arc::clone(&runtime)),
+        runtime,
+        settings: None,
+        coordinator,
+        intent_tx,
+        portal: None,
+        hotkeys: None,
+        hotkey_store: None,
+        socket_path: std::path::PathBuf::from("/tmp/flick-busy-test.sock"),
+        lifecycle: lifecycle::DaemonLifecycle::new(),
+    };
+
+    let result = dispatcher
+        .dispatch(IpcCommand::Invoke {
+            target: InvocationTarget::action_with_input(
+                ActionId::from_static("flick.test.busy.v1.act"),
+                ActionInput::none(),
+            ),
+        })
+        .await;
+
+    match result {
+        IpcResult::Error { code, message } => {
+            assert_eq!(code, IpcErrorCode::Busy, "Busy 应映射为 busy 错误码");
+            assert_eq!(message, "This action is already running.");
+        }
+        other => panic!("expected busy error, got {other:?}"),
+    }
+}
