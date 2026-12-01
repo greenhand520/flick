@@ -409,7 +409,7 @@ async fn shortcuts_configure_awaits_portal_and_returns_bound_state_without_showi
         }
         other => panic!("expected shortcut configuration success, got {other:?}"),
     }
-    assert_eq!(fake.bind_triggers(), vec!["Alt+Space"]);
+    assert_eq!(fake.bind_triggers(), vec!["ALT+space"]);
     assert!(
         events.try_recv().is_err(),
         "configure must not show the panel"
