@@ -131,6 +131,11 @@ impl AppState {
                         self.panel.set_result_limit(limit);
                         return Vec::new();
                     }
+                    // 主页消息在 Task 10 接入（`view: PanelView` / `home: HomeState`
+                    // 尚未落地）；此处先保证匹配穷尽，暂不产生任何效果。
+                    HostToUi::HomeSnapshot { .. }
+                    | HostToUi::HomeSnapshotFailed { .. }
+                    | HostToUi::SettingsChanged { .. } => return Vec::new(),
                     HostToUi::Shutdown => unreachable!("handled above"),
                 };
                 self.apply_panel_event(panel_event)
