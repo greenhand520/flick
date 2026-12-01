@@ -11,6 +11,7 @@ pub mod catalog;
 pub mod descriptor;
 pub mod error;
 pub mod execution;
+pub mod home;
 pub mod host;
 pub mod hotkey;
 pub mod id;
@@ -48,6 +49,9 @@ pub use catalog::{
 pub use descriptor::{ActionMetadata, SearchProviderDescriptor, SurfaceDescriptor};
 pub use error::ActionError;
 pub use execution::{ActionSource, ExecutionEventKind, ExecutionItem};
+pub use home::{
+    ActionEntry, HomeSnapshot, PluginSize, PluginUsage, RecentEntry, SettingsPageEntry,
+};
 pub use host::HostInfo;
 pub use hotkey::{HotkeyBinding, HotkeyBindingId, HotkeyError, normalize_shortcut};
 pub use id::{ActionId, InvocationId, QueryGeneration, SurfaceSessionId};
