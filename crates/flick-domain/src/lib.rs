@@ -19,6 +19,7 @@ pub mod input;
 pub mod invocation;
 pub mod paths;
 pub mod plugin;
+pub mod provider;
 pub mod route;
 pub mod schema;
 pub mod search;
@@ -64,6 +65,7 @@ pub use input::{
 };
 pub use paths::{NoopPaths, PluginPaths};
 pub use plugin::*;
+pub use provider::SearchProvider;
 pub use route::{MatchField, RouteItem, RouteItemKey, RouteItemKind};
 pub use schema::{IconRef, InputField, InputFieldKind, InputSchema};
 pub use search::{SearchHighlight, SearchRequest, SearchResult, SearchScope};

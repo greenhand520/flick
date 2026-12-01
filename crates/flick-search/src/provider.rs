@@ -1,22 +1,16 @@
 //! SearchProvider 注册表：动态搜索来源（应用列表、网页搜索等）的登记处。
 //!
-//! 这里只登记「能力」——descriptor + 实现句柄，不缓存任何结果。
-//! 何时调用、并发多少、超时多久由 `flick-application` 的协调器决定。
+//! trait 本身定义在 `flick-domain`（插件契约层只依赖它，不能被追拉入拼音引擎）；
+//! 这里只保留宿主侧的运行时容器——登记「能力」（descriptor + 实现句柄），
+//! 不缓存任何结果。何时调用、并发多少、超时多久由 `flick-runtime` /
+//! `flick-application` 决定。
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use flick_domain::{InputContext, SearchProviderDescriptor, SearchResult};
+use flick_domain::{InputContext, SearchProviderDescriptor};
 
-/// 动态搜索来源：由插件实现，返回自带调用目标的结果。
-#[async_trait::async_trait]
-pub trait SearchProvider: Send + Sync {
-    /// Provider 的静态描述（id / 触发词 / 上限等）。
-    fn descriptor(&self) -> &SearchProviderDescriptor;
-
-    /// 执行一次搜索。实现方必须自行保证及时返回，并尊重取消语义。
-    async fn search(&self, context: &InputContext) -> Vec<SearchResult>;
-}
+pub use flick_domain::SearchProvider;
 
 /// Provider 注册表：Provider id → 实现句柄。
 #[derive(Default, Clone)]
@@ -84,6 +78,7 @@ impl ProviderRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flick_domain::SearchResult;
     use flick_domain::{InputSource, SearchInputSnapshot};
 
     struct StubProvider {
