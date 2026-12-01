@@ -130,6 +130,14 @@ pub struct UiTheme {
     pub border: (u8, u8, u8, u8),
     /// 阴影颜色；当前面板不画 shadow，保留给后续样式使用。
     pub shadow: (u8, u8, u8, u8),
+    /// 条形图「数据」段颜色。
+    pub chart_data: (u8, u8, u8, u8),
+    /// 条形图「缓存」段颜色。
+    pub chart_cache: (u8, u8, u8, u8),
+    /// 条形图「临时」段颜色。
+    pub chart_tmp: (u8, u8, u8, u8),
+    /// 条形图「插件本体」段颜色。
+    pub chart_body: (u8, u8, u8, u8),
 }
 
 /// 解析某模式的调色板与尺寸。
@@ -146,6 +154,10 @@ pub fn resolve(mode: ThemeMode) -> (UiTheme, Metrics) {
             hover_bg: (255, 255, 255, 20),     // rgba(255,255,255,.08)
             border: (255, 255, 255, 26),       // rgba(255,255,255,.10)
             shadow: (0, 0, 0, 87),             // rgba(0,0,0,.34)
+            chart_data: (76, 141, 255, 255),   // #4C8DFF
+            chart_cache: (63, 185, 80, 255),   // #3FB950
+            chart_tmp: (210, 153, 34, 255),    // #D29922
+            chart_body: (139, 92, 246, 255),   // #8B5CF6
         },
         ThemeMode::Light => UiTheme {
             panel_bg: (250, 250, 252, 250),  // 近不透明浅色
@@ -157,6 +169,10 @@ pub fn resolve(mode: ThemeMode) -> (UiTheme, Metrics) {
             hover_bg: (0, 0, 0, 13),         // rgba(0,0,0,.05)
             border: (0, 0, 0, 26),           // rgba(0,0,0,.10)
             shadow: (0, 0, 0, 51),           // rgba(0,0,0,.20)
+            chart_data: (47, 111, 224, 255), // #2F6FE0
+            chart_cache: (46, 158, 67, 255), // #2E9E43
+            chart_tmp: (181, 123, 18, 255),  // #B57B12
+            chart_body: (113, 69, 214, 255), // #7145D6
         },
     };
     (theme, metrics)
@@ -178,5 +194,25 @@ mod tests {
         let (light, _) = resolve(ThemeMode::Light);
         assert_eq!(dark.panel_bg, (20, 20, 24, 250));
         assert_eq!(light.panel_bg, (250, 250, 252, 250));
+    }
+
+    /// 图表四色必须深浅两套都给出，且互不相同（否则条形图分段不可辨）。
+    #[test]
+    fn chart_colors_are_distinct_in_both_modes() {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let (theme, _) = resolve(mode);
+            let colors = [
+                theme.chart_data,
+                theme.chart_cache,
+                theme.chart_tmp,
+                theme.chart_body,
+            ];
+            for (index, color) in colors.iter().enumerate() {
+                assert!(color.3 > 0, "{mode:?} chart color {index} is transparent");
+                for other in colors.iter().skip(index + 1) {
+                    assert_ne!(color, other, "{mode:?} chart colors {index} collide");
+                }
+            }
+        }
     }
 }
