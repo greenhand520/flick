@@ -130,6 +130,11 @@ async fn fake_host(
             }
             // demo 不持久化主题。
             UiToHost::SetTheme { .. } => {}
+            // demo 不实现主页。
+            UiToHost::HomeRequest { .. }
+            | UiToHost::InvokeAction { .. }
+            | UiToHost::SetSetting { .. }
+            | UiToHost::ResetSetting { .. } => {}
         }
     }
 }

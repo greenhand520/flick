@@ -128,10 +128,29 @@ fn ui_to_host_round_trips() {
             item_id: Some("app:firefox".into()),
             event: ExecutionEventKind::Activate,
         },
+        UiToHost::HomeRequest { request_id: 7 },
+        UiToHost::InvokeAction {
+            invocation_id: InvocationId::new(),
+            action_id: ActionId::from_static("flick.builtin.echo.v1.echo"),
+        },
+        UiToHost::SetSetting {
+            key: flick_domain::SettingKey::new(
+                flick_domain::SettingNamespace::Core,
+                "search.result_limit",
+            ),
+            value: flick_domain::SettingValue::Integer(20),
+        },
+        UiToHost::ResetSetting {
+            key: flick_domain::SettingKey::new(
+                flick_domain::SettingNamespace::Core,
+                "theme.mode",
+            ),
+        },
     ];
     for msg in messages {
         let json = serde_json::to_string(&msg).unwrap();
-        let _back: UiToHost = serde_json::from_str(&json).unwrap();
+        let back: UiToHost = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, msg);
     }
 }
 
@@ -144,10 +163,22 @@ fn host_to_ui_round_trips() {
         HostToUi::HideSearchPanel,
         HostToUi::Shutdown,
         HostToUi::RuntimeStatus(RuntimeStatus::Running),
+        HostToUi::HomeSnapshot {
+            request_id: 3,
+            snapshot: flick_domain::HomeSnapshot::default(),
+        },
+        HostToUi::HomeSnapshotFailed {
+            request_id: 4,
+            message: "boom".into(),
+        },
+        HostToUi::SettingsChanged {
+            namespace: "core".into(),
+        },
     ];
     for msg in messages {
         let json = serde_json::to_string(&msg).unwrap();
-        let _back: HostToUi = serde_json::from_str(&json).unwrap();
+        let back: HostToUi = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, msg);
     }
 }
 
