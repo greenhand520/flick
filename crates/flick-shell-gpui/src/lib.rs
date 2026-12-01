@@ -20,6 +20,7 @@ use gpui_kit::layer_shell::{
     Anchor, KeyboardInteractivity, Layer, LayerShellNotSupportedError, LayerShellOptions,
 };
 use gpui_kit::*;
+use std::time::Duration;
 use tokio::sync::mpsc;
 
 /// 在应用线程上销毁窗口（忽略句柄已失效的情况）。
@@ -165,8 +166,7 @@ fn open_panel_window(
     detach_tx: mpsc::UnboundedSender<(DetachPayload, ThemeMode)>,
     theme_tx: mpsc::UnboundedSender<ThemeMode>,
     clipboard_watch: clipboard_watch::ClipboardWatch,
-    initial: ThemeMode,
-    result_limit: usize,
+    config: ShellConfig,
     native_surfaces: std::sync::Arc<flick_ui::native::NativeSurfaceRegistry>,
 ) -> Result<AnyWindowHandle, String> {
     // GNOME/Wayland 下 `primary_display()` 在窗口创建前可能返回 None；此时退回
@@ -226,8 +226,7 @@ fn open_panel_window(
                 detach_tx1,
                 theme_tx1,
                 clipboard_watch1,
-                initial,
-                result_limit,
+                config,
                 native_surfaces1,
                 window,
                 cx,
@@ -271,8 +270,7 @@ fn open_panel_window(
                         detach_tx,
                         theme_tx,
                         clipboard_watch,
-                        initial,
-                        result_limit,
+                        config,
                         native_surfaces2,
                         window,
                         cx,
@@ -409,12 +407,20 @@ pub fn run_with_theme(
 }
 
 /// 外壳启动配置（由守护进程从设置系统读出后传入）。
+///
+/// 整体 `Copy`，便于在事件泵里维护一份「当前生效值」并在热更新时整体替换。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShellConfig {
     /// 初始主题模式。
     pub theme: ThemeMode,
     /// 结果区一次展示的最大条数（`core.search.result_limit`）。
     pub result_limit: usize,
+    /// 是否在搜索框下方显示最近使用一行（`core.search.show_recent`）。
+    pub show_recent: bool,
+    /// 自动粘贴窗口（`core.search.autopaste_secs`）；`ZERO` 表示关闭。
+    pub autopaste: Duration,
+    /// 自动清空窗口（`core.search.autoclear_minutes`）；`ZERO` 表示永不自动清空。
+    pub autoclear: Duration,
 }
 
 impl Default for ShellConfig {
@@ -422,6 +428,9 @@ impl Default for ShellConfig {
         Self {
             theme: ThemeMode::Dark,
             result_limit: flick_application::presenter::DEFAULT_RESULT_LIMIT,
+            show_recent: true,
+            autopaste: Duration::from_secs(6),
+            autoclear: Duration::from_secs(60),
         }
     }
 }
@@ -433,8 +442,8 @@ pub fn run_with_config(
     config: ShellConfig,
     native_surfaces: std::sync::Arc<flick_ui::native::NativeSurfaceRegistry>,
 ) {
-    let initial = config.theme;
-    let result_limit = config.result_limit;
+    // 当前生效配置：窗口重建时用最新值。
+    let mut current_config = config;
     application()
         // 主页导航用到 `puzzle`/`keyboard`/`list-checks`，它们不在默认的 106 图标组件包里，
         // 因此注册全量 Lucide 图标包（1830 个），避免 debug 下刷 `warn_missing_icon`。
@@ -447,7 +456,7 @@ pub fn run_with_config(
             let clipboard_watch = clipboard_watch::ClipboardWatch::start(cx);
             // 让 gpui-kit 组件（Input/Label 等）使用与面板一致的暗/亮主题。
             component::Theme::change(
-                match initial {
+                match current_config.theme {
                     ThemeMode::Dark => component::ThemeMode::Dark,
                     ThemeMode::Light => component::ThemeMode::Light,
                 },
@@ -483,10 +492,6 @@ pub fn run_with_config(
             let close_tx_open = close_tx.clone();
             let (theme_tx, mut theme_rx) = mpsc::unbounded_channel::<ThemeMode>();
             let theme_tx_open = theme_tx.clone();
-            // 新开窗口（面板/独立窗口）都用当前主题；面板内切换后更新。
-            let mut current_theme = initial;
-            // 结果条数上限可被设置系统热更新；新窗口也用最新值。
-            let mut current_limit = result_limit;
 
             // 应用级宿主事件泵（与窗口解耦）：窗口销毁后它仍存活，可再创建新窗口。
             cx.spawn(async move |cx: &mut AsyncApp| {
@@ -532,8 +537,7 @@ pub fn run_with_config(
                                                 detach_tx_open.clone(),
                                                 theme_tx_open.clone(),
                                                 clipboard_watch.clone(),
-                                                current_theme,
-                                                current_limit,
+                                                current_config,
                                                 native_surfaces.clone(),
                                             )
                                         }) {
@@ -644,7 +648,7 @@ pub fn run_with_config(
                                     let _ = theme_tx_open.send(mode.into());
                                 }
                                 HostToUi::ResultLimitChanged { limit } => {
-                                    current_limit = limit;
+                                    current_config.result_limit = limit;
                                     if let Some(h) = handle {
                                         let _ = cx.update(|app| {
                                             let _ = h.update(app, |anyview, _, app2| {
@@ -657,6 +661,36 @@ pub fn run_with_config(
                                         });
                                     }
                                 }
+                                HostToUi::ShowRecentChanged { enabled } => {
+                                    current_config.show_recent = enabled;
+                                    if let Some(h) = handle {
+                                        dispatch_panel_event(
+                                            cx,
+                                            h,
+                                            HostToUi::ShowRecentChanged { enabled },
+                                        );
+                                    }
+                                }
+                                HostToUi::AutoPasteChanged { window } => {
+                                    current_config.autopaste = window;
+                                    if let Some(h) = handle {
+                                        dispatch_panel_event(
+                                            cx,
+                                            h,
+                                            HostToUi::AutoPasteChanged { window },
+                                        );
+                                    }
+                                }
+                                HostToUi::AutoClearChanged { window } => {
+                                    current_config.autoclear = window;
+                                    if let Some(h) = handle {
+                                        dispatch_panel_event(
+                                            cx,
+                                            h,
+                                            HostToUi::AutoClearChanged { window },
+                                        );
+                                    }
+                                }
                                 other => {
                                     if let Some(h) = handle {
                                         dispatch_panel_event(cx, h, other.clone());
@@ -666,7 +700,6 @@ pub fn run_with_config(
                         }
                         maybe = detach_rx.recv() => {
                             if let Some((payload, theme)) = maybe {
-                                current_theme = theme;
                                 let session_id = payload.session_id;
                                 match cx.update(|app| {
                                     open_detached_window(
@@ -696,7 +729,7 @@ pub fn run_with_config(
                         }
                         maybe = theme_rx.recv() => {
                             if let Some(mode) = maybe {
-                                current_theme = mode;
+                                current_config.theme = mode;
                                 if let Some(h) = handle {
                                     let _ = cx.update(|app| {
                                         let _ = h.update(app, |anyview, _, app2| {
