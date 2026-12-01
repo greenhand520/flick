@@ -124,6 +124,11 @@ impl Plugin for WebSearchPlugin {
             handler: Arc::new(WebSearchHandler),
         }]
     }
+
+    /// 插件自带的动态搜索来源：触发词 `duck` 命中时返回一行网页搜索候选。
+    fn search_providers(&self) -> Vec<Arc<dyn SearchProvider>> {
+        vec![Arc::new(WebSearchProvider::default())]
+    }
 }
 
 /// 动态搜索来源：触发词为 `duck`，命中后返回一行「搜索」候选。
@@ -197,6 +202,15 @@ mod tests {
             rows[0].target,
             flick_domain::InvocationTarget::Action { .. }
         ));
+    }
+
+    /// 插件把 Provider 交给宿主：默认方法被覆盖后应返回一个 DuckDuckGo Provider。
+    #[test]
+    fn web_search_plugin_exposes_one_provider() {
+        let providers = WebSearchPlugin.search_providers();
+        assert_eq!(providers.len(), 1);
+        assert_eq!(providers[0].descriptor().id, WEB_SEARCH_PROVIDER_ID);
+        assert_eq!(providers[0].descriptor().trigger.as_deref(), Some("duck"));
     }
 
     /// 极简阻塞执行器：测试内不引入 tokio。

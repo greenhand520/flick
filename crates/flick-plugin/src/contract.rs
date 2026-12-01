@@ -10,7 +10,8 @@ use async_trait::async_trait;
 use flick_domain::settings::ConfigSnapshot;
 use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionOutcome, ActionRequest, ExecutionEventKind,
-    PluginContext, PluginManifest, SurfaceContent, SurfaceEventKind, SurfaceSessionId,
+    PluginContext, PluginManifest, SearchProvider, SurfaceContent, SurfaceEventKind,
+    SurfaceSessionId,
 };
 
 /// 每个注册的 Action 所实现的 trait。
@@ -196,6 +197,16 @@ pub trait Plugin: Send + Sync {
                 .collect(),
             None => Vec::new(),
         }
+    }
+
+    /// 该插件提供的动态搜索来源；默认无。
+    ///
+    /// 返回的实例会被宿主**长期持有**（注册后直到插件被注销），因此实现方必须
+    /// 返回无副作用的稳定实例：不要在方法里做 I/O、读配置、扫描目录或启动后台任务。
+    /// 真正的一次性初始化应放在 [`PluginLifecycle::activate`] 里——`register_plugin`
+    /// 持有注册表写锁，慢初始化会拖住整个启动。
+    fn search_providers(&self) -> Vec<Arc<dyn SearchProvider>> {
+        Vec::new()
     }
 }
 
