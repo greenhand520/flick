@@ -11,7 +11,7 @@ use flick_application::coordinator::ApplicationCoordinator;
 use flick_application::hotkeys::HotkeyService;
 use flick_application::invocation::InvocationService;
 use flick_application::ports::{HostEventSink, RuntimePort};
-use flick_data::{HotkeyStore, StorageManager};
+use flick_data::{HotkeyStore, StorageManager, dir_size};
 use flick_domain::*;
 use flick_ipc::message::*;
 use flick_ipc::server::IpcServer;
@@ -680,25 +680,6 @@ pub fn spawn_retention_worker(
     })
 }
 
-/// 目录总大小（字节）；读取失败的文件按 0 计。
-pub fn dir_size(path: &Path) -> u64 {
-    let mut total = 0u64;
-    let Ok(entries) = std::fs::read_dir(path) else {
-        return 0;
-    };
-    for entry in entries.flatten() {
-        let Ok(metadata) = entry.metadata() else {
-            continue;
-        };
-        if metadata.is_dir() {
-            total = total.saturating_add(dir_size(&entry.path()));
-        } else {
-            total = total.saturating_add(metadata.len());
-        }
-    }
-    total
-}
-
 /// 解析设置键；失败时返回统一的 `InvalidInput` IPC 错误。
 fn parse_setting_key(key: &str) -> Result<SettingKey, IpcResult> {
     SettingKey::parse(key).map_err(|error| IpcResult::Error {
@@ -1302,17 +1283,6 @@ mod init_settings_tests {
         }
         let config = shell_config_at(dirs, keys);
         assert_eq!(config.result_limit, 7);
-    }
-
-    #[test]
-    fn dir_size_accumulates_nested_files() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        std::fs::write(root.join("a.bin"), vec![0u8; 10]).unwrap();
-        std::fs::create_dir_all(root.join("nested")).unwrap();
-        std::fs::write(root.join("nested").join("b.bin"), vec![0u8; 32]).unwrap();
-        assert_eq!(dir_size(root), 42);
-        assert_eq!(dir_size(&root.join("missing")), 0);
     }
 
     fn adapter_service(temp: &tempfile::TempDir) -> Arc<SettingsService> {

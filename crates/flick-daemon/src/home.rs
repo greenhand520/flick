@@ -1,0 +1,263 @@
+//! 主页快照聚合服务。
+//!
+//! 设计文档《主页与统一搜索框设计》§8：主页需要的插件、动作、快捷键、
+//! 设置、最近使用与数据目录由宿主一次性聚合成 [`HomeSnapshot`]，
+//! 外壳只负责渲染，不直接访问文件系统或设置库。
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use flick_application::invocation::InvocationService;
+use flick_domain::{
+    ActionEntry, HomeSnapshot, PluginCatalog, PluginSize, PluginUsage, RecentEntry,
+    SettingsPageEntry, SettingNamespace, SettingSchema, SettingSnapshot, UsageStore,
+};
+use flick_runtime::ActionRuntime;
+use flick_settings::SettingsService;
+
+use flick_data::dir_size;
+
+/// 主页快照里「最近使用」保留的条数。
+pub const HOME_RECENT_LIMIT: usize = 8;
+
+/// 主页快照聚合器；字段全部为只读依赖，方法可并发调用。
+pub struct HomeService {
+    /// 动作与插件目录的唯一来源。
+    runtime: Arc<ActionRuntime>,
+    /// 复用统一调用链路执行主页条目。
+    invocation: InvocationService,
+    /// 设置系统；未初始化时为 `None`（偏好设置页显示空态）。
+    settings: Option<Arc<SettingsService>>,
+    /// 数据目录，用于统计插件体积与展示四个根路径。
+    dirs: flick_data::DataDirectories,
+    /// 全局快捷键存储。
+    hotkeys: Arc<flick_data::HotkeyStore>,
+    /// 使用统计，用于「最近使用」。
+    usage: Arc<dyn UsageStore>,
+}
+
+impl HomeService {
+    /// 组装服务。
+    pub fn new(
+        runtime: Arc<ActionRuntime>,
+        invocation: InvocationService,
+        settings: Option<Arc<SettingsService>>,
+        dirs: flick_data::DataDirectories,
+        hotkeys: Arc<flick_data::HotkeyStore>,
+        usage: Arc<dyn UsageStore>,
+    ) -> Self {
+        Self {
+            runtime,
+            invocation,
+            settings,
+            dirs,
+            hotkeys,
+            usage,
+        }
+    }
+
+    /// 聚合一次完整快照。
+    ///
+    /// 目录体积统计是阻塞 IO，统一丢进 `spawn_blocking`，避免卡住 UI 工作线程。
+    pub async fn snapshot(&self) -> Result<HomeSnapshot, String> {
+        let catalog = self.runtime.catalog_snapshot();
+        let plugin_ids = catalog.plugin_ids();
+
+        // 先把插件 id 与目录三元组收集出来，再一次性丢给阻塞线程池。
+        let mut targets: Vec<(String, std::path::PathBuf, std::path::PathBuf, std::path::PathBuf)> =
+            Vec::with_capacity(plugin_ids.len());
+        for plugin_id in &plugin_ids {
+            let data = self.dirs.plugin_dir(plugin_id).map_err(|e| e.to_string())?;
+            let cache = self
+                .dirs
+                .plugin_cache_dir(plugin_id)
+                .map_err(|e| e.to_string())?;
+            let tmp = self
+                .dirs
+                .plugin_tmp_dir(plugin_id)
+                .map_err(|e| e.to_string())?;
+            targets.push((plugin_id.clone(), data, cache, tmp));
+        }
+        let sizes = tokio::task::spawn_blocking(move || {
+            let mut sizes: BTreeMap<String, PluginSize> = BTreeMap::new();
+            for (plugin_id, data, cache, tmp) in targets {
+                sizes.insert(
+                    plugin_id,
+                    PluginSize {
+                        data: dir_size(&data),
+                        cache: dir_size(&cache),
+                        tmp: dir_size(&tmp),
+                        // 插件本体（二进制/资源）当前不由宿主管理，恒为 0。
+                        body: 0,
+                    },
+                );
+            }
+            sizes
+        })
+        .await
+        .map_err(|error| format!("size scan failed: {error}"))?;
+
+        let mut plugins: Vec<PluginUsage> = Vec::with_capacity(plugin_ids.len());
+        let mut actions: Vec<ActionEntry> = Vec::new();
+        for plugin_id in &plugin_ids {
+            let Some(contributions) = catalog.contributions(plugin_id) else {
+                continue;
+            };
+            plugins.push(PluginUsage {
+                plugin_id: plugin_id.clone(),
+                name: contributions.name.clone(),
+                version: contributions.version.clone(),
+                author: contributions.author.clone(),
+                action_count: contributions.actions.len(),
+                surface_count: contributions.surfaces.len(),
+                size: sizes.get(plugin_id).copied().unwrap_or_default(),
+            });
+            for metadata in &contributions.actions {
+                actions.push(ActionEntry {
+                    action_id: metadata.id.clone(),
+                    title: metadata.title.clone(),
+                    plugin_id: plugin_id.clone(),
+                });
+            }
+        }
+        // 概览条形图按总占用从大到小；同分时按 id 保证顺序稳定。
+        plugins.sort_by(|a, b| {
+            b.size
+                .total()
+                .cmp(&a.size.total())
+                .then_with(|| a.plugin_id.cmp(&b.plugin_id))
+        });
+        actions.sort_by(|a, b| {
+            a.plugin_id
+                .cmp(&b.plugin_id)
+                .then_with(|| a.title.cmp(&b.title))
+        });
+
+        let shortcuts = self.hotkeys.load().unwrap_or_else(|error| {
+            tracing::warn!(%error, "failed to load hotkey bindings for home snapshot");
+            Vec::new()
+        });
+
+        let settings = self.collect_settings(&catalog);
+        let recent = self.collect_recent(&catalog);
+
+        Ok(HomeSnapshot {
+            plugins,
+            shortcuts,
+            actions,
+            settings,
+            recent,
+            paths: vec![
+                (
+                    "config".to_string(),
+                    self.dirs.config_root().display().to_string(),
+                ),
+                (
+                    "data".to_string(),
+                    self.dirs.data_root().display().to_string(),
+                ),
+                (
+                    "cache".to_string(),
+                    self.dirs.cache_root().display().to_string(),
+                ),
+                (
+                    "runtime".to_string(),
+                    self.dirs.runtime_root().display().to_string(),
+                ),
+            ],
+        })
+    }
+
+    /// 组装设置分组：`core` 在前，插件按 id 升序；secret 值一律剔除。
+    fn collect_settings(
+        &self,
+        catalog: &std::sync::Arc<flick_runtime::CatalogSnapshot>,
+    ) -> Vec<SettingsPageEntry> {
+        let Some(service) = &self.settings else {
+            return Vec::new();
+        };
+        let mut entries = Vec::new();
+        for namespace in service.registered_namespaces() {
+            let Some(schema) = service.schema(&namespace) else {
+                continue;
+            };
+            let Ok(snapshot) = service.list(&namespace) else {
+                tracing::warn!(%namespace, "failed to read settings for home snapshot");
+                continue;
+            };
+            let label = namespace_label(&schema.namespace, catalog);
+            entries.push(settings_page_entry(&schema, snapshot, label));
+        }
+        // `registered_namespaces()` 只是字符串序，这里显式保证 `core` 恒在最前。
+        entries.sort_by(|a, b| a.namespace.cmp(&b.namespace));
+        entries
+    }
+
+    /// 把使用统计转成「最近使用」条目；标题解析不到的动作直接丢弃。
+    fn collect_recent(
+        &self,
+        catalog: &std::sync::Arc<flick_runtime::CatalogSnapshot>,
+    ) -> Vec<RecentEntry> {
+        let mut titles: BTreeMap<String, (String, String)> = BTreeMap::new();
+        for plugin_id in catalog.plugin_ids() {
+            let Some(contributions) = catalog.contributions(&plugin_id) else {
+                continue;
+            };
+            for metadata in &contributions.actions {
+                titles.insert(
+                    metadata.id.as_str().to_string(),
+                    (metadata.title.clone(), plugin_id.clone()),
+                );
+            }
+        }
+        self.usage
+            .recent(HOME_RECENT_LIMIT)
+            .into_iter()
+            .filter_map(|record| {
+                let (title, plugin_id) = titles.get(record.action_id.as_str())?;
+                Some(RecentEntry {
+                    action_id: record.action_id.clone(),
+                    title: title.clone(),
+                    plugin_id: plugin_id.clone(),
+                    used_at_secs: record.last_used_secs,
+                })
+            })
+            .collect()
+    }
+}
+
+/// 把设置快照转成主页分组，剔除 `secret == true` 的值。
+pub(crate) fn settings_page_entry(
+    schema: &SettingSchema,
+    snapshot: SettingSnapshot,
+    label: String,
+) -> SettingsPageEntry {
+    let mut values = snapshot.values;
+    let mut configured = Vec::new();
+    for declaration in &schema.declarations {
+        if declaration.secret && values.remove(&declaration.key).is_some() {
+            configured.push(declaration.key.clone());
+        }
+    }
+    SettingsPageEntry {
+        namespace: schema.namespace.clone(),
+        label,
+        declarations: schema.declarations.clone(),
+        values,
+        configured,
+    }
+}
+
+/// 分组标题：`core` 显示「通用」，插件显示插件名，找不到就退回 id。
+fn namespace_label(
+    namespace: &SettingNamespace,
+    catalog: &std::sync::Arc<flick_runtime::CatalogSnapshot>,
+) -> String {
+    match namespace {
+        SettingNamespace::Core => "通用".to_string(),
+        SettingNamespace::Plugin(id) => catalog
+            .contributions(id)
+            .map(|contributions| contributions.name)
+            .unwrap_or_else(|| id.clone()),
+    }
+}
