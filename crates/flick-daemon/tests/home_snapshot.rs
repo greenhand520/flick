@@ -4,7 +4,7 @@
 //! 1. `plugins` 按总占用降序；
 //! 2. `actions` 按 `plugin_id` 再按 `title` 升序；
 //! 3. `settings` 的 `core` 恒在最前，插件按 id 升序；
-//! 4. `recent` 按时间降序且至多 8 条。
+//! 4. `recent` 按时间降序且至多 10 条。
 
 use std::sync::Arc;
 
@@ -388,9 +388,9 @@ async fn snapshot_pins_ordering_contracts() {
             .contains("s3cret-token")
     );
 
-    // 契约四：最近使用按时间降序，且至多 8 条。这里共 10 条记录，
-    // 只有把 `HOME_RECENT_LIMIT` 真正传给存储层才会得到 8 条。
-    assert_eq!(snapshot.recent.len(), 8);
+    // 契约四：最近使用按时间降序，且至多 10 条。这里共 10 条记录，
+    // 只有把 `HOME_RECENT_LIMIT` 真正传给存储层才会得到 10 条。
+    assert_eq!(snapshot.recent.len(), 10);
     let recent: Vec<(&str, u64)> = snapshot
         .recent
         .iter()
@@ -407,6 +407,8 @@ async fn snapshot_pins_ordering_contracts() {
             ("bulk.plugin.02", 1_004),
             ("alpha.plugin.open", 1_003),
             ("bulk.plugin.01", 1_002),
+            ("bulk.plugin.03", 1_001),
+            ("demo.plugin.zeta", 1_000),
         ]
     );
     // 标题与所属插件从 catalog 解析而来。
@@ -622,4 +624,52 @@ fn set_and_reset_setting_write_through_service() {
         .set_setting(&key, SettingValue::Enum("bogus".into()))
         .unwrap_err();
     assert!(error.contains("bogus"), "unexpected error: {error}");
+}
+
+/// 「最近使用」一行至多 10 条：12 条记录只取最新的 10 条。
+#[tokio::test]
+async fn recent_entries_limit_is_ten() {
+    let runtime = ActionRuntime::default();
+    let actions = [
+        ("limit.plugin.a01", "A01"),
+        ("limit.plugin.a02", "A02"),
+        ("limit.plugin.a03", "A03"),
+        ("limit.plugin.a04", "A04"),
+        ("limit.plugin.a05", "A05"),
+        ("limit.plugin.a06", "A06"),
+        ("limit.plugin.a07", "A07"),
+        ("limit.plugin.a08", "A08"),
+        ("limit.plugin.a09", "A09"),
+        ("limit.plugin.a10", "A10"),
+        ("limit.plugin.a11", "A11"),
+        ("limit.plugin.a12", "A12"),
+    ];
+    runtime
+        .register_plugin(&test_plugin("limit.plugin", "Limit", &actions))
+        .await
+        .unwrap();
+    let runtime = Arc::new(runtime);
+
+    let (_root, dirs) = temp_dirs();
+    let usage = InMemoryUsageStore::new();
+    for (index, (action_id, _)) in actions.iter().enumerate() {
+        usage.record_use_at(&ActionId::new(*action_id).unwrap(), 1_000 + index as u64);
+    }
+
+    let service = home::HomeService::new(
+        Arc::clone(&runtime),
+        InvocationService::new(Arc::new(StubPort(runtime))),
+        Some(settings_service(&dirs)),
+        dirs,
+        Arc::new(flick_data::HotkeyStore::with_path(
+            tempfile::tempdir().unwrap().path().join("hotkeys.json"),
+        )),
+        Arc::new(usage),
+    );
+
+    let entries = service.recent_entries();
+    // 上限 10：a01 / a02 被截掉。
+    assert_eq!(entries.len(), 10);
+    assert_eq!(entries[0].action_id.as_str(), "limit.plugin.a12");
+    assert_eq!(entries[9].action_id.as_str(), "limit.plugin.a03");
 }

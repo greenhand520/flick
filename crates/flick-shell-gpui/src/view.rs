@@ -750,6 +750,13 @@ impl Render for AppView {
             }
         }
 
+        // 「最近使用」一行：搜索视图、开关打开且有数据时才渲染。
+        if self.state.view == PanelView::Search {
+            if let Some(row) = self.render_recent_row(&ui, cx) {
+                panel = panel.child(row);
+            }
+        }
+
         // 仅覆盖主题颜色与行圆角；高度相关字段（pad/row_gap/line_height/
         // section_gap）保持 `SurfaceStyle::default()`，与 `app.rs` 中
         // `estimate_height(..., &SurfaceStyle::default())` 的估算口径一致。
@@ -1498,6 +1505,72 @@ impl AppView {
     }
 
     /// 偏好设置：按命名空间分组，逐项渲染控件；改动即时提交。
+    /// 渲染「最近使用」一行；不可见时返回 `None`（完全不占高度）。
+    ///
+    /// chip 点击走 `UiToHost::InvokeAction`：它不要求查询代次与候选身份，
+    /// 与主页条目同性质（`Invoke` 会被协调器的候选校验判成 `UnknownAction`）。
+    fn render_recent_row(
+        &self,
+        ui: &theme::UiTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.state.show_recent || self.state.recent.is_empty() {
+            return None;
+        }
+        let mut row = div()
+            .id("flick-recent-row")
+            .w_full()
+            .h(px(crate::app::RECENT_ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .min_w(px(0.0))
+            .overflow_x_scroll()
+            .px(px(self.metrics.input_padding_h))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, _, cx| cx.stop_propagation()),
+            );
+        for entry in &self.state.recent {
+            let action_id = entry.action_id.clone();
+            row = row.child(
+                div()
+                    .id(format!("flick-recent-{}", entry.action_id))
+                    .h(px(22.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .px(px(8.0))
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .bg(col(ui.surface))
+                    .text_color(col(ui.text))
+                    .hover(|style| style.bg(col(ui.hover_bg)))
+                    .child(
+                        Label::new(entry.title.clone())
+                            .text_size(px(12.0))
+                            .truncate(),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _window, cx| {
+                            // 必须登记 `active_invocation`，否则 presenter 会把完成结果
+                            // 当成过期调用丢弃（与主页条目同构）。
+                            let invocation_id = flick_domain::InvocationId::new();
+                            this.state.panel.active_invocation = Some(invocation_id);
+                            let _ = this.host_tx.send(UiToHost::InvokeAction {
+                                invocation_id,
+                                action_id: action_id.clone(),
+                            });
+                            cx.stop_propagation();
+                        }),
+                    ),
+            );
+        }
+        Some(row.into_any_element())
+    }
+
     fn render_home_preferences(
         &mut self,
         window: &mut Window,

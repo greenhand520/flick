@@ -32,6 +32,10 @@ use tokio::sync::mpsc;
 mod headless;
 
 #[allow(dead_code)]
+#[path = "../src/home.rs"]
+mod home;
+
+#[allow(dead_code)]
 #[path = "../src/bootstrap.rs"]
 mod bootstrap;
 #[allow(dead_code)]
