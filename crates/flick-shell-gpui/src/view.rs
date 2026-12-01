@@ -443,6 +443,15 @@ impl AppView {
                 Effect::Detach(payload) => {
                     let _ = self.detach_tx.send((payload, self.state.theme));
                 }
+                Effect::HomeRefresh { delay_ms } => {
+                    let delay = Duration::from_millis(delay_ms);
+                    self._debounce = Some(cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(delay).await;
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            this.dispatch(UiEvent::RefreshHome, window, cx);
+                        });
+                    }));
+                }
             }
         }
         // 「隐藏即销毁窗口」模型：但销毁动作不能在本窗口的更新帧里同步执行——失焦等场景下
@@ -576,7 +585,7 @@ impl Render for AppView {
             });
 
         let (ui, _metrics) = theme::resolve(self.state.theme);
-        let (_, target_h) = desired_size(&self.state.panel, &self.metrics);
+        let (_, target_h) = desired_size(&self.state, &self.metrics);
         // 窗口与面板等大（不再留 1px 透明边），避免出现一圈「透明边框」。
         let panel_h = target_h;
         let has_body = crate::app::active_surface(&self.state.panel).is_some()

@@ -1,6 +1,7 @@
 //! 纯逻辑更新层：把 UI/宿主事件归约为面板事件，并计算窗口尺寸。
 //! 不依赖任何 UI 框架，可直接单测。
 
+use crate::home::{HomePage, HomeState, PanelView, home_height};
 use crate::theme::{Metrics, ThemeMode};
 use flick_application::presenter::{PanelAction, PanelEvent, PanelState};
 use flick_domain::{
@@ -29,6 +30,16 @@ pub enum UiEvent {
     WindowClosed,
     ToggleTheme,
     DetachRequested,
+    /// 点搜索框左图标进入主页（仅在查询为空时生效）。
+    OpenHome,
+    /// 主页返回箭头：回到搜索视图，不关闭面板。
+    BackToSearch,
+    /// 切换主页左侧导航的页面。
+    SelectHomePage(HomePage),
+    /// 节流窗口到期后重拉主页快照。
+    RefreshHome,
+    /// 从主页条目直接执行动作（不走候选身份校验）。
+    InvokeHomeAction(flick_domain::ActionId),
 }
 
 /// 把一个自带会话的 Surface 分离为独立窗口所需的负载。
@@ -46,14 +57,20 @@ pub enum Effect {
     StartDebounce { revision: u64 },
     Quit,
     Detach(DetachPayload),
+    /// 延迟 `delay_ms` 后重拉主页快照（设置变更的 200ms 节流）。
+    HomeRefresh { delay_ms: u64 },
 }
 
-/// 面板状态 + 主题。
+/// 面板状态 + 主题 + 当前视图。
 pub struct AppState {
     pub panel: PanelState,
     pub theme: ThemeMode,
     /// 最近一次 Surface 交互失败的错误消息（面板会话内展示）。
     pub surface_error: Option<String>,
+    /// 当前面板视图（搜索 / 主页）。
+    pub view: PanelView,
+    /// 主页视图状态。
+    pub home: HomeState,
 }
 
 impl AppState {
@@ -62,6 +79,8 @@ impl AppState {
             panel: PanelState::new(),
             theme,
             surface_error: None,
+            view: PanelView::Search,
+            home: HomeState::new(),
         }
     }
 
@@ -72,6 +91,42 @@ impl AppState {
 
     /// 应用一条事件，返回视图层需执行的效果。
     pub fn update(&mut self, event: UiEvent) -> Vec<Effect> {
+        // 主页相关事件只在面板可见时生效；未命中的事件继续走原有归约。
+        let event = match event {
+            UiEvent::OpenHome => return self.open_home(),
+            UiEvent::BackToSearch => {
+                self.view = PanelView::Search;
+                return Vec::new();
+            }
+            UiEvent::SelectHomePage(page) => {
+                self.home.page = page;
+                self.home.scroll = 0.0;
+                return Vec::new();
+            }
+            UiEvent::RefreshHome => {
+                if self.view != PanelView::Home {
+                    return Vec::new();
+                }
+                // 节流窗口到期才真正重拉，并立刻记下时间戳，
+                // 避免连续的 `SettingsChanged` 每次都发请求。
+                self.home.last_refresh = Some(Instant::now());
+                let request_id = self.home.next_request_id();
+                return vec![Effect::Send(UiToHost::HomeRequest { request_id })];
+            }
+            // 主页条目直接执行：主页没有查询代次，因此走独立消息而不是 `Invoke`。
+            UiEvent::InvokeHomeAction(action_id) => {
+                return vec![Effect::Send(UiToHost::InvokeAction {
+                    invocation_id: flick_domain::InvocationId::new(),
+                    action_id,
+                })];
+            }
+            // Esc 在主页先回搜索页，再按一次才按原逻辑隐藏。
+            UiEvent::EscapePressed if self.view == PanelView::Home => {
+                self.view = PanelView::Search;
+                return Vec::new();
+            }
+            other => other,
+        };
         match event {
             UiEvent::ToggleTheme => {
                 self.theme = self.theme.toggled();
@@ -131,11 +186,40 @@ impl AppState {
                         self.panel.set_result_limit(limit);
                         return Vec::new();
                     }
-                    // 主页消息在 Task 10 接入（`view: PanelView` / `home: HomeState`
-                    // 尚未落地）；此处先保证匹配穷尽，暂不产生任何效果。
-                    HostToUi::HomeSnapshot { .. }
-                    | HostToUi::HomeSnapshotFailed { .. }
-                    | HostToUi::SettingsChanged { .. } => return Vec::new(),
+                    // 主页消息：快照与失败按请求序号过滤，设置变更走节流重拉。
+                    HostToUi::HomeSnapshot {
+                        request_id,
+                        snapshot,
+                    } => {
+                        // 只接受不早于当前序号的响应，避免慢请求覆盖新结果。
+                        if request_id < self.home.request_id {
+                            return Vec::new();
+                        }
+                        self.home.snapshot = Some(snapshot);
+                        self.home.error = None;
+                        return Vec::new();
+                    }
+                    HostToUi::HomeSnapshotFailed {
+                        request_id,
+                        message,
+                    } => {
+                        if request_id < self.home.request_id {
+                            return Vec::new();
+                        }
+                        self.home.error = Some(message);
+                        return Vec::new();
+                    }
+                    HostToUi::SettingsChanged { .. } => {
+                        if self.view != PanelView::Home {
+                            return Vec::new();
+                        }
+                        let now = Instant::now();
+                        let delay_ms = self.home.refresh_delay_ms(now);
+                        if delay_ms == 0 {
+                            self.home.last_refresh = Some(now);
+                        }
+                        return vec![Effect::HomeRefresh { delay_ms }];
+                    }
                     HostToUi::Shutdown => unreachable!("handled above"),
                 };
                 self.apply_panel_event(panel_event)
@@ -177,7 +261,29 @@ impl AppState {
                 }
                 Vec::new()
             }
+            // 主页事件已在函数开头的预匹配里处理完毕。
+            UiEvent::OpenHome
+            | UiEvent::BackToSearch
+            | UiEvent::SelectHomePage(_)
+            | UiEvent::RefreshHome
+            | UiEvent::InvokeHomeAction(_) => Vec::new(),
         }
+    }
+
+    /// 进入主页：只在面板可见且查询为空时生效；同时发一次快照请求。
+    fn open_home(&mut self) -> Vec<Effect> {
+        if !self.panel.visible || self.view == PanelView::Home {
+            return Vec::new();
+        }
+        if !self.panel.query.is_empty() {
+            return Vec::new();
+        }
+        self.view = PanelView::Home;
+        self.home.page = HomePage::Overview;
+        self.home.scroll = 0.0;
+        self.home.error = None;
+        let request_id = self.home.next_request_id();
+        vec![Effect::Send(UiToHost::HomeRequest { request_id })]
     }
 
     fn apply_panel_event(&mut self, event: PanelEvent) -> Vec<Effect> {
@@ -203,6 +309,16 @@ pub fn active_surface(panel: &PanelState) -> Option<&SurfaceContent> {
     }
 }
 
+/// 当前搜索框是否应处于禁用态（Surface 明确声明不需要搜索时）。
+///
+/// 统一搜索框之后输入框始终占位，只在不可搜索的 Surface 上禁用。
+pub fn search_disabled(state: &AppState) -> bool {
+    match active_surface(&state.panel) {
+        Some(_) => !state.panel.surface_search(),
+        None => false,
+    }
+}
+
 /// 附件 chip 行固定高度（文件/图片存在时占用）。
 pub const ATTACHMENT_ROW_HEIGHT: f32 = 24.0;
 /// 剪贴板图片预览的最大高度（逻辑像素）；宽度在 view 层按 96 等比布局。
@@ -220,18 +336,20 @@ pub(crate) fn attachment_height(panel: &PanelState) -> f32 {
 }
 
 /// 由内容计算逻辑窗口尺寸（宽, 高）。修复 iced 缺陷 #2/#4 的核心公式。
-pub fn desired_size(panel: &PanelState, m: &Metrics) -> (f32, f32) {
+///
+/// 主页视图只按主页内容算高；搜索视图沿用搜索框 / 结果 / Surface 的口径。
+pub fn desired_size(state: &AppState, m: &Metrics) -> (f32, f32) {
+    if state.view == PanelView::Home {
+        return (m.width, home_height(&state.home, m));
+    }
+    let panel = &state.panel;
     let attachments_h = attachment_height(panel);
     // Surface 优先：内容即当前动作的输出视图，替换结果列表。
     if let Some(surface) = active_surface(panel) {
         let content_h = estimate_height(surface, &SurfaceStyle::default());
-        // `needs_search=false` 的 Surface 会隐藏主搜索框（见 view.rs 的 `hide_search`），
-        // 此时高度不再包含 `input_height`，避免面板顶部空出一条。
-        let input_h = if panel.surface_search() {
-            m.input_height
-        } else {
-            0.0
-        };
+        // 统一搜索框之后，Surface 无论 `needs_search` 与否都保留一行输入高度，
+        // 只是 `needs_search=false` 时输入框禁用（见 view.rs 的搜索行渲染）。
+        let input_h = m.input_height;
         let height = (input_h + m.content_gap + content_h + m.padding_bottom + attachments_h)
             .min(m.panel_max_height);
         return (m.width, height.max(input_h + attachments_h));
@@ -259,6 +377,7 @@ pub fn desired_size(panel: &PanelState, m: &Metrics) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::home::HOME_MIN_HEIGHT;
     use flick_domain::{ActionId, RouteItem};
     use flick_domain::{ActionOutcome, SURFACE_SCHEMA_VERSION, SurfaceContent, SurfaceNode};
 
@@ -280,7 +399,7 @@ mod tests {
     #[test]
     fn empty_panel_is_input_only_height() {
         let s = state();
-        let (w, h) = desired_size(&s.panel, &Metrics::default());
+        let (w, h) = desired_size(&s, &Metrics::default());
         assert_eq!(w, 666.0);
         assert_eq!(h, 64.0);
     }
@@ -298,7 +417,7 @@ mod tests {
             mime: Some("text/plain".into()),
         };
         s.panel.input = SearchInputSnapshot::files(vec![file], InputSource::Paste);
-        let (_, h) = desired_size(&s.panel, &Metrics::default());
+        let (_, h) = desired_size(&s, &Metrics::default());
         assert_eq!(
             h,
             64.0 + ATTACHMENT_ROW_HEIGHT + Metrics::default().padding_bottom
@@ -317,7 +436,7 @@ mod tests {
             },
             InputSource::ClipboardRecent,
         );
-        let (_, h) = desired_size(&s.panel, &Metrics::default());
+        let (_, h) = desired_size(&s, &Metrics::default());
         assert_eq!(
             h,
             64.0 + ATTACHMENT_IMAGE_HEIGHT + Metrics::default().padding_bottom
@@ -336,7 +455,7 @@ mod tests {
                 ))
             })
             .collect();
-        let (_w, h) = desired_size(&s.panel, &Metrics::default());
+        let (_w, h) = desired_size(&s, &Metrics::default());
         assert_eq!(h, 480.0);
     }
 
@@ -413,45 +532,141 @@ mod tests {
         });
         assert!(active_surface(&s.panel).is_some());
         // `needs_search=false`：主搜索框隐藏，高度不再包含 input_height。
-        let (_w, h) = desired_size(&s.panel, &Metrics::default());
+        let (_w, h) = desired_size(&s, &Metrics::default());
         assert!(h > 0.0 && h <= 480.0);
     }
 
-    #[test]
-    fn hidden_search_surface_is_shorter_by_input_height() {
-        fn surface_height(needs_search: bool) -> f32 {
-            let mut s = state();
-            let invocation_id = flick_domain::InvocationId::new();
-            s.panel.active_invocation = Some(invocation_id);
-            s.update(UiEvent::Host(HostToUi::InvocationCompleted {
-                invocation_id,
-                outcome: ActionOutcome::OpenSurface {
-                    surface_id: "info".into(),
-                    content: SurfaceContent {
-                        schema_version: SURFACE_SCHEMA_VERSION,
-                        title: None,
-                        body: vec![SurfaceNode::Heading {
-                            id: None,
-                            text: "系统信息".into(),
-                        }],
-                    },
-                    session_id: None,
-                    needs_search,
-                            plugin_id: None,
+    /// 构造一个 `needs_search` 可选的 Surface 打开结果。
+    fn surface_outcome(needs_search: bool) -> ActionOutcome {
+        ActionOutcome::OpenSurface {
+            surface_id: "info".into(),
+            content: SurfaceContent {
+                schema_version: SURFACE_SCHEMA_VERSION,
+                title: None,
+                body: vec![SurfaceNode::Heading {
+                    id: None,
+                    text: "系统信息".into(),
+                }],
+            },
+            session_id: None,
+            needs_search,
+            plugin_id: None,
             params: std::collections::BTreeMap::new(),
-        },
-            }));
-            let (_w, h) = desired_size(&s.panel, &Metrics::default());
-            h
         }
+    }
 
-        let hidden = surface_height(false);
-        let shown = surface_height(true);
+    /// 走真实事件链打开一个 Surface（`on_invocation_completed` 会记录
+    /// `surface_search`，直接写 `last_outcome` 不会）。
+    fn open_surface(s: &mut AppState, needs_search: bool) {
+        let invocation_id = flick_domain::InvocationId::new();
+        s.panel.active_invocation = Some(invocation_id);
+        s.update(UiEvent::Host(HostToUi::InvocationCompleted {
+            invocation_id,
+            outcome: surface_outcome(needs_search),
+        }));
+    }
+
+    /// 统一搜索框之后：`needs_search=false` 的 Surface 仍然占一行输入高度。
+    #[test]
+    fn surface_without_search_keeps_input_height() {
+        let mut s = state();
+        s.panel.visible = true;
+        open_surface(&mut s, false);
+        let shown = desired_size(&s, &Metrics::default()).1;
+        open_surface(&mut s, true);
+        let searchable = desired_size(&s, &Metrics::default()).1;
         assert_eq!(
-            shown - hidden,
-            Metrics::default().input_height,
-            "needs_search=false 应比 needs_search=true 少一条搜索框高度"
+            shown, searchable,
+            "input row height must not depend on needs_search"
         );
+    }
+
+    /// 主页视图不画搜索框，但仍有最小高度。
+    #[test]
+    fn home_view_uses_home_height() {
+        let mut s = state();
+        s.panel.visible = true;
+        s.view = PanelView::Home;
+        let metrics = Metrics::default();
+        let (width, height) = desired_size(&s, &metrics);
+        assert_eq!(width, metrics.width);
+        assert_eq!(height, HOME_MIN_HEIGHT);
+    }
+
+    /// 空查询时点搜索图标进入主页并发一次请求；非空查询不进入。
+    #[test]
+    fn open_home_requires_empty_query() {
+        let mut s = state();
+        s.panel.visible = true;
+        s.panel.query = "git".into();
+        assert!(s.update(UiEvent::OpenHome).is_empty());
+        assert_eq!(s.view, PanelView::Search);
+
+        s.panel.query.clear();
+        let effects = s.update(UiEvent::OpenHome);
+        assert_eq!(s.view, PanelView::Home);
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Send(UiToHost::HomeRequest { request_id: 1 })]
+        ));
+    }
+
+    /// Esc 在主页先回搜索页，再按一次才隐藏面板。
+    #[test]
+    fn escape_returns_from_home_before_hiding() {
+        let mut s = state();
+        s.panel.visible = true;
+        s.view = PanelView::Home;
+        assert!(s.update(UiEvent::EscapePressed).is_empty());
+        assert_eq!(s.view, PanelView::Search);
+
+        let effects = s.update(UiEvent::EscapePressed);
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Send(UiToHost::SearchPanelClosed)]
+        ));
+        assert!(!s.panel.visible);
+    }
+
+    /// 过期 request_id 的快照被丢弃。
+    #[test]
+    fn stale_home_snapshot_is_dropped() {
+        let mut s = state();
+        s.home.request_id = 5;
+        let effects = s.update(UiEvent::Host(HostToUi::HomeSnapshot {
+            request_id: 4,
+            snapshot: Default::default(),
+        }));
+        assert!(effects.is_empty());
+        assert!(s.home.snapshot.is_none());
+
+        s.update(UiEvent::Host(HostToUi::HomeSnapshot {
+            request_id: 5,
+            snapshot: Default::default(),
+        }));
+        assert!(s.home.snapshot.is_some());
+    }
+
+    /// 设置变更触发带节流的重拉。
+    #[test]
+    fn settings_changed_schedules_throttled_refresh() {
+        let mut s = state();
+        s.view = PanelView::Home;
+        let effects = s.update(UiEvent::Host(HostToUi::SettingsChanged {
+            namespace: "core".into(),
+        }));
+        assert!(matches!(effects.as_slice(), [Effect::HomeRefresh { .. }]));
+    }
+
+    /// 不可搜索的 Surface 判定。
+    #[test]
+    fn search_disabled_only_for_non_searchable_surface() {
+        let mut s = state();
+        assert!(!search_disabled(&s));
+        open_surface(&mut s, false);
+        assert!(search_disabled(&s));
+        open_surface(&mut s, true);
+        assert!(!search_disabled(&s));
     }
 
     #[test]
