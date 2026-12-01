@@ -293,6 +293,9 @@ impl ActionRuntime {
     ) {
         let mut reg = self.registry.write().await;
         reg.register_action(plugin_id.into(), descriptor, handler);
+        // 与 `register_plugin` 保持一致：catalog 是读侧视图，写完必须重建，
+        // 否则主页与 `doctor` 看不到通过此路径注册的动作。
+        self.refresh_catalog(&reg);
     }
 
     /// 异步注册一个插件（委托给内部注册表）。
@@ -307,6 +310,18 @@ impl ActionRuntime {
         let result = registry.register_plugin(plugin);
         self.refresh_catalog(&registry);
         result
+    }
+
+    /// 返回当前 catalog 快照的共享句柄。
+    ///
+    /// catalog 在注册与依赖解析后由 [`ActionRuntime::refresh_catalog`] 重建，
+    /// 这里只做一次 `Arc::clone`，不重新计算。主页快照聚合用它枚举插件与动作。
+    pub fn catalog_snapshot(&self) -> Arc<crate::catalog::CatalogSnapshot> {
+        let guard = self
+            .catalog
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Arc::clone(&guard)
     }
 
     /// 用最新注册表刷新插件目录快照。
