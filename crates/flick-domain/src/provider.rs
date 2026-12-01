@@ -1,0 +1,88 @@
+//! 动态搜索来源契约。
+//!
+//! 放在 `flick-domain` 而不是 `flick-search`：`flick-plugin` 只依赖本 crate，
+//! 若 trait 留在 `flick-search`，每个插件作者都会被追编译拼音引擎 `ib_pinyin`。
+
+use async_trait::async_trait;
+
+use crate::descriptor::SearchProviderDescriptor;
+use crate::input::InputContext;
+use crate::search::SearchResult;
+
+/// 动态搜索来源：由插件实现，返回自带调用目标的结果。
+///
+/// 与 `ActionHandler` 的分工：Action 由用户选中后调用一次，
+/// Provider 由宿主在**每次查询**时调用，返回的每条结果自带 `InvocationTarget`。
+///
+/// 注意这里**没有**所属插件字段：归属由宿主在注册时从 `manifest.id` 记录，
+/// 插件自述里不出现归属信息。
+#[async_trait]
+pub trait SearchProvider: Send + Sync {
+    /// 该 Provider 的静态描述（id、触发词、结果上限等）。
+    fn descriptor(&self) -> &SearchProviderDescriptor;
+
+    /// 按当前输入上下文返回候选结果；实现方不应长时间阻塞。
+    async fn search(&self, context: &InputContext) -> Vec<SearchResult>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    use crate::id::QueryGeneration;
+    use crate::input::{InputSource, SearchInputSnapshot};
+
+    /// 固定返回空结果的最小 Provider。
+    struct StubProvider {
+        descriptor: SearchProviderDescriptor,
+    }
+
+    impl StubProvider {
+        fn new() -> Self {
+            Self {
+                descriptor: SearchProviderDescriptor {
+                    id: "demo.provider".to_string(),
+                    plugin_id: "demo.plugin".to_string(),
+                    title: "Demo".to_string(),
+                    trigger: None,
+                    debounce_ms: 0,
+                    max_results: 10,
+                },
+            }
+        }
+    }
+
+    #[async_trait]
+    impl SearchProvider for StubProvider {
+        fn descriptor(&self) -> &SearchProviderDescriptor {
+            &self.descriptor
+        }
+
+        async fn search(&self, _context: &InputContext) -> Vec<SearchResult> {
+            Vec::new()
+        }
+    }
+
+    fn context(text: &str) -> InputContext {
+        let snapshot = SearchInputSnapshot::text(text.to_string(), InputSource::Manual);
+        InputContext::from_snapshot(QueryGeneration::INITIAL, &snapshot)
+    }
+
+    /// trait 对象安全：可以作为 `Arc<dyn SearchProvider>` 持有。
+    #[test]
+    fn provider_is_object_safe() {
+        let provider: Arc<dyn SearchProvider> = Arc::new(StubProvider::new());
+        assert_eq!(provider.descriptor().id, "demo.provider");
+    }
+
+    /// `async_trait` 展开后的 `search` 可以被调用。
+    #[test]
+    fn search_can_be_awaited() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("build runtime");
+        let rows = runtime.block_on(StubProvider::new().search(&context("hello")));
+        assert!(rows.is_empty());
+    }
+}
