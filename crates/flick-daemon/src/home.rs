@@ -19,8 +19,8 @@ use flick_settings::SettingsService;
 
 use flick_data::dir_size;
 
-/// 主页快照里「最近使用」保留的条数。
-pub const HOME_RECENT_LIMIT: usize = 8;
+/// 主页快照与搜索面板「最近使用」一行保留的条数。
+pub const HOME_RECENT_LIMIT: usize = 10;
 
 /// 主页快照聚合器；字段全部为只读依赖，方法可并发调用。
 pub struct HomeService {
@@ -269,6 +269,15 @@ impl HomeService {
         // `registered_namespaces()` 只是字符串序，这里显式保证 `core` 恒在最前。
         entries.sort_by(|a, b| a.namespace.cmp(&b.namespace));
         entries
+    }
+
+    /// 重新计算「最近使用」一行；标题来自 catalog，解析不到的动作直接丢弃。
+    ///
+    /// 同步读 SQLite（`SqliteUsageStore::recent`），调用方在异步上下文里必须用
+    /// `spawn_blocking` 包一层，避免阻塞执行器。
+    pub fn recent_entries(&self) -> Vec<RecentEntry> {
+        let catalog = self.runtime.catalog_snapshot();
+        self.collect_recent(&catalog)
     }
 
     /// 把使用统计转成「最近使用」条目；标题解析不到的动作直接丢弃。

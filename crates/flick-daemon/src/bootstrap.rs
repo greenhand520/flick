@@ -115,6 +115,102 @@ impl HostEventSink for ChannelEventSink {
     }
 }
 
+/// 在 [`ChannelEventSink`] 外套一层：看到「面板唤出」或「调用完成」就刷新最近使用。
+///
+/// 放在 sink 而不是各调用点，是因为动作成功有三条路径（协调器、`invoke_cli`、
+/// `HomeService::invoke_action`），逐个挂钩必然漏；而它们最终都会经过
+/// `HostToUi::ShowSearchPanel` 或 `HostToUi::InvocationCompleted` 其中一条。
+pub struct RecentRefreshingSink {
+    /// 真正的下游 sink。
+    inner: Arc<ChannelEventSink>,
+    /// 主页服务；用它算「最近使用」。
+    home: Arc<crate::home::HomeService>,
+    /// 直接发给外壳的通道（绕过本 sink，避免自己触发自己）。
+    host_tx: mpsc::UnboundedSender<HostToUi>,
+    /// 上一次推送的列表；相同则不重复推。
+    last: Arc<std::sync::Mutex<Option<Vec<RecentEntry>>>>,
+    /// 单飞标记：一次刷新未完成时不重复起任务。
+    refreshing: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl RecentRefreshingSink {
+    /// 构造。
+    pub fn new(
+        inner: Arc<ChannelEventSink>,
+        home: Arc<crate::home::HomeService>,
+        host_tx: mpsc::UnboundedSender<HostToUi>,
+    ) -> Self {
+        Self {
+            inner,
+            home,
+            host_tx,
+            last: Arc::new(std::sync::Mutex::new(None)),
+            refreshing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+
+    /// 起一个后台任务重算并推送；已有任务在跑就直接返回。
+    fn spawn_refresh(&self) {
+        use std::sync::atomic::Ordering;
+
+        if self.refreshing.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let home = Arc::clone(&self.home);
+        let host_tx = self.host_tx.clone();
+        let last = Arc::clone(&self.last);
+        let refreshing = Arc::clone(&self.refreshing);
+        tokio::spawn(async move {
+            // 读 SQLite 是阻塞 IO，必须离开异步执行器。
+            let computed = tokio::task::spawn_blocking(move || home.recent_entries()).await;
+            refreshing.store(false, Ordering::Release);
+            let items = match computed {
+                Ok(items) => items,
+                Err(error) => {
+                    warn!(%error, "recent usage refresh task failed");
+                    return;
+                }
+            };
+            if take_if_changed(&last, &items) {
+                let _ = host_tx.send(HostToUi::RecentUsed { items });
+            }
+        });
+    }
+}
+
+impl HostEventSink for RecentRefreshingSink {
+    fn send(&self, event: HostToUi) {
+        let refresh = matches!(
+            event,
+            HostToUi::ShowSearchPanel { .. } | HostToUi::InvocationCompleted { .. }
+        );
+        self.inner.send(event);
+        if refresh {
+            self.spawn_refresh();
+        }
+    }
+}
+
+/// 比对并记录上一次推送的列表；内容有变化时返回 `true`。
+///
+/// 抽成纯函数是为了能直接测去重语义，不必构造整个 `HomeService`。
+/// 锁毒化时保守地当成「有变化」（宁可多推一次，也不要永久静默）。
+fn take_if_changed(
+    last: &std::sync::Mutex<Option<Vec<RecentEntry>>>,
+    items: &[RecentEntry],
+) -> bool {
+    match last.lock() {
+        Ok(mut guard) => {
+            let changed = guard.as_deref() != Some(items);
+            if changed {
+                *guard = Some(items.to_vec());
+            }
+            changed
+        }
+        Err(_) => true,
+    }
+}
+
 pub struct ChannelIntentSink {
     pub tx: mpsc::UnboundedSender<UiIntent>,
     /// 快捷键服务；`None` 时自定义快捷键只记录日志。
@@ -1406,6 +1502,36 @@ mod init_settings_tests {
     }
 
     /// 插件命名空间的变化只广播 `SettingsChanged`，不触发主题/上限事件。
+    /// 构造一条最近使用记录。
+    fn recent(action_id: &str) -> flick_domain::RecentEntry {
+        flick_domain::RecentEntry {
+            action_id: flick_domain::ActionId::new(action_id).expect("action id"),
+            title: action_id.to_string(),
+            plugin_id: "demo.plugin".to_string(),
+            used_at_secs: 1_700_000_000,
+        }
+    }
+
+    #[test]
+    fn recent_refreshing_sink_dedupes_identical_lists() {
+        let last = std::sync::Mutex::new(None);
+        let first = vec![recent("demo.plugin.a"), recent("demo.plugin.b")];
+
+        // 首次推送。
+        assert!(take_if_changed(&last, &first));
+        // 完全相同的内容不重复推。
+        assert!(!take_if_changed(&last, &first));
+        // 顺序变化算变化（最近使用是有序列表）。
+        let reordered = vec![recent("demo.plugin.b"), recent("demo.plugin.a")];
+        assert!(take_if_changed(&last, &reordered));
+        // 内容变化。
+        let third = vec![recent("demo.plugin.c")];
+        assert!(take_if_changed(&last, &third));
+        // 空列表也能正常记录。
+        assert!(take_if_changed(&last, &[]));
+        assert!(!take_if_changed(&last, &[]));
+    }
+
     #[tokio::test]
     async fn plugin_namespace_change_broadcasts_settings_changed_only() {
         let temp = tempfile::tempdir().unwrap();

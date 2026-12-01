@@ -232,13 +232,31 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                     }
                 };
 
-                let event_sink = Arc::new(bootstrap::ChannelEventSink {
-                    tx: host_event_tx.clone(),
-                });
+                // 主页服务：ui_worker 处理主页快照/动作/设置写入的唯一入口。
+                // `use flick_domain::*` 也导入了 `home` 模块，这里用 `crate::` 显式指向本 crate 的服务。
+                let home_service = Arc::new(crate::home::HomeService::new(
+                    Arc::clone(&runtime),
+                    flick_application::invocation::InvocationService::new(Arc::clone(&runtime_port)),
+                    settings.clone(),
+                    home_dirs,
+                    Arc::clone(&hotkey_store),
+                    Arc::clone(&usage),
+                ));
+
+                // 观察型 sink：每次面板唤出 / 调用完成都刷新「最近使用」一行。
+                let sink: Arc<dyn flick_application::HostEventSink> =
+                    Arc::new(bootstrap::RecentRefreshingSink::new(
+                        Arc::new(bootstrap::ChannelEventSink {
+                            tx: host_event_tx.clone(),
+                        }),
+                        Arc::clone(&home_service),
+                        host_event_tx.clone(),
+                    ));
+
                 let coordinator = Arc::new(ApplicationCoordinator::new_with_usage(
                     Arc::clone(&runtime_port),
-                    event_sink,
-                    usage,
+                    sink,
+                    Arc::clone(&usage),
                 ));
 
                 if let Some(service) = &settings {
@@ -250,17 +268,6 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                         lifecycle.token(),
                     );
                 }
-
-                // 主页服务：ui_worker 处理主页快照/动作/设置写入的唯一入口。
-                // `use flick_domain::*` 也导入了 `home` 模块，这里用 `crate::` 显式指向本 crate 的服务。
-                let home_service = Arc::new(crate::home::HomeService::new(
-                    Arc::clone(&runtime),
-                    flick_application::invocation::InvocationService::new(Arc::clone(&runtime_port)),
-                    settings.clone(),
-                    home_dirs,
-                    Arc::clone(&hotkey_store),
-                    coordinator.usage_store(),
-                ));
 
                 let ui_worker_lifecycle = lifecycle.clone();
                 let ui_coordinator = coordinator.clone();
