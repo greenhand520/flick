@@ -729,3 +729,30 @@ async fn search_command_returns_results() {
         other => panic!("expected Ok, got {other:?}"),
     }
 }
+
+/// headless 事件泵遇到主页消息时不能 panic，也不能提前退出。
+#[tokio::test]
+async fn headless_event_worker_tolerates_home_messages() {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<flick_domain::HostToUi>();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let handle = bootstrap::spawn_headless_event_worker(rx, cancel.clone());
+
+    tx.send(flick_domain::HostToUi::HomeSnapshot {
+        request_id: 1,
+        snapshot: flick_domain::HomeSnapshot::default(),
+    })
+    .unwrap();
+    tx.send(flick_domain::HostToUi::HomeSnapshotFailed {
+        request_id: 2,
+        message: "boom".into(),
+    })
+    .unwrap();
+    tx.send(flick_domain::HostToUi::SettingsChanged {
+        namespace: "core".into(),
+    })
+    .unwrap();
+    drop(tx);
+    // 通道关闭后 worker 必须自行退出。
+    handle.await.unwrap();
+    assert!(!cancel.is_cancelled());
+}

@@ -623,6 +623,10 @@ pub fn spawn_settings_forwarder(
                 _ = cancel.cancelled() => break,
                 changed = rx.recv() => match changed {
                     Ok(change) => {
+                        // 任意命名空间变化都要通知外壳：偏好设置页据此重拉主页快照。
+                        let _ = host_tx.send(HostToUi::SettingsChanged {
+                            namespace: change.namespace.as_str().to_string(),
+                        });
                         if change.namespace != SettingNamespace::Core {
                             continue;
                         }
@@ -919,32 +923,18 @@ pub async fn shutdown(mut handle: DaemonHandle) {
 
 // ─── 无头模式 ──────────────────────────────────────────────────────────
 
-pub async fn run_headless(socket_path: PathBuf) -> Result<(), String> {
-    use crate::headless::HeadlessRuntime;
-    use tokio::signal::unix::{SignalKind, signal};
-
-    info!("Starting in headless mode");
-
-    let lifecycle = DaemonLifecycle::new();
-    let headless = HeadlessRuntime::new().await;
-    let runtime = headless.runtime;
-
-    let (host_event_tx, mut host_event_rx) = mpsc::unbounded_channel::<HostToUi>();
-    let (intent_tx, _intent_rx) = mpsc::unbounded_channel::<UiIntent>();
-
-    let event_sink = Arc::new(ChannelEventSink {
-        tx: host_event_tx.clone(),
-    });
-    let runtime_port = Arc::new(RuntimeAdapter {
-        runtime: runtime.clone(),
-    }) as Arc<dyn RuntimePort>;
-    let coordinator = Arc::new(ApplicationCoordinator::new(runtime_port, event_sink));
-
-    let event_lifecycle = lifecycle.clone();
-    let event_worker = tokio::spawn(async move {
+/// 启动 headless 模式的事件泵：只记录日志，不驱动任何窗口。
+///
+/// 主页与设置广播消息在 headless 下没有消费者，显式忽略即可，
+/// 但要列出来保持 match 穷尽（新增 `HostToUi` 变体时这里会编译失败提醒）。
+pub fn spawn_headless_event_worker(
+    mut host_event_rx: mpsc::UnboundedReceiver<HostToUi>,
+    cancel: CancellationToken,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
         loop {
             tokio::select! {
-                _ = event_lifecycle.cancelled() => break,
+                _ = cancel.cancelled() => break,
                 event = host_event_rx.recv() => match event {
                     Some(HostToUi::Shutdown) | None => break,
                     Some(HostToUi::ShowSearchPanel { .. }) => info!("UI: Show search panel"),
@@ -974,10 +964,44 @@ pub async fn run_headless(socket_path: PathBuf) -> Result<(), String> {
                     Some(HostToUi::ResultLimitChanged { limit }) => {
                         info!("UI: result limit changed to {limit}")
                     }
+                    // 主页消息在 headless 下没有消费者：显式忽略，保持 match 穷尽。
+                    Some(HostToUi::HomeSnapshot { .. }) => {
+                        debug!("ignoring home snapshot in headless mode");
+                    }
+                    Some(HostToUi::HomeSnapshotFailed { .. }) => {
+                        debug!("ignoring home snapshot failure in headless mode");
+                    }
+                    Some(HostToUi::SettingsChanged { namespace }) => {
+                        debug!(%namespace, "ignoring settings change in headless mode");
+                    }
                 }
             }
         }
+    })
+}
+
+pub async fn run_headless(socket_path: PathBuf) -> Result<(), String> {
+    use crate::headless::HeadlessRuntime;
+    use tokio::signal::unix::{SignalKind, signal};
+
+    info!("Starting in headless mode");
+
+    let lifecycle = DaemonLifecycle::new();
+    let headless = HeadlessRuntime::new().await;
+    let runtime = headless.runtime;
+
+    let (host_event_tx, host_event_rx) = mpsc::unbounded_channel::<HostToUi>();
+    let (intent_tx, _intent_rx) = mpsc::unbounded_channel::<UiIntent>();
+
+    let event_sink = Arc::new(ChannelEventSink {
+        tx: host_event_tx.clone(),
     });
+    let runtime_port = Arc::new(RuntimeAdapter {
+        runtime: runtime.clone(),
+    }) as Arc<dyn RuntimePort>;
+    let coordinator = Arc::new(ApplicationCoordinator::new(runtime_port, event_sink));
+
+    let event_worker = spawn_headless_event_worker(host_event_rx, lifecycle.token());
 
     let settings = init_settings(&runtime, headless.dirs).await;
     if let Some(service) = &settings {
@@ -1231,11 +1255,15 @@ mod init_settings_tests {
         let cancel = CancellationToken::new();
         let worker = spawn_settings_forwarder(Arc::clone(&service), tx, cancel.clone());
 
-        // 主题变化 → 只收到 ThemeChanged。
+        // 主题变化 → SettingsChanged(core) 之后跟 ThemeChanged。
         let theme_key = SettingKey::new(SettingNamespace::Core, "theme.mode");
         service
             .set(&theme_key, SettingValue::Enum("light".into()))
             .unwrap();
+        match rx.recv().await {
+            Some(HostToUi::SettingsChanged { namespace }) => assert_eq!(namespace, "core"),
+            other => panic!("Expected SettingsChanged, actually {other:?}"),
+        }
         match rx.recv().await {
             Some(HostToUi::ThemeChanged { mode }) => {
                 assert_eq!(mode, ThemeMode::Light)
@@ -1243,13 +1271,77 @@ mod init_settings_tests {
             other => panic!("Expected ThemeChanged, actually {other:?}"),
         }
 
-        // 上限变化 → 只收到 ResultLimitChanged。
+        // 上限变化 → SettingsChanged(core) 之后跟 ResultLimitChanged。
         let limit_key = SettingKey::new(SettingNamespace::Core, "search.result_limit");
         service.set(&limit_key, SettingValue::Integer(5)).unwrap();
+        match rx.recv().await {
+            Some(HostToUi::SettingsChanged { namespace }) => assert_eq!(namespace, "core"),
+            other => panic!("Expected SettingsChanged, actually {other:?}"),
+        }
         match rx.recv().await {
             Some(HostToUi::ResultLimitChanged { limit }) => assert_eq!(limit, 5),
             other => panic!("Expected ResultLimitChanged, but actually {other:?}"),
         }
+
+        cancel.cancel();
+        let _ = worker.await;
+    }
+
+    /// 插件命名空间的变化只广播 `SettingsChanged`，不触发主题/上限事件。
+    #[tokio::test]
+    async fn plugin_namespace_change_broadcasts_settings_changed_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dirs = flick_data::DataDirectories::with_roots(
+            root.join("config"),
+            root.join("data"),
+            root.join("cache"),
+            root.join("runtime"),
+        );
+        let keys: flick_data::SharedKeySource =
+            Arc::new(flick_data::FixedMasterKeySource(flick_data::MasterKey {
+                key_id: "test".into(),
+                bytes: [7u8; 32],
+            }));
+        let service = Arc::new(SettingsService::new(Arc::new(
+            StorageManager::open(dirs.clone(), keys).unwrap(),
+        )));
+        let version = env!("CARGO_PKG_VERSION");
+        service
+            .register_schema(core_schema(), version, version)
+            .unwrap();
+        service
+            .register_schema(
+                SettingSchema {
+                    namespace: SettingNamespace::Plugin("demo".into()),
+                    declarations: vec![SettingDecl {
+                        key: "flag".into(),
+                        renamed_from: None,
+                        label: "开关".into(),
+                        description: "测试用开关。".into(),
+                        kind: SettingKind::Bool,
+                        default: Some(SettingValue::Bool(false)),
+                        secret: false,
+                    }],
+                    schema_version: 1,
+                },
+                version,
+                version,
+            )
+            .unwrap();
+
+        let (tx, mut rx) = mpsc::unbounded_channel::<HostToUi>();
+        let cancel = CancellationToken::new();
+        let worker = spawn_settings_forwarder(Arc::clone(&service), tx, cancel.clone());
+
+        let key = SettingKey::new(SettingNamespace::Plugin("demo".into()), "flag");
+        service.set(&key, SettingValue::Bool(true)).unwrap();
+        match rx.recv().await {
+            Some(HostToUi::SettingsChanged { namespace }) => assert_eq!(namespace, "demo"),
+            other => panic!("Expected SettingsChanged, actually {other:?}"),
+        }
+        // 插件命名空间不应产生主题/上限事件。
+        assert!(rx.try_recv().is_err());
 
         cancel.cancel();
         let _ = worker.await;
