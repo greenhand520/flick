@@ -100,21 +100,61 @@ pub enum UiToHost {
     },
     /// 用户激活了一个搜索阶段 Execution 项。
     ///
-    /// Execution 项不是独立 Action，UI 不自行解释它；宿主应把事件转交
-    /// 产出该条目的父 Action，由父 Action 的 `execution_event` 决定行为。
+    /// # 为什么不用 [`Self::Invoke`]
+    ///
+    /// Execution 项不是注册表里的独立 Action：它由某个 `search_invocable`
+    /// Action 在搜索阶段返回 `ActionOutcome::Data` 后，被 Runtime 展开成
+    /// 多行结果（见 `ActionRuntime::execution_route_items`）。这些行只有
+    /// 父 Action 定义的 `item_id`，没有可独立调用的 `ActionId`，因此不能
+    /// 走 `Invoke` 的「按目标调用」语义，而要发这条消息请父 Action 自己解释。
+    ///
+    /// # 往返路径
+    ///
+    /// 1. UI 发出本消息；
+    /// 2. 协调器按 `generation` 校验代次，旧代次的激活直接丢弃
+    ///    （那些行已被新查询替换）；
+    /// 3. 协调器调用 `ActionRuntime::execution_event`，后者把事件转交父
+    ///    Action 的 `execution_event`（30 秒超时）；
+    /// 4. 父 Action 返回 `Ok(Some(outcome))` 时，协调器以本消息的
+    ///    `invocation_id` 回送 [`HostToUi::InvocationCompleted`]；
+    ///    返回 `Ok(None)` 表示父 Action 未实现该事件，属于 no-op，
+    ///    **不回送错误**；返回 `Err` 或超时只记 warn 日志并丢弃。
+    ///
+    /// # 校验责任
+    ///
+    /// 与 `Invoke` 不同，这里**没有**候选快照校验：宿主不检查 `item_id`
+    /// 是否真实存在于最近一批结果中，只校验代次。条目是否有效由父 Action
+    /// 自行判断（找不到就 no-op 或返回错误）。
     ExecutionActivated {
-        /// 产生该 Execution 项的查询代次。
+        /// 产生该 Execution 项的查询代次；旧代次的激活必须丢弃。
         generation: QueryGeneration,
-        /// 产出该 Execution 项的父 Action。
+        /// 产出该 Execution 项的父 Action；宿主用它定位要转交的 handler。
         parent_action_id: ActionId,
         /// 本次激活使用的调用标识，用于把完成结果对应回 UI。
+        ///
+        /// 复用父 Action 搜索阶段那次调用的 `ExecutionItem::invocation_id`，
+        /// **不是**为本次激活新生成的 id。它只服务于宿主与 UI 的结果关联，
+        /// 不会传给父 Action —— `execution_event` 靠 `item_id` 识别条目。
         invocation_id: InvocationId,
         /// 父 Action 定义的结果项标识。
+        ///
+        /// 父 Action 在展开时没给 `id` 的情况下，Runtime 会生成
+        /// `{parent_action_id}:index:{index}` 形式的稳定标识，因此到达 UI
+        /// 时通常非空；`None` 只出现在没有走展开的边界场景。
         item_id: Option<String>,
-        /// 用户操作类型（当前仅 Activate）。
+        /// 用户操作类型（当前仅 `Activate`）。
         event: ExecutionEventKind,
     },
     /// 用户取消了一个进行中的调用。
+    ///
+    /// 协调器只把它转成 `ActionRuntime::cancel`：取消是**协作式**的，
+    /// 运行时给 handler 的取消令牌置位后立即返回，不等待 handler 收尾。
+    /// 被取消的调用最终会以 [`ActionOutcome::Error`] 的
+    /// `ActionError::Cancelled` 收尾，由发起方自己决定如何处理该结果。
+    ///
+    /// 面板侧的发起点：输入变化使旧调用失效、以及面板关闭（Esc / 隐藏）。
+    /// 搜索阶段的批量调用**不走**这条路径 —— 它们由 Runtime 按查询代次
+    /// 自动取消，新代次开始即取消上一代次。
     Cancel { invocation_id: InvocationId },
     /// 搜索面板被用户关闭。
     SearchPanelClosed,
