@@ -1,7 +1,7 @@
 //! Portal 生命周期策略与平台客户端之间的类型化边界。
 
 use crate::session::{
-    ShortcutBinding, ShortcutError, show_search_shortcut_description, show_search_shortcut_id,
+    ShortcutBinding, ShortcutError, toggle_search_shortcut_description, toggle_search_shortcut_id,
 };
 use ashpd::desktop::{
     ResponseError, Session,
@@ -76,15 +76,15 @@ pub trait PortalClient: Send + Sync {
         session_id: PortalSessionId,
     ) -> Result<Vec<PortalEvent>, ShortcutError>;
 
-    /// 对 show-search 快捷键执行唯一的一次显式绑定尝试。
-    async fn bind_show_search(
+    /// 对 toggle-search 快捷键执行唯一的一次显式绑定尝试。
+    async fn bind_toggle_search(
         &self,
         preferred_trigger: &str,
     ) -> Result<Vec<ShortcutBinding>, ShortcutError>;
 
     /// 绑定一组快捷键。
     ///
-    /// 默认实现只支持 show-search 单条（兼容旧客户端与其测试替身）；
+    /// 默认实现只支持 toggle-search 单条（兼容旧客户端与其测试替身）；
     /// 真正的 ashpd 客户端会一次绑定全部条目。
     async fn bind_shortcuts(
         &self,
@@ -92,10 +92,10 @@ pub trait PortalClient: Send + Sync {
     ) -> Result<Vec<ShortcutBinding>, ShortcutError> {
         let preferred = specs
             .iter()
-            .find(|spec| spec.id == show_search_shortcut_id())
+            .find(|spec| spec.id == toggle_search_shortcut_id())
             .map(|spec| spec.preferred_trigger.clone())
             .unwrap_or_default();
-        self.bind_show_search(&preferred).await
+        self.bind_toggle_search(&preferred).await
     }
 
     /// 关闭当前活跃的平台会话（如果存在）。
@@ -495,13 +495,13 @@ impl PortalClient for AshpdPortalClient {
         Ok(std::mem::take(&mut active.pending_events))
     }
 
-    async fn bind_show_search(
+    async fn bind_toggle_search(
         &self,
         preferred_trigger: &str,
     ) -> Result<Vec<ShortcutBinding>, ShortcutError> {
         let spec = ShortcutBinding {
-            id: show_search_shortcut_id().to_string(),
-            description: show_search_shortcut_description().to_string(),
+            id: toggle_search_shortcut_id().to_string(),
+            description: toggle_search_shortcut_description().to_string(),
             preferred_trigger: preferred_trigger.to_string(),
             actual_trigger: None,
         };
@@ -767,7 +767,7 @@ fn validate_bind_response(
 ) -> Result<Vec<ShortcutBinding>, ShortcutError> {
     if bindings
         .iter()
-        .any(|binding| binding.id == show_search_shortcut_id())
+        .any(|binding| binding.id == toggle_search_shortcut_id())
     {
         Ok(bindings)
     } else {
