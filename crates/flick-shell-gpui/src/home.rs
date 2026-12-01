@@ -150,10 +150,15 @@ impl HomeState {
 
 /// 主页整体高度：导航与内容取较大者，再加上下内边距，最后夹在
 /// `[HOME_MIN_HEIGHT, panel_max_height]` 之间。
+///
+/// `Metrics` 的字段是公开的，调用方可能传入小于 `HOME_MIN_HEIGHT` 的
+/// `panel_max_height`；`f32::clamp` 在 `min > max` 时会 panic，因此先把上限
+/// 抬到下限之上。
 pub fn home_height(home: &HomeState, m: &Metrics) -> f32 {
     let nav = HOME_NAV_ROW_HEIGHT * HomePage::all().len() as f32;
     let content = content_height(home);
-    (nav.max(content) + HOME_PADDING * 2.0).clamp(HOME_MIN_HEIGHT, m.panel_max_height)
+    let max = m.panel_max_height.max(HOME_MIN_HEIGHT);
+    (nav.max(content) + HOME_PADDING * 2.0).clamp(HOME_MIN_HEIGHT, max)
 }
 
 /// 各页内容高度估算（不做精确测量，只用于决定面板高度）。
@@ -228,7 +233,7 @@ pub fn bar_segments(size: &PluginSize, max_total: u64) -> Vec<(usize, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flick_domain::{ActionEntry, ActionId, PluginUsage, RecentEntry};
+    use flick_domain::{ActionEntry, ActionId};
 
     /// 六页顺序固定，导航栏依赖它。
     #[test]
@@ -320,35 +325,14 @@ mod tests {
         assert_eq!(state.refresh_delay_ms(now), HOME_REFRESH_THROTTLE_MS);
     }
 
-    /// 插件统计卡片用到的计数聚合正确。
+    /// 面板最大高度小于主页下限时仍返回下限，不 panic。
     #[test]
-    fn snapshot_totals_count_plugins_and_actions() {
-        let snapshot = HomeSnapshot {
-            plugins: vec![PluginUsage {
-                plugin_id: "demo".into(),
-                name: "Demo".into(),
-                version: "1.0.0".into(),
-                author: "Flick".into(),
-                action_count: 3,
-                surface_count: 1,
-                size: PluginSize::default(),
-            }],
-            recent: vec![RecentEntry {
-                action_id: ActionId::new("demo.a").unwrap(),
-                title: "A".into(),
-                plugin_id: "demo".into(),
-                used_at_secs: 10,
-            }],
-            ..HomeSnapshot::default()
+    fn home_height_survives_max_below_min() {
+        let state = HomeState::new();
+        let metrics = Metrics {
+            panel_max_height: 100.0,
+            ..Metrics::default()
         };
-        assert_eq!(snapshot.plugins.len(), 1);
-        assert_eq!(
-            snapshot
-                .plugins
-                .iter()
-                .map(|p| p.action_count)
-                .sum::<usize>(),
-            3
-        );
+        assert_eq!(home_height(&state, &metrics), HOME_MIN_HEIGHT);
     }
 }
