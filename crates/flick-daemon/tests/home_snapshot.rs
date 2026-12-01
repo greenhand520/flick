@@ -1,13 +1,22 @@
-//! 主页快照聚合的契约测试：插件排序、secret 剔除、路径四项、最近使用。
+//! 主页快照聚合的契约测试：四个排序契约、secret 剔除、路径四项。
+//!
+//! 排序契约（`HomeSnapshot` 的字段文档即规范）：
+//! 1. `plugins` 按总占用降序；
+//! 2. `actions` 按 `plugin_id` 再按 `title` 升序；
+//! 3. `settings` 的 `core` 恒在最前，插件按 id 升序；
+//! 4. `recent` 按时间降序且至多 8 条。
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use flick_application::invocation::InvocationService;
 use flick_application::InMemoryUsageStore;
-use flick_data::DataDirectories;
+use flick_application::invocation::InvocationService;
+use flick_data::{
+    DataDirectories, FixedMasterKeySource, MasterKey, SharedKeySource, StorageManager,
+};
 use flick_domain::*;
 use flick_runtime::ActionRuntime;
+use flick_settings::{SettingsService, core_schema};
 
 #[path = "../src/home.rs"]
 #[allow(dead_code)]
@@ -27,48 +36,97 @@ impl flick_runtime::ActionHandler for NoopHandler {
     }
 }
 
-/// 构造一个带单个插件的 runtime。
-async fn runtime_with_plugin() -> Arc<ActionRuntime> {
-    struct DemoPlugin;
+/// 测试插件：清单与动作表直接存在结构体里，便于拼装多插件夹具。
+struct TestPlugin {
+    manifest: PluginManifest,
+    actions: Vec<ActionDescriptor>,
+}
 
-    impl flick_runtime::Plugin for DemoPlugin {
-        fn manifest(&self) -> PluginManifest {
-            PluginManifest {
-                id: "demo.plugin".into(),
-                name: "Demo".into(),
-                author: "Flick".into(),
-                version: "1.0.0".into(),
-                kind: PluginKind::BuiltInRust,
-                keywords: vec![],
-                icon: None,
-                profile: PluginProfile::default(),
-                permissions: vec![],
-                plugin_dependencies: vec![],
-                settings: vec![],
-                surfaces: vec![],
-                supported_os: vec![],
-                supported_architectures: vec![],
-                needs_search: false,
-                capabilities: vec![],
-                capability_dependencies: vec![],
-            }
-        }
-
-        fn actions(&self) -> Vec<flick_runtime::ActionSpec> {
-            vec![flick_runtime::ActionSpec {
-                descriptor: ActionDescriptor::new(
-                    ActionId::new("demo.plugin.run").unwrap(),
-                    "Run",
-                    vec!["demo".into()],
-                    ConcurrencyPolicy::Parallel,
-                ),
-                handler: Arc::new(NoopHandler),
-            }]
-        }
+impl flick_runtime::Plugin for TestPlugin {
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
     }
 
+    fn actions(&self) -> Vec<flick_runtime::ActionSpec> {
+        self.actions
+            .iter()
+            .map(|descriptor| flick_runtime::ActionSpec {
+                descriptor: descriptor.clone(),
+                handler: Arc::new(NoopHandler),
+            })
+            .collect()
+    }
+}
+
+/// 按 `(动作 id, 标题)` 列表构造一个插件。
+fn test_plugin(id: &str, name: &str, actions: &[(&str, &str)]) -> TestPlugin {
+    TestPlugin {
+        manifest: PluginManifest {
+            id: id.into(),
+            name: name.into(),
+            author: "Flick".into(),
+            version: "1.0.0".into(),
+            kind: PluginKind::BuiltInRust,
+            keywords: vec![],
+            icon: None,
+            profile: PluginProfile::default(),
+            permissions: vec![],
+            plugin_dependencies: vec![],
+            settings: vec![],
+            surfaces: vec![],
+            supported_os: vec![],
+            supported_architectures: vec![],
+            needs_search: false,
+            capabilities: vec![],
+            capability_dependencies: vec![],
+        },
+        actions: actions
+            .iter()
+            .map(|(action_id, title)| {
+                ActionDescriptor::new(
+                    ActionId::new(*action_id).unwrap(),
+                    *title,
+                    vec![],
+                    ConcurrencyPolicy::Parallel,
+                )
+            })
+            .collect(),
+    }
+}
+
+/// 构造带三个插件的 runtime；注册顺序与 `plugins`/`actions` 的期望顺序都不同。
+async fn runtime_with_plugins() -> Arc<ActionRuntime> {
     let runtime = ActionRuntime::default();
-    runtime.register_plugin(&DemoPlugin).await.unwrap();
+    for plugin in [
+        // 注册顺序：demo → alpha → bulk；动作在插件内也故意逆序声明。
+        test_plugin(
+            "demo.plugin",
+            "Demo",
+            &[("demo.plugin.zeta", "Zeta"), ("demo.plugin.run", "Run")],
+        ),
+        test_plugin(
+            "alpha.plugin",
+            "Alpha",
+            &[
+                ("alpha.plugin.open", "Open"),
+                ("alpha.plugin.close", "Close"),
+            ],
+        ),
+        test_plugin(
+            "bulk.plugin",
+            "Bulk",
+            &[
+                ("bulk.plugin.06", "Item 06"),
+                ("bulk.plugin.05", "Item 05"),
+                ("bulk.plugin.04", "Item 04"),
+                ("bulk.plugin.03", "Item 03"),
+                ("bulk.plugin.02", "Item 02"),
+                ("bulk.plugin.01", "Item 01"),
+            ],
+        ),
+    ] {
+        runtime.register_plugin(&plugin).await.unwrap();
+    }
     Arc::new(runtime)
 }
 
@@ -84,36 +142,271 @@ fn temp_dirs() -> (tempfile::TempDir, DataDirectories) {
     (root, dirs)
 }
 
-/// 快照包含插件、动作、四项路径，且插件按总占用降序。
+/// 构造一条字符串声明。
+fn string_decl(key: &str, secret: bool) -> SettingDecl {
+    SettingDecl {
+        key: key.to_string(),
+        renamed_from: None,
+        label: key.to_string(),
+        description: String::new(),
+        kind: SettingKind::String,
+        default: None,
+        secret,
+    }
+}
+
+/// 构造插件命名空间的 schema。
+fn plugin_schema(id: &str, declarations: Vec<SettingDecl>) -> SettingSchema {
+    SettingSchema {
+        namespace: SettingNamespace::Plugin(id.to_string()),
+        declarations,
+        schema_version: 1,
+    }
+}
+
+/// 构造同时含 `core` 与两个插件命名空间的设置服务。
+///
+/// 注册顺序是 `core` → `demo.plugin` → `alpha.plugin`，而 `registered_namespaces()`
+/// 按字符串排序会得到 `alpha.plugin`、`core`、`demo.plugin`；只有聚合层显式按
+/// `SettingNamespace` 排序才能把 `core` 放回最前。
+fn settings_service(dirs: &DataDirectories) -> Arc<SettingsService> {
+    let keys: SharedKeySource = Arc::new(FixedMasterKeySource(MasterKey {
+        key_id: "test".into(),
+        bytes: [7u8; 32],
+    }));
+    let service = SettingsService::new(Arc::new(StorageManager::open(dirs.clone(), keys).unwrap()));
+    let version = env!("CARGO_PKG_VERSION");
+    service
+        .register_schema(core_schema(), version, version)
+        .unwrap();
+    service
+        .register_schema(
+            plugin_schema(
+                "demo.plugin",
+                vec![string_decl("token", true), string_decl("endpoint", false)],
+            ),
+            version,
+            version,
+        )
+        .unwrap();
+    service
+        .register_schema(
+            plugin_schema("alpha.plugin", vec![string_decl("endpoint", false)]),
+            version,
+            version,
+        )
+        .unwrap();
+    let token = SettingKey::new(
+        SettingNamespace::Plugin("demo.plugin".into()),
+        "token".to_string(),
+    );
+    service
+        .set(&token, SettingValue::String("s3cret-token".into()))
+        .unwrap();
+    let endpoint = SettingKey::new(
+        SettingNamespace::Plugin("demo.plugin".into()),
+        "endpoint".to_string(),
+    );
+    service
+        .set(
+            &endpoint,
+            SettingValue::String("https://example.test".into()),
+        )
+        .unwrap();
+    Arc::new(service)
+}
+
+/// 用 10 条时间戳互不相同的记录填充使用统计；写入顺序与时间顺序无关。
+fn seed_usage(usage: &InMemoryUsageStore) {
+    for (action_id, used_at_secs) in [
+        ("alpha.plugin.open", 1_003),
+        ("demo.plugin.run", 1_009),
+        ("bulk.plugin.03", 1_001),
+        ("alpha.plugin.close", 1_007),
+        ("demo.plugin.zeta", 1_000),
+        ("bulk.plugin.01", 1_002),
+        ("bulk.plugin.02", 1_004),
+        ("bulk.plugin.04", 1_005),
+        ("bulk.plugin.05", 1_006),
+        ("bulk.plugin.06", 1_008),
+    ] {
+        usage.record_use_at(&ActionId::new(action_id).unwrap(), used_at_secs);
+    }
+}
+
+/// 快照钉住四个排序契约，并包含插件体积、四项路径与 secret 剔除。
 #[tokio::test]
-async fn snapshot_lists_plugins_actions_and_paths() {
-    let runtime = runtime_with_plugin().await;
+async fn snapshot_pins_ordering_contracts() {
+    let runtime = runtime_with_plugins().await;
     let (_root, dirs) = temp_dirs();
-    // 往插件数据目录写 4 字节，验证体积统计。
-    let data_dir = dirs.plugin_dir("demo.plugin").unwrap();
-    std::fs::write(data_dir.join("payload.bin"), b"abcd").unwrap();
+
+    // 三个插件的目录体积各不相同：alpha = 1+2+3 = 6，demo = 4，bulk = 2。
+    let alpha = (
+        dirs.plugin_dir("alpha.plugin").unwrap(),
+        dirs.plugin_cache_dir("alpha.plugin").unwrap(),
+        dirs.plugin_tmp_dir("alpha.plugin").unwrap(),
+    );
+    std::fs::write(alpha.0.join("data.bin"), b"a").unwrap();
+    std::fs::write(alpha.1.join("cache.bin"), b"ab").unwrap();
+    std::fs::write(alpha.2.join("tmp.bin"), b"abc").unwrap();
+    let demo = dirs.plugin_dir("demo.plugin").unwrap();
+    std::fs::write(demo.join("payload.bin"), b"abcd").unwrap();
+    let bulk = dirs.plugin_dir("bulk.plugin").unwrap();
+    std::fs::write(bulk.join("payload.bin"), b"ab").unwrap();
+
+    let settings = settings_service(&dirs);
+    let usage = InMemoryUsageStore::new();
+    seed_usage(&usage);
 
     let service = home::HomeService::new(
         Arc::clone(&runtime),
         InvocationService::new(Arc::new(StubPort(runtime))),
-        None,
+        Some(settings),
         dirs,
         Arc::new(flick_data::HotkeyStore::with_path(
             tempfile::tempdir().unwrap().path().join("hotkeys.json"),
         )),
-        Arc::new(InMemoryUsageStore::new()),
+        Arc::new(usage),
     );
 
     let snapshot = service.snapshot().await.unwrap();
-    assert_eq!(snapshot.plugins.len(), 1);
-    assert_eq!(snapshot.plugins[0].plugin_id, "demo.plugin");
-    assert_eq!(snapshot.plugins[0].action_count, 1);
-    assert_eq!(snapshot.plugins[0].size.data, 4);
-    assert_eq!(snapshot.actions.len(), 1);
-    assert_eq!(snapshot.actions[0].title, "Run");
+
+    // 契约一：插件按总占用降序（注册顺序 demo → alpha → bulk 不是这个顺序）。
+    let plugin_ids: Vec<&str> = snapshot
+        .plugins
+        .iter()
+        .map(|plugin| plugin.plugin_id.as_str())
+        .collect();
+    assert_eq!(plugin_ids, ["alpha.plugin", "demo.plugin", "bulk.plugin"]);
+    let totals: Vec<u64> = snapshot
+        .plugins
+        .iter()
+        .map(|plugin| plugin.size.total())
+        .collect();
+    assert_eq!(totals, [6, 4, 2]);
+    // 数据/缓存/临时三段都要计入总量。
+    assert_eq!(
+        snapshot.plugins[0].size,
+        PluginSize {
+            data: 1,
+            cache: 2,
+            tmp: 3,
+            body: 0,
+        }
+    );
+    assert_eq!(
+        snapshot.plugins[1].size,
+        PluginSize {
+            data: 4,
+            cache: 0,
+            tmp: 0,
+            body: 0,
+        }
+    );
+    assert_eq!(
+        snapshot.plugins[2].size,
+        PluginSize {
+            data: 2,
+            cache: 0,
+            tmp: 0,
+            body: 0,
+        }
+    );
+    assert_eq!(snapshot.plugins[0].action_count, 2);
+    assert_eq!(snapshot.plugins[2].action_count, 6);
+
+    // 契约二：动作按 (plugin_id, title) 升序，与注册顺序无关。
+    let actions: Vec<(&str, &str)> = snapshot
+        .actions
+        .iter()
+        .map(|action| (action.plugin_id.as_str(), action.title.as_str()))
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            ("alpha.plugin", "Close"),
+            ("alpha.plugin", "Open"),
+            ("bulk.plugin", "Item 01"),
+            ("bulk.plugin", "Item 02"),
+            ("bulk.plugin", "Item 03"),
+            ("bulk.plugin", "Item 04"),
+            ("bulk.plugin", "Item 05"),
+            ("bulk.plugin", "Item 06"),
+            ("demo.plugin", "Run"),
+            ("demo.plugin", "Zeta"),
+        ]
+    );
+
+    // 契约三：设置 `core` 在前，插件按 id 升序。
+    assert_eq!(snapshot.settings[0].namespace, SettingNamespace::Core);
+    let namespaces: Vec<SettingNamespace> = snapshot
+        .settings
+        .iter()
+        .map(|entry| entry.namespace.clone())
+        .collect();
+    assert_eq!(
+        namespaces,
+        vec![
+            SettingNamespace::Core,
+            SettingNamespace::Plugin("alpha.plugin".into()),
+            SettingNamespace::Plugin("demo.plugin".into()),
+        ]
+    );
+    let labels: Vec<&str> = snapshot
+        .settings
+        .iter()
+        .map(|entry| entry.label.as_str())
+        .collect();
+    assert_eq!(labels, ["通用", "Alpha", "Demo"]);
+
+    // secret 值不进快照，只留键名；明文也不得出现在序列化结果里。
+    let demo_entry = &snapshot.settings[2];
+    assert_eq!(demo_entry.configured, vec!["token".to_string()]);
+    assert!(!demo_entry.values.contains_key("token"));
+    assert_eq!(
+        demo_entry.values.get("endpoint"),
+        Some(&SettingValue::String("https://example.test".into()))
+    );
+    assert!(
+        !serde_json::to_string(&snapshot)
+            .unwrap()
+            .contains("s3cret-token")
+    );
+
+    // 契约四：最近使用按时间降序，且至多 8 条。这里共 10 条记录，
+    // 只有把 `HOME_RECENT_LIMIT` 真正传给存储层才会得到 8 条。
+    assert_eq!(snapshot.recent.len(), 8);
+    let recent: Vec<(&str, u64)> = snapshot
+        .recent
+        .iter()
+        .map(|entry| (entry.action_id.as_str(), entry.used_at_secs))
+        .collect();
+    assert_eq!(
+        recent,
+        [
+            ("demo.plugin.run", 1_009),
+            ("bulk.plugin.06", 1_008),
+            ("alpha.plugin.close", 1_007),
+            ("bulk.plugin.05", 1_006),
+            ("bulk.plugin.04", 1_005),
+            ("bulk.plugin.02", 1_004),
+            ("alpha.plugin.open", 1_003),
+            ("bulk.plugin.01", 1_002),
+        ]
+    );
+    // 标题与所属插件从 catalog 解析而来。
+    assert_eq!(snapshot.recent[0].title, "Run");
+    assert_eq!(snapshot.recent[0].plugin_id, "demo.plugin");
+
+    // 四个数据根路径齐备，快捷键文件缺失时为空。
     assert_eq!(snapshot.paths.len(), 4);
-    assert!(snapshot.paths.iter().any(|(name, _)| name == "config"));
-    assert!(snapshot.paths.iter().any(|(name, _)| name == "runtime"));
+    for name in ["config", "data", "cache", "runtime"] {
+        assert!(
+            snapshot.paths.iter().any(|(entry, _)| entry == name),
+            "missing path entry: {name}"
+        );
+    }
+    assert!(snapshot.shortcuts.is_empty());
 }
 
 /// secret 声明对应的值必须从 `values` 移除，只留键名。
@@ -144,7 +437,10 @@ fn settings_page_entry_strips_secret_values() {
         schema_version: 1,
     };
     let mut values = std::collections::BTreeMap::new();
-    values.insert("api.token".to_string(), SettingValue::String("s3cret".into()));
+    values.insert(
+        "api.token".to_string(),
+        SettingValue::String("s3cret".into()),
+    );
     values.insert(
         "api.endpoint".to_string(),
         SettingValue::String("https://example.test".into()),
@@ -163,6 +459,8 @@ fn settings_page_entry_strips_secret_values() {
         entry.values.get("api.endpoint"),
         Some(&SettingValue::String("https://example.test".into()))
     );
+    // 明文不得以任何形式出现在序列化结果里（换键名或换字段都会被这条抓住）。
+    assert!(!serde_json::to_string(&entry).unwrap().contains("s3cret"));
 }
 
 /// 测试用的 `RuntimePort` 转发实现（只实现聚合路径用到的方法）。
@@ -189,7 +487,10 @@ impl flick_application::RuntimePort for StubPort {
         kind: SurfaceEventKind,
     ) -> Result<SurfaceContent, String> {
         // `ActionRuntime::surface_event` 返回 `SurfaceError`，端口约定是字符串。
-        self.0.surface_event(session, kind).await.map_err(|e| e.message)
+        self.0
+            .surface_event(session, kind)
+            .await
+            .map_err(|e| e.message)
     }
 
     async fn surface_closed(&self, session: SurfaceSessionId) {
