@@ -6,7 +6,9 @@ use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use flick_domain::*;
-use flick_runtime::{ActionHandler, ActionSpec, Plugin, PluginLifecycle, PluginRuntimeError};
+use flick_runtime::{
+    ActionHandler, ActionSpec, Plugin, PluginLifecycle, PluginRuntimeError, uri_to_path,
+};
 use ib_pinyin::{matcher::PinyinMatcher, pinyin::PinyinNotation};
 
 /// 一个可启动的桌面应用条目（扫描 `.desktop` 得到）。
@@ -323,7 +325,7 @@ impl ActionHandler for AppsSearchHandler {
         _parent_action_id: &ActionId,
         item_id: &str,
         event: ExecutionEventKind,
-        _input: &ActionInput,
+        input: &ActionInput,
         _ctx: PluginContext,
     ) -> Result<Option<ActionOutcome>, ActionError> {
         if event != ExecutionEventKind::Activate {
@@ -336,13 +338,9 @@ impl ActionHandler for AppsSearchHandler {
                 .map(|app| app.exec.clone())
         };
         let Some(exec) = exec else { return Ok(None) };
-        // 简单按空白拆分命令行；首个 token 为可执行文件，其余为参数。
-        let mut parts = exec.split_whitespace();
-        let Some(program) = parts.next() else {
+        let Some(mut command) = activation_command(&exec, input) else {
             return Ok(None);
-        };
-        std::process::Command::new(program)
-            .args(parts)
+        };        command
             .spawn()
             .map_err(|error| ActionError::Unavailable {
                 reason: error.to_string(),
@@ -351,6 +349,37 @@ impl ActionHandler for AppsSearchHandler {
             message: format!("已启动 {item_id}"),
         }))
     }
+}
+
+/// 从输入附件解析出本地路径；非 `file://` URI 或解码失败时跳过该附件。
+///
+/// `InputType` 没有独立的目录变体，目录由 `FileInput::is_dir` 标记，
+/// 因此这里不按 `kind` 过滤，只看 `files` 是否为空。
+fn attachment_paths(input: &ActionInput) -> Vec<PathBuf> {
+    input
+        .files
+        .iter()
+        .filter_map(|file| {
+            let path = uri_to_path(&file.uri);
+            if path.is_none() {
+                tracing::warn!(uri = %file.uri, "skip attachment with unsupported uri");
+            }
+            path
+        })
+        .collect()
+}
+
+/// 构造启动命令：应用自身参数在前，附件路径追加在后。
+///
+/// 首个 token 为可执行文件；命令行按空白拆分（`.desktop` 的 `Exec` 已在
+/// 扫描阶段去掉 field codes）。附件为空时与旧行为完全一致。
+fn activation_command(exec: &str, input: &ActionInput) -> Option<std::process::Command> {
+    let mut parts = exec.split_whitespace();
+    let program = parts.next()?;
+    let mut command = std::process::Command::new(program);
+    command.args(parts);
+    command.args(attachment_paths(input));
+    Some(command)
 }
 
 #[cfg(test)]
@@ -520,5 +549,83 @@ mod tests {
         let apps = scan_apps_from_dirs(&[apps_dir]);
         assert_eq!(apps.len(), 1);
         assert_eq!(apps[0].name, "Visible");
+    }
+
+    /// 附件路径按顺序追加在应用自身参数之后。
+    #[test]
+    fn activation_command_appends_attachment_paths() {
+        let input = ActionInput {
+            kind: InputType::Files,
+            text: "file:///tmp/a.txt".into(),
+            image: None,
+            files: vec![
+                FileInput {
+                    uri: "file:///tmp/a.txt".into(),
+                    display_name: "a.txt".into(),
+                    extension: Some("txt".into()),
+                    is_dir: false,
+                    mime: Some("text/plain".into()),
+                },
+                FileInput {
+                    uri: "file:///tmp/b%20c.md".into(),
+                    display_name: "b c.md".into(),
+                    extension: Some("md".into()),
+                    is_dir: false,
+                    mime: None,
+                },
+            ],
+        };
+
+        let command = activation_command("firefox --new-window", &input).expect("command");
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args, vec!["--new-window", "/tmp/a.txt", "/tmp/b c.md"]);
+    }
+
+    /// 无附件时行为不变：只带应用自身参数。
+    #[test]
+    fn activation_command_without_attachments_keeps_app_args() {
+        let command =
+            activation_command("firefox --new-window", &ActionInput::none()).expect("command");
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args, vec!["--new-window"]);
+    }
+
+    /// 无法解码的 URI 跳过，不影响其余附件。
+    #[test]
+    fn activation_command_skips_undecodable_attachment() {
+        let input = ActionInput {
+            kind: InputType::Files,
+            text: String::new(),
+            image: None,
+            files: vec![
+                FileInput {
+                    uri: "https://example.com/a.txt".into(),
+                    display_name: "a.txt".into(),
+                    extension: Some("txt".into()),
+                    is_dir: false,
+                    mime: None,
+                },
+                FileInput {
+                    uri: "file:///tmp/ok.txt".into(),
+                    display_name: "ok.txt".into(),
+                    extension: Some("txt".into()),
+                    is_dir: false,
+                    mime: None,
+                },
+            ],
+        };
+
+        let command = activation_command("firefox", &input).expect("command");
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args, vec!["/tmp/ok.txt"]);
     }
 }
