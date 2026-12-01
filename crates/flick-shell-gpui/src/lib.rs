@@ -3,6 +3,7 @@
 pub mod app;
 pub(crate) mod clipboard_watch;
 pub mod detached;
+pub mod home;
 pub(crate) mod input_capture;
 pub mod theme;
 pub mod view;
