@@ -125,12 +125,12 @@ fn build_request_doctor_has_correct_command() {
 #[test]
 fn build_request_shortcuts_configure() {
     let req = build_request(IpcCommand::ShortcutsConfigure {
-        preferred_trigger: "Super+Space".into(),
+        preferred_trigger: "Alt+Space".into(),
     });
 
     match req.command {
         IpcCommand::ShortcutsConfigure { preferred_trigger } => {
-            assert_eq!(preferred_trigger, "Super+Space");
+            assert_eq!(preferred_trigger, "Alt+Space");
         }
         other => panic!("expected ShortcutsConfigure, got {other:?}"),
     }
@@ -437,7 +437,7 @@ async fn shortcuts_configure_sends_correct_command() {
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 
     let request = build_request(IpcCommand::ShortcutsConfigure {
-        preferred_trigger: "Super+Space".into(),
+        preferred_trigger: "Alt+Space".into(),
     });
     let result = try_connect_and_send(&path, &request).await;
 
@@ -449,7 +449,7 @@ async fn shortcuts_configure_sends_correct_command() {
     let cmds = dispatcher.received_commands();
     match &cmds[0] {
         IpcCommand::ShortcutsConfigure { preferred_trigger } => {
-            assert_eq!(preferred_trigger, "Super+Space");
+            assert_eq!(preferred_trigger, "Alt+Space");
         }
         other => panic!("expected ShortcutsConfigure, got {other:?}"),
     }

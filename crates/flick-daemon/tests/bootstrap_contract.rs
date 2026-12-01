@@ -397,7 +397,7 @@ async fn shortcuts_configure_awaits_portal_and_returns_bound_state_without_showi
 
     let result = dispatcher
         .dispatch(IpcCommand::ShortcutsConfigure {
-            preferred_trigger: "Super+Space".into(),
+            preferred_trigger: "Alt+Space".into(),
         })
         .await;
 
@@ -409,7 +409,7 @@ async fn shortcuts_configure_awaits_portal_and_returns_bound_state_without_showi
         }
         other => panic!("expected shortcut configuration success, got {other:?}"),
     }
-    assert_eq!(fake.bind_triggers(), vec!["Super+Space"]);
+    assert_eq!(fake.bind_triggers(), vec!["Alt+Space"]);
     assert!(
         events.try_recv().is_err(),
         "configure must not show the panel"
@@ -501,13 +501,13 @@ async fn doctor_reports_plugin_dependency_status() {
 async fn shortcuts_configure_returns_safe_errors_without_a_portal_or_after_cancellation() {
     let (without_portal, mut events) = build_dispatcher(None).await;
     let request = IpcCommand::ShortcutsConfigure {
-        preferred_trigger: "Super+Space".into(),
+        preferred_trigger: "Alt+Space".into(),
     };
     let unavailable = without_portal.dispatch(request).await;
     match unavailable {
         IpcResult::Error { code, message } => {
             assert_eq!(code, IpcErrorCode::DesktopUnavailable);
-            assert!(!message.contains("Super+Space"));
+            assert!(!message.contains("Alt+Space"));
         }
         other => panic!("expected unavailable Portal error, got {other:?}"),
     }
@@ -525,13 +525,13 @@ async fn shortcuts_configure_returns_safe_errors_without_a_portal_or_after_cance
     let (cancelled_dispatcher, mut cancelled_events) = build_dispatcher(Some(portal)).await;
     let cancelled = cancelled_dispatcher
         .dispatch(IpcCommand::ShortcutsConfigure {
-            preferred_trigger: "Super+Space".into(),
+            preferred_trigger: "Alt+Space".into(),
         })
         .await;
     match cancelled {
         IpcResult::Error { code, message } => {
             assert_eq!(code, IpcErrorCode::Cancelled);
-            assert!(!message.contains("Super+Space"));
+            assert!(!message.contains("Alt+Space"));
         }
         other => panic!("expected cancellation error, got {other:?}"),
     }

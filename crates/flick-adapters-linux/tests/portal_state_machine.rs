@@ -304,7 +304,7 @@ async fn explicit_configure_opens_a_fresh_session_after_any_prior_bind_attempt()
 
     adapter.initialize().await.unwrap();
     adapter
-        .configure_search_shortcut("Super+Space")
+        .configure_search_shortcut("Alt+Space")
         .await
         .unwrap();
     adapter
@@ -314,7 +314,7 @@ async fn explicit_configure_opens_a_fresh_session_after_any_prior_bind_attempt()
 
     assert_eq!(fake.open_and_list_calls(), 2);
     assert_eq!(fake.bind_calls(), 2);
-    assert_eq!(fake.bind_triggers(), vec!["Super+Space", "Ctrl+Space"]);
+    assert_eq!(fake.bind_triggers(), vec!["Alt+Space", "Ctrl+Space"]);
 }
 
 #[tokio::test]
@@ -331,7 +331,7 @@ async fn reconnect_opens_and_lists_but_never_binds() {
 #[tokio::test]
 async fn listed_show_search_enters_bound() {
     let fake = Arc::new(FakePortalClient::with_listed(vec![show_search_binding(
-        "Super+Space",
+        "Alt+Space",
     )]));
     let adapter = PortalShortcutAdapter::new_with_client(sink(), fake);
 
@@ -352,7 +352,7 @@ async fn denied_bind_enters_denied() {
     adapter.initialize().await.unwrap();
 
     assert!(matches!(
-        adapter.configure_search_shortcut("Super+Space").await,
+        adapter.configure_search_shortcut("Alt+Space").await,
         Err(ShortcutError::UserCancelled)
     ));
     assert_eq!(adapter.diagnostics().await.state, ShortcutState::Denied);
@@ -371,7 +371,7 @@ async fn a_later_explicit_configure_after_denial_uses_a_fresh_session() {
     adapter.initialize().await.unwrap();
 
     assert!(matches!(
-        adapter.configure_search_shortcut("Super+Space").await,
+        adapter.configure_search_shortcut("Alt+Space").await,
         Err(ShortcutError::UserCancelled)
     ));
     adapter
@@ -394,7 +394,7 @@ async fn bind_response_without_show_search_becomes_a_protocol_error() {
     adapter.initialize().await.unwrap();
 
     assert!(matches!(
-        adapter.configure_search_shortcut("Super+Space").await,
+        adapter.configure_search_shortcut("Alt+Space").await,
         Err(ShortcutError::RequestEnded { .. })
     ));
     assert!(matches!(
@@ -569,7 +569,7 @@ async fn session_close_while_bind_is_in_flight_cannot_publish_bound() {
     let binding_adapter = adapter.clone();
     let binding = tokio::spawn(async move {
         binding_adapter
-            .configure_search_shortcut("Super+Space")
+            .configure_search_shortcut("Alt+Space")
             .await
     });
     fake.wait_for_bind_start().await;
@@ -578,7 +578,7 @@ async fn session_close_while_bind_is_in_flight_cannot_publish_bound() {
         session_id: fake.active_session_id(),
     });
     wait_for_recovering(&adapter).await;
-    fake.release_bind(Ok(vec![show_search_binding("Super+Space")]));
+    fake.release_bind(Ok(vec![show_search_binding("Alt+Space")]));
 
     assert!(matches!(
         binding.await.expect("binding task panicked"),
@@ -600,7 +600,7 @@ async fn shutdown_cancels_a_blocked_bind_without_resurrecting_live_state() {
     let configure_adapter = adapter.clone();
     let configure = tokio::spawn(async move {
         configure_adapter
-            .configure_search_shortcut("Super+Space")
+            .configure_search_shortcut("Alt+Space")
             .await
     });
     fake.wait_for_bind_start().await;
@@ -617,7 +617,7 @@ async fn shutdown_cancels_a_blocked_bind_without_resurrecting_live_state() {
 
     // 被取消的绑定 future 会丢弃其接收端。因此，迟到的 Portal 完成事件
     // 必须是无害的，且不得恢复 active/Bound 状态。
-    fake.release_bind(Ok(vec![show_search_binding("Super+Space")]));
+    fake.release_bind(Ok(vec![show_search_binding("Alt+Space")]));
     yield_runtime().await;
 
     let snapshot = adapter.diagnostics().await;
