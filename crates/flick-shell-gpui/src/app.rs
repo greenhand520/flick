@@ -669,6 +669,22 @@ mod tests {
         assert!(active_surface(&s.panel).is_some());
     }
 
+    /// 主页里按 Enter 不能执行搜索页残留的结果（否则会看不见地触发动作）。
+    #[test]
+    fn home_view_ignores_submit() {
+        let mut s = state();
+        s.panel.visible = true;
+        s.panel.routes = vec![flick_search::project_route_item(&RouteItem::action(
+            ActionId::new("demo.action").unwrap(),
+            "Demo",
+            1.0,
+        ))];
+        s.panel.selection.set_total(1);
+        s.view = PanelView::Home;
+        assert!(s.update(UiEvent::Submitted).is_empty());
+        assert!(s.panel.active_invocation.is_none());
+    }
+
     /// Esc 在主页先回搜索页，再按一次才隐藏面板。
     #[test]
     fn escape_returns_from_home_before_hiding() {
