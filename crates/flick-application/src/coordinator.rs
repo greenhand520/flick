@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use flick_domain::{
-    ActionError, ActionId, ActionOutcome, Deadline, HostToUi, InputContext, InvocationRequest,
-    InvocationResult, InvocationSource, InvocationTarget, QueryGeneration, UiIntent, UiToHost,
+    ActionError, ActionId, ActionInput, ActionOutcome, Deadline, HostToUi, InputContext,
+    InvocationRequest, InvocationResult, InvocationSource, InvocationTarget, QueryGeneration,
+    UiIntent, UiToHost,
 };
 
 use flick_search::project_route_item;
@@ -230,7 +231,12 @@ impl ApplicationCoordinator {
                 let item_id = item_id.unwrap_or_default();
                 if let Some(outcome) = self
                     .runtime
-                    .execution_event(parent_action_id.clone(), &item_id, event)
+                    .execution_event(
+                        parent_action_id.clone(),
+                        &item_id,
+                        event,
+                        ActionInput::none(),
+                    )
                     .await
                 {
                     self.record_usage_on_success(&parent_action_id, &outcome);

@@ -710,7 +710,7 @@ async fn surface_closed_forwards_to_runtime_without_emitting() {
 struct ExecutionRuntime {
     parent: ActionId,
     execution: RouteItem,
-    calls: Arc<Mutex<Vec<(ActionId, String, ExecutionEventKind)>>>,
+    calls: Arc<Mutex<Vec<(ActionId, String, ExecutionEventKind, ActionInput)>>>,
 }
 
 impl ExecutionRuntime {
@@ -753,11 +753,12 @@ impl RuntimePort for ExecutionRuntime {
         parent_action_id: ActionId,
         item_id: &str,
         event: ExecutionEventKind,
+        input: ActionInput,
     ) -> Option<ActionOutcome> {
         self.calls
             .lock()
             .unwrap()
-            .push((parent_action_id, item_id.to_string(), event));
+            .push((parent_action_id, item_id.to_string(), event, input));
         Some(ActionOutcome::Notice {
             message: "已启动 Firefox".into(),
         })
@@ -846,7 +847,12 @@ async fn execution_activated_forwards_to_parent_and_emits_completion() {
 
     assert_eq!(
         *calls.lock().unwrap(),
-        vec![(parent, "app:firefox".into(), ExecutionEventKind::Activate)]
+        vec![(
+            parent,
+            "app:firefox".into(),
+            ExecutionEventKind::Activate,
+            ActionInput::none(),
+        )]
     );
     let emitted = events.lock().unwrap();
     match emitted.last().expect("completion event") {

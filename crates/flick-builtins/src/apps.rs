@@ -315,11 +315,15 @@ impl ActionHandler for AppsSearchHandler {
     }
 
     /// 执行事件：仅 `Activate` 时按 Exec 启动进程（唯一有副作用的地方）。
+    ///
+    /// `input` 携带产生该条目的那次查询的输入；附件非空时把文件路径追加为
+    /// 启动参数，实现「用这个应用打开这个文件」。
     async fn execution_event(
         &self,
         _parent_action_id: &ActionId,
         item_id: &str,
         event: ExecutionEventKind,
+        _input: &ActionInput,
         _ctx: PluginContext,
     ) -> Result<Option<ActionOutcome>, ActionError> {
         if event != ExecutionEventKind::Activate {

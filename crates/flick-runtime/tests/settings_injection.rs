@@ -60,6 +60,7 @@ impl ActionHandler for Recorder {
         _parent: &ActionId,
         _item: &str,
         _event: ExecutionEventKind,
+        _input: &ActionInput,
         c: PluginContext,
     ) -> Result<Option<ActionOutcome>, ActionError> {
         self.push(&c);
@@ -340,6 +341,7 @@ async fn execution_event_sees_snapshot() {
             ActionId::from_static("demo.settings.act"),
             "item-1",
             ExecutionEventKind::Activate,
+            ActionInput::none(),
         )
         .await;
     assert!(matches!(outcome, Some(ActionOutcome::Text(_))));
