@@ -151,8 +151,6 @@ pub struct ActionRuntime {
     paths: Arc<dyn PluginPaths>,
     /// 插件目录快照；注册与依赖解析后刷新，供插件页动作读取单个插件贡献。
     catalog: Arc<std::sync::RwLock<Arc<crate::catalog::CatalogSnapshot>>>,
-    /// 动态搜索来源注册表（插件 Provider）。
-    providers: Arc<std::sync::RwLock<flick_search::ProviderRegistry>>,
 }
 
 /// 一次动作调用所需的最小运行时上下文。
@@ -196,7 +194,6 @@ impl ActionRuntime {
             catalog: Arc::new(std::sync::RwLock::new(Arc::new(
                 crate::catalog::CatalogSnapshot::default(),
             ))),
-            providers: Arc::new(std::sync::RwLock::new(flick_search::ProviderRegistry::new())),
         }
     }
 
@@ -951,12 +948,9 @@ impl ActionRuntime {
             })
             .collect();
 
-        // 动态 Provider：按触发词匹配后并发执行，结果追加在插件行之后。
-        let providers = self
-            .providers
-            .read()
-            .map(|registry| registry.for_query(context))
-            .unwrap_or_default();
+        // 动态 Provider：按触发词匹配后执行，结果追加在插件行之后。
+        // Provider 与 actions 同源于注册表，插件依赖失效时二者同步消失。
+        let providers = self.registry.read().await.providers_for_query(context);
         for provider in providers {
             let mut results = provider.search(context).await;
             plugin_results.append(&mut results);
@@ -964,17 +958,6 @@ impl ActionRuntime {
         plugin_results
     }
 
-    /// 注册一个动态搜索来源（宿主内置插件用；插件 Provider 走 `register_plugin`）。
-    pub fn register_provider(
-        &self,
-        provider: Arc<dyn flick_search::SearchProvider>,
-    ) -> Result<(), String> {
-        let mut registry = self
-            .providers
-            .write()
-            .map_err(|_| "provider registry poisoned".to_string())?;
-        registry.register("host.manual", provider)
-    }
 }
 
 impl Default for ActionRuntime {

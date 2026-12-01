@@ -1,10 +1,11 @@
 //! ActionRegistry — 存储与其处理器配对的 ActionDescriptors。
 
 use flick_search::PluginIndex;
+use flick_search::ProviderRegistry;
 use flick_search::rank::{RankCandidate, rank_candidates};
 use flick_domain::{
     ActionDescriptor, ActionId, DependencyStatus, InputContext, InputType,
-    PluginKind, PluginManifest, PluginProfile, RouteItem,
+    PluginKind, PluginManifest, PluginProfile, RouteItem, SearchProvider,
 };
 use flick_plugin::{
     ActionHandler, Plugin, PluginLifecycle, PluginRegistrationError, SurfaceHandler,
@@ -36,6 +37,12 @@ pub struct ActionRegistry {
     /// 由 `flick-search` 提供，内部用 `BTreeMap` 保证迭代顺序确定；
     /// 同时承担「插件」这一行的搜索结果能力。
     plugins: PluginIndex,
+    /// 本注册表收编的搜索 Provider（随插件注册/注销，归属由注册时记录）。
+    ///
+    /// 放在这里而不是 `ActionRuntime`：`register_plugin` 是同步 `&mut self`
+    /// 方法，拿不到 runtime 侧的字段；放在注册表里还能保证 Provider 与
+    /// actions 的生命周期完全同步。
+    providers: ProviderRegistry,
     /// 插件 id → Surface 交互处理器。
     surface_handlers: HashMap<(String, String), Arc<dyn SurfaceHandler>>,
     /// 插件 id → 生命周期句柄（仅在有提供时记录）。
@@ -67,6 +74,7 @@ impl ActionRegistry {
         Self {
             entries: HashMap::new(),
             plugins: PluginIndex::new(),
+            providers: ProviderRegistry::new(),
             surface_handlers: HashMap::new(),
             lifecycles: HashMap::new(),
             dependency_status: HashMap::new(),
@@ -126,7 +134,26 @@ impl ActionRegistry {
                 });
             }
         }
-        // 3. 全量校验通过，写入。
+        // 3. Provider 预检：id 全局唯一。任何一个冲突都整体拒绝，避免半注册状态；
+        //    同一插件在同一次返回里重复声明也算冲突。
+        let providers = plugin.search_providers();
+        let mut seen_provider_ids: HashSet<&str> = HashSet::new();
+        for provider in &providers {
+            let provider_id = provider.descriptor().id.as_str();
+            if self.providers.contains(provider_id) || !seen_provider_ids.insert(provider_id) {
+                return Err(PluginRegistrationError::InvalidManifest {
+                    reason: format!("provider id already registered: {provider_id}"),
+                });
+            }
+        }
+        // 4. Provider 落盘。归属取自 manifest.id：这是宿主唯一一次信任插件自述的归属。
+        //    放在写 entries 之前，保证它是最后一个可能失败的步骤。
+        for provider in providers {
+            self.providers
+                .register(&manifest.id, provider)
+                .map_err(|reason| PluginRegistrationError::InvalidManifest { reason })?;
+        }
+        // 5. 全量校验通过，写入。
         for spec in actions {
             self.entries.insert(
                 spec.descriptor.id.clone(),
@@ -178,6 +205,8 @@ impl ActionRegistry {
             self.lifecycles.remove(plugin_id);
             self.capabilities
                 .retain(|_, entry| entry.provider_plugin_id != *plugin_id);
+            // Provider 与 actions 同步失效：归属按注册时记录的 owner 匹配。
+            self.providers.unregister_plugin(plugin_id);
         }
         self.dependency_status = resolution.statuses;
         self.unavailable = resolution.unavailable;
@@ -263,6 +292,11 @@ impl ActionRegistry {
         None
     }
 
+    /// 本次查询应参与的 Provider（按 id 升序，保证确定性）。
+    pub fn providers_for_query(&self, context: &InputContext) -> Vec<Arc<dyn SearchProvider>> {
+        self.providers.for_query(context)
+    }
+
     /// 生成插件目录快照，供插件页动作读取单个插件的贡献。
     pub fn catalog_snapshot(&self) -> std::sync::Arc<crate::catalog::CatalogSnapshot> {
         let actions = self.entries.iter().map(|(_, entry)| {
@@ -271,6 +305,7 @@ impl ActionRegistry {
         std::sync::Arc::new(crate::catalog::CatalogSnapshot::build(
             self.plugins.iter().map(|(_, manifest)| manifest),
             actions,
+            self.providers.descriptors().into_iter(),
         ))
     }
 
@@ -737,6 +772,7 @@ mod tests {
         let reg = ActionRegistry {
             entries,
             plugins,
+            providers: ProviderRegistry::new(),
             surface_handlers: HashMap::new(),
             lifecycles: HashMap::new(),
             dependency_status: HashMap::new(),
