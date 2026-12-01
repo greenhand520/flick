@@ -4,8 +4,9 @@ use flick_domain::settings::{
     SettingDecl, SettingKind, SettingNamespace, SettingSchema, SettingValue,
 };
 
-/// `core` schema 当前版本。v2 增加快捷键、最近使用、自动粘贴、自动清空。
-pub const CORE_SCHEMA_VERSION: u32 = 2;
+/// `core` schema 当前版本。v2 增加快捷键、最近使用、自动粘贴、自动清空；
+/// v3 将 `shortcut.show_search` 改名为 `shortcut.toggle_search`（保留值迁移）。
+pub const CORE_SCHEMA_VERSION: u32 = 3;
 
 /// 构造宿主默认 schema。
 pub fn core_schema() -> SettingSchema {
@@ -39,10 +40,10 @@ pub fn core_schema() -> SettingSchema {
                 unit: Some("条".to_string()),
             },
             SettingDecl {
-                key: "shortcut.show_search".to_string(),
-                renamed_from: None,
-                label: "唤出快捷键".to_string(),
-                description: "显示搜索面板的全局快捷键。".to_string(),
+                key: "shortcut.toggle_search".to_string(),
+                renamed_from: Some("shortcut.show_search".to_string()),
+                label: "切换面板快捷键".to_string(),
+                description: "切换搜索面板可见性的全局快捷键。".to_string(),
                 kind: SettingKind::Accelerator,
                 default: Some(SettingValue::Accelerator("Alt+Space".to_string())),
                 secret: false,
@@ -109,13 +110,19 @@ mod tests {
             vec![
                 "theme.mode",
                 "search.result_limit",
-                "shortcut.show_search",
+                "shortcut.toggle_search",
                 "search.show_recent",
                 "search.autopaste_secs",
                 "search.autoclear_minutes",
             ]
         );
-        assert_eq!(schema.schema_version, 2);
+        assert_eq!(schema.schema_version, 3);
+        let shortcut = schema
+            .declarations
+            .iter()
+            .find(|decl| decl.key == "shortcut.toggle_search")
+            .expect("toggle_search declaration");
+        assert_eq!(shortcut.renamed_from.as_deref(), Some("shortcut.show_search"));
     }
 
     #[test]

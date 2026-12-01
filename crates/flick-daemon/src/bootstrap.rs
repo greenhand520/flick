@@ -358,7 +358,7 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                 // 设置系统是唯一真相：先落库，失败就直接拒绝（避免「绑上了但重启丢失」）。
                 // 设置系统不可用时跳过，仅本次生效。
                 if let Some(service) = &self.settings {
-                    let key = SettingKey::new(SettingNamespace::Core, "shortcut.show_search");
+                    let key = SettingKey::new(SettingNamespace::Core, "shortcut.toggle_search");
                     if let Err(error) = service.set(
                         &key,
                         SettingValue::Accelerator(preferred_trigger.clone()),
@@ -1393,7 +1393,7 @@ pub fn autoclear_window(service: &SettingsService) -> Duration {
 
 /// 从设置系统读取唤出快捷键；未设置或取值非法时回默认触发器。
 pub fn show_search_shortcut(service: &SettingsService) -> String {
-    let key = SettingKey::new(SettingNamespace::Core, "shortcut.show_search");
+    let key = SettingKey::new(SettingNamespace::Core, "shortcut.toggle_search");
     match service.resolved(&key) {
         Ok(SettingValue::Accelerator(value)) if !value.is_empty() => value,
         _ => flick_adapters_linux::session::toggle_search_preferred_trigger().to_string(),
@@ -1574,7 +1574,7 @@ mod init_settings_tests {
         // 默认值是 Alt+Space。
         assert_eq!(show_search_shortcut(&service), "Alt+Space");
         // 写入新值后读回。
-        let key = SettingKey::new(SettingNamespace::Core, "shortcut.show_search");
+        let key = SettingKey::new(SettingNamespace::Core, "shortcut.toggle_search");
         service
             .set(
                 &key,
