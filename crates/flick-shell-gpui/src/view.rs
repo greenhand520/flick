@@ -299,6 +299,9 @@ impl AppView {
             let keystroke = &event.keystroke;
             if keystroke.key == "escape" {
                 self.capturing_accelerator = None;
+                let _ = self
+                    .host_tx
+                    .send(UiToHost::SuspendShortcuts { suspended: false });
                 cx.notify();
                 cx.stop_propagation();
                 return;
@@ -309,6 +312,10 @@ impl AppView {
                     value: flick_domain::SettingValue::Accelerator(normalized),
                 });
                 self.capturing_accelerator = None;
+                // SetSetting 与恢复绑定同走 ui_cmd 队列，顺序保证「先写库、再重绑」。
+                let _ = self
+                    .host_tx
+                    .send(UiToHost::SuspendShortcuts { suspended: false });
                 cx.notify();
             }
             cx.stop_propagation();
@@ -1834,7 +1841,7 @@ impl AppView {
                 SettingKind::Accelerator => {
                     let display = match current {
                         Some(SettingValue::Accelerator(value)) if !value.is_empty() => value,
-                        _ => "未设置".to_string(),
+                        _ => "未配置".to_string(),
                     };
                     let capturing = self
                         .capturing_accelerator
@@ -1864,6 +1871,10 @@ impl AppView {
                             MouseButton::Left,
                             cx.listener(move |this, _, window, cx| {
                                 this.capturing_accelerator = Some(key_for_capture.clone());
+                                // 先让宿主释放全局键，否则按已注册的组合键会被 Portal 抢走。
+                                let _ = this
+                                    .host_tx
+                                    .send(UiToHost::SuspendShortcuts { suspended: true });
                                 // 捕获期间把焦点留在面板上，确保按键仍走 capture 链。
                                 window.focus(&this.focus, cx);
                                 cx.notify();

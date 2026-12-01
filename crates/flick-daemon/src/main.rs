@@ -285,6 +285,13 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                     );
                 }
 
+                // Portal 前延迟注入槽：ui_worker 需要在捕获快捷键时访问 portal，
+                // 而 portal 依赖稍后才创建的 intent_tx，故先建槽、构造后回填。
+                let portal_slot: Arc<tokio::sync::Mutex<Option<Arc<PortalShortcutAdapter>>>> =
+                    Arc::new(tokio::sync::Mutex::new(None));
+                let ui_portal_slot = Arc::clone(&portal_slot);
+                let ui_hotkeys = Arc::clone(&hotkeys);
+
                 let ui_worker_lifecycle = lifecycle.clone();
                 let ui_coordinator = coordinator.clone();
                 let ui_settings = settings.clone();
@@ -361,6 +368,51 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                         }
                                     });
                                 }
+                                // 捕获快捷键：暂停时释放 Portal 会话（解绑全部全局键），
+                                // 恢复时按库值/默认重新绑定。
+                                Some(UiToHost::SuspendShortcuts { suspended }) => {
+                                    let slot = Arc::clone(&ui_portal_slot);
+                                    let hotkeys = Arc::clone(&ui_hotkeys);
+                                    let settings = ui_settings.clone();
+                                    tokio::spawn(async move {
+                                        let portal = slot.lock().await.clone();
+                                        let Some(portal) = portal else {
+                                            tracing::warn!(
+                                                "SuspendShortcuts ignored: portal not ready"
+                                            );
+                                            return;
+                                        };
+                                        if suspended {
+                                            if let Err(error) = portal.release_session().await {
+                                                tracing::warn!(
+                                                    ?error,
+                                                    "failed to release portal session for shortcut capture"
+                                                );
+                                            }
+                                            return;
+                                        }
+                                        let desired = match &settings {
+                                            Some(service) => {
+                                                crate::bootstrap::stored_toggle_shortcut(service)
+                                                    .unwrap_or_else(|| {
+                                                        flick_adapters_linux::session::
+                                                            toggle_search_preferred_trigger()
+                                                            .to_string()
+                                                    })
+                                            }
+                                            None => flick_adapters_linux::session::
+                                                toggle_search_preferred_trigger()
+                                                .to_string(),
+                                        };
+                                        crate::bootstrap::apply_toggle_shortcut(
+                                            portal.as_ref(),
+                                            Some(hotkeys.as_ref()),
+                                            settings.as_deref(),
+                                            Some(desired),
+                                        )
+                                        .await;
+                                    });
+                                }
                                 Some(command) => ui_coordinator.handle_ui(command).await,
                                 None => break,
                             }
@@ -413,6 +465,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                     }),
                     Arc::new(AshpdPortalClient::new()),
                 ));
+                *portal_slot.lock().await = Some(Arc::clone(&portal));
                 match portal.initialize().await {
                     Ok(snapshot) => {
                         tracing::info!(?snapshot, "Portal initialized");
