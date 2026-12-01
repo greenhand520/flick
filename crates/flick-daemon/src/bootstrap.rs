@@ -803,6 +803,7 @@ fn action_outcome_to_ipc(outcome: ActionOutcome) -> IpcResult {
                 ActionError::UnknownAction { .. } => IpcErrorCode::ActionNotFound,
                 ActionError::InvalidInput { .. } => IpcErrorCode::InvalidInput,
                 ActionError::Cancelled => IpcErrorCode::Cancelled,
+                ActionError::Busy { .. } => IpcErrorCode::Busy,
                 _ => IpcErrorCode::Internal,
             };
             IpcResult::Error {

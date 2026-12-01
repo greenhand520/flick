@@ -145,6 +145,8 @@ pub enum IpcErrorCode {
     Internal,
     /// 该调用被取消。
     Cancelled,
+    /// 该动作已有一次调用在执行中。
+    Busy,
     /// 设置系统不可用（守护进程启动时未能打开设置存储）。
     SettingsUnavailable,
 }
@@ -162,6 +164,7 @@ impl IpcErrorCode {
             Self::DesktopUnavailable => "desktop_unavailable",
             Self::Internal => "internal",
             Self::Cancelled => "cancelled",
+            Self::Busy => "busy",
             Self::SettingsUnavailable => "settings_unavailable",
         }
     }

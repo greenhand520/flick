@@ -102,6 +102,22 @@ fn action_error_serializes_with_code() {
 }
 
 #[test]
+fn busy_error_has_stable_code_and_message() {
+    let err = ActionError::Busy {
+        action_id: "flick.builtin.ocr.v1.ocr".into(),
+    };
+    assert_eq!(err.code(), "BUSY");
+    assert_eq!(err.user_message(), "This action is already running.");
+
+    // 用户安全信息不暴露内部 action id。
+    assert!(!err.user_message().contains("flick.builtin.ocr"));
+
+    let json = serde_json::to_string(&err).unwrap();
+    let back: ActionError = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, err);
+}
+
+#[test]
 fn ui_to_host_round_trips() {
     let messages = vec![
         UiToHost::QueryChanged {

@@ -265,3 +265,10 @@ fn search_command_roundtrips_over_msgpack() {
         other => panic!("unexpected {other:?}"),
     }
 }
+
+#[test]
+fn busy_error_code_serializes_snake_case() {
+    assert_eq!(IpcErrorCode::Busy.as_str(), "busy");
+    let json = serde_json::to_string(&IpcErrorCode::Busy).unwrap();
+    assert_eq!(json, "\"busy\"");
+}
