@@ -2,7 +2,7 @@
 
 use crate::action::ActionOutcome;
 use crate::execution::ExecutionEventKind;
-use crate::home::HomeSnapshot;
+use crate::home::{HomeSnapshot, HomeTab};
 use crate::invocation::InvocationTarget;
 use crate::id::{ActionId, InvocationId, QueryGeneration, SurfaceSessionId};
 use crate::input::SearchInputSnapshot;
@@ -61,6 +61,11 @@ impl ThemeMode {
 pub enum UiIntent {
     ShowSearchPanel {
         activation_token: Option<String>,
+    },
+    /// 唤起面板并直接进入主页的指定页签（系统托盘「主页」「设置」用）。
+    ShowHome {
+        /// 目标页签。
+        tab: HomeTab,
     },
     HideSearchPanel,
     /// 切换搜索面板：不可见则唤起、可见则收起。全局快捷键使用此语义。
@@ -236,6 +241,12 @@ pub enum HostToUi {
     RuntimeStatus(RuntimeStatus),
     /// 显示搜索面板（带有来自 Portal 的可选激活令牌）。
     ShowSearchPanel { activation_token: Option<String> },
+    /// 显示面板并切到主页的指定页签。
+    ///
+    /// 与 [`Self::ShowSearchPanel`] 一样属于「让面板出现」的意图：外壳收到后
+    /// 先确保窗口存在，再按 `tab` 切到主页视图。托盘菜单用它实现「主页」与
+    /// 「设置」两个入口。
+    ShowHome { tab: HomeTab },
     /// 隐藏搜索面板。
     HideSearchPanel,
     /// Surface 内容因交互而更新。

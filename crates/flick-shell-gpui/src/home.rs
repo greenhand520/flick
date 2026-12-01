@@ -1,12 +1,12 @@
 //! 主页视图的纯状态与纯计算。
 //!
 //! 设计文档《主页与统一搜索框设计》§4/§6：面板在「搜索」与「主页」两个视图间
-//! 切换，主页六页共用一个 666px 面板；本模块只放可单测的状态与计算，
+//! 切换，主页六页共用一个与搜索面板等宽的面板；本模块只放可单测的状态与计算，
 //! 不引入任何 GPUI 元素（渲染在 `view.rs`）。
 
 use std::time::Instant;
 
-use flick_domain::{HomeSnapshot, PluginSize};
+use flick_domain::{HomeSnapshot, HomeTab, PluginSize};
 
 use crate::theme::Metrics;
 
@@ -80,6 +80,32 @@ impl HomePage {
     }
 }
 
+impl From<HomeTab> for HomePage {
+    fn from(tab: HomeTab) -> Self {
+        match tab {
+            HomeTab::Overview => Self::Overview,
+            HomeTab::Plugins => Self::Plugins,
+            HomeTab::Shortcuts => Self::Shortcuts,
+            HomeTab::Actions => Self::Actions,
+            HomeTab::Preferences => Self::Preferences,
+            HomeTab::About => Self::About,
+        }
+    }
+}
+
+impl From<HomePage> for HomeTab {
+    fn from(page: HomePage) -> Self {
+        match page {
+            HomePage::Overview => Self::Overview,
+            HomePage::Plugins => Self::Plugins,
+            HomePage::Shortcuts => Self::Shortcuts,
+            HomePage::Actions => Self::Actions,
+            HomePage::Preferences => Self::Preferences,
+            HomePage::About => Self::About,
+        }
+    }
+}
+
 /// 左侧导航宽度。
 pub const HOME_NAV_WIDTH: f32 = 160.0;
 /// 单个导航项高度。
@@ -148,42 +174,15 @@ impl HomeState {
     }
 }
 
-/// 主页整体高度：导航与内容取较大者，再加上下内边距，最后夹在
-/// `[HOME_MIN_HEIGHT, panel_max_height]` 之间。
+/// 主页整体高度。
+///
+/// 主页高度固定为面板最大高度，不随左侧导航切换或内容多少变化：导航页之间
+/// 来回切换时窗口尺寸保持稳定，内容超出部分交给内容区自己滚动。
 ///
 /// `Metrics` 的字段是公开的，调用方可能传入小于 `HOME_MIN_HEIGHT` 的
-/// `panel_max_height`；`f32::clamp` 在 `min > max` 时会 panic，因此先把上限
-/// 抬到下限之上。
-pub fn home_height(home: &HomeState, m: &Metrics) -> f32 {
-    let nav = HOME_NAV_ROW_HEIGHT * HomePage::all().len() as f32;
-    let content = content_height(home);
-    let max = m.panel_max_height.max(HOME_MIN_HEIGHT);
-    (nav.max(content) + HOME_PADDING * 2.0).clamp(HOME_MIN_HEIGHT, max)
-}
-
-/// 各页内容高度估算（不做精确测量，只用于决定面板高度）。
-///
-/// 没有快照时返回 0：空主页的高度只由导航栏决定，再由 `home_height`
-/// 夹到 `HOME_MIN_HEIGHT` 下限，避免「内容 + 内边距」把空态顶到 312px。
-fn content_height(home: &HomeState) -> f32 {
-    let Some(snapshot) = &home.snapshot else {
-        return 0.0;
-    };
-    match home.page {
-        HomePage::Overview => {
-            let recent = snapshot.recent.len().min(8) as f32 * HOME_ROW_HEIGHT;
-            recent + 72.0 + HOME_CHART_HEIGHT + 40.0 + HOME_PADDING * 4.0
-        }
-        HomePage::Plugins => snapshot.plugins.len() as f32 * HOME_ROW_HEIGHT,
-        HomePage::Shortcuts => snapshot.shortcuts.len() as f32 * HOME_ROW_HEIGHT,
-        HomePage::Actions => snapshot.actions.len() as f32 * HOME_ACTION_ROW_HEIGHT,
-        HomePage::Preferences => snapshot
-            .settings
-            .iter()
-            .map(|entry| 8.0 + entry.declarations.len() as f32 * HOME_SETTING_ROW_HEIGHT)
-            .sum(),
-        HomePage::About => HOME_ABOUT_ROW_HEIGHT * 6.0,
-    }
+/// `panel_max_height`，因此这里取两者的较大值，避免出现高度塌陷。
+pub fn home_height(m: &Metrics) -> f32 {
+    m.panel_max_height.max(HOME_MIN_HEIGHT)
 }
 
 /// 人类可读的体积字符串。
@@ -266,7 +265,7 @@ pub fn parse_json_value(text: &str) -> Option<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flick_domain::{ActionEntry, ActionId, PluginUsage};
+    use flick_domain::PluginUsage;
 
     /// 六页顺序固定，导航栏依赖它。
     #[test]
@@ -284,30 +283,26 @@ mod tests {
         );
     }
 
-    /// 没有快照时主页高度落在下限。
+    /// 主页高度固定为面板最大高度，与内容多少无关。
     #[test]
-    fn empty_home_uses_min_height() {
-        let state = HomeState::new();
-        assert_eq!(home_height(&state, &Metrics::default()), HOME_MIN_HEIGHT);
+    fn home_height_is_fixed_to_panel_max_height() {
+        let metrics = Metrics::default();
+        assert_eq!(home_height(&metrics), metrics.panel_max_height);
     }
 
-    /// 条目很多时高度封顶在面板最大高度。
+    /// 高度只跟面板上限走：上限变大时高度跟着变大，不受内容影响。
     #[test]
-    fn home_height_clamps_to_panel_max_height() {
-        let mut state = HomeState::new();
-        state.page = HomePage::Actions;
-        state.snapshot = Some(HomeSnapshot {
-            actions: (0..200)
-                .map(|index| ActionEntry {
-                    action_id: ActionId::new(format!("demo.a{index}")).unwrap(),
-                    title: format!("A{index}"),
-                    plugin_id: "demo".into(),
-                })
-                .collect(),
-            ..HomeSnapshot::default()
-        });
-        let metrics = Metrics::default();
-        assert_eq!(home_height(&state, &metrics), metrics.panel_max_height);
+    fn home_height_follows_panel_max_height() {
+        let short = Metrics {
+            panel_max_height: 360.0,
+            ..Metrics::default()
+        };
+        let tall = Metrics {
+            panel_max_height: 720.0,
+            ..Metrics::default()
+        };
+        assert_eq!(home_height(&short), 360.0);
+        assert_eq!(home_height(&tall), 720.0);
     }
 
     /// 条形图分段跳过 0 值，并按最大总量归一化。
@@ -419,11 +414,10 @@ mod tests {
     /// 面板最大高度小于主页下限时仍返回下限，不 panic。
     #[test]
     fn home_height_survives_max_below_min() {
-        let state = HomeState::new();
         let metrics = Metrics {
             panel_max_height: 100.0,
             ..Metrics::default()
         };
-        assert_eq!(home_height(&state, &metrics), HOME_MIN_HEIGHT);
+        assert_eq!(home_height(&metrics), HOME_MIN_HEIGHT);
     }
 }

@@ -12,6 +12,28 @@ use crate::hotkey::HotkeyBinding;
 use crate::id::ActionId;
 use crate::settings::{SettingDecl, SettingNamespace, SettingValue};
 
+/// 主页的页签。
+///
+/// 托盘菜单等宿主侧入口需要直接指定「打开主页并落在某一页」，但主页的渲染
+/// 细节属于外壳，宿主不应依赖外壳类型；因此在这里定义一个最小枚举，外壳把
+/// 它映射到自己的 `HomePage`。顺序与左侧导航一致。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HomeTab {
+    /// 概览。
+    #[default]
+    Overview,
+    /// 我的插件。
+    Plugins,
+    /// 快捷方式。
+    Shortcuts,
+    /// 所有功能。
+    Actions,
+    /// 偏好设置。
+    Preferences,
+    /// 关于。
+    About,
+}
+
 /// 单个插件的磁盘占用，四段分别对应数据/缓存/临时/本体。
 ///
 /// 本体（`body`）指插件二进制或资源目录，当前宿主不统计，恒为 0；

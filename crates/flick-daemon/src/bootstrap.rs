@@ -507,7 +507,6 @@ impl DaemonIpcDispatcher {
         ipc_result_from_invocation(self.invocation.invoke(request).await)
     }
 
-
     /// 汇总所有已注册插件的依赖状态，供 `flick doctor` 输出。
     ///
     /// 插件按 id 升序排列（注册表用 `BTreeMap` 存 manifest），
@@ -950,6 +949,7 @@ pub fn spawn_headless_event_worker(
                 event = host_event_rx.recv() => match event {
                     Some(HostToUi::Shutdown) | None => break,
                     Some(HostToUi::ShowSearchPanel { .. }) => info!("UI: Show search panel"),
+                    Some(HostToUi::ShowHome { tab }) => info!("UI: Show home page {tab:?}"),
                     Some(HostToUi::HideSearchPanel) => info!("UI: Hide search panel"),
                     Some(HostToUi::Routes { generation, items }) => {
                         info!("UI: Routes for gen {generation}: {} items", items.len());
