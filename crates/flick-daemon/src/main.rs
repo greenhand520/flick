@@ -195,14 +195,9 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                 }
                 runtime.activate_all_plugins().await;
 
-                let event_sink = Arc::new(bootstrap::ChannelEventSink {
-                    tx: host_event_tx.clone(),
-                });
                 let runtime_port = Arc::new(bootstrap::RuntimeAdapter {
                     runtime: runtime.clone(),
                 }) as Arc<dyn RuntimePort>;
-                let coordinator =
-                    Arc::new(ApplicationCoordinator::new(Arc::clone(&runtime_port), event_sink));
 
                 // 全局快捷键：绑定存于 <data>/hotkeys.json，触发统一走 InvocationService。
                 let hotkey_store = Arc::new(flick_data::HotkeyStore::new(&dirs));
@@ -219,9 +214,33 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                 // 所以先克隆一份留给 HomeService。
                 let home_dirs = dirs.clone();
 
-                // 设置系统先于 UI 工作线程初始化：UI 线程要处理 `SetTheme`，
-                // 还要把设置变更热转发给 shell（主题、结果条数上限）。
+                // 设置系统先于 UI 工作线程与协调器初始化：UI 线程要处理 `SetTheme`，
+                // 还要把设置变更热转发给 shell（主题、结果条数上限）；协调器则需要
+                // 持久化的使用统计（frecency 与「最近使用」）。
                 let settings = bootstrap::init_settings(&runtime, Some(dirs)).await;
+
+                // 使用统计：设置存储可用时落 SQLite，否则退回内存版（重启即丢）。
+                let usage: Arc<dyn flick_domain::UsageStore> = match &settings {
+                    Some(service) => Arc::new(flick_data::SqliteUsageStore::new(Arc::clone(
+                        service.storage(),
+                    ))),
+                    None => {
+                        tracing::warn!(
+                            "usage stats will not be persisted: settings storage unavailable"
+                        );
+                        Arc::new(flick_application::InMemoryUsageStore::new())
+                    }
+                };
+
+                let event_sink = Arc::new(bootstrap::ChannelEventSink {
+                    tx: host_event_tx.clone(),
+                });
+                let coordinator = Arc::new(ApplicationCoordinator::new_with_usage(
+                    Arc::clone(&runtime_port),
+                    event_sink,
+                    usage,
+                ));
+
                 if let Some(service) = &settings {
                     bootstrap::wire_settings(&runtime, service);
                     bootstrap::spawn_retention_worker(Arc::clone(service), lifecycle.token());

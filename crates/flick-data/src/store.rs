@@ -10,6 +10,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use flick_domain::settings::{SettingDecl, SettingKind, SettingValue};
+use flick_domain::{ActionId, UsageRecord, UsageStat};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::crypto::{self, EncryptedSecret, SharedKeySource};
@@ -295,6 +296,99 @@ impl StorageManager {
         )?;
         tx.commit()?;
         Ok(diff)
+    }
+
+    // ── 使用统计 ────────────────────────────────────────────────
+
+    /// 读取某个动作的使用统计。
+    pub fn usage_stat(&self, action_id: &ActionId) -> Result<Option<UsageStat>, DataError> {
+        let conn = self.conn();
+        let row = conn
+            .query_row(
+                "SELECT count, score, last_used_secs FROM action_usage WHERE action_id = ?1",
+                params![action_id.as_str()],
+                |row| {
+                    Ok(UsageStat {
+                        count: row.get::<_, i64>(0)? as u64,
+                        score: row.get::<_, f64>(1)?,
+                        last_used_secs: Some(row.get::<_, i64>(2)? as u64),
+                    })
+                },
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    /// 在 `now_secs` 记录一次成功使用。
+    ///
+    /// 衰减公式必须复用 [`UsageStat::record`]，否则内存版与持久化版加成不一致，
+    /// 切换存储时排序会跳变。
+    pub fn record_usage_at(&self, action_id: &ActionId, now_secs: u64) -> Result<(), DataError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let existing: Option<(f64, i64, i64)> = tx
+            .query_row(
+                "SELECT score, count, last_used_secs FROM action_usage WHERE action_id = ?1",
+                params![action_id.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let mut stat = match existing {
+            Some((score, count, last_used_secs)) => UsageStat {
+                count: count as u64,
+                score,
+                last_used_secs: Some(last_used_secs as u64),
+            },
+            None => UsageStat::default(),
+        };
+        stat.record(now_secs);
+        tx.execute(
+            "INSERT INTO action_usage (action_id, last_used_secs, count, score)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(action_id) DO UPDATE SET
+                last_used_secs = excluded.last_used_secs,
+                count = excluded.count,
+                score = excluded.score",
+            params![
+                action_id.as_str(),
+                stat.last_used_secs.unwrap_or(now_secs) as i64,
+                stat.count as i64,
+                stat.score,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// 最近使用过的动作，按时间降序；同秒按次数降序，再按 id 升序。
+    pub fn recent_usage(&self, limit: usize) -> Result<Vec<UsageRecord>, DataError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT action_id, last_used_secs, count FROM action_usage
+             ORDER BY last_used_secs DESC, count DESC, action_id ASC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)? as u64,
+                row.get::<_, i64>(2)? as u64,
+            ))
+        })?;
+        let mut records = Vec::new();
+        for row in rows {
+            let (text, last_used_secs, count) = row?;
+            // 库里写入的都是合法 id；万一损坏就跳过该条，不让整个最近使用列表失败。
+            let Ok(action_id) = ActionId::new(text) else {
+                continue;
+            };
+            records.push(UsageRecord {
+                action_id,
+                last_used_secs,
+                count,
+            });
+        }
+        Ok(records)
     }
 
     // ── 值与密文 ────────────────────────────────────────────────

@@ -431,3 +431,20 @@ fn upsert_decl_roundtrips_step_and_unit() {
     );
     assert_eq!(stored.decl.unit.as_deref(), Some("条"));
 }
+
+#[test]
+fn usage_store_survives_reopen() {
+    let temp = tempfile::tempdir().unwrap();
+    {
+        let mgr = manager(&temp);
+        mgr.record_usage_at(&flick_domain::ActionId::from_static("demo.a"), 1_000)
+            .expect("record");
+    }
+    let reopened = manager(&temp);
+    let stat = reopened
+        .usage_stat(&flick_domain::ActionId::from_static("demo.a"))
+        .expect("stat")
+        .expect("some");
+    assert_eq!(stat.count, 1);
+    assert_eq!(stat.last_used_secs, Some(1_000));
+}

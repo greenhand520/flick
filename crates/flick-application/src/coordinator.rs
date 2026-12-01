@@ -159,9 +159,17 @@ impl RouteSnapshot {
 }
 
 impl ApplicationCoordinator {
-    /// 使用给定的运行时和事件接收器创建一个新的协调器。
+    /// 用内存统计构造（兼容既有调用方）。
     pub fn new(runtime: Arc<dyn RuntimePort>, sink: Arc<dyn HostEventSink>) -> Self {
-        let usage: Arc<dyn flick_domain::UsageStore> = Arc::new(InMemoryUsageStore::new());
+        Self::new_with_usage(runtime, sink, Arc::new(InMemoryUsageStore::new()))
+    }
+
+    /// 用外部注入的使用统计构造（守护进程用 SQLite 实现）。
+    pub fn new_with_usage(
+        runtime: Arc<dyn RuntimePort>,
+        sink: Arc<dyn HostEventSink>,
+        usage: Arc<dyn flick_domain::UsageStore>,
+    ) -> Self {
         // 让 Runtime 的检索也能读到同一份 frecency 数据。
         runtime.set_usage_store(Arc::clone(&usage));
         Self {
