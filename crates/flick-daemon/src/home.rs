@@ -11,7 +11,7 @@ use flick_application::invocation::InvocationService;
 use flick_domain::{
     ActionEntry, ActionError, ActionId, ActionOutcome, Deadline, HomeSnapshot, HostToUi,
     InvocationId, InvocationRequest, InvocationResult, InvocationSource, InvocationTarget,
-    PluginCatalog, PluginSize, PluginUsage, RecentEntry, SettingKey, SettingNamespace,
+    PluginCatalog, PluginSize, PluginUsage, RecentEntry, SettingKey, SettingKind, SettingNamespace,
     SettingSchema, SettingSnapshot, SettingValue, SettingsPageEntry, UsageStore,
 };
 use flick_runtime::ActionRuntime;
@@ -313,7 +313,8 @@ impl HomeService {
     }
 }
 
-/// 把设置快照转成主页分组，剔除 `secret == true` 的值。
+/// 把设置快照转成主页分组：剔除 `secret` 值；非 Accelerator 项缺值时回填声明默认值；
+/// Accelerator 项只反映「库里显式配置的值」，未配置就不出现（设置页显示空）。
 pub(crate) fn settings_page_entry(
     schema: &SettingSchema,
     snapshot: SettingSnapshot,
@@ -324,6 +325,16 @@ pub(crate) fn settings_page_entry(
     for declaration in &schema.declarations {
         if declaration.secret && values.remove(&declaration.key).is_some() {
             configured.push(declaration.key.clone());
+        }
+    }
+    for declaration in &schema.declarations {
+        if declaration.secret || matches!(declaration.kind, SettingKind::Accelerator) {
+            continue;
+        }
+        if !values.contains_key(&declaration.key) {
+            if let Some(default) = &declaration.default {
+                values.insert(declaration.key.clone(), default.clone());
+            }
         }
     }
     SettingsPageEntry {
@@ -346,5 +357,34 @@ fn namespace_label(
             .contributions(id)
             .map(|contributions| contributions.name)
             .unwrap_or_else(|| id.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flick_settings::core_schema;
+
+    /// 未落库时：非 Accelerator 项回填声明默认值，Accelerator 项保持为空。
+    #[test]
+    fn settings_page_entry_backfills_defaults_but_leaves_accelerator_empty() {
+        let schema = core_schema();
+        let snapshot = SettingSnapshot {
+            namespace: schema.namespace.clone(),
+            revision: 0,
+            values: BTreeMap::new(),
+        };
+        let entry = settings_page_entry(&schema, snapshot, "通用".to_string());
+        // 非 Accelerator：未落库时回退声明默认值
+        assert_eq!(
+            entry.values.get("search.result_limit"),
+            Some(&SettingValue::Integer(20))
+        );
+        assert_eq!(
+            entry.values.get("theme.mode"),
+            Some(&SettingValue::Enum("dark".to_string()))
+        );
+        // Accelerator：未配置时保持为空（页面显示空）
+        assert!(!entry.values.contains_key("shortcut.toggle_search"));
     }
 }
