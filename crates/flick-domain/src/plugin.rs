@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 pub enum PluginKind {
     #[default]
     BuiltInRust,
+    ExtRust,
     Wasm,
 }
 
