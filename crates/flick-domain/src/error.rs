@@ -21,6 +21,10 @@ pub enum ActionError {
     #[error("invocation was cancelled")]
     Cancelled,
 
+    /// 该动作已有一次调用在执行中，本次请求被拒绝（并发策略为 `Exclusive`）。
+    #[error("action is already running: {action_id}")]
+    Busy { action_id: String },
+
     #[error("action unavailable: {reason}")]
     Unavailable { reason: String },
 
@@ -39,6 +43,7 @@ impl ActionError {
             Self::InvalidInput { .. } => "INVALID_INPUT",
             Self::DeadlineExceeded => "DEADLINE_EXCEEDED",
             Self::Cancelled => "CANCELLED",
+            Self::Busy { .. } => "BUSY",
             Self::Unavailable { .. } => "UNAVAILABLE",
             Self::UnsupportedSession { .. } => "UNSUPPORTED_SESSION",
             Self::Internal { .. } => "INTERNAL",
@@ -54,6 +59,8 @@ impl ActionError {
             Self::InvalidInput { message } => message.clone(),
             Self::DeadlineExceeded => "The operation timed out.".into(),
             Self::Cancelled => "The operation was cancelled.".into(),
+            // 不暴露 action id：与既有 user_message 的「不泄露内部细节」风格一致。
+            Self::Busy { .. } => "This action is already running.".into(),
             Self::Unavailable { reason } => {
                 format!("Action unavailable: {reason}")
             }
