@@ -101,6 +101,8 @@ pub struct AppView {
     native: Option<(flick_domain::SurfaceSessionId, NativeSurface)>,
     /// 上一次推送给原生 Surface 的搜索文本。
     native_search: String,
+    /// 正在捕获快捷键的设置项（`SettingKey`）；`None` 表示不在捕获态。
+    capturing_accelerator: Option<flick_domain::SettingKey>,
 }
 
 /// 搜索框附带的非文本内容。
@@ -207,6 +209,7 @@ impl AppView {
             native_surfaces,
             native: None,
             native_search: String::new(),
+            capturing_accelerator: None,
         };
         // 打开即聚焦输入框，用户可直接输入。
         window.focus(&input_focus, cx);
@@ -291,6 +294,26 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // 快捷键捕获态优先：吞掉所有按键，Esc 退出不写入。
+        if let Some(key) = self.capturing_accelerator.clone() {
+            let keystroke = &event.keystroke;
+            if keystroke.key == "escape" {
+                self.capturing_accelerator = None;
+                cx.notify();
+                cx.stop_propagation();
+                return;
+            }
+            if let Some(normalized) = accelerator_from_keystroke(keystroke) {
+                let _ = self.host_tx.send(UiToHost::SetSetting {
+                    key,
+                    value: flick_domain::SettingValue::Accelerator(normalized),
+                });
+                self.capturing_accelerator = None;
+                cx.notify();
+            }
+            cx.stop_propagation();
+            return;
+        }
         // 统一搜索框：不可搜索的 Surface 下不接受附件操作。
         if crate::app::search_disabled(&self.state) {
             return;
@@ -1703,10 +1726,93 @@ impl AppView {
                     }
                     row.into_any_element()
                 }
-                SettingKind::Integer { .. }
-                | SettingKind::String
-                | SettingKind::Path
-                | SettingKind::Accelerator => {
+                SettingKind::Integer {
+                    min,
+                    max,
+                    step: Some(step),
+                } => {
+                    let value = match current {
+                        Some(SettingValue::Integer(number)) => number,
+                        _ => *min,
+                    };
+                    let unit = declaration
+                        .unit
+                        .as_ref()
+                        .map(|unit| format!(" {unit}"))
+                        .unwrap_or_default();
+                    let dec = stepped_value(value, *step, *min, *max, -1);
+                    let inc = stepped_value(value, *step, *min, *max, 1);
+                    let key_dec = key.clone();
+                    let key_inc = key.clone();
+                    let mut dec_button = div()
+                        .id(format!("flick-setting-dec-{}", declaration.key))
+                        .w(px(20.0))
+                        .h(px(20.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(4.0))
+                        .child(Label::new("−").text_size(px(12.0)).text_color(col(ui.text)));
+                    dec_button = match dec {
+                        Some(next) => dec_button
+                            .cursor_pointer()
+                            .hover(|style| style.bg(col(ui.hover_bg)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _window, cx| {
+                                    let _ = this.host_tx.send(UiToHost::SetSetting {
+                                        key: key_dec.clone(),
+                                        value: SettingValue::Integer(next),
+                                    });
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                        None => dec_button.opacity(0.4),
+                    };
+                    let mut inc_button = div()
+                        .id(format!("flick-setting-inc-{}", declaration.key))
+                        .w(px(20.0))
+                        .h(px(20.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(4.0))
+                        .child(Label::new("+").text_size(px(12.0)).text_color(col(ui.text)));
+                    inc_button = match inc {
+                        Some(next) => inc_button
+                            .cursor_pointer()
+                            .hover(|style| style.bg(col(ui.hover_bg)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _window, cx| {
+                                    let _ = this.host_tx.send(UiToHost::SetSetting {
+                                        key: key_inc.clone(),
+                                        value: SettingValue::Integer(next),
+                                    });
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                        None => inc_button.opacity(0.4),
+                    };
+                    div()
+                        .w(px(160.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(dec_button)
+                        .child(
+                            Label::new(format!("{value}{unit}"))
+                                .text_size(px(12.0))
+                                .text_color(col(ui.text)),
+                        )
+                        .child(inc_button)
+                        .into_any_element()
+                }
+                SettingKind::Integer { .. } | SettingKind::String | SettingKind::Path => {
+                    // `step: None` 的整数走这里，与既有实现一致：200px 单行输入框。
                     let initial = current
                         .as_ref()
                         .and_then(|value| match value {
@@ -1722,6 +1828,47 @@ impl AppView {
                             Input::new(&input)
                                 .appearance(false)
                                 .with_size(gpui_kit::component::Size::Small),
+                        )
+                        .into_any_element()
+                }
+                SettingKind::Accelerator => {
+                    let display = match current {
+                        Some(SettingValue::Accelerator(value)) if !value.is_empty() => value,
+                        _ => "未设置".to_string(),
+                    };
+                    let capturing = self
+                        .capturing_accelerator
+                        .as_ref()
+                        .is_some_and(|active| active.key == declaration.key);
+                    let text = if capturing {
+                        "按下组合键…".to_string()
+                    } else {
+                        display
+                    };
+                    let key_for_capture = key.clone();
+                    div()
+                        .id(format!("flick-setting-accelerator-{}", declaration.key))
+                        .w(px(160.0))
+                        .h(px(24.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .cursor_pointer()
+                        .bg(col(ui.surface))
+                        .text_color(col(if capturing { ui.selected_fg } else { ui.text }))
+                        .hover(|style| style.bg(col(ui.hover_bg)))
+                        .child(Label::new(text).text_size(px(12.0)).truncate())
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                this.capturing_accelerator = Some(key_for_capture.clone());
+                                // 捕获期间把焦点留在面板上，确保按键仍走 capture 链。
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                                cx.stop_propagation();
+                            }),
                         )
                         .into_any_element()
                 }
@@ -1948,8 +2095,15 @@ pub(crate) fn setting_value_from_text(
         SettingKind::String => Some(SettingValue::String(text.to_string())),
         SettingKind::Path => Some(SettingValue::Path(text.to_string())),
         SettingKind::Json => parse_json_value(text).map(SettingValue::Json),
-        // 快捷键走捕获框（Task 9），不从文本输入解析。
-        SettingKind::Bool | SettingKind::Enum { .. } | SettingKind::Accelerator => None,
+        SettingKind::Accelerator => {
+            // 主要入口是捕获框；这里兼容手工输入，规则与 `SettingKind::validate` 一致。
+            let normalized = flick_domain::normalize_shortcut(text).ok()?;
+            if normalized.split('+').count() < 2 {
+                return None;
+            }
+            Some(SettingValue::Accelerator(normalized))
+        }
+        SettingKind::Bool | SettingKind::Enum { .. } => None,
     }
 }
 
@@ -2000,6 +2154,49 @@ fn legend(color: (u8, u8, u8, u8), label: &'static str, ui: &theme::UiTheme) -> 
 }
 
 /// 渲染文件/图片附件 chip；没有附件时返回 `None`（完全不占高度）。
+/// 按步进求下一个值；越界返回 `None`（按钮置灰、不响应点击）。
+pub(crate) fn stepped_value(
+    current: i64,
+    step: i64,
+    min: i64,
+    max: i64,
+    delta: i64,
+) -> Option<i64> {
+    let next = current.saturating_add(step.saturating_mul(delta));
+    (min..=max).contains(&next).then_some(next)
+}
+
+/// 把 gpui 的一次按键归一化成快捷键字符串；缺修饰键或归一化失败返回 `None`。
+///
+/// `Keystroke` 自带的 `Display` 是 `ctrl-alt-space` 这种小写连字符格式，
+/// 不能直接喂给 `normalize_shortcut`——必须自己拼 `Ctrl+Alt+Space`。
+pub(crate) fn accelerator_from_keystroke(keystroke: &gpui::Keystroke) -> Option<String> {
+    let modifiers = &keystroke.modifiers;
+    // `Fn` 不在 `normalize_shortcut` 的修饰键表里，直接拒绝。
+    if modifiers.function {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    if modifiers.control {
+        parts.push("Ctrl");
+    }
+    if modifiers.alt {
+        parts.push("Alt");
+    }
+    if modifiers.shift {
+        parts.push("Shift");
+    }
+    if modifiers.platform {
+        parts.push("Super");
+    }
+    // 至少一个修饰键，否则单键会抢走全局输入。
+    if parts.is_empty() {
+        return None;
+    }
+    parts.push(keystroke.key.as_str());
+    flick_domain::normalize_shortcut(&parts.join("+")).ok()
+}
+
 fn render_attachment_chips(
     attachments: &Attachments,
     ui: &theme::UiTheme,
@@ -2195,9 +2392,12 @@ pub(crate) fn collect_inputs(nodes: &[SurfaceNode], out: &mut Vec<InputSpec>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        estimated_label_width, setting_value_from_text, split_title_by_range, visible_file_count,
+        accelerator_from_keystroke, estimated_label_width, setting_value_from_text,
+        split_title_by_range, stepped_value, visible_file_count,
     };
     use flick_domain::{FileInput, SettingKind, SettingValue};
+    // `gpui_kit` 把 gpui 自身重导出为 `gpui`，测试模块里要单独引入。
+    use gpui_kit::gpui;
 
     /// 整数设置项只在范围内才提交，越界与非法文本都丢弃。
     #[test]
@@ -2209,6 +2409,52 @@ mod tests {
         );
         assert_eq!(setting_value_from_text(&kind, "21"), None);
         assert_eq!(setting_value_from_text(&kind, "abc"), None);
+    }
+
+    /// 步进控件在边界处停下，0 仍是合法值（「关闭」语义）。
+    #[test]
+    fn stepped_value_stops_at_bounds() {
+        assert_eq!(stepped_value(20, 5, 5, 30, 1), Some(25));
+        assert_eq!(stepped_value(20, 5, 5, 30, -1), Some(15));
+        assert_eq!(stepped_value(30, 5, 5, 30, 1), None);
+        assert_eq!(stepped_value(5, 5, 5, 30, -1), None);
+        // 0 是合法的「关闭」值，不能被当成下界排除。
+        assert_eq!(stepped_value(2, 2, 0, 30, -1), Some(0));
+    }
+
+    /// 快捷键捕获必须带修饰键，且归一化成 `Alt+Space` 这类规范形式。
+    #[test]
+    fn accelerator_requires_modifier_key() {
+        let plain = gpui::Keystroke {
+            modifiers: gpui::Modifiers::default(),
+            key: "a".to_string(),
+            key_char: None,
+        };
+        assert_eq!(accelerator_from_keystroke(&plain), None);
+
+        let with_alt = gpui::Keystroke {
+            modifiers: gpui::Modifiers {
+                alt: true,
+                ..gpui::Modifiers::default()
+            },
+            key: "space".to_string(),
+            key_char: None,
+        };
+        assert_eq!(
+            accelerator_from_keystroke(&with_alt),
+            Some("Alt+Space".to_string())
+        );
+    }
+
+    /// 手工输入的快捷键文本同样要求修饰键。
+    #[test]
+    fn accelerator_text_requires_modifier() {
+        let kind = SettingKind::Accelerator;
+        assert_eq!(
+            setting_value_from_text(&kind, "alt+space"),
+            Some(SettingValue::Accelerator("Alt+Space".to_string()))
+        );
+        assert_eq!(setting_value_from_text(&kind, "space"), None);
     }
 
     /// Json 设置项要求能解析，纯文本不提交。
