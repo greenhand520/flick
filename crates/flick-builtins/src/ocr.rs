@@ -145,7 +145,7 @@ impl Plugin for OcrPlugin {
                     ActionId::from_static(OCR_ACTION_ID),
                     "识别图片文字",
                     vec!["ocr".into(), "识别".into(), "文字".into()],
-                    ConcurrencyPolicy::Parallel,
+                    ConcurrencyPolicy::Exclusive,
                 )
             },
             handler: Arc::new(OcrHandler),
@@ -170,5 +170,16 @@ mod tests {
         assert_eq!(manifest.capabilities.len(), 1);
         assert!(manifest.capabilities[0].plugin_callable);
         assert_eq!(manifest.capabilities[0].id.as_str(), OCR_CAPABILITY_ID);
+    }
+
+    #[test]
+    fn ocr_action_is_exclusive() {
+        let actions = OcrPlugin.actions();
+        assert_eq!(actions.len(), 1);
+        assert_eq!(
+            actions[0].descriptor.concurrency,
+            ConcurrencyPolicy::Exclusive,
+            "OCR 是内置动作里最贵的一个，重复触发应被拒绝"
+        );
     }
 }
