@@ -43,7 +43,6 @@ mod tests {
             Self {
                 descriptor: SearchProviderDescriptor {
                     id: "demo.provider".to_string(),
-                    plugin_id: "demo.plugin".to_string(),
                     title: "Demo".to_string(),
                     trigger: None,
                     debounce_ms: 0,

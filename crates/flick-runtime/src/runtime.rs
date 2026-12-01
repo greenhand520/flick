@@ -964,7 +964,7 @@ impl ActionRuntime {
         plugin_results
     }
 
-    /// 注册一个动态搜索来源（插件 Provider）。
+    /// 注册一个动态搜索来源（宿主内置插件用；插件 Provider 走 `register_plugin`）。
     pub fn register_provider(
         &self,
         provider: Arc<dyn flick_search::SearchProvider>,
@@ -973,7 +973,7 @@ impl ActionRuntime {
             .providers
             .write()
             .map_err(|_| "provider registry poisoned".to_string())?;
-        registry.register(provider)
+        registry.register("host.manual", provider)
     }
 }
 
