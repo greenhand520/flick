@@ -497,7 +497,7 @@ impl flick_application::RuntimePort for StubPort {
         &self,
         session: SurfaceSessionId,
         kind: SurfaceEventKind,
-    ) -> Result<SurfaceContent, String> {
+    ) -> Result<SurfaceReply, String> {
         // `ActionRuntime::surface_event` 返回 `SurfaceError`，端口约定是字符串。
         self.0
             .surface_event(session, kind)

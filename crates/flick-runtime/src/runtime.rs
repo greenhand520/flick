@@ -5,7 +5,7 @@ use flick_domain::settings::{ConfigSnapshot, SettingSecretReader};
 use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionInput, ActionOutcome, ActionRequest,
     ConcurrencyPolicy, DependencyStatus, InputContext, InputType, InvocationId, PluginContext,
-    PluginPaths, QueryGeneration, RouteItem, SurfaceContent, SurfaceEventKind, SurfaceSessionId,
+    PluginPaths, QueryGeneration, RouteItem, SurfaceEventKind, SurfaceSessionId,
 };
 use flick_plugin::{
     ActionHandler, Plugin, PluginRegistrationError, SettingsProvider, SurfaceError, SurfaceSession,
@@ -658,7 +658,7 @@ impl ActionRuntime {
         &self,
         session_id: SurfaceSessionId,
         event: SurfaceEventKind,
-    ) -> Result<SurfaceContent, SurfaceError> {
+    ) -> Result<flick_domain::SurfaceReply, SurfaceError> {
         let session = {
             let sessions = self.surface_sessions.read().await;
             sessions
@@ -676,7 +676,7 @@ impl ActionRuntime {
             message: "surface handler not found".into(),
         })?;
         let ctx = self.context_with(CancellationToken::new(), &session.plugin_id);
-        handler.on_event(&session, event, ctx).await
+        handler.on_event_reply(&session, event, ctx).await
     }
 
     /// 关闭一个 Surface 会话（幂等）：触发 `on_close` 并移除会话。

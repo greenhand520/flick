@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use flick_domain::{
     ActionId, ActionInput, ActionOutcome, ActionRequest, DependencyStatus, ExecutionEventKind,
     HostToUi, InputContext, InputFacet, InputType, InvocationId, QueryGeneration, RouteItem,
-    SurfaceContent, SurfaceEventKind, SurfaceSessionId,
+    SurfaceEventKind, SurfaceReply, SurfaceSessionId,
 };
 
 /// 对 Flick Runtime 的路由与调用能力的抽象。
@@ -98,7 +98,7 @@ pub trait RuntimePort: Send + Sync {
         &self,
         session: SurfaceSessionId,
         kind: SurfaceEventKind,
-    ) -> Result<SurfaceContent, String>;
+    ) -> Result<SurfaceReply, String>;
 
     /// 直接打开一个 Surface（`InvocationTarget::Surface`）。
     ///

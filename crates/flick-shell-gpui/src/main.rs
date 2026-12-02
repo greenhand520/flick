@@ -116,12 +116,13 @@ async fn fake_host(
             }
             UiToHost::SurfaceEvent { session_id, kind } => {
                 match runtime.surface_event(session_id, kind).await {
-                    Ok(content) => {
+                    Ok(flick_domain::SurfaceReply::Content(content)) => {
                         let _ = host_tx.send(HostToUi::SurfaceUpdated {
                             session_id,
                             content,
                         });
                     }
+                    Ok(flick_domain::SurfaceReply::Navigate { .. }) => {}
                     Err(err) => {
                         let _ = host_tx.send(HostToUi::SurfaceFailed {
                             session_id,

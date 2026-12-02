@@ -73,7 +73,7 @@ impl RuntimePort for RuntimeAdapter {
         &self,
         session: SurfaceSessionId,
         kind: SurfaceEventKind,
-    ) -> Result<SurfaceContent, String> {
+    ) -> Result<flick_domain::SurfaceReply, String> {
         self.runtime
             .surface_event(session, kind)
             .await
@@ -1981,7 +1981,7 @@ mod init_settings_tests {
                 bytes: [5u8; 32],
             }));
 
-        let manifests = vec![flick_builtins::echo::EchoPlugin.manifest()];
+        let manifests = vec![flick_builtins::apps::AppsPlugin::default().manifest()];
         let service =
             build_settings_at(manifests, dirs, keys).expect("The settings system unavailable.");
 
@@ -1991,7 +1991,7 @@ mod init_settings_tests {
                 .iter()
                 .any(|ns| ns == "core")
         );
-        assert!(service.schema("flick.builtin.echo").is_some());
+        assert!(service.schema("flick.builtin.apps").is_some());
     }
 }
 

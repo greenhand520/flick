@@ -180,6 +180,10 @@ async fn open_surface_by_target_renders_page_and_supports_scoped_search() {
         )
         .await
         .expect("search event handled");
+    let filtered = match filtered {
+        flick_domain::SurfaceReply::Content(content) => content,
+        other => panic!("expected content reply, got {other:?}"),
+    };
     let text = flat_text(&filtered.body);
     assert!(text.contains("动作（1）"), "content: {text}");
 }

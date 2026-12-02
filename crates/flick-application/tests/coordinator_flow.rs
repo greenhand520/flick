@@ -33,7 +33,7 @@ struct FakeRuntime {
     /// 记录每一次 `cancel` 调用以供断言。
     cancellations: Arc<Mutex<Vec<InvocationId>>>,
     /// `surface_event` 的返回值。
-    surface_event_result: Mutex<Result<SurfaceContent, String>>,
+    surface_event_result: Mutex<Result<SurfaceReply, String>>,
     /// 记录每一次 `surface_event` 调用。
     surface_events: Arc<Mutex<Vec<(SurfaceSessionId, SurfaceEventKind)>>>,
     /// 记录每一次 `surface_closed` 调用。
@@ -51,11 +51,11 @@ impl FakeRuntime {
             }),
             invocations: Arc::new(Mutex::new(Vec::new())),
             cancellations: Arc::new(Mutex::new(Vec::new())),
-            surface_event_result: Mutex::new(Ok(SurfaceContent {
+            surface_event_result: Mutex::new(Ok(SurfaceReply::Content(SurfaceContent {
                 schema_version: 1,
                 title: None,
                 body: Vec::new(),
-            })),
+            }))),
             surface_events: Arc::new(Mutex::new(Vec::new())),
             surface_closed: Arc::new(Mutex::new(Vec::new())),
             plugin_results: Mutex::new(Vec::new()),
@@ -108,7 +108,7 @@ impl RuntimePort for FakeRuntime {
         &self,
         session: SurfaceSessionId,
         kind: SurfaceEventKind,
-    ) -> Result<SurfaceContent, String> {
+    ) -> Result<SurfaceReply, String> {
         self.surface_events.lock().unwrap().push((session, kind));
         self.surface_event_result.lock().unwrap().clone()
     }
@@ -647,7 +647,7 @@ async fn surface_event_forwards_to_runtime_and_emits_updated() {
         title: Some("标题".into()),
         body: Vec::new(),
     };
-    *runtime.surface_event_result.lock().unwrap() = Ok(content.clone());
+    *runtime.surface_event_result.lock().unwrap() = Ok(SurfaceReply::Content(content.clone()));
     let recorded = runtime.surface_events.clone();
     let (sink, events) = FakeSink::new();
     let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
@@ -803,7 +803,7 @@ impl RuntimePort for ExecutionRuntime {
         &self,
         _session: SurfaceSessionId,
         _kind: SurfaceEventKind,
-    ) -> Result<SurfaceContent, String> {
+    ) -> Result<SurfaceReply, String> {
         Err("unused".into())
     }
 
@@ -1009,7 +1009,7 @@ impl RuntimePort for SlowSearchRuntime {
         &self,
         _session: SurfaceSessionId,
         _kind: SurfaceEventKind,
-    ) -> Result<SurfaceContent, String> {
+    ) -> Result<SurfaceReply, String> {
         Err("unused".into())
     }
 

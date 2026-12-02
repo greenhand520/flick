@@ -148,7 +148,7 @@ async fn surface_event_routes_to_handler() {
             .. } => id,
         other => panic!("unexpected outcome: {other:?}"),
     };
-    let content = rt
+    let reply = rt
         .surface_event(
             sid,
             SurfaceEventKind::Click {
@@ -157,7 +157,12 @@ async fn surface_event_routes_to_handler() {
         )
         .await
         .expect("event should route");
-    assert!(content.title.as_deref().unwrap_or("").contains("Click"));
+    match reply {
+        flick_domain::SurfaceReply::Content(content) => {
+            assert!(content.title.as_deref().unwrap_or("").contains("Click"));
+        }
+        other => panic!("expected content reply, got {other:?}"),
+    }
 }
 
 #[tokio::test]
