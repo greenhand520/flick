@@ -610,25 +610,30 @@ impl ActionRuntime {
         surface_id: &str,
         params: &std::collections::BTreeMap<String, String>,
     ) -> Result<flick_domain::SurfaceOpen, String> {
-        let (plugin_id, handler, needs_search) = {
+        let (plugin_id, handler, needs_search, display_name, display_icon) = {
             let reg = self.registry.read().await;
             let (plugin_id, handler) = reg
                 .plugin_for_surface(surface_id)
                 .ok_or_else(|| format!("未注册的 Surface：{surface_id}"))?;
-            let needs_search = reg
-                .plugin_manifests()
-                .into_iter()
-                .find(|manifest| manifest.id == plugin_id)
-                .map(|manifest| manifest.needs_search)
-                .unwrap_or(false);
-            (plugin_id, handler, needs_search)
+            let manifest = reg.manifest(&plugin_id);
+            let needs_search = manifest.map(|m| m.needs_search).unwrap_or(false);
+            let display_name = manifest.map(|m| m.name.clone());
+            let display_icon = manifest.and_then(|m| m.icon.clone());
+            (plugin_id, handler, needs_search, display_name, display_icon)
         };
         let session_id = flick_domain::SurfaceSessionId::new();
+        let mut effective_params = params.clone();
+        if let Some(name) = display_name {
+            effective_params.insert("__flick.plugin_name".into(), name);
+        }
+        if let Some(icon) = display_icon {
+            effective_params.insert("__flick.plugin_icon".into(), icon);
+        }
         let session = SurfaceSession {
             id: session_id,
             plugin_id: plugin_id.clone(),
             surface_id: surface_id.to_string(),
-            params: params.clone(),
+            params: effective_params.clone(),
         };
         let ctx = self.context_with(CancellationToken::new(), &plugin_id);
         let content = handler
@@ -644,7 +649,7 @@ impl ActionRuntime {
             content,
             needs_search,
             plugin_id: Some(plugin_id),
-            params: params.clone(),
+            params: effective_params,
         })
     }
 
@@ -894,7 +899,7 @@ impl InvocationCore {
             other => return other,
         };
         let session_id = SurfaceSessionId::new();
-        let (needs_search, plugin_id, handler) = {
+        let (needs_search, plugin_id, handler, display_name, display_icon) = {
             let reg = self.registry.read().await;
             let needs_search = reg
                 .plugin_for_action(&request.action_id)
@@ -905,8 +910,28 @@ impl InvocationCore {
                 .map(str::to_string)
                 .unwrap_or_default();
             let handler = reg.surface_handler_for(&plugin_id, &surface_id);
-            (needs_search, plugin_id, handler)
+            // 展示插件：插件页展示 `params["plugin_id"]` 指向的目标插件，
+            // 其它 Surface 展示所属插件。
+            let display_id = if surface_id == flick_domain::PLUGIN_PAGE_SURFACE_ID {
+                params
+                    .get("plugin_id")
+                    .cloned()
+                    .unwrap_or_else(|| plugin_id.clone())
+            } else {
+                plugin_id.clone()
+            };
+            let manifest = reg.manifest(&display_id);
+            let display_name = manifest.map(|m| m.name.clone());
+            let display_icon = manifest.and_then(|m| m.icon.clone());
+            (needs_search, plugin_id, handler, display_name, display_icon)
         };
+        let mut params = params;
+        if let Some(name) = display_name {
+            params.insert("__flick.plugin_name".into(), name);
+        }
+        if let Some(icon) = display_icon {
+            params.insert("__flick.plugin_icon".into(), icon);
+        }
         let session = SurfaceSession {
             id: session_id,
             plugin_id: plugin_id.clone(),
