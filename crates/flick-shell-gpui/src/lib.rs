@@ -30,6 +30,13 @@ fn close_window(cx: &mut AsyncApp, handle: AnyWindowHandle) {
     });
 }
 
+/// 是否已就「当前合成器不支持 wlr-layer-shell」打印过警告。
+///
+/// 每次打开面板都会尝试 layer-shell 并回退，若每次都 `warn!` 会刷屏；
+/// 用原子标志保证每个进程只打印一次。
+static LAYER_SHELL_WARNED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// 向面板视图投递一条宿主事件（面板已关闭或视图类型不符时静默忽略）。
 fn dispatch_panel_event(cx: &mut AsyncApp, handle: AnyWindowHandle, ev: HostToUi) {
     let _ = cx.update(|app| {
@@ -238,10 +245,13 @@ fn open_panel_window(
     let result = match result {
         Ok(handle) => return Ok(handle.into()),
         Err(err) if err.downcast_ref::<LayerShellNotSupportedError>().is_some() => {
-            tracing::warn!(
-                error = %err,
-                "wlr-layer-shell is not supported by the compositor; falling back to a normal maximized transparent window"
-            );
+            // 只在首次回退时 warn，后续静默（否则每次开窗都会重复打印）。
+            if !LAYER_SHELL_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                tracing::warn!(
+                    error = %err,
+                    "wlr-layer-shell is not supported by the compositor; falling back to a normal maximized transparent window"
+                );
+            }
             let fallback = WindowOptions {
                 titlebar: None,
                 is_resizable: false,
