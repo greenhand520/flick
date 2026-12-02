@@ -97,10 +97,7 @@ impl ActionHandler for EmojiHandler {
                 message: "emoji action does not accept input".into(),
             });
         }
-        Ok(ActionOutcome::open_surface(
-            EMOJI_SURFACE_ID,
-            emoji_fallback(),
-        ))
+        Ok(ActionOutcome::open_surface(EMOJI_SURFACE_ID))
     }
 }
 
@@ -119,10 +116,38 @@ impl ActionHandler for SymbolHandler {
                 message: "special symbol action does not accept input".into(),
             });
         }
-        Ok(ActionOutcome::open_surface(
-            SYMBOL_SURFACE_ID,
-            symbol_fallback(),
-        ))
+        Ok(ActionOutcome::open_surface(SYMBOL_SURFACE_ID))
+    }
+}
+
+/// Emoji / 特殊符号两个 Surface 共用的处理器：按 `session.surface_id` 分派回退内容。
+pub struct SymbolSurfaceHandler;
+
+#[async_trait::async_trait]
+impl flick_runtime::SurfaceHandler for SymbolSurfaceHandler {
+    async fn on_event(
+        &self,
+        _session: &flick_runtime::SurfaceSession,
+        _event: flick_domain::SurfaceEventKind,
+        _ctx: PluginContext,
+    ) -> Result<SurfaceContent, flick_runtime::SurfaceError> {
+        // 这两个 Surface 的交互全在原生视图内完成；声明式回退仅静态展示。
+        Err(flick_runtime::SurfaceError {
+            message: "surface 不支持交互".into(),
+        })
+    }
+
+    async fn render(
+        &self,
+        session: &flick_runtime::SurfaceSession,
+        _params: &std::collections::BTreeMap<String, String>,
+        _ctx: PluginContext,
+    ) -> Result<SurfaceContent, flick_runtime::SurfaceError> {
+        Ok(if session.surface_id == EMOJI_SURFACE_ID {
+            emoji_fallback()
+        } else {
+            symbol_fallback()
+        })
     }
 }
 
@@ -211,6 +236,10 @@ impl Plugin for SymbolPlugin {
         }
     }
 
+    fn surface_handler(&self) -> Option<Arc<dyn flick_runtime::SurfaceHandler>> {
+        Some(Arc::new(SymbolSurfaceHandler))
+    }
+
     fn actions(&self) -> Vec<ActionSpec> {
         vec![
             ActionSpec {
@@ -235,6 +264,12 @@ mod tests {
         assert_eq!(manifest.id, PLUGIN_ID);
         assert_eq!(manifest.surfaces.len(), 2);
         assert_eq!(SymbolPlugin.actions().len(), 2);
+    }
+
+    #[test]
+    fn plugin_exposes_surface_handler() {
+        // 首开 Surface 需要 handler 才能渲染，缺了会返回 UnknownSurface。
+        assert!(SymbolPlugin.surface_handler().is_some());
     }
 
     #[test]

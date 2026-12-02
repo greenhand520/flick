@@ -69,24 +69,17 @@ async fn open_action_lists_contributions_of_requested_plugin() {
         .invoke(request(PLUGIN_PAGE_OPEN_ACTION_ID, "flick.builtin.apps"))
         .await;
 
-    let ActionOutcome::OpenSurface {
-        surface_id,
-        content,
-        plugin_id,
-        params,
-        ..
-    } = outcome
-    else {
-        panic!("expected OpenSurface, got {outcome:?}");
+    let flick_domain::InvokeOutcome::SurfaceOpened(open) = outcome else {
+        panic!("expected SurfaceOpened, got {outcome:?}");
     };
-    assert_eq!(surface_id, "flick.plugin.page");
-    assert_eq!(plugin_id.as_deref(), Some("flick.builtin.plugin_page"));
+    assert_eq!(open.surface_id, "flick.plugin.page");
+    assert_eq!(open.plugin_id.as_deref(), Some("flick.builtin.plugin_page"));
     assert_eq!(
-        params.get("plugin_id").map(String::as_str),
+        open.params.get("plugin_id").map(String::as_str),
         Some("flick.builtin.apps"),
         "被查看插件 id 应放入 params"
     );
-    let text = flat_text(&content.body);
+    let text = flat_text(&open.content.body);
     // 插件基本信息与三类贡献的标题都应出现。
     assert!(text.contains("应用搜索"), "content: {text}");
     assert!(text.contains("flick.builtin.apps"), "content: {text}");
@@ -101,10 +94,10 @@ async fn browse_action_lists_only_actions() {
     let outcome = runtime
         .invoke(request(PLUGIN_PAGE_BROWSE_ACTION_ID, "flick.builtin.apps"))
         .await;
-    let ActionOutcome::OpenSurface { content, .. } = outcome else {
-        panic!("expected OpenSurface");
+    let flick_domain::InvokeOutcome::SurfaceOpened(open) = outcome else {
+        panic!("expected SurfaceOpened");
     };
-    let text = flat_text(&content.body);
+    let text = flat_text(&open.content.body);
     assert!(text.contains("应用搜索 的动作"), "content: {text}");
     assert!(text.contains("动作"), "content: {text}");
 }
@@ -115,7 +108,10 @@ async fn empty_plugin_id_is_rejected() {
     let outcome = runtime
         .invoke(request(PLUGIN_PAGE_OPEN_ACTION_ID, "   "))
         .await;
-    assert!(matches!(outcome, ActionOutcome::Error(_)));
+    assert!(matches!(
+        outcome,
+        flick_domain::InvokeOutcome::Completed(ActionOutcome::Error(_))
+    ));
 }
 
 #[tokio::test]
@@ -124,7 +120,10 @@ async fn unknown_plugin_id_is_rejected() {
     let outcome = runtime
         .invoke(request(PLUGIN_PAGE_OPEN_ACTION_ID, "not.installed.plugin"))
         .await;
-    assert!(matches!(outcome, ActionOutcome::Error(_)));
+    assert!(matches!(
+        outcome,
+        flick_domain::InvokeOutcome::Completed(ActionOutcome::Error(_))
+    ));
 }
 
 #[tokio::test]
