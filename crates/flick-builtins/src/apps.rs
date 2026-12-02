@@ -259,7 +259,14 @@ impl IconResolver {
         if raw.contains('/') {
             return None;
         }
-        let explicit_ext = path.extension().and_then(|ext| ext.to_str());
+        // 只有已知图片扩展名才算扩展名。图标名本身可以带点
+        // （如 `org.gnome.Resources`、`ca.desrt.dconf-editor`），
+        // 不能把点后面的应用名误当成扩展名。
+        let explicit_ext = path.extension().and_then(|ext| ext.to_str()).filter(|ext| {
+            ICON_EXTENSIONS
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(ext))
+        });
         for root in &self.roots {
             match root {
                 IconRoot::Theme(theme) => {
@@ -306,10 +313,16 @@ fn lookup_flat_icon(dir: &Path, raw: &str, explicit_ext: Option<&str>) -> Option
         // `Icon=firefox.png` 有时实际文件名是 `firefox.svg`，继续按 stem 试其它扩展。
         let _ = ext;
     }
-    let stem = Path::new(raw)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or(raw);
+    // 无显式图片扩展名时，整串都是图标名；不能对 `org.gnome.Resources`
+    // 调 `file_stem`，否则会错误截成 `org.gnome`。
+    let stem = if explicit_ext.is_some() {
+        Path::new(raw)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or(raw)
+    } else {
+        raw
+    };
     for ext in ICON_EXTENSIONS {
         let candidate = dir.join(format!("{stem}.{ext}"));
         if candidate.is_file() {
@@ -944,5 +957,16 @@ mod tests {
         std::fs::write(png_dir.join("firefox.png"), b"png").unwrap();
         let resolver = IconResolver::from_bases(&[dir.path().to_path_buf()]);
         assert_eq!(resolver.resolve("firefox"), Some(svg));
+    }
+
+    #[test]
+    fn icon_resolver_finds_icon_name_with_dots() {
+        let dir = tempfile::tempdir().unwrap();
+        let icon_dir = dir.path().join("icons/hicolor/scalable/apps");
+        std::fs::create_dir_all(&icon_dir).unwrap();
+        let icon = icon_dir.join("org.gnome.Resources.svg");
+        std::fs::write(&icon, b"<svg/>").unwrap();
+        let resolver = IconResolver::from_bases(&[dir.path().to_path_buf()]);
+        assert_eq!(resolver.resolve("org.gnome.Resources"), Some(icon));
     }
 }
