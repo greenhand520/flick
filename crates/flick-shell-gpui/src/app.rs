@@ -480,6 +480,18 @@ pub(crate) fn attachment_height(panel: &PanelState) -> f32 {
     }
 }
 
+/// 当前是否应渲染「最近使用」小节。
+///
+/// 查询为空、开关打开、列表非空且当前没有结果/Surface 时显示。
+pub fn recent_section_visible(state: &AppState) -> bool {
+    state.view == PanelView::Search
+        && state.show_recent
+        && !state.recent.is_empty()
+        && active_surface(&state.panel).is_none()
+        && state.panel.routes.is_empty()
+        && state.panel.last_outcome.is_none()
+}
+
 /// 由内容计算逻辑窗口尺寸（宽, 高）。
 ///
 /// 用 `None` 的视口上限时退回 `panel_max_height`，供旧测试与 Surface/主页路径使用。
@@ -520,13 +532,14 @@ pub fn desired_size_with_limit(
         0.0
     };
     // 有结果时隐藏「最近使用」；空查询才显示该小节。
-    let recent_h = if state.show_recent && !state.recent.is_empty() && !has_results {
+    let recent_h = if recent_section_visible(state) {
         crate::search_layout::recent_section_height(state.recent.len(), m)
     } else {
         0.0
     };
     let gap = if results_h > 0.0 { m.content_gap } else { 0.0 };
-    let bottom = if results_h > 0.0 || attachments_h > 0.0 {
+    // 只有最近使用时也要保留与左右一致的底部内边距，否则方块会贴住卡片下边缘。
+    let bottom = if results_h > 0.0 || attachments_h > 0.0 || recent_h > 0.0 {
         m.padding_bottom
     } else {
         0.0
@@ -559,9 +572,34 @@ mod tests {
             plugin_icon: None,
             used_at_secs: 1,
         }];
-        let (_, h) = desired_size(&s, &Metrics::default());
-        // 输入 64 + 「最近使用」tag(24) + 间距(8) + 方块行(56)
-        assert_eq!(h, 64.0 + 24.0 + 8.0 + 56.0);
+        let m = Metrics::default();
+        let (_, h) = desired_size(&s, &m);
+        // 输入 64 + 「最近使用」tag(24) + 间距(8) + 方块行(66.8) + 底部内边距(12)
+        assert_eq!(
+            h,
+            64.0 + 24.0 + 8.0 + crate::search_layout::recent_tile_size(&m) + m.padding_bottom
+        );
+    }
+
+    #[test]
+    fn only_recent_keeps_bottom_padding() {
+        let mut s = state();
+        s.recent = vec![flick_domain::RecentEntry {
+            action_id: ActionId::from_static("demo.action.v1.run"),
+            title: "Demo".into(),
+            plugin_id: "demo.plugin".into(),
+            plugin_name: "Demo".into(),
+            plugin_icon: None,
+            used_at_secs: 1,
+        }];
+        let m = Metrics::default();
+        let (_, h) = desired_size(&s, &m);
+        assert_eq!(
+            h,
+            m.input_height
+                + crate::search_layout::recent_section_height(1, &m)
+                + m.padding_bottom
+        );
     }
 
     #[test]

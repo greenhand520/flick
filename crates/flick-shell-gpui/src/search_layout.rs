@@ -15,8 +15,6 @@ pub const SECTION_HEADER_HEIGHT: f32 = 24.0;
 pub const SECTION_GAP: f32 = 8.0;
 /// 搜索网格方块的最小边长；实际边长由 `grid_tile_size` 按面板宽度均分。
 pub const GRID_TILE_MIN_SIZE: f32 = 56.0;
-/// 「最近使用」正方形入口的边长。
-pub const RECENT_TILE_SIZE: f32 = 56.0;
 /// 面板底边距屏幕底部的最小安全距离。
 pub const SEARCH_BOTTOM_SAFE: f32 = 24.0;
 /// 普通结果的固定小节标题。
@@ -181,13 +179,18 @@ pub fn sections_height(sections: &[ResultSection], metrics: &Metrics) -> f32 {
     total
 }
 
+/// 「最近使用」方块边长：与搜索结果方格保持一致，避免两个区域大小不一。
+pub fn recent_tile_size(metrics: &Metrics) -> f32 {
+    grid_tile_size(metrics, tile_columns(metrics))
+}
+
 /// 「最近使用」小节高度：tag 行 + 间距 + 最近使用方块行。
-pub fn recent_section_height(item_count: usize, _metrics: &Metrics) -> f32 {
+pub fn recent_section_height(item_count: usize, metrics: &Metrics) -> f32 {
     if item_count == 0 {
         return 0.0;
     }
     // 最近使用始终是单行横向滚动，不会像搜索结果那样按列换行。
-    SECTION_HEADER_HEIGHT + SECTION_GAP + RECENT_TILE_SIZE
+    SECTION_HEADER_HEIGHT + SECTION_GAP + recent_tile_size(metrics)
 }
 
 /// 搜索视图可达的最大总高度（含输入框）：视口高减去顶部偏移与底部安全距离。
@@ -318,8 +321,18 @@ mod tests {
         let metrics = Metrics::default();
         let expected_grid = 2.0 * grid_tile_size(&metrics, 10) + metrics.row_gap;
         assert!((grid_block_height(2, &metrics) - expected_grid).abs() < 0.001);
+        assert!(
+            (recent_tile_size(&metrics) - grid_tile_size(&metrics, tile_columns(&metrics)))
+                .abs()
+                < 0.001
+        );
         assert_eq!(list_block_height(2, &metrics), 124.0);
-        assert_eq!(recent_section_height(1, &metrics), 88.0);
+        assert!(
+            (recent_section_height(1, &metrics)
+                - (SECTION_HEADER_HEIGHT + SECTION_GAP + recent_tile_size(&metrics)))
+                .abs()
+                < 0.001
+        );
     }
 
     #[test]
