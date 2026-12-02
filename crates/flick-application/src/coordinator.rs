@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use flick_domain::{
     ActionError, ActionId, ActionInput, ActionOutcome, Deadline, HostToUi, InputContext,
-    InvocationRequest, InvocationResult, InvocationSource, InvocationTarget, QueryGeneration,
+    InvocationId, InvocationRequest, InvocationResult, InvocationSource, InvocationTarget, QueryGeneration,
     UiIntent, UiToHost,
 };
 
@@ -32,13 +32,11 @@ pub struct ApplicationCoordinator {
     query_tracker: Arc<QueryTracker>,
     /// 最近一次发出的路由快照（同步锁，临界区内不做 `.await`）。
     routes: Mutex<RouteSnapshot>,
-    /// 统一调用入口。
-    invocation: InvocationService,
     panel_visible: AtomicBool,
     /// 使用频率存储（frecency）；与注入 Runtime 的是同一份。
     usage: Arc<dyn flick_domain::UsageStore>,
     /// 缺参动作的待补全目标：面板搜索模式提交时用它重建请求。
-    pending_needs_input: Mutex<Option<flick_domain::InvocationTarget>>,
+    pending_needs_input: Arc<Mutex<Option<flick_domain::InvocationTarget>>>,
 }
 
 /// 一条已发出的候选：代次 + 结果行标识 + 该行指向的目标。
@@ -177,10 +175,9 @@ impl ApplicationCoordinator {
             sink,
             query_tracker: Arc::new(QueryTracker::new()),
             routes: Mutex::new(RouteSnapshot::default()),
-            invocation: InvocationService::new(Arc::clone(&runtime)),
             panel_visible: AtomicBool::new(false),
             usage,
-            pending_needs_input: Mutex::new(None),
+            pending_needs_input: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -266,17 +263,24 @@ impl ApplicationCoordinator {
                     .ok()
                     .and_then(|snapshot| snapshot.input_for(generation))
                     .unwrap_or_else(ActionInput::none);
-                if let Some(outcome) = self
-                    .runtime
-                    .execution_event(parent_action_id.clone(), &item_id, event, input)
-                    .await
-                {
-                    self.record_usage_on_success(&parent_action_id, &outcome);
-                    self.sink.send(HostToUi::InvocationCompleted {
-                        invocation_id,
-                        outcome,
-                    });
-                }
+                let runtime = Arc::clone(&self.runtime);
+                let sink = Arc::clone(&self.sink);
+                let usage = Arc::clone(&self.usage);
+                let usage_action_id = parent_action_id.clone();
+                tokio::spawn(async move {
+                    if let Some(outcome) = runtime
+                        .execution_event(parent_action_id, &item_id, event, input)
+                        .await
+                    {
+                        if !outcome_is_error(&outcome) {
+                            usage.record_use(&usage_action_id);
+                        }
+                        sink.send(HostToUi::InvocationCompleted {
+                            invocation_id,
+                            outcome,
+                        });
+                    }
+                });
                 // `None` 表示父 Action 未实现该事件（no-op），无需回送错误。
             }
 
@@ -321,78 +325,14 @@ impl ApplicationCoordinator {
                         *slot = None;
                     }
                 }
-                let request = InvocationRequest {
+                tokio::spawn(complete_invocation(
+                    Arc::clone(&self.runtime),
+                    Arc::clone(&self.sink),
+                    Arc::clone(&self.pending_needs_input),
+                    Arc::clone(&self.usage),
                     invocation_id,
-                    target: target.clone(),
-                    source: InvocationSource::Search,
-                    deadline: Deadline::from_secs(30),
-                };
-                match self.invocation.invoke(request).await {
-                    InvocationResult::Completed(outcome) => {
-                        if let Some(action_id) = target.action_id() {
-                            self.record_usage_on_success(action_id, &outcome);
-                        }
-                        self.sink.send(HostToUi::InvocationCompleted {
-                            invocation_id,
-                            outcome,
-                        });
-                    }
-                    InvocationResult::SurfaceOpened {
-                        session_id,
-                        content,
-                        needs_search,
-                        plugin_id,
-                        params,
-                    } => {
-                        let surface_id = target
-                            .surface_id()
-                            .map(str::to_string)
-                            .unwrap_or_default();
-                        self.sink.send(HostToUi::InvocationCompleted {
-                            invocation_id,
-                            outcome: ActionOutcome::OpenSurface {
-                                surface_id,
-                                content,
-                                session_id: Some(session_id),
-                                needs_search,
-                                plugin_id,
-                                params,
-                            },
-                        });
-                    }
-                    // 缺参：记住目标，回一个 NeedsInput 结果让面板进入搜索模式。
-                    InvocationResult::NeedsInput {
-                        submit,
-                        prefill,
-                        ui,
-                        ..
-                    } => {
-                        if let Ok(mut slot) = self.pending_needs_input.lock() {
-                            *slot = Some(submit);
-                        }
-                        self.sink.send(HostToUi::InvocationCompleted {
-                            invocation_id,
-                            outcome: ActionOutcome::NeedsInput {
-                                field: ui.label.clone(),
-                                label: ui.label,
-                                placeholder: ui.placeholder,
-                                prefill,
-                            },
-                        });
-                    }
-                    // 其它未支持的结果：统一回错误，避免 UI 卡住。
-                    _ => {
-                        self.sink.send(HostToUi::InvocationCompleted {
-                            invocation_id,
-                            outcome: ActionOutcome::Error(ActionError::UnknownAction {
-                                action_id: target
-                                    .action_id()
-                                    .map(ActionId::to_string)
-                                    .unwrap_or(result_id),
-                            }),
-                        });
-                    }
-                }
+                    target,
+                ));
             }
 
             UiToHost::Cancel { invocation_id } => {
@@ -506,13 +446,6 @@ impl ApplicationCoordinator {
 
     // ── 面板切换 ──────────────────────────────────────────────────────
 
-    /// 调用成功时记录一次使用（frecency）；`Error` 结果不计入。
-    fn record_usage_on_success(&self, action_id: &ActionId, outcome: &ActionOutcome) {
-        if !matches!(outcome, ActionOutcome::Error(_)) {
-            self.usage.record_use(action_id);
-        }
-    }
-
     /// 在显示与隐藏状态之间切换搜索面板。
     ///
     /// 这是快捷键入口：它会翻转当前的可见状态，并发出相应的
@@ -527,4 +460,90 @@ impl ApplicationCoordinator {
             });
         }
     }
+}
+
+/// 在后台完成一次动作调用，并把结果送回 UI。
+///
+/// 该函数在 `tokio::spawn` 中运行，因此 `handle_ui` 不必等待慢动作完成。
+async fn complete_invocation(
+    runtime: Arc<dyn RuntimePort>,
+    sink: Arc<dyn HostEventSink>,
+    pending: Arc<Mutex<Option<InvocationTarget>>>,
+    usage: Arc<dyn flick_domain::UsageStore>,
+    invocation_id: InvocationId,
+    target: InvocationTarget,
+) {
+    let service = InvocationService::new(runtime);
+    let request = InvocationRequest {
+        invocation_id,
+        target: target.clone(),
+        source: InvocationSource::Search,
+        deadline: Deadline::from_secs(30),
+    };
+    let result = service.invoke(request).await;
+    let action_id = target.action_id().cloned();
+    let outcome = match result {
+        InvocationResult::Completed(outcome) => outcome,
+        InvocationResult::SurfaceOpened {
+            session_id,
+            content,
+            needs_search,
+            plugin_id,
+            params,
+        } => {
+            let surface_id = target
+                .surface_id()
+                .map(str::to_string)
+                .unwrap_or_default();
+            ActionOutcome::OpenSurface {
+                surface_id,
+                content,
+                session_id: Some(session_id),
+                needs_search,
+                plugin_id,
+                params,
+            }
+        }
+        InvocationResult::NeedsInput {
+            submit,
+            prefill,
+            ui,
+            ..
+        } => {
+            if let Ok(mut slot) = pending.lock() {
+                *slot = Some(submit);
+            }
+            ActionOutcome::NeedsInput {
+                field: ui.label.clone(),
+                label: ui.label,
+                placeholder: ui.placeholder,
+                prefill,
+            }
+        }
+        InvocationResult::TargetNotFound { target } => {
+            ActionOutcome::Error(ActionError::UnknownAction {
+                action_id: target
+                    .action_id()
+                    .map(ActionId::to_string)
+                    .unwrap_or_default(),
+            })
+        }
+        InvocationResult::Invalid { message } => {
+            ActionOutcome::Error(ActionError::Internal { message })
+        }
+    };
+    if let Some(action_id) = action_id {
+        if !outcome_is_error(&outcome) {
+            usage.record_use(&action_id);
+        }
+    }
+    sink.send(HostToUi::InvocationCompleted {
+        invocation_id,
+        outcome,
+    });
+}
+
+/// 判断调用结果是否错误；错误结果不计入使用频率。
+fn outcome_is_error(outcome: &ActionOutcome) -> bool {
+    matches!(outcome, ActionOutcome::Error(_))
 }
