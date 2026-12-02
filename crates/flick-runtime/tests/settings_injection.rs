@@ -95,6 +95,19 @@ impl SurfaceHandler for DemoSurface {
             body: vec![],
         })
     }
+
+    async fn render(
+        &self,
+        _session: &SurfaceSession,
+        _params: &std::collections::BTreeMap<String, String>,
+        _ctx: PluginContext,
+    ) -> Result<SurfaceContent, SurfaceError> {
+        Ok(SurfaceContent {
+            schema_version: SURFACE_SCHEMA_VERSION,
+            title: Some("demo".into()),
+            body: vec![],
+        })
+    }
 }
 
 struct DemoLifecycle {
@@ -137,12 +150,7 @@ impl ActionHandler for OpenSurfaceHandler {
             secret: c.secret("api_token"),
             theme: c.theme(),
         });
-        let content = SurfaceContent {
-            schema_version: SURFACE_SCHEMA_VERSION,
-            title: Some("demo".into()),
-            body: vec![],
-        };
-        Ok(ActionOutcome::open_surface("info", content))
+        Ok(ActionOutcome::open_surface("info"))
     }
 }
 
@@ -267,6 +275,14 @@ fn request(action: &'static str) -> ActionRequest {
     req
 }
 
+/// 断言结果为 `Completed` 并取出内部 `ActionOutcome`。
+fn completed(outcome: InvokeOutcome) -> ActionOutcome {
+    match outcome {
+        InvokeOutcome::Completed(outcome) => outcome,
+        other => panic!("expected Completed, got {other:?}"),
+    }
+}
+
 async fn setup(seen: Arc<Mutex<Vec<Seen>>>) -> ActionRuntime {
     let rt = ActionRuntime::default();
     rt.register_plugin(&DemoPlugin { seen }).await.unwrap();
@@ -281,7 +297,9 @@ async fn invoke_sees_fixed_snapshot_plugin_id_and_secret() {
     rt.set_settings_secrets(Arc::new(FakeSecrets));
 
     let outcome = rt.invoke(request("demo.settings.act")).await;
-    assert!(matches!(outcome, ActionOutcome::Text(_)));
+    let ActionOutcome::Text(_) = completed(outcome) else {
+        panic!("expected Text outcome");
+    };
     let seen = seen.lock().unwrap();
     assert_eq!(
         seen[0],
@@ -331,10 +349,10 @@ async fn lifecycle_activate_and_surface_event_see_snapshot() {
 
     // 打开 Surface 后转发一次事件。
     let outcome = rt.invoke(request("demo.settings.open")).await;
-    let ActionOutcome::OpenSurface { session_id, .. } = outcome else {
+    let InvokeOutcome::SurfaceOpened(open) = outcome else {
         panic!("expected open surface, got {outcome:?}");
     };
-    let session_id = session_id.expect("runtime 应回填 session id");
+    let session_id = open.session_id;
     rt.surface_event(
         session_id,
         SurfaceEventKind::Click {
