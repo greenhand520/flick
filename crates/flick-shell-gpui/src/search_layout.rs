@@ -13,8 +13,10 @@ use crate::theme::Metrics;
 pub const SECTION_HEADER_HEIGHT: f32 = 24.0;
 /// 小节标题与内容块之间的间距，也是相邻小节之间的间距。
 pub const SECTION_GAP: f32 = 8.0;
-/// 网格方块边长，也是列表行高。
-pub const RESULT_TILE_SIZE: f32 = 56.0;
+/// 搜索网格方块的最小边长；实际边长由 `grid_tile_size` 按面板宽度均分。
+pub const GRID_TILE_MIN_SIZE: f32 = 56.0;
+/// 「最近使用」正方形入口的边长。
+pub const RECENT_TILE_SIZE: f32 = 56.0;
 /// 面板底边距屏幕底部的最小安全距离。
 pub const SEARCH_BOTTOM_SAFE: f32 = 24.0;
 /// 普通结果的固定小节标题。
@@ -98,16 +100,35 @@ pub fn build_result_sections(items: &[SearchResult]) -> Vec<ResultSection> {
     sections
 }
 
-/// 每行可放多少个 56px 方块（按内容宽度与行间距计算，最多 10 列，至少 1 列）。
+/// 每行可放多少个方块（按内容宽度与行间距计算，最多 10 列，至少 1 列）。
 ///
-/// 限制 10 列可避免宽屏下结果过于密集；方块本身始终保持 56×56。
+/// 限制 10 列可避免宽屏下结果过于密集；方块实际边长由 `grid_tile_size` 反算。
 pub fn tile_columns(metrics: &Metrics) -> usize {
     let usable = (metrics.width - 2.0 * metrics.padding_h).max(0.0);
-    let stride = metrics.row_height + metrics.row_gap;
+    let stride = GRID_TILE_MIN_SIZE + metrics.row_gap;
     if stride <= 0.0 {
         return 1;
     }
     (((usable + metrics.row_gap) / stride).floor() as usize).clamp(1, 10)
+}
+
+/// 网格的列间距：固定使用 `Metrics::row_gap`（默认 12px）。
+///
+/// 为了让 10 列在面板宽度内严格等距，方块边长由 [`grid_tile_size`]
+/// 反算，而不是继续固定为 56px。
+pub fn grid_column_gap(metrics: &Metrics, _columns: usize) -> f32 {
+    metrics.row_gap
+}
+
+/// 网格方块的实际边长：在固定列间距下，把内容宽度均分给各列。
+///
+/// 默认 800 宽、左右各 12 内边距、10 列、列间距 12px 时：
+/// `(800 - 24 - 9 * 12) / 10 = 66.8`，方块保持 66.8×66.8。
+pub fn grid_tile_size(metrics: &Metrics, columns: usize) -> f32 {
+    let columns = columns.max(1);
+    let usable = (metrics.width - 2.0 * metrics.padding_h).max(0.0);
+    let gaps = (columns - 1) as f32 * metrics.row_gap;
+    ((usable - gaps) / columns as f32).max(GRID_TILE_MIN_SIZE)
 }
 
 /// 给定条目数与列数，计算网格行数。
@@ -116,12 +137,13 @@ pub fn grid_rows(item_count: usize, columns: usize) -> usize {
     item_count.div_ceil(columns)
 }
 
-/// 网格块高度：行数 × 行高 + 行间间距。
+/// 网格块高度：行数 × 网格方块边长 + 行间间距。
 pub fn grid_block_height(rows: usize, metrics: &Metrics) -> f32 {
     if rows == 0 {
         0.0
     } else {
-        rows as f32 * metrics.row_height + (rows - 1) as f32 * metrics.row_gap
+        let tile = grid_tile_size(metrics, tile_columns(metrics));
+        rows as f32 * tile + (rows - 1) as f32 * metrics.row_gap
     }
 }
 
@@ -159,14 +181,13 @@ pub fn sections_height(sections: &[ResultSection], metrics: &Metrics) -> f32 {
     total
 }
 
-/// 「最近使用」小节高度：tag 行 + 间距 + 一行网格。
-pub fn recent_section_height(item_count: usize, metrics: &Metrics) -> f32 {
+/// 「最近使用」小节高度：tag 行 + 间距 + 最近使用方块行。
+pub fn recent_section_height(item_count: usize, _metrics: &Metrics) -> f32 {
     if item_count == 0 {
         return 0.0;
     }
-    let columns = tile_columns(metrics);
-    let rows = grid_rows(item_count, columns);
-    SECTION_HEADER_HEIGHT + SECTION_GAP + grid_block_height(rows, metrics)
+    // 最近使用始终是单行横向滚动，不会像搜索结果那样按列换行。
+    SECTION_HEADER_HEIGHT + SECTION_GAP + RECENT_TILE_SIZE
 }
 
 /// 搜索视图可达的最大总高度（含输入框）：视口高减去顶部偏移与底部安全距离。
@@ -264,9 +285,39 @@ mod tests {
     }
 
     #[test]
-    fn block_heights_use_56_and_gap() {
+    fn ten_columns_span_exact_width_with_equal_side_margins() {
         let metrics = Metrics::default();
-        assert_eq!(grid_block_height(2, &metrics), 124.0);
+        let columns = tile_columns(&metrics);
+        let gap = grid_column_gap(&metrics, columns);
+        assert_eq!(columns, 10);
+        assert_eq!(gap, 12.0);
+        assert!((grid_tile_size(&metrics, columns) - 66.8).abs() < 0.001);
+        let span = 2.0 * metrics.padding_h
+            + columns as f32 * grid_tile_size(&metrics, columns)
+            + (columns - 1) as f32 * gap;
+        assert!((span - metrics.width).abs() < 0.001);
+    }
+
+    #[test]
+    fn narrower_width_keeps_grid_edges_symmetric() {
+        let metrics = Metrics {
+            width: 600.0,
+            ..Metrics::default()
+        };
+        let columns = tile_columns(&metrics);
+        assert!(columns < 10);
+        let gap = grid_column_gap(&metrics, columns);
+        let span = 2.0 * metrics.padding_h
+            + columns as f32 * grid_tile_size(&metrics, columns)
+            + (columns - 1) as f32 * gap;
+        assert!((span - metrics.width).abs() < 0.001);
+    }
+
+    #[test]
+    fn block_heights_use_tile_size_and_gap() {
+        let metrics = Metrics::default();
+        let expected_grid = 2.0 * grid_tile_size(&metrics, 10) + metrics.row_gap;
+        assert!((grid_block_height(2, &metrics) - expected_grid).abs() < 0.001);
         assert_eq!(list_block_height(2, &metrics), 124.0);
         assert_eq!(recent_section_height(1, &metrics), 88.0);
     }
@@ -278,8 +329,11 @@ mod tests {
             item("a", None),
             item("f", Some(("files", "文件", SearchResultView::List))),
         ]);
-        // 每节 24 + 8 + 56，共两节，再加 8 间距。
-        assert_eq!(sections_height(&sections, &metrics), 184.0);
+        // 第一节是 Grid（方块 66.8），第二节是 List（1 行 56），再加小节间距 8。
+        let expected = (24.0 + 8.0 + grid_tile_size(&metrics, 10))
+            + (24.0 + 8.0 + metrics.row_height)
+            + 8.0;
+        assert!((sections_height(&sections, &metrics) - expected).abs() < 0.001);
     }
 
     #[test]
