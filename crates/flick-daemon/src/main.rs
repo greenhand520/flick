@@ -29,12 +29,22 @@ fn socket_path(
 }
 
 fn main() {
+    let gpu_selection = flick_adapters_linux::gpu::apply_gpu_selection();
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
+
+    tracing::info!(
+        vendor = ?gpu_selection.vendor,
+        source = ?gpu_selection.source,
+        applied = gpu_selection.applied,
+        notes = ?gpu_selection.notes,
+        "gpu driver selection"
+    );
 
     let args = Args::parse();
     let path = match socket_path(
