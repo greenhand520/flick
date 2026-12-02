@@ -16,7 +16,7 @@
     # 实现 Plugin 的类型名。
     plugins = ["HostInfoPlugin"]
     url = "https://github.com/greenhand520/flick-plugin-host_info.git"
-    rev = "30c7f47d399607f4d076a42dd01f36ce8b401585"
+    rev = "a52121c9ca54f3ea0f92152297f3c98fd77be608"
     enabled = true
     # 提供 native_factories()：注册自绘原生 GPUI Surface 工厂。
     native = true
