@@ -239,6 +239,40 @@ impl PanelState {
     }
 
     /// 当前打开的 Surface 会话（若有）。
+    /// 进入一个 Surface 会话；`needs_search` 决定是否显示宿主搜索框。
+    pub fn enter_surface(&mut self, session_id: SurfaceSessionId, needs_search: bool) {
+        self.surface_session = Some(session_id);
+        self.surface_search = needs_search;
+    }
+
+    /// 从返回栈恢复一个旧的 Surface 会话。
+    pub fn restore_surface(
+        &mut self,
+        outcome: ActionOutcome,
+        query: String,
+        surface_search: bool,
+    ) {
+        let session_id = match &outcome {
+            ActionOutcome::OpenSurface { session_id, .. } => *session_id,
+            _ => None,
+        };
+        self.query = query;
+        self.pending_query.clone_from(&self.query);
+        self.input = SearchInputSnapshot::text(self.query.clone(), InputSource::Manual);
+        self.last_outcome = Some(outcome);
+        self.surface_session = session_id;
+        self.surface_search = surface_search;
+        self.active_invocation = None;
+    }
+
+    /// 当前 outcome 对应的 Surface id；没有时为 None。
+    pub fn last_outcome_surface_id(&self) -> Option<String> {
+        match &self.last_outcome {
+            Some(ActionOutcome::OpenSurface { surface_id, .. }) => Some(surface_id.clone()),
+            _ => None,
+        }
+    }
+
     pub fn surface_session(&self) -> Option<SurfaceSessionId> {
         self.surface_session
     }
@@ -1138,6 +1172,28 @@ mod tests {
             Instant::now(),
         );
         st
+    }
+
+    #[test]
+    fn enter_surface_records_session_and_restore_restores_previous_outcome() {
+        let mut st = visible_manual_panel();
+        let first = SurfaceSessionId::new();
+        st.enter_surface(first, true);
+        assert_eq!(st.surface_session(), Some(first));
+        assert!(st.surface_search());
+
+        let outcome = ActionOutcome::OpenSurface {
+            surface_id: "detail".into(),
+            content: make_content("detail"),
+            session_id: Some(first),
+            needs_search: true,
+            plugin_id: Some("demo".into()),
+            params: Default::default(),
+        };
+        st.restore_surface(outcome.clone(), "query".into(), true);
+        assert_eq!(st.surface_session(), Some(first));
+        assert_eq!(st.last_outcome, Some(outcome));
+        assert_eq!(st.query, "query");
     }
 
     #[test]
