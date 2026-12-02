@@ -217,7 +217,7 @@ impl DetachedSurfaceView {
                         if let Some(from_session_id) = host_session {
                             let _ = surface_tx_nav.send(UiToHost::SurfaceNavigate {
                                 from_session_id,
-                                plugin_id: plugin_id.map(|id| id.to_string()),
+                                plugin_id: plugin_id.to_string(),
                                 surface_id: target.to_string(),
                                 params,
                             });

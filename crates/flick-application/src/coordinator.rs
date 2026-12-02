@@ -85,14 +85,16 @@ fn same_target(left: &InvocationTarget, right: &InvocationTarget) -> bool {
         ) => left_id == right_id,
         (
             InvocationTarget::Surface {
+                plugin_id: left_plugin,
                 surface_id: left_id,
                 ..
             },
             InvocationTarget::Surface {
+                plugin_id: right_plugin,
                 surface_id: right_id,
                 ..
             },
-        ) => left_id == right_id,
+        ) => left_plugin == right_plugin && left_id == right_id,
         _ => false,
     }
 }
@@ -365,7 +367,7 @@ impl ApplicationCoordinator {
                     }) => {
                         match self
                             .runtime
-                            .open_surface(Some(plugin_id.as_str()), &surface_id, &params)
+                            .open_surface(plugin_id.as_str(), &surface_id, &params)
                             .await
                         {
                             Ok(open) => self.sink.send(HostToUi::SurfaceOpened {
@@ -394,7 +396,7 @@ impl ApplicationCoordinator {
                 params,
             } => match self
                 .runtime
-                .open_surface(plugin_id.as_deref(), &surface_id, &params)
+                .open_surface(plugin_id.as_str(), &surface_id, &params)
                 .await
             {
                 Ok(open) => self.sink.send(HostToUi::SurfaceOpened {

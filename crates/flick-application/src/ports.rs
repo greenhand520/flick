@@ -105,14 +105,11 @@ pub trait RuntimePort: Send + Sync {
     /// 默认返回错误，便于只实现 Action 能力的测试替身。
     async fn open_surface(
         &self,
-        plugin_id: Option<&str>,
+        plugin_id: &str,
         surface_id: &str,
         _params: &std::collections::BTreeMap<String, String>,
     ) -> Result<flick_domain::SurfaceOpen, String> {
-        match plugin_id {
-            Some(plugin_id) => Err(format!("未注册的 Surface：{plugin_id}:{surface_id}")),
-            None => Err(format!("未注册的 Surface：{surface_id}")),
-        }
+        Err(format!("未注册的 Surface：{plugin_id}:{surface_id}"))
     }
 
     /// 关闭一个 Surface 会话（幂等）。

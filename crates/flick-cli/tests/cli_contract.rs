@@ -500,7 +500,7 @@ fn action_invocation_rejects_invalid_id() {
 
 #[test]
 fn hotkey_target_builds_action_with_input() {
-    let target = flick_cli::hotkey_target(Some("flick.builtin.echo.v1.echo"), None, "hi")
+    let target = flick_cli::hotkey_target(Some("flick.builtin.echo.v1.echo"), None, None, "hi")
         .expect("action target");
     match target {
         flick_domain::InvocationTarget::Action { action_id, input } => {
@@ -513,20 +513,28 @@ fn hotkey_target_builds_action_with_input() {
 
 #[test]
 fn hotkey_target_builds_surface() {
-    let target = flick_cli::hotkey_target(None, Some("flick.plugin.page"), "")
-        .expect("surface target");
+    let target = flick_cli::hotkey_target(
+        None,
+        Some("flick.plugin.page"),
+        Some("flick.builtin.plugin_page"),
+        "",
+    )
+    .expect("surface target");
     assert_eq!(target.surface_id(), Some("flick.plugin.page"));
+    assert_eq!(target.surface_plugin_id(), Some("flick.builtin.plugin_page"));
 }
 
 #[test]
 fn hotkey_target_requires_exactly_one_target() {
-    assert!(flick_cli::hotkey_target(None, None, "").is_err());
-    assert!(flick_cli::hotkey_target(Some("a.b.c"), Some("s"), "").is_err());
+    assert!(flick_cli::hotkey_target(None, None, None, "").is_err());
+    assert!(flick_cli::hotkey_target(Some("a.b.c"), Some("s"), None, "").is_err());
+    // --surface 缺少 --plugin-id 也应报错。
+    assert!(flick_cli::hotkey_target(None, Some("s"), None, "").is_err());
 }
 
 #[test]
 fn hotkey_set_command_roundtrips_through_build_request() {
-    let target = flick_cli::hotkey_target(Some("flick.builtin.echo.v1.echo"), None, "")
+    let target = flick_cli::hotkey_target(Some("flick.builtin.echo.v1.echo"), None, None, "")
         .expect("action target");
     let request = build_request(IpcCommand::HotkeySet {
         id: Some("dev".into()),

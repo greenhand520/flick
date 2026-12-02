@@ -147,8 +147,14 @@ async fn each_surface_uses_its_own_handler() {
         .expect("register ok");
 
     let params = std::collections::BTreeMap::new();
-    let one = runtime.open_surface(None, "test.two.one", &params).await.expect("one");
-    let two = runtime.open_surface(None, "test.two.two", &params).await.expect("two");
+    let one = runtime
+        .open_surface("test.two", "test.two.one", &params)
+        .await
+        .expect("one");
+    let two = runtime
+        .open_surface("test.two", "test.two.two", &params)
+        .await
+        .expect("two");
 
     let text = |content: &SurfaceContent| match &content.body[0] {
         flick_domain::SurfaceNode::Text { text, .. } => text.clone(),
@@ -163,7 +169,10 @@ async fn undeclared_surface_is_not_registered() {
     let runtime = flick_runtime::ActionRuntime::default();
     runtime.register_plugin(&TwoSurfacePlugin).await.unwrap();
     let params = std::collections::BTreeMap::new();
-    assert!(runtime.open_surface(None, "test.two.three", &params).await.is_err());
+    assert!(runtime
+        .open_surface("test.two", "test.two.three", &params)
+        .await
+        .is_err());
 }
 
 #[test]
@@ -258,11 +267,11 @@ async fn same_surface_id_across_plugins_resolves_by_plugin_id() {
 
     let params = std::collections::BTreeMap::new();
     let a = runtime
-        .open_surface(Some("pkg.a"), "shared", &params)
+        .open_surface("pkg.a", "shared", &params)
         .await
         .expect("a opens");
     let b = runtime
-        .open_surface(Some("pkg.b"), "shared", &params)
+        .open_surface("pkg.b", "shared", &params)
         .await
         .expect("b opens");
     let text = |content: &SurfaceContent| match &content.body[0] {

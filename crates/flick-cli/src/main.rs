@@ -94,6 +94,9 @@ enum HotkeysAction {
         /// 目标是 Surface
         #[arg(long)]
         surface: Option<String>,
+        /// Surface 所属插件 id（与 --surface 搭配使用）
+        #[arg(long)]
+        plugin_id: Option<String>,
         /// Action 的文本输入
         #[arg(long, default_value = "")]
         text: String,
@@ -218,9 +221,15 @@ async fn main() {
                 shortcut,
                 action,
                 surface,
+                plugin_id,
                 text,
                 label,
-            } => match hotkey_target(action.as_deref(), surface.as_deref(), &text) {
+            } => match hotkey_target(
+                action.as_deref(),
+                surface.as_deref(),
+                plugin_id.as_deref(),
+                &text,
+            ) {
                 Ok(target) => IpcCommand::HotkeySet {
                     id,
                     shortcut,

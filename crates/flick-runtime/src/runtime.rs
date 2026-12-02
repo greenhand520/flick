@@ -654,27 +654,20 @@ impl ActionRuntime {
 
     /// 直接打开一个 Surface。
     ///
-    /// `plugin_id` 指定目标 Surface 所属插件时按 `(plugin_id, surface_id)` 精确解析；
-    /// 为 `None` 时退回按全局唯一 `surface_id` 扫描（旧的 `InvocationTarget::Surface` 路径）。
+    /// 必须携带目标 Surface 所属插件 id，宿主按 `(plugin_id, surface_id)` 精确解析；
+    /// 不再支持按全局唯一 `surface_id` 模糊扫描。
     pub async fn open_surface(
         &self,
-        plugin_id: Option<&str>,
+        plugin_id: &str,
         surface_id: &str,
         params: &std::collections::BTreeMap<String, String>,
     ) -> Result<flick_domain::SurfaceOpen, String> {
         let (plugin_id, handler, needs_search, display_name, display_icon) = {
             let reg = self.registry.read().await;
-            let (plugin_id, handler) = match plugin_id {
-                Some(plugin_id) => {
-                    let handler = reg
-                        .surface_handler_for(plugin_id, surface_id)
-                        .ok_or_else(|| format!("未注册的 Surface：{plugin_id}:{surface_id}"))?;
-                    (plugin_id.to_string(), handler)
-                }
-                None => reg
-                    .plugin_for_surface(surface_id)
-                    .ok_or_else(|| format!("未注册的 Surface：{surface_id}"))?,
-            };
+            let handler = reg
+                .surface_handler_for(plugin_id, surface_id)
+                .ok_or_else(|| format!("未注册的 Surface：{plugin_id}:{surface_id}"))?;
+            let plugin_id = plugin_id.to_string();
             let manifest = reg.manifest(&plugin_id);
             let needs_search = manifest.map(|m| m.needs_search).unwrap_or(false);
             let display_name = manifest.map(|m| m.name.clone());
@@ -1056,6 +1049,7 @@ impl ActionRuntime {
                         icon: icon.clone(),
                         score: plugin.score,
                         target: flick_domain::InvocationTarget::surface_with_params(
+                            "flick.builtin.plugin_page",
                             flick_domain::PLUGIN_PAGE_SURFACE_ID,
                             [
                                 ("plugin_id".to_string(), plugin_id.clone()),
@@ -1077,6 +1071,7 @@ impl ActionRuntime {
                         icon: icon.clone(),
                         score: plugin.score - 0.001,
                         target: flick_domain::InvocationTarget::surface_with_params(
+                            "flick.builtin.plugin_page",
                             flick_domain::PLUGIN_PAGE_SURFACE_ID,
                             [
                                 ("plugin_id".to_string(), plugin_id.clone()),
