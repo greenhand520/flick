@@ -265,6 +265,8 @@ pub struct PluginContext {
     pub catalog: Option<Arc<dyn crate::catalog::PluginCatalog>>,
     /// 宿主当前主题；插件首次绘制与主题切换时读取。
     theme: crate::ui::ThemeMode,
+    /// 可选插件数据存储；由运行时注入。
+    data: Option<std::sync::Arc<dyn crate::plugin_data::PluginDataStore>>,
 }
 
 impl PluginContext {
@@ -288,6 +290,7 @@ impl PluginContext {
             paths,
             catalog: None,
             theme: crate::ui::ThemeMode::Dark,
+            data: None,
         }
     }
 
@@ -309,6 +312,69 @@ impl PluginContext {
     /// 返回宿主当前主题。
     pub fn theme(&self) -> crate::ui::ThemeMode {
         self.theme
+    }
+
+    /// 注入插件数据存储（链式）。
+    pub fn with_data(
+        mut self,
+        data: std::sync::Arc<dyn crate::plugin_data::PluginDataStore>,
+    ) -> Self {
+        self.data = Some(data);
+        self
+    }
+
+    /// 读取并反序列化插件私有数据；key 不存在返回 `None`。
+    pub fn data_get<T: serde::de::DeserializeOwned>(
+        &self,
+        key: &str,
+    ) -> Result<Option<T>, crate::plugin_data::PluginDataError> {
+        crate::plugin_data::validate_key(key)?;
+        let value = self
+            .data_store()?
+            .get(&self.plugin_id, key)?;
+        value
+            .map(crate::plugin_data::decode_value)
+            .transpose()
+    }
+
+    /// 序列化并写入插件私有数据。
+    pub fn data_set<T: serde::Serialize>(
+        &self,
+        key: &str,
+        value: &T,
+    ) -> Result<(), crate::plugin_data::PluginDataError> {
+        crate::plugin_data::validate_key(key)?;
+        let value = crate::plugin_data::encode_value(value)?;
+        self.data_store()?.set(&self.plugin_id, key, &value)
+    }
+
+    /// 删除一个键；返回是否确实删除。
+    pub fn data_delete(&self, key: &str) -> Result<bool, crate::plugin_data::PluginDataError> {
+        crate::plugin_data::validate_key(key)?;
+        self.data_store()?.delete(&self.plugin_id, key)
+    }
+
+    /// 按前缀列出键值；空前缀表示全部。
+    pub fn data_list(
+        &self,
+        prefix: &str,
+    ) -> Result<Vec<(String, serde_json::Value)>, crate::plugin_data::PluginDataError> {
+        self.data_store()?.list(&self.plugin_id, prefix)
+    }
+
+    /// 清空当前插件的全部数据，返回删除条数。
+    pub fn data_clear(&self) -> Result<usize, crate::plugin_data::PluginDataError> {
+        self.data_store()?.clear(&self.plugin_id)
+    }
+
+    /// 取得数据存储；未注入时返回 `Unavailable`。
+    fn data_store(
+        &self,
+    ) -> Result<&std::sync::Arc<dyn crate::plugin_data::PluginDataStore>, crate::plugin_data::PluginDataError>
+    {
+        self.data
+            .as_ref()
+            .ok_or(crate::plugin_data::PluginDataError::Unavailable)
     }
 
     /// 读取插件目录快照；宿主未注入时为 `None`。

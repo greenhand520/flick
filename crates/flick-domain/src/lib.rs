@@ -19,6 +19,7 @@ pub mod input;
 pub mod invocation;
 pub mod paths;
 pub mod plugin;
+pub mod plugin_data;
 pub mod provider;
 pub mod route;
 pub mod schema;
