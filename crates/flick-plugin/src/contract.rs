@@ -17,7 +17,7 @@ use flick_domain::{
 /// 每个注册的 Action 所实现的 trait。
 ///
 /// 实现者接收一个 [`ActionRequest`] 和一个 [`PluginContext`]
-/// （其中携带一个 [`CancellationToken`]），并返回一个
+/// （其中携带一个 `CancellationToken`），并返回一个
 /// [`ActionOutcome`]。
 ///
 /// 运行时使用 `tokio::select!` 让处理器与请求截止时间
@@ -27,7 +27,7 @@ use flick_domain::{
 pub trait ActionHandler: Send + Sync {
     /// 执行 `request` 所描述的动作。
     ///
-    /// `ctx` 提供一个 [`CancellationToken`]，处理器应在长时间运行
+    /// `ctx` 提供一个 `CancellationToken`，处理器应在长时间运行
     /// 的工作中轮询它，以便外部取消能够及时
     /// 得到响应。
     async fn invoke(
@@ -179,7 +179,27 @@ pub trait PluginLifecycle: Send + Sync {
     }
 }
 
-/// 插件 = manifest（元数据）+ actions（动作集）。
+/// 插件 = manifest（元数据）+ actions（动作集）+ 可选的 Surface 处理器/搜索来源。
+///
+/// # Surface 的注册模型
+///
+/// Surface 由 [`Self::manifest`] 返回的 `surfaces` 声明，再由
+/// [`Self::surface_handlers`] 提供「`surface_id` → 处理器」落盘到注册表；
+/// 注册时会用 `manifest().surfaces` 过滤，只接受已声明的 `surface_id`。
+/// 默认实现把 [`Self::surface_handler`] 应用到所有声明的 Surface（旧插件零改动）；
+/// 需要「一 Surface 一处理器」的插件覆盖 [`Self::surface_handlers`] 即可。
+///
+/// # 为什么原生（自绘 GPUI）Surface 工厂不在本 trait 里
+///
+/// 原生工厂的类型 `Arc<dyn flick_ui::native::NativeSurfaceFactory>` 定义在
+/// `flick-ui`（需启用 `gpui` feature）；而本 crate 是**纯契约层**：不依赖
+/// `tokio`，也不依赖 `gpui` / `flick-ui`。因此原生工厂**不能**作为
+/// [`Self::surface_handlers`] 的一部分返回，否则契约层会反向依赖 UI 层。
+///
+/// 原生工厂改由 `plugins/plugins.toml` 的 `native = true` 开关控制：
+/// `cargo xtask plugins sync` 会在**桥接 crate**里生成 `native_factories()`，
+/// 由宿主注入 `NativeSurfaceRegistry`（见 `plugin-bridges/flick-plugin-register`）。
+/// 这样 UI 依赖只落在桥接层，契约层保持干净。
 pub trait Plugin: Send + Sync {
     fn manifest(&self) -> PluginManifest;
     fn actions(&self) -> Vec<ActionSpec>;
@@ -204,6 +224,8 @@ pub trait Plugin: Send + Sync {
     ///
     /// 默认把 [`Self::surface_handler`] 应用到 manifest 声明的所有 Surface
     /// （保持旧插件零改动）；需要为不同 Surface 提供不同行为的插件覆盖本方法。
+    ///
+    /// 注意：这里只包含**声明式**渲染处理器；原生工厂不在此列，原因见 trait 级文档。
     fn surface_handlers(&self) -> Vec<(String, Arc<dyn SurfaceHandler>)> {
         match self.surface_handler() {
             Some(handler) => self
