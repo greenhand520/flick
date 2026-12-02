@@ -8,3 +8,15 @@
     url = "https://github.com/greenhand520/flick-plugin-clipboard.git"
     rev = "1b81921c6b739ef2cd9c51ff7eb3fdcdd98688d3"        # 换成具体 commit；cargo xtask plugins update 负责 bump
     enabled = true
+
+[plugin.flick-plugin-host_info]
+    path = "plugins/flick-plugin-host_info"
+    # 插件 crate 在插件仓库内的相对路径。
+    crate_dir = "crates/flick-plugin-host_info"
+    # 实现 Plugin 的类型名。
+    plugins = ["HostInfoPlugin"]
+    url = "https://github.com/greenhand520/flick-plugin-host_info.git"
+    rev = "30c7f47d399607f4d076a42dd01f36ce8b401585"
+    enabled = true
+    # 提供 native_factories()：注册自绘原生 GPUI Surface 工厂。
+    native = true
