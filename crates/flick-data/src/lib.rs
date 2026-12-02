@@ -14,6 +14,7 @@ pub mod crypto;
 pub mod error;
 pub mod hotkeys;
 pub mod paths;
+pub mod plugin_data;
 pub mod schema;
 pub mod size;
 pub mod store;
@@ -27,6 +28,7 @@ pub use crypto::{
 pub use error::DataError;
 pub use hotkeys::HotkeyStore;
 pub use paths::DataDirectories;
+pub use plugin_data::SqlitePluginDataStore;
 pub use schema::SCHEMA_VERSION;
 pub use size::dir_size;
 pub use store::{DeclDiff, PluginMeta, StorageManager, StoredDecl};

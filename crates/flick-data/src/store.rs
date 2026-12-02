@@ -301,6 +301,72 @@ impl StorageManager {
     // ── 使用统计 ────────────────────────────────────────────────
 
     /// 读取某个动作的使用统计。
+    /// 读取插件 KV 的原始 JSON 字符串。
+    pub fn plugin_data_get(&self, plugin_id: &str, key: &str) -> Result<Option<String>, DataError> {
+        let conn = self.conn();
+        Ok(conn
+            .query_row(
+                "SELECT value_json FROM plugin_kv WHERE plugin_id = ?1 AND key = ?2",
+                params![plugin_id, key],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// 写入或覆盖插件 KV。
+    pub fn plugin_data_set(
+        &self,
+        plugin_id: &str,
+        key: &str,
+        value_json: &str,
+    ) -> Result<(), DataError> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO plugin_kv (plugin_id, key, value_json, updated_at_secs)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(plugin_id, key) DO UPDATE SET
+               value_json = excluded.value_json,
+               updated_at_secs = excluded.updated_at_secs",
+            params![plugin_id, key, value_json, now_secs() as i64],
+        )?;
+        Ok(())
+    }
+
+    /// 删除一个插件 KV，返回删除条数。
+    pub fn plugin_data_delete(&self, plugin_id: &str, key: &str) -> Result<usize, DataError> {
+        let conn = self.conn();
+        Ok(conn.execute(
+            "DELETE FROM plugin_kv WHERE plugin_id = ?1 AND key = ?2",
+            params![plugin_id, key],
+        )?)
+    }
+
+    /// 按前缀列出插件 KV，按 key 升序。
+    pub fn plugin_data_list(
+        &self,
+        plugin_id: &str,
+        prefix: &str,
+    ) -> Result<Vec<(String, String)>, DataError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT key, value_json FROM plugin_kv
+             WHERE plugin_id = ?1 AND key LIKE ?2 ORDER BY key ASC",
+        )?;
+        let rows = stmt.query_map(params![plugin_id, format!("{prefix}%")], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(DataError::from)
+    }
+
+    /// 清空一个插件的全部 KV，返回删除条数。
+    pub fn plugin_data_clear(&self, plugin_id: &str) -> Result<usize, DataError> {
+        let conn = self.conn();
+        Ok(conn.execute(
+            "DELETE FROM plugin_kv WHERE plugin_id = ?1",
+            params![plugin_id],
+        )?)
+    }
+
     pub fn usage_stat(&self, action_id: &ActionId) -> Result<Option<UsageStat>, DataError> {
         let conn = self.conn();
         let row = conn

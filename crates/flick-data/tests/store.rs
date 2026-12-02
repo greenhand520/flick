@@ -448,3 +448,18 @@ fn usage_store_survives_reopen() {
     assert_eq!(stat.count, 1);
     assert_eq!(stat.last_used_secs, Some(1_000));
 }
+
+#[test]
+fn plugin_kv_round_trip_and_prefix_list() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let manager = manager(&temp);
+    manager.plugin_data_set("demo", "a", "{\"x\":1}").expect("set");
+    manager.plugin_data_set("demo", "ab", "{\"x\":2}").expect("set");
+    assert_eq!(
+        manager.plugin_data_get("demo", "a").expect("get"),
+        Some("{\"x\":1}".into())
+    );
+    assert_eq!(manager.plugin_data_list("demo", "a").expect("list").len(), 2);
+    assert_eq!(manager.plugin_data_delete("demo", "a").expect("delete"), 1);
+    assert_eq!(manager.plugin_data_clear("demo").expect("clear"), 1);
+}
