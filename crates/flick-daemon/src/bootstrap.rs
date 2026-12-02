@@ -63,7 +63,7 @@ impl RuntimePort for RuntimeAdapter {
             .execution_event(parent_action_id, item_id, event, input)
             .await
     }
-    async fn invoke(&self, request: ActionRequest) -> ActionOutcome {
+    async fn invoke(&self, request: ActionRequest) -> flick_domain::InvokeOutcome {
         self.runtime.invoke(request).await
     }
     async fn cancel(&self, invocation_id: InvocationId) -> bool {
@@ -980,10 +980,9 @@ fn action_outcome_to_ipc(outcome: ActionOutcome) -> IpcResult {
         ActionOutcome::File(file) => {
             IpcResult::Ok(serde_json::to_value(&file).unwrap_or(serde_json::Value::Null))
         }
-        ActionOutcome::OpenSurface {
-            surface_id,
-            content,
-            .. } => IpcResult::Ok(serde_json::json!({ "surface_id": surface_id, "content": content })),
+        ActionOutcome::OpenSurface { surface_id, .. } => {
+            IpcResult::Ok(serde_json::json!({ "surface_id": surface_id }))
+        }
         ActionOutcome::NeedsInput { placeholder, .. } => IpcResult::Error {
             code: IpcErrorCode::NeedsInput,
             message: format!("缺少输入：{placeholder}"),
@@ -995,13 +994,10 @@ fn action_outcome_to_ipc(outcome: ActionOutcome) -> IpcResult {
 fn ipc_result_from_invocation(result: InvocationResult) -> IpcResult {
     match result {
         InvocationResult::Completed(outcome) => action_outcome_to_ipc(outcome),
-        InvocationResult::SurfaceOpened {
-            session_id,
-            content,
-            ..
-        } => IpcResult::Ok(serde_json::json!({
-            "session_id": session_id,
-            "content": content,
+        InvocationResult::SurfaceOpened(open) => IpcResult::Ok(serde_json::json!({
+            "surface_id": open.surface_id,
+            "session_id": open.session_id,
+            "content": open.content,
         })),
         InvocationResult::TargetNotFound { target } => IpcResult::Error {
             code: IpcErrorCode::ActionNotFound,
