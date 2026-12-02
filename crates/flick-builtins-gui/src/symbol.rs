@@ -165,8 +165,8 @@ struct EmojiView {
     variant_open: Option<usize>,
     /// 最近一次复制的提示文本。
     copied: Option<String>,
-    /// 当前分类最多展示的条目数（避免一次性构建过多元素）。
-    limit: usize,
+    /// 当前分类每页展示的条目数（分页渲染，避免一次性构建过多元素）。
+    page: usize,
 }
 
 impl EmojiView {
@@ -180,7 +180,7 @@ impl EmojiView {
             selected,
             variant_open: None,
             copied: None,
-            limit: 200,
+            page: 0,
         }
     }
 
@@ -234,7 +234,7 @@ impl Render for EmojiView {
                         this.group = gi;
                         this.selected = vec![0; EMOJI_GROUPS[gi].1.len()];
                         this.variant_open = None;
-                        this.limit = 200;
+                        this.page = 0;
                         this.copied = None;
                         cx.notify();
                     }),
@@ -302,8 +302,14 @@ impl Render for EmojiView {
             }
         }
 
-        // Emoji 网格。
-        let shown = items.len().min(self.limit);
+        // 分页渲染：Emoji 每行 11 个，每页 12 行共 132 个，避免一次性构建过多元素。
+        const PAGE_SIZE: usize = 132;
+        let page_count = ((items.len() + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
+        if self.page >= page_count {
+            self.page = page_count - 1;
+        }
+        let start = self.page * PAGE_SIZE;
+        let end = (start + PAGE_SIZE).min(items.len());
         // 居中对齐：铺满一行时首尾与卡片边缘的距离保持一致。
         let mut grid = div()
             .flex()
@@ -312,7 +318,7 @@ impl Render for EmojiView {
             .justify_center()
             .gap(px(8.0))
             .w_full();
-        for idx in 0..shown {
+        for idx in start..end {
             let item = &items[idx];
             let variants = variants_for(item);
             let has_variant = !variants.is_empty();
@@ -411,33 +417,60 @@ impl Render for EmojiView {
             .w_full()
             .child(header)
             .child(grid);
-        if items.len() > self.limit {
+        if page_count > 1 {
+            let prev = div()
+                .id("emoji-prev")
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(9.0))
+                .bg(col(if self.page > 0 { p.track } else { p.card }))
+                .cursor_pointer()
+                .child(txt("上一页", 11.0, p.text))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _ev, _window, cx| {
+                        this.page = this.page.saturating_sub(1);
+                        this.copied = None;
+                        cx.notify();
+                    }),
+                );
+            let next = div()
+                .id("emoji-next")
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(9.0))
+                .bg(col(if self.page + 1 < page_count {
+                    p.track
+                } else {
+                    p.card
+                }))
+                .cursor_pointer()
+                .child(txt("下一页", 11.0, p.text))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _ev, _window, cx| {
+                        if this.page + 1 < page_count {
+                            this.page += 1;
+                            this.copied = None;
+                            cx.notify();
+                        }
+                    }),
+                );
             content = content.child(
                 div()
                     .flex()
                     .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(14.0))
                     .w_full()
-                    .child(
-                        div()
-                            .id("emoji-more")
-                            .px(px(12.0))
-                            .py(px(6.0))
-                            .rounded(px(9.0))
-                            .bg(col(p.track))
-                            .cursor_pointer()
-                            .child(txt(
-                                format!("显示更多（剩余 {}）", items.len() - self.limit),
-                                11.0,
-                                p.text,
-                            ))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _ev, _window, cx| {
-                                    this.limit = this.limit.saturating_add(200);
-                                    cx.notify();
-                                }),
-                            ),
-                    ),
+                    .child(prev)
+                    .child(txt(
+                        format!("第 {} / {} 页", self.page + 1, page_count),
+                        11.0,
+                        p.muted,
+                    ))
+                    .child(next),
             );
         }
 
@@ -462,8 +495,8 @@ struct SymbolView {
     group: usize,
     /// 最近一次复制的符号。
     copied: Option<String>,
-    /// 当前分类最多展示的符号数。
-    limit: usize,
+    /// 当前分类每页展示的符号数量。
+    page: usize,
 }
 
 impl SymbolView {
@@ -473,7 +506,7 @@ impl SymbolView {
             dark,
             group: 0,
             copied: None,
-            limit: 240,
+            page: 0,
         }
     }
 }
@@ -515,7 +548,7 @@ impl Render for SymbolView {
                     MouseButton::Left,
                     cx.listener(move |this, _ev, _window, cx| {
                         this.group = gi;
-                        this.limit = 240;
+                        this.page = 0;
                         this.copied = None;
                         cx.notify();
                     }),
@@ -536,7 +569,14 @@ impl Render for SymbolView {
             .child(tabs);
 
         // 符号网格；变音符号等组合字符使用虚线圆占位以便可见。
-        let shown = items.len().min(self.limit);
+        // 分页渲染：特殊符号每行 14 个，每页 10 行共 140 个，避免一次性构建过多元素。
+        const PAGE_SIZE: usize = 140;
+        let page_count = ((items.len() + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
+        if self.page >= page_count {
+            self.page = page_count - 1;
+        }
+        let start = self.page * PAGE_SIZE;
+        let end = (start + PAGE_SIZE).min(items.len());
         // 居中对齐：铺满一行时首尾与卡片边缘的距离保持一致。
         let mut grid = div()
             .flex()
@@ -545,7 +585,7 @@ impl Render for SymbolView {
             .justify_center()
             .gap(px(6.0))
             .w_full();
-        for (idx, sym) in items.iter().take(shown).enumerate() {
+        for (idx, sym) in items.iter().enumerate().take(end).skip(start) {
             let copy_sym = (*sym).to_string();
             let display = if group_name == "变音符号" {
                 format!("◌{sym}")
@@ -602,33 +642,60 @@ impl Render for SymbolView {
             .w_full()
             .child(header)
             .child(grid);
-        if items.len() > self.limit {
+        if page_count > 1 {
+            let prev = div()
+                .id("symbol-prev")
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(9.0))
+                .bg(col(if self.page > 0 { p.track } else { p.card }))
+                .cursor_pointer()
+                .child(txt("上一页", 11.0, p.text))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _ev, _window, cx| {
+                        this.page = this.page.saturating_sub(1);
+                        this.copied = None;
+                        cx.notify();
+                    }),
+                );
+            let next = div()
+                .id("symbol-next")
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(9.0))
+                .bg(col(if self.page + 1 < page_count {
+                    p.track
+                } else {
+                    p.card
+                }))
+                .cursor_pointer()
+                .child(txt("下一页", 11.0, p.text))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _ev, _window, cx| {
+                        if this.page + 1 < page_count {
+                            this.page += 1;
+                            this.copied = None;
+                            cx.notify();
+                        }
+                    }),
+                );
             content = content.child(
                 div()
                     .flex()
                     .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(14.0))
                     .w_full()
-                    .child(
-                        div()
-                            .id("symbol-more")
-                            .px(px(12.0))
-                            .py(px(6.0))
-                            .rounded(px(9.0))
-                            .bg(col(p.track))
-                            .cursor_pointer()
-                            .child(txt(
-                                format!("显示更多（剩余 {}）", items.len() - self.limit),
-                                11.0,
-                                p.text,
-                            ))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _ev, _window, cx| {
-                                    this.limit = this.limit.saturating_add(240);
-                                    cx.notify();
-                                }),
-                            ),
-                    ),
+                    .child(prev)
+                    .child(txt(
+                        format!("第 {} / {} 页", self.page + 1, page_count),
+                        11.0,
+                        p.muted,
+                    ))
+                    .child(next),
             );
         }
 
