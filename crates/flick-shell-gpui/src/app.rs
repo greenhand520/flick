@@ -76,13 +76,15 @@ pub enum Effect {
     },
 }
 
-/// 一层 Surface 历史帧；返回时恢复该帧的 outcome 与查询文本。
+/// 一层 Surface 历史帧；返回时恢复该帧已打开的 Surface 与查询文本。
 #[derive(Clone)]
 pub struct SurfaceFrameInfo {
     /// 该帧的 Surface 会话。
     pub session_id: flick_domain::SurfaceSessionId,
-    /// 该帧的打开结果。
-    pub outcome: ActionOutcome,
+    /// 该帧的 Surface id。
+    pub surface_id: String,
+    /// 该帧已打开的 Surface（含首帧内容）。
+    pub open: flick_domain::SurfaceOpen,
     /// 该帧的查询文本。
     pub query: String,
     /// 该帧是否显示宿主搜索框。
@@ -137,50 +139,24 @@ impl AppState {
         &mut self,
         from: flick_domain::SurfaceSessionId,
         open: flick_domain::SurfaceOpen,
-        surface_id: String,
     ) {
         if self.panel.surface_session() != Some(from) {
             self.surface_stack.clear();
         }
-        // `last_outcome` 会被 take，先取出旧 Surface id 与查询文本。
-        let previous_surface_id = self.panel.last_outcome_surface_id();
         let previous_query = self.panel.query.clone();
         let previous_surface_search = self.panel.surface_search();
-        if let Some(ActionOutcome::OpenSurface {
-            content,
-            session_id,
-            needs_search,
-            plugin_id,
-            params,
-            ..
-        }) = self.panel.last_outcome.take()
-        {
+        if let Some(prev) = self.panel.opened_surface().cloned() {
             self.surface_stack.push(SurfaceFrameInfo {
                 session_id: from,
-                outcome: ActionOutcome::OpenSurface {
-                    surface_id: previous_surface_id.unwrap_or_default(),
-                    content,
-                    session_id,
-                    needs_search,
-                    plugin_id,
-                    params,
-                },
+                surface_id: prev.surface_id.clone(),
+                open: prev,
                 query: previous_query,
                 surface_search: previous_surface_search,
             });
         }
-        self.panel.restore_surface(
-            ActionOutcome::OpenSurface {
-                surface_id,
-                content: open.content,
-                session_id: Some(open.session_id),
-                needs_search: open.needs_search,
-                plugin_id: open.plugin_id,
-                params: open.params,
-            },
-            String::new(),
-            open.needs_search,
-        );
+        let needs_search = open.needs_search;
+        self.panel
+            .restore_surface(open, String::new(), needs_search, Instant::now());
     }
 
     /// 弹出一层 Surface 返回栈并恢复上一帧；栈空返回 false。
@@ -188,8 +164,12 @@ impl AppState {
         let Some(frame) = self.surface_stack.pop() else {
             return false;
         };
-        self.panel
-            .restore_surface(frame.outcome, frame.query, frame.surface_search);
+        self.panel.restore_surface(
+            frame.open,
+            frame.query,
+            frame.surface_search,
+            Instant::now(),
+        );
         true
     }
 
@@ -296,25 +276,22 @@ impl AppState {
                     }
                     HostToUi::SurfaceOpened {
                         from_session_id,
-                        surface_id,
+                        surface_id: _,
                         open,
                     } => {
                         if let Some(from) = from_session_id {
-                            self.push_surface_frame(from, open, surface_id);
+                            self.push_surface_frame(from, open);
                         } else {
-                            // 搜索面板直接打开：清空旧栈，按普通打开处理。
+                            // 搜索面板/主页直接打开：清空旧栈并统一走 restore_surface。
                             self.surface_stack.clear();
+                            self.view = PanelView::Search;
+                            self.home.scroll = 0.0;
+                            let needs_search = open.needs_search;
                             self.panel.restore_surface(
-                                ActionOutcome::OpenSurface {
-                                    surface_id,
-                                    content: open.content,
-                                    session_id: Some(open.session_id),
-                                    needs_search: open.needs_search,
-                                    plugin_id: open.plugin_id,
-                                    params: open.params,
-                                },
+                                open,
                                 String::new(),
-                                open.needs_search,
+                                needs_search,
+                                Instant::now(),
                             );
                         }
                         return Vec::new();
@@ -456,25 +433,18 @@ impl AppState {
             }
             UiEvent::WindowClosed => self.apply_panel_event(PanelEvent::WindowClosed),
             UiEvent::DetachRequested => {
-                if let Some(ActionOutcome::OpenSurface {
-                    content,
-                    session_id,
-                    needs_search,
-                    plugin_id,
-                    params,
-                    surface_id,
-                }) = &self.panel.last_outcome
-                {
-                    let renderable = !content.body.is_empty() || content.title.is_some();
-                    if let Some(session_id) = self.panel.surface_session().or(*session_id) {
+                if let Some(open) = self.panel.opened_surface() {
+                    let renderable = !open.content.body.is_empty() || open.content.title.is_some();
+                    let session_id = self.panel.surface_session().or(Some(open.session_id));
+                    if let Some(session_id) = session_id {
                         if renderable {
                             return vec![Effect::Detach(DetachPayload {
                                 session_id: Some(session_id),
-                                content: content.clone(),
-                                needs_search: *needs_search,
-                                plugin_id: plugin_id.clone(),
-                                surface_id: surface_id.clone(),
-                                params: params.clone(),
+                                content: open.content.clone(),
+                                needs_search: open.needs_search,
+                                plugin_id: open.plugin_id.clone(),
+                                surface_id: open.surface_id.clone(),
+                                params: open.params.clone(),
                             })];
                         }
                     }
@@ -541,20 +511,14 @@ impl AppState {
 
 /// 若最近一次调用打开了 Surface，返回其内容。
 pub fn active_surface(panel: &PanelState) -> Option<&SurfaceContent> {
-    match &panel.last_outcome {
-        Some(ActionOutcome::OpenSurface { content, .. }) => {
-            // body 非空，或仅有标题（title-only）的 Surface 也可渲染。
-            (!content.body.is_empty() || content.title.is_some()).then_some(content)
-        }
-        _ => None,
-    }
+    let open = panel.opened_surface()?;
+    // body 非空，或仅有标题（title-only）的 Surface 也可渲染。
+    (!open.content.body.is_empty() || open.content.title.is_some()).then_some(&open.content)
 }
 
 /// 从 Surface 的 params 读取展示用插件标识（名称, 可选图标字符串）。
 pub fn surface_display(panel: &PanelState) -> Option<(String, Option<String>)> {
-    let Some(ActionOutcome::OpenSurface { params, .. }) = &panel.last_outcome else {
-        return None;
-    };
+    let params = &panel.opened_surface()?.params;
     let name = params.get("__flick.plugin_name")?.clone();
     let icon = params.get("__flick.plugin_icon").cloned();
     Some((name, icon))
@@ -698,7 +662,7 @@ mod tests {
     use super::*;
     use crate::theme::PANEL_WIDTH;
     use flick_domain::{ActionId, RouteItem};
-    use flick_domain::{ActionOutcome, SURFACE_SCHEMA_VERSION, SurfaceContent, SurfaceNode};
+    use flick_domain::{SURFACE_SCHEMA_VERSION, SurfaceContent, SurfaceNode};
 
     fn state() -> AppState {
         AppState::new(ThemeMode::Dark)
@@ -716,24 +680,29 @@ mod tests {
     fn push_surface_frame_keeps_previous_surface_for_back() {
         let mut state = state();
         let from = flick_domain::SurfaceSessionId::new();
-        state.panel.last_outcome = Some(flick_domain::ActionOutcome::OpenSurface {
-            surface_id: "first".into(),
-            content: test_surface("first"),
-            session_id: Some(from),
-            needs_search: false,
-            plugin_id: Some("demo".into()),
-            params: Default::default(),
-        });
+        state.panel.restore_surface(
+            flick_domain::SurfaceOpen {
+                surface_id: "first".into(),
+                session_id: from,
+                content: test_surface("first"),
+                needs_search: false,
+                plugin_id: Some("demo".into()),
+                params: Default::default(),
+            },
+            String::new(),
+            false,
+            Instant::now(),
+        );
         state.push_surface_frame(
             from,
             flick_domain::SurfaceOpen {
+                surface_id: "second".into(),
                 session_id: flick_domain::SurfaceSessionId::new(),
                 content: test_surface("second"),
                 needs_search: false,
                 plugin_id: Some("demo".into()),
                 params: Default::default(),
             },
-            "second".into(),
         );
         assert_eq!(state.surface_stack.len(), 1);
         assert_eq!(state.surface_stack[0].session_id, from);
@@ -822,18 +791,23 @@ mod tests {
         let mut params = std::collections::BTreeMap::new();
         params.insert("__flick.plugin_name".to_string(), "Clipboard".to_string());
         params.insert("__flick.plugin_icon".to_string(), "<svg/>".to_string());
-        panel.last_outcome = Some(ActionOutcome::OpenSurface {
-            surface_id: "flick.plugin.page".into(),
-            content: SurfaceContent {
-                schema_version: 1,
-                title: None,
-                body: vec![],
+        panel.restore_surface(
+            flick_domain::SurfaceOpen {
+                surface_id: "flick.plugin.page".into(),
+                session_id: flick_domain::SurfaceSessionId::new(),
+                content: SurfaceContent {
+                    schema_version: 1,
+                    title: None,
+                    body: vec![],
+                },
+                needs_search: true,
+                plugin_id: Some("demo".into()),
+                params,
             },
-            session_id: None,
-            needs_search: true,
-            plugin_id: Some("demo".into()),
-            params,
-        });
+            String::new(),
+            true,
+            Instant::now(),
+        );
         assert_eq!(
             surface_display(&panel),
             Some(("Clipboard".to_string(), Some("<svg/>".to_string())))
@@ -1025,21 +999,26 @@ mod tests {
     #[test]
     fn desired_size_uses_surface_estimate() {
         let mut s = state();
-        s.panel.last_outcome = Some(ActionOutcome::OpenSurface {
-            surface_id: "info".into(),
-            content: SurfaceContent {
-                schema_version: 1,
-                title: None,
-                body: vec![SurfaceNode::Heading {
-                    id: None,
-                    text: "系统信息".into(),
-                }],
+        s.panel.restore_surface(
+            flick_domain::SurfaceOpen {
+                surface_id: "info".into(),
+                session_id: flick_domain::SurfaceSessionId::new(),
+                content: SurfaceContent {
+                    schema_version: 1,
+                    title: None,
+                    body: vec![SurfaceNode::Heading {
+                        id: None,
+                        text: "系统信息".into(),
+                    }],
+                },
+                needs_search: false,
+                plugin_id: None,
+                params: std::collections::BTreeMap::new(),
             },
-            session_id: None,
-            needs_search: false,
-            plugin_id: None,
-            params: std::collections::BTreeMap::new(),
-        });
+            String::new(),
+            false,
+            Instant::now(),
+        );
         assert!(active_surface(&s.panel).is_some());
         // `needs_search=false`：主搜索框隐藏，高度不再包含 input_height。
         let (_w, h) = desired_size(&s, &Metrics::default());
@@ -1047,9 +1026,10 @@ mod tests {
     }
 
     /// 构造一个 `needs_search` 可选的 Surface 打开结果。
-    fn surface_outcome(needs_search: bool) -> ActionOutcome {
-        ActionOutcome::OpenSurface {
+    fn surface_open(needs_search: bool) -> flick_domain::SurfaceOpen {
+        flick_domain::SurfaceOpen {
             surface_id: "info".into(),
+            session_id: flick_domain::SurfaceSessionId::new(),
             content: SurfaceContent {
                 schema_version: SURFACE_SCHEMA_VERSION,
                 title: None,
@@ -1058,22 +1038,16 @@ mod tests {
                     text: "系统信息".into(),
                 }],
             },
-            session_id: None,
             needs_search,
             plugin_id: None,
             params: std::collections::BTreeMap::new(),
         }
     }
 
-    /// 走真实事件链打开一个 Surface（`on_invocation_completed` 会记录
-    /// `surface_search`，直接写 `last_outcome` 不会）。
+    /// 直接进入 Surface 会话（`restore_surface` 会记录 `surface_search`）。
     fn open_surface(s: &mut AppState, needs_search: bool) {
-        let invocation_id = flick_domain::InvocationId::new();
-        s.panel.active_invocation = Some(invocation_id);
-        s.update(UiEvent::Host(HostToUi::InvocationCompleted {
-            invocation_id,
-            outcome: surface_outcome(needs_search),
-        }));
+        s.panel
+            .restore_surface(surface_open(needs_search), String::new(), needs_search, Instant::now());
     }
 
     /// 统一搜索框之后：`needs_search=false` 的 Surface 仍然占一行输入高度。
@@ -1151,13 +1125,13 @@ mod tests {
         let effects = s.update(UiEvent::InvokeHomeAction(ActionId::from_static(
             "demo.action",
         )));
-        let [Effect::Send(UiToHost::InvokeAction { invocation_id, .. })] = effects.as_slice()
-        else {
+        let [Effect::Send(UiToHost::InvokeAction { .. })] = effects.as_slice() else {
             panic!("expected InvokeAction");
         };
-        s.update(UiEvent::Host(HostToUi::InvocationCompleted {
-            invocation_id: *invocation_id,
-            outcome: surface_outcome(true),
+        s.update(UiEvent::Host(HostToUi::SurfaceOpened {
+            from_session_id: None,
+            surface_id: "info".into(),
+            open: surface_open(true),
         }));
         assert_eq!(s.view, PanelView::Search);
         assert!(active_surface(&s.panel).is_some());
@@ -1240,18 +1214,23 @@ mod tests {
     #[test]
     fn active_surface_some_with_title_only() {
         let mut s = state();
-        s.panel.last_outcome = Some(ActionOutcome::OpenSurface {
-            surface_id: "info".into(),
-            content: SurfaceContent {
-                schema_version: SURFACE_SCHEMA_VERSION,
-                title: Some("系统信息".into()),
-                body: vec![],
+        s.panel.restore_surface(
+            flick_domain::SurfaceOpen {
+                surface_id: "info".into(),
+                session_id: flick_domain::SurfaceSessionId::new(),
+                content: SurfaceContent {
+                    schema_version: SURFACE_SCHEMA_VERSION,
+                    title: Some("系统信息".into()),
+                    body: vec![],
+                },
+                needs_search: false,
+                plugin_id: None,
+                params: std::collections::BTreeMap::new(),
             },
-            session_id: None,
-            needs_search: false,
-            plugin_id: None,
-            params: std::collections::BTreeMap::new(),
-        });
+            String::new(),
+            false,
+            Instant::now(),
+        );
         // 仅有标题、body 为空的 Surface 也应可渲染。
         assert!(active_surface(&s.panel).is_some());
     }
@@ -1273,14 +1252,19 @@ mod tests {
             }],
         };
         let session_id = SurfaceSessionId::new();
-        s.panel.last_outcome = Some(ActionOutcome::OpenSurface {
-            surface_id: "info".into(),
-            content: content.clone(),
-            session_id: Some(session_id),
-            needs_search: true,
-            plugin_id: None,
-            params: std::collections::BTreeMap::new(),
-        });
+        s.panel.restore_surface(
+            flick_domain::SurfaceOpen {
+                surface_id: "info".into(),
+                session_id,
+                content: content.clone(),
+                needs_search: true,
+                plugin_id: None,
+                params: std::collections::BTreeMap::new(),
+            },
+            String::new(),
+            true,
+            Instant::now(),
+        );
         let effects = s.update(UiEvent::DetachRequested);
         let payload = effects
             .iter()
@@ -1315,18 +1299,23 @@ mod tests {
     #[test]
     fn active_surface_none_with_empty_body() {
         let mut s = state();
-        s.panel.last_outcome = Some(ActionOutcome::OpenSurface {
-            surface_id: "info".into(),
-            content: SurfaceContent {
-                schema_version: SURFACE_SCHEMA_VERSION,
-                title: None,
-                body: vec![],
+        s.panel.restore_surface(
+            flick_domain::SurfaceOpen {
+                surface_id: "info".into(),
+                session_id: flick_domain::SurfaceSessionId::new(),
+                content: SurfaceContent {
+                    schema_version: SURFACE_SCHEMA_VERSION,
+                    title: None,
+                    body: vec![],
+                },
+                needs_search: false,
+                plugin_id: None,
+                params: std::collections::BTreeMap::new(),
             },
-            session_id: None,
-            needs_search: false,
-            plugin_id: None,
-            params: std::collections::BTreeMap::new(),
-        });
+            String::new(),
+            false,
+            Instant::now(),
+        );
         assert!(active_surface(&s.panel).is_none());
     }
 
@@ -1362,17 +1351,20 @@ mod tests {
                 _ => None,
             })
             .expect("submit should invoke");
-        s.update(UiEvent::Host(HostToUi::InvocationCompleted {
-            invocation_id,
-            outcome: ActionOutcome::OpenSurface {
+        let _ = invocation_id;
+        s.panel.restore_surface(
+            flick_domain::SurfaceOpen {
                 surface_id: "clipboard".into(),
+                session_id: session,
                 content: surface_with_text("old"),
-                session_id: Some(session),
                 needs_search,
                 plugin_id: None,
                 params: std::collections::BTreeMap::new(),
             },
-        }));
+            String::new(),
+            needs_search,
+            Instant::now(),
+        );
     }
 
     #[test]

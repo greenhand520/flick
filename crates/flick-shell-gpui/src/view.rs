@@ -873,14 +873,11 @@ impl Render for AppView {
                 );
             }
             // 优先使用原生工厂渲染；未注册则回退声明式。
-            let native_key = match &self.state.panel.last_outcome {
-                Some(ActionOutcome::OpenSurface {
-                    surface_id,
-                    plugin_id: Some(plugin_id),
-                    ..
-                }) => Some((plugin_id.clone(), surface_id.clone())),
-                _ => None,
-            };
+            let native_key = self
+                .state
+                .panel
+                .opened_surface()
+                .and_then(|open| Some((open.plugin_id.clone()?, open.surface_id.clone())));
             let mut native_rendered: Option<AnyElement> = None;
             if let Some((plugin_id, surface_id)) = native_key {
                 if let Some(factory) = self.native_surfaces.lookup(&plugin_id, &surface_id) {
@@ -890,10 +887,8 @@ impl Render for AppView {
                         _ => true,
                     };
                     let mut params = std::collections::BTreeMap::new();
-                    if let Some(ActionOutcome::OpenSurface { params: opened, .. }) =
-                        &self.state.panel.last_outcome
-                    {
-                        params = opened.clone();
+                    if let Some(open) = self.state.panel.opened_surface() {
+                        params = open.params.clone();
                     }
                     if needs_create {
                         let host_session = session;
@@ -1051,7 +1046,10 @@ impl Render for AppView {
                     );
                 }
 
-                if let Some(outcome) = &self.state.panel.last_outcome {
+                // 兜底：已打开但 body 为空（故未走 Surface 渲染）时，
+                // 不再输出 "Surface: {id}" 纯文本；按 spec §4.4 用
+                // Badge("Surface") + Text(title 或 surface_id) 组合渲染。
+                if let Some(open) = self.state.panel.opened_surface() {
                     let row = div()
                         .w_full()
                         .px_3()
@@ -1059,50 +1057,49 @@ impl Render for AppView {
                         .rounded(px(self.metrics.radius_row))
                         .bg(col(ui.surface))
                         .text_color(col(ui.text_muted));
-                    match outcome {
-                        // 兜底：`OpenSurface` 但 body 为空（故未走 Surface 渲染）时，
-                        // 不再输出 "Surface: {id}" 纯文本；按 spec §4.4 用
-                        // Badge("Surface") + Text(title 或 surface_id) 组合渲染。
-                        ActionOutcome::OpenSurface {
-                            surface_id,
-                            content,
-                            ..
-                        } => {
-                            let label = content.title.clone().unwrap_or_else(|| surface_id.clone());
-                            results = results.child(
-                                row.flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .child(
-                                        div()
-                                            .rounded_full()
-                                            .px_2()
-                                            .py_1()
-                                            .bg(col(ui.text_muted))
-                                            .text_color(col(ui.panel_bg))
-                                            .child(Label::new("Surface")),
-                                    )
-                                    .child(div().child(Label::new(label))),
-                            );
+                    let label = open
+                        .content
+                        .title
+                        .clone()
+                        .unwrap_or_else(|| open.surface_id.clone());
+                    results = results.child(
+                        row.flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .rounded_full()
+                                    .px_2()
+                                    .py_1()
+                                    .bg(col(ui.text_muted))
+                                    .text_color(col(ui.panel_bg))
+                                    .child(Label::new("Surface")),
+                            )
+                            .child(div().child(Label::new(label))),
+                    );
+                } else if let Some(outcome) = &self.state.panel.last_outcome {
+                    let row = div()
+                        .w_full()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(self.metrics.radius_row))
+                        .bg(col(ui.surface))
+                        .text_color(col(ui.text_muted));
+                    let text = match outcome {
+                        ActionOutcome::Data(value) => format!("Result: {value}"),
+                        ActionOutcome::Notice { message } => format!("Notice: {message}"),
+                        ActionOutcome::Error(error) => format!("Error: {error}"),
+                        ActionOutcome::Text(text) => text.clone(),
+                        ActionOutcome::Url(url) => url.clone(),
+                        ActionOutcome::File(file) => file.display_name.clone(),
+                        ActionOutcome::OpenSurface { .. } => {
+                            unreachable!("OpenSurface 已由 opened_surface 分支处理")
                         }
-                        other => {
-                            let text = match other {
-                                ActionOutcome::Data(value) => format!("Result: {value}"),
-                                ActionOutcome::Notice { message } => format!("Notice: {message}"),
-                                ActionOutcome::Error(error) => format!("Error: {error}"),
-                                ActionOutcome::Text(text) => text.clone(),
-                                ActionOutcome::Url(url) => url.clone(),
-                                ActionOutcome::File(file) => file.display_name.clone(),
-                                ActionOutcome::OpenSurface { .. } => {
-                                    unreachable!("OpenSurface handled above")
-                                }
-                                ActionOutcome::NeedsInput { placeholder, .. } => {
-                                    format!("需要输入：{placeholder}")
-                                }
-                            };
-                            results = results.child(row.child(Label::new(text)));
+                        ActionOutcome::NeedsInput { placeholder, .. } => {
+                            format!("需要输入：{placeholder}")
                         }
-                    }
+                    };
+                    results = results.child(row.child(Label::new(text)));
                 }
 
                 panel = panel.child(results);
