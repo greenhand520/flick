@@ -1876,17 +1876,18 @@ impl AppView {
                 cx.listener(|_, _, _, cx| cx.stop_propagation()),
             );
         for entry in &self.state.recent {
-            let plugin_id = entry.plugin_id.clone();
+            let title = recent_tile_title(entry);
             let name = if entry.plugin_name.is_empty() {
                 entry.plugin_id.clone()
             } else {
                 entry.plugin_name.clone()
             };
+            let action_id = entry.action_id.clone();
             let bytes = entry
                 .plugin_icon
                 .as_deref()
                 .and_then(|key| self.state.icon_cache.get(key).cloned().flatten());
-            let (first_line, second_line) = split_tile_title(&name, size);
+            let (first_line, second_line) = split_tile_title(&title, size);
             let icon_size = tile_icon_size(size);
             let icon = match bytes {
                 Some(bytes) => render_svg_image(&bytes, icon_size),
@@ -1904,7 +1905,7 @@ impl AppView {
                     .into_any_element(),
             };
             let tile = div()
-                .id(format!("flick-recent-{}", entry.plugin_id))
+                .id(format!("flick-recent-{}", entry.action_id.as_str()))
                 .w(px(size))
                 .h(px(size))
                 .min_w(px(0.0))
@@ -1929,15 +1930,13 @@ impl AppView {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _window, cx| {
-                            // 点击方块直接打开该插件的插件页；用插件 id 作为纯文本输入。
+                            // 点击方块直接执行对应的 Action。
                             let invocation_id = flick_domain::InvocationId::new();
                             this.state.panel.active_invocation = Some(invocation_id);
                             let _ = this.host_tx.send(UiToHost::InvokeAction {
                                 invocation_id,
-                                action_id: flick_domain::ActionId::from_static(
-                                    flick_domain::PLUGIN_PAGE_OPEN_ACTION_ID,
-                                ),
-                                input: flick_domain::ActionInput::plain_text(plugin_id.clone()),
+                                action_id: action_id.clone(),
+                                input: flick_domain::ActionInput::none(),
                             });
                             cx.stop_propagation();
                         }),
@@ -2879,6 +2878,11 @@ pub(crate) fn collect_inputs(nodes: &[SurfaceNode], out: &mut Vec<InputSpec>) {
     }
 }
 
+/// 最近使用方块的标题：直接用 Action 标题，不再用插件名。
+fn recent_tile_title(entry: &flick_domain::RecentEntry) -> String {
+    entry.title.clone()
+}
+
 /// 是否应显示「正在执行」占位行；有活动调用时隐藏结果列表。
 fn should_show_running_row(active: Option<flick_domain::InvocationId>) -> bool {
     active.is_some()
@@ -2888,8 +2892,9 @@ fn should_show_running_row(active: Option<flick_domain::InvocationId>) -> bool {
 mod tests {
     use super::{
         accelerator_from_keystroke, estimated_label_width, is_raster_image_path,
-        setting_value_from_text, should_show_running_row, split_tile_title, split_title_by_range,
-        stepped_value, tile_icon_size, visible_file_count, RESULT_TILE_RADIUS,
+        recent_tile_title, setting_value_from_text, should_show_running_row, split_tile_title,
+        split_title_by_range, stepped_value, tile_icon_size, visible_file_count,
+        RESULT_TILE_RADIUS,
     };
     use flick_domain::{FileInput, SettingKind, SettingValue};
     use std::path::Path;
@@ -3045,6 +3050,19 @@ mod tests {
         assert!((tile_icon_size(86.5) - 42.5).abs() < 0.001);
         // 极端窄方块下图标不再继续压缩到不可见。
         assert_eq!(tile_icon_size(56.0), 16.0);
+    }
+
+    #[test]
+    fn recent_tile_uses_action_title() {
+        let entry = flick_domain::RecentEntry {
+            action_id: flick_domain::ActionId::from_static("demo.a"),
+            title: "A".into(),
+            plugin_id: "demo".into(),
+            plugin_name: "Demo".into(),
+            plugin_icon: None,
+            used_at_secs: 0,
+        };
+        assert_eq!(recent_tile_title(&entry), "A");
     }
 
     #[test]
