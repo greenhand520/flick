@@ -165,6 +165,9 @@ pub struct ActionRuntime {
     catalog: Arc<std::sync::RwLock<Arc<crate::catalog::CatalogSnapshot>>>,
     /// 宿主当前主题；新建插件上下文时复制。
     theme: std::sync::RwLock<flick_domain::ThemeMode>,
+    /// 可选插件数据存储；注入后每个上下文都会携带。
+    plugin_data:
+        std::sync::RwLock<Option<std::sync::Arc<dyn flick_domain::plugin_data::PluginDataStore>>>,
 }
 
 /// 一次动作调用所需的最小运行时上下文。
@@ -191,6 +194,8 @@ struct InvocationCore {
     catalog: Arc<std::sync::RwLock<Arc<crate::catalog::CatalogSnapshot>>>,
     /// 宿主当前主题快照。
     theme: flick_domain::ThemeMode,
+    /// 插件数据存储快照。
+    plugin_data: Option<std::sync::Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
 }
 
 impl ActionRuntime {
@@ -211,6 +216,7 @@ impl ActionRuntime {
                 crate::catalog::CatalogSnapshot::default(),
             ))),
             theme: std::sync::RwLock::new(flick_domain::ThemeMode::Dark),
+            plugin_data: std::sync::RwLock::new(None),
         }
     }
 
@@ -226,6 +232,7 @@ impl ActionRuntime {
             paths: Arc::clone(&self.paths),
             catalog: Arc::clone(&self.catalog),
             theme: self.theme(),
+            plugin_data: self.plugin_data_store(),
         }
     }
 
@@ -242,6 +249,23 @@ impl ActionRuntime {
             .read()
             .map(|theme| *theme)
             .unwrap_or(flick_domain::ThemeMode::Dark)
+    }
+
+    /// 注入插件数据存储；随后新建的插件上下文都会携带它。
+    pub fn set_plugin_data_store(
+        &self,
+        store: std::sync::Arc<dyn flick_domain::plugin_data::PluginDataStore>,
+    ) {
+        if let Ok(mut slot) = self.plugin_data.write() {
+            *slot = Some(store);
+        }
+    }
+
+    /// 读取当前插件数据存储。
+    pub fn plugin_data_store(
+        &self,
+    ) -> Option<std::sync::Arc<dyn flick_domain::plugin_data::PluginDataStore>> {
+        self.plugin_data.read().ok().and_then(|slot| slot.clone())
     }
 
     /// 注入使用频率存储（由 Application 层提供）；用于搜索结果里的 frecency 加成。
@@ -276,7 +300,7 @@ impl ActionRuntime {
     /// 构造一个带设置快照的插件上下文。
     fn context_with(&self, cancellation: CancellationToken, plugin_id: &str) -> PluginContext {
         let settings = self.snapshot_for(plugin_id);
-        PluginContext::new(
+        let mut context = PluginContext::new(
             cancellation,
             Arc::clone(&self.host_info),
             settings,
@@ -290,7 +314,11 @@ impl ActionRuntime {
             let snapshot: Arc<dyn flick_domain::PluginCatalog> = inner;
             Some(snapshot)
         })
-        .with_theme(self.theme())
+        .with_theme(self.theme());
+        if let Some(data) = self.plugin_data_store() {
+            context = context.with_data(data);
+        }
+        context
     }
 
     /// 订阅某插件的设置变更。
@@ -809,7 +837,7 @@ impl InvocationCore {
             Some(provider) => provider.snapshot(&plugin_id),
             None => ConfigSnapshot::empty(),
         };
-        let ctx = PluginContext::new(
+        let mut ctx = PluginContext::new(
             token.clone(),
             Arc::clone(&self.host_info),
             settings,
@@ -824,6 +852,9 @@ impl InvocationCore {
             Some(snapshot)
         })
         .with_theme(self.theme);
+        if let Some(data) = self.plugin_data.clone() {
+            ctx = ctx.with_data(data);
+        }
 
         // 存入活动映射，以便 `cancel()` 能找到它。
         // 用守卫托管清理：即使本 future 中途被丢弃，也会移除条目。
@@ -1780,5 +1811,77 @@ mod concurrency_tests {
             runtime.active.lock().await.is_empty(),
             "所有调用结束后 active 表应为空"
         );
+    }
+}
+
+
+#[cfg(test)]
+mod plugin_data_store_tests {
+    use super::*;
+    use flick_domain::plugin_data::{PluginDataError, PluginDataStore};
+    use serde_json::Value;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct MemoryPluginDataStore {
+        values: Mutex<HashMap<(String, String), Value>>,
+    }
+
+    impl PluginDataStore for MemoryPluginDataStore {
+        fn get(&self, plugin_id: &str, key: &str) -> Result<Option<Value>, PluginDataError> {
+            Ok(self
+                .values
+                .lock()
+                .unwrap()
+                .get(&(plugin_id.to_string(), key.to_string()))
+                .cloned())
+        }
+
+        fn set(&self, plugin_id: &str, key: &str, value: &Value) -> Result<(), PluginDataError> {
+            self.values
+                .lock()
+                .unwrap()
+                .insert((plugin_id.to_string(), key.to_string()), value.clone());
+            Ok(())
+        }
+
+        fn delete(&self, plugin_id: &str, key: &str) -> Result<bool, PluginDataError> {
+            Ok(self
+                .values
+                .lock()
+                .unwrap()
+                .remove(&(plugin_id.to_string(), key.to_string()))
+                .is_some())
+        }
+
+        fn list(&self, plugin_id: &str, prefix: &str) -> Result<Vec<(String, Value)>, PluginDataError> {
+            Ok(self
+                .values
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|((id, key), _)| id == plugin_id && key.starts_with(prefix))
+                .map(|((_, key), value)| (key.clone(), value.clone()))
+                .collect())
+        }
+
+        fn clear(&self, plugin_id: &str) -> Result<usize, PluginDataError> {
+            let mut values = self.values.lock().unwrap();
+            let before = values.len();
+            values.retain(|(id, _), _| id != plugin_id);
+            Ok(before - values.len())
+        }
+    }
+
+    #[test]
+    fn injected_plugin_data_store_is_readable() {
+        let runtime = ActionRuntime::new(
+            Arc::new(flick_domain::HostInfo::default()),
+            Arc::new(flick_domain::NoopPaths),
+        );
+        let store = Arc::new(MemoryPluginDataStore::default());
+        runtime.set_plugin_data_store(store);
+        assert!(runtime.plugin_data_store().is_some(), "注入后应能读回存储");
     }
 }
