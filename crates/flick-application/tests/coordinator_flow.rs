@@ -1085,6 +1085,7 @@ async fn plugin_rows_are_returned_before_action_rows_and_are_invocable() {
         highlight: None,
         execution: None,
         facet: None,
+        source: None,
     };
     *runtime.plugin_results.lock().unwrap() = vec![plugin_row.clone()];
     let invocations = runtime.invocations.clone();

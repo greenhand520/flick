@@ -21,6 +21,27 @@ pub struct SearchHighlight {
     pub end: usize,
 }
 
+/// 搜索结果的展示模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SearchResultView {
+    /// 聚合模式：56×56 方块网格。
+    #[default]
+    Grid,
+    /// 列表模式：整行列表，行高 56。
+    List,
+}
+
+/// 搜索结果来源；只有动态 SearchProvider 的结果会带来源。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchSource {
+    /// 来源 Provider id，用于稳定分组。
+    pub provider_id: String,
+    /// 来源展示名称，用作小节 tag。
+    pub title: String,
+    /// 该来源声明的展示模式。
+    pub view: SearchResultView,
+}
+
 /// 一条搜索结果。动态 Provider 与静态 Action 共用这一种结果模型。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchResult {
@@ -46,6 +67,9 @@ pub struct SearchResult {
     /// 该结果消费的最具体输入 facet（图标/分组提示用）。
     #[serde(default)]
     pub facet: Option<InputFacetKind>,
+    /// 结果来源；`None` 表示普通 Action 结果。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SearchSource>,
 }
 
 /// 搜索作用域。
@@ -99,6 +123,7 @@ mod tests {
             }),
             execution: None,
             facet: None,
+            source: None,
         }
     }
 
@@ -123,6 +148,7 @@ mod tests {
             highlight: None,
             execution: None,
             facet: None,
+            source: None,
         };
         let json = serde_json::to_string(&result).expect("序列化");
         let back: SearchResult = serde_json::from_str(&json).expect("反序列化");
@@ -157,5 +183,18 @@ mod tests {
         let json = serde_json::to_string(&request).expect("序列化");
         let back: SearchRequest = serde_json::from_str(&json).expect("反序列化");
         assert_eq!(back, request);
+    }
+
+    #[test]
+    fn search_source_roundtrips_and_view_defaults_to_grid() {
+        let source = SearchSource {
+            provider_id: "flick.builtin.apps.provider".to_string(),
+            title: "应用".to_string(),
+            view: SearchResultView::List,
+        };
+        let json = serde_json::to_string(&source).expect("序列化");
+        let back: SearchSource = serde_json::from_str(&json).expect("反序列化");
+        assert_eq!(back, source);
+        assert_eq!(SearchResultView::default(), SearchResultView::Grid);
     }
 }

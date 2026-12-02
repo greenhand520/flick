@@ -1004,6 +1004,7 @@ impl ActionRuntime {
                         highlight: highlight.clone(),
                         execution: None,
                         facet: None,
+                        source: None,
                     },
                     flick_domain::SearchResult {
                         id: format!("plugin:{plugin_id}:browse"),
@@ -1024,6 +1025,7 @@ impl ActionRuntime {
                         highlight,
                         execution: None,
                         facet: None,
+                        source: None,
                     },
                 ]
             })

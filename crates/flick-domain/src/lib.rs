@@ -67,7 +67,7 @@ pub use plugin::*;
 pub use provider::SearchProvider;
 pub use route::{MatchField, RouteItem, RouteItemKey, RouteItemKind};
 pub use schema::{IconRef, InputField, InputFieldKind, InputSchema};
-pub use search::{SearchHighlight, SearchRequest, SearchResult, SearchScope};
+pub use search::{SearchHighlight, SearchRequest, SearchResult, SearchResultView, SearchScope, SearchSource};
 pub use settings::{
     ConfigSnapshot, SettingChange, SettingDecl, SettingKey, SettingKind, SettingNamespace,
     SettingSchema, SettingSecretReader, SettingSnapshot, SettingValue, SettingValueError,

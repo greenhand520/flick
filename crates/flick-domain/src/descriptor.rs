@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::id::ActionId;
 use crate::plugin::{SurfaceKind, SurfacePlacement};
 use crate::schema::{IconRef, InputSchema};
+use crate::search::SearchResultView;
 
 /// Action 的静态可搜索元数据。与执行 Handler 分离，搜索时不需要实例化 Action。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +44,9 @@ pub struct SearchProviderDescriptor {
     pub debounce_ms: u32,
     /// 建议的结果上限。
     pub max_results: usize,
+    /// 结果展示模式；默认聚合网格。
+    #[serde(default)]
+    pub result_view: SearchResultView,
 }
 
 /// 插件 Surface 的描述符。
@@ -92,11 +96,25 @@ mod tests {
             trigger: None,
             debounce_ms: 120,
             max_results: 8,
+            result_view: SearchResultView::Grid,
         };
         let json = serde_json::to_string(&descriptor).expect("序列化");
         let back: SearchProviderDescriptor = serde_json::from_str(&json).expect("反序列化");
         assert_eq!(back, descriptor);
         assert!(back.trigger.is_none());
+    }
+
+    #[test]
+    fn provider_result_view_defaults_to_grid() {
+        let descriptor = SearchProviderDescriptor {
+            id: "demo.provider".to_string(),
+            title: "Demo".to_string(),
+            trigger: None,
+            debounce_ms: 0,
+            max_results: 10,
+            result_view: SearchResultView::default(),
+        };
+        assert_eq!(descriptor.result_view, SearchResultView::Grid);
     }
 
     #[test]

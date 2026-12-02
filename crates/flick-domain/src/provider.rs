@@ -32,6 +32,7 @@ mod tests {
 
     use crate::id::QueryGeneration;
     use crate::input::{InputSource, SearchInputSnapshot};
+    use crate::search::SearchResultView;
 
     /// 固定返回空结果的最小 Provider。
     struct StubProvider {
@@ -47,6 +48,7 @@ mod tests {
                     trigger: None,
                     debounce_ms: 0,
                     max_results: 10,
+                    result_view: SearchResultView::Grid,
                 },
             }
         }
