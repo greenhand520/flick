@@ -34,8 +34,10 @@ pub struct NativeSurfaceInit<'a> {
 pub struct NativeSurfaceHost {
     /// 请求宿主关闭当前 Surface（走现有 Surface 关闭流程）。
     pub close: Rc<dyn Fn(&mut App)>,
-    /// 导航到另一个 Surface。
-    pub navigate: Rc<dyn Fn(&mut App, &str, std::collections::BTreeMap<String, String>)>,
+    /// 导航到另一个 Surface：`(cx, plugin_id, surface_id, params)`。
+    ///
+    /// `plugin_id` 为目标 Surface 所属插件；`None` 时宿主按全局唯一 surface_id 解析。
+    pub navigate: Rc<dyn Fn(&mut App, Option<&str>, &str, std::collections::BTreeMap<String, String>)>,
     /// 返回上一级。
     pub back: Rc<dyn Fn(&mut App)>,
 }

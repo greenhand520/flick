@@ -142,20 +142,6 @@ impl ActionRegistry {
                 });
             }
         }
-        // 2b. Surface id 全局唯一：`open_surface` 只按 surface_id 定位插件，
-        //     两个插件声明同名 Surface 会让导航随机落到其中一个。与 ActionId 冲突
-        //     一样需要注册表状态（同插件内重复已由 `validate_manifest` 挡住）。
-        for surface in &manifest.surfaces {
-            let duplicated = self
-                .plugins
-                .iter()
-                .any(|(_, existing)| existing.surfaces.iter().any(|s| s.id == surface.id));
-            if duplicated {
-                return Err(PluginRegistrationError::SurfaceIdCollision {
-                    surface_id: surface.id.clone(),
-                });
-            }
-        }
         // 3. Provider 预检：id 全局唯一。任何一个冲突都整体拒绝，避免半注册状态；
         //    同一插件在同一次返回里重复声明也算冲突。
         let providers = plugin.search_providers();
@@ -300,11 +286,12 @@ impl ActionRegistry {
         self.plugins.search_plugins(context)
     }
 
-    /// 查找声明了某 Surface 的插件及其处理器。
+    /// 按全局唯一的 `surface_id` 查找声明它的插件及其处理器。
     ///
-    /// Surface id 在整个宿主内唯一（注册时已强制），因此至多命中一个插件。
-    /// 若该插件声明了 Surface 但处理器已被移除（例如依赖不满足被标记不可用），
-    /// 这里返回 `None`，由调用方报「未注册的 Surface」，不要误以为可回退到别的插件。
+    /// 这是 `open_surface(plugin_id = None)` 的兼容路径：Surface id 只在插件内部
+    /// 唯一，因此可能有多个插件声明同名 Surface，这里按插件 id 升序返回第一个
+    /// 「声明且仍有处理器」的匹配。导航路径应携带 `plugin_id`，走
+    /// [`Self::surface_handler_for`] 精确解析，避免同名 Surface 误命中。
     pub fn plugin_for_surface(
         &self,
         surface_id: &str,

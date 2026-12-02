@@ -141,6 +141,7 @@ impl RuntimePort for FakeRuntime {
 
     async fn open_surface(
         &self,
+        _plugin_id: Option<&str>,
         _surface_id: &str,
         _params: &BTreeMap<String, String>,
     ) -> Result<SurfaceOpen, String> {
@@ -746,6 +747,7 @@ fn toggle_emits_show_then_hide_without_stopping_runtime() {
 async fn surface_event_navigate_opens_target_and_returns_surface_opened() {
     let (coordinator, events, runtime) = coordinator_with_surface_reply(
         SurfaceReply::Navigate {
+            plugin_id: "demo.plugin".into(),
             surface_id: "detail".into(),
             params: [("id".into(), "42".into())].into_iter().collect(),
         },

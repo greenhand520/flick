@@ -64,8 +64,6 @@ pub struct Metrics {
     pub row_height: f32,
     /// 相邻两条结果行之间的垂直间距。
     pub row_gap: f32,
-    /// 结果区 / Surface 区的最大高度；超过后内容区滚动。
-    pub results_max_height: f32,
     /// 整个面板卡片的最大高度（输入行 + 间距 + 结果区，再受此值钳制）。
     pub panel_max_height: f32,
     /// 面板卡片圆角；视觉上取窗口圆角（26）的一半，故为 13。
@@ -86,6 +84,18 @@ pub struct Metrics {
     pub padding_bottom: f32,
 }
 
+impl Metrics {
+    /// 结果区 / Surface 区的最大高度。
+    ///
+    /// 由面板总高减去输入行、内容间距与底部内边距计算得到，保证结果区底部
+    /// 不会被面板（`overflow_hidden`）裁掉。不再作为独立字段维护，避免两处
+    /// 数值不同步。
+    pub fn results_max_height(&self) -> f32 {
+        (self.panel_max_height - self.input_height - self.content_gap - self.padding_bottom)
+            .max(0.0)
+    }
+}
+
 impl Default for Metrics {
     fn default() -> Self {
         Self {
@@ -93,10 +103,7 @@ impl Default for Metrics {
             input_height: 64.0,
             row_height: 56.0,
             row_gap: 12.0,
-            // 398 = panel_max_height 480 - input_height 64 - content_gap 8 - padding_bottom 10，
-            // 使结果区上限与面板总高自洽（见 desired_size 的 clamp）。
-            results_max_height: 398.0,
-            panel_max_height: 480.0,
+            panel_max_height: 600.0,
             // 要比启动的时候的26圆角小不少
             radius_panel: 16.0,
             radius_row: 14.0,

@@ -33,6 +33,8 @@ pub enum SurfaceReply {
     Content(SurfaceContent),
     /// 导航到另一个 Surface，并把参数交给目标 Surface。
     Navigate {
+        /// 目标 Surface 所属插件 id（必填）：导航按 `(plugin_id, surface_id)` 精确解析。
+        plugin_id: String,
         /// 目标 Surface id。
         surface_id: String,
         /// 目标 Surface 的打开参数。
@@ -304,6 +306,7 @@ mod tests {
         assert_eq!(reply, SurfaceReply::Content(content));
 
         let navigate = SurfaceReply::Navigate {
+            plugin_id: "demo.plugin".into(),
             surface_id: "detail".into(),
             params: [("id".to_string(), "42".to_string())].into_iter().collect(),
         };

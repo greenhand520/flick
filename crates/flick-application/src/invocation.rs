@@ -76,7 +76,7 @@ impl InvocationService {
                 }
             }
             InvocationTarget::Surface { surface_id, params } => {
-                match self.runtime.open_surface(surface_id, params).await {
+                match self.runtime.open_surface(None, surface_id, params).await {
                     Ok(open) => InvocationResult::SurfaceOpened {
                         session_id: open.session_id,
                         content: open.content,
@@ -157,6 +157,7 @@ mod tests {
 
         async fn open_surface(
             &self,
+            _plugin_id: Option<&str>,
             surface_id: &str,
             _params: &std::collections::BTreeMap<String, String>,
         ) -> Result<flick_domain::SurfaceOpen, String> {

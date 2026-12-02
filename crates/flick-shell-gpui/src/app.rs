@@ -932,7 +932,7 @@ mod tests {
             })
             .collect();
         let (_w, h) = desired_size(&s, &Metrics::default());
-        assert_eq!(h, 480.0);
+        assert_eq!(h, Metrics::default().panel_max_height);
     }
 
     #[test]
@@ -1043,7 +1043,7 @@ mod tests {
         assert!(active_surface(&s.panel).is_some());
         // `needs_search=false`：主搜索框隐藏，高度不再包含 input_height。
         let (_w, h) = desired_size(&s, &Metrics::default());
-        assert!(h > 0.0 && h <= 480.0);
+        assert!(h > 0.0 && h <= Metrics::default().panel_max_height);
     }
 
     /// 构造一个 `needs_search` 可选的 Surface 打开结果。

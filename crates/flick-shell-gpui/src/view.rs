@@ -906,10 +906,11 @@ impl Render for AppView {
                                     let _ = host_tx_close.send(UiToHost::SurfaceClosed { session_id });
                                 }
                             }),
-                            navigate: Rc::new(move |_cx, surface_id, params| {
+                            navigate: Rc::new(move |_cx, plugin_id, surface_id, params| {
                                 if let Some(from_session_id) = host_session {
                                     let _ = host_tx_nav.send(UiToHost::SurfaceNavigate {
                                         from_session_id,
+                                        plugin_id: plugin_id.map(|id| id.to_string()),
                                         surface_id: surface_id.to_string(),
                                         params,
                                     });
@@ -952,7 +953,7 @@ impl Render for AppView {
                     div()
                         .id("flick-native-surface")
                         .w_full()
-                        .max_h(px(self.metrics.results_max_height))
+                        .max_h(px(self.metrics.results_max_height()))
                         .overflow_y_scroll()
                         .pt(px(self.metrics.content_gap))
                         .on_mouse_down(
@@ -987,7 +988,7 @@ impl Render for AppView {
                     div()
                         .id("flick-surface")
                         .w_full()
-                        .max_h(px(self.metrics.results_max_height))
+                        .max_h(px(self.metrics.results_max_height()))
                         .overflow_y_scroll()
                         .pt(px(self.metrics.content_gap))
                         .on_mouse_down(
