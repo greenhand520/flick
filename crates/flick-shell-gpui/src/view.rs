@@ -664,7 +664,8 @@ impl Render for AppView {
         let has_body = crate::app::active_surface(&self.state.panel).is_some()
             || !self.state.panel.routes.is_empty()
             || self.state.panel.last_outcome.is_some()
-            || !self.attachments.is_empty();
+            || !self.attachments.is_empty()
+            || crate::app::recent_section_visible(&self.state);
 
         let mut panel = div()
             .id("flick-panel")
@@ -828,12 +829,7 @@ impl Render for AppView {
         }
 
         // 「最近使用」一节：搜索视图、无活动 Surface、且当前没有搜索结果时才渲染。
-        let search_has_results = !self.state.panel.routes.is_empty()
-            || self.state.panel.last_outcome.is_some();
-        if self.state.view == PanelView::Search
-            && crate::app::active_surface(&self.state.panel).is_none()
-            && !search_has_results
-        {
+        if crate::app::recent_section_visible(&self.state) {
             if let Some(row) = self.render_recent_row(&ui, cx) {
                 panel = panel.child(row);
             }
@@ -1537,7 +1533,6 @@ impl AppView {
             .h(px(crate::search_layout::SECTION_HEADER_HEIGHT))
             .flex()
             .items_center()
-            .px(px(self.metrics.padding_h))
             .child(
                 Label::new(title.to_string())
                     .text_size(px(11.0))
@@ -1571,13 +1566,13 @@ impl AppView {
             .iter()
             .zip(section.positions.iter().copied())
             .collect();
+        // 面板本身已有 `padding_h` 左右内边距，这里不能再加，否则 10 列会超界。
         let mut grid = div()
             .id(format!("flick-result-grid-{anchor}"))
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(self.metrics.row_gap))
-            .px(px(self.metrics.padding_h));
+            .gap(px(self.metrics.row_gap));
         // 显式按列数切行：flex_wrap 会按宽度“能塞几个塞几个”，无法保证真正的 10 列。
         // 行不强制 w_full，避免 GPUI 在尾部再计入一次 gap 而把最后一个方块顶出右边缘。
         for row_entries in entries.chunks(columns.max(1)) {
@@ -1610,6 +1605,8 @@ impl AppView {
             .id(format!("flick-result-tile-{}", item.id))
             .w(px(size))
             .h(px(size))
+            .min_w(px(0.0))
+            .overflow_hidden()
             .flex_none()
             .flex()
             .flex_col()
@@ -1804,19 +1801,19 @@ impl AppView {
         ui: &theme::UiTheme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.state.show_recent || self.state.recent.is_empty() {
+        if !crate::app::recent_section_visible(&self.state) {
             return None;
         }
+        let size = crate::search_layout::recent_tile_size(&self.metrics);
         let mut row = div()
             .id("flick-recent-row")
             .w_full()
-            .h(px(crate::search_layout::RECENT_TILE_SIZE))
+            .h(px(size))
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(self.metrics.row_gap))
             .min_w(px(0.0))
             .overflow_x_scroll()
-            .px(px(self.metrics.input_padding_h))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, _, cx| cx.stop_propagation()),
@@ -1834,8 +1831,10 @@ impl AppView {
                 .and_then(|key| self.state.icon_cache.get(key).cloned().flatten());
             let mut tile = div()
                 .id(format!("flick-recent-{}", entry.plugin_id))
-                .w(px(crate::search_layout::RECENT_TILE_SIZE))
-                .h(px(crate::search_layout::RECENT_TILE_SIZE))
+                .w(px(size))
+                .h(px(size))
+                .min_w(px(0.0))
+                .overflow_hidden()
                 .flex_none()
                 .flex()
                 .flex_col()
@@ -1843,6 +1842,7 @@ impl AppView {
                 .justify_center()
                 .gap(px(4.0))
                 .rounded(px(8.0))
+                .bg(col(ui.surface))
                 .cursor_pointer()
                 .text_color(col(ui.text))
                 .hover(|style| style.bg(col(ui.hover_bg)));
@@ -1896,7 +1896,6 @@ impl AppView {
                         .h(px(crate::search_layout::SECTION_HEADER_HEIGHT))
                         .flex()
                         .items_center()
-                        .px(px(self.metrics.input_padding_h))
                         .child(
                             Label::new(crate::search_layout::RECENT_SECTION_TITLE)
                                 .text_size(px(11.0))

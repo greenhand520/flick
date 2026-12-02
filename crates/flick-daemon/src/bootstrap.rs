@@ -150,7 +150,10 @@ impl RecentRefreshingSink {
     }
 
     /// 起一个后台任务重算并推送；已有任务在跑就直接返回。
-    fn spawn_refresh(&self) {
+    ///
+    /// `force` 为 true 时即使列表与上次相同也推送：每次面板唤出都会新建窗口，
+    /// 新窗口的 `AppState.recent` 是空的，必须重新灌一次数据才能显示「最近使用」。
+    fn spawn_refresh(&self, force: bool) {
         use std::sync::atomic::Ordering;
 
         if self.refreshing.swap(true, Ordering::AcqRel) {
@@ -171,7 +174,7 @@ impl RecentRefreshingSink {
                     return;
                 }
             };
-            if take_if_changed(&last, &items) {
+            if take_if_changed(&last, &items, force) {
                 let _ = host_tx.send(HostToUi::RecentUsed { items });
             }
         });
@@ -180,24 +183,24 @@ impl RecentRefreshingSink {
 
 impl HostEventSink for RecentRefreshingSink {
     fn send(&self, event: HostToUi) {
-        let refresh = matches!(
-            event,
-            HostToUi::ShowSearchPanel { .. } | HostToUi::InvocationCompleted { .. }
-        );
+        // 面板唤出必须强制重发：窗口每次都是新建的，不能依赖 `last` 去重。
+        let force = matches!(&event, HostToUi::ShowSearchPanel { .. });
+        let refresh = force || matches!(&event, HostToUi::InvocationCompleted { .. });
         self.inner.send(event);
         if refresh {
-            self.spawn_refresh();
+            self.spawn_refresh(force);
         }
     }
 }
 
-/// 比对并记录上一次推送的列表；内容有变化时返回 `true`。
+/// 比对并记录上一次推送的列表；内容有变化或 `force` 为 true 时返回 `true`。
 ///
 /// 抽成纯函数是为了能直接测去重语义，不必构造整个 `HomeService`。
 /// 锁毒化时保守地当成「有变化」（宁可多推一次，也不要永久静默）。
 fn take_if_changed(
     last: &std::sync::Mutex<Option<Vec<RecentEntry>>>,
     items: &[RecentEntry],
+    force: bool,
 ) -> bool {
     match last.lock() {
         Ok(mut guard) => {
@@ -205,7 +208,7 @@ fn take_if_changed(
             if changed {
                 *guard = Some(items.to_vec());
             }
-            changed
+            force || changed
         }
         Err(_) => true,
     }
@@ -1717,18 +1720,21 @@ mod init_settings_tests {
         let first = vec![recent("demo.plugin.a"), recent("demo.plugin.b")];
 
         // 首次推送。
-        assert!(take_if_changed(&last, &first));
+        assert!(take_if_changed(&last, &first, false));
         // 完全相同的内容不重复推。
-        assert!(!take_if_changed(&last, &first));
+        assert!(!take_if_changed(&last, &first, false));
+        // 面板每次唤出都强制推送，即使列表没变（新窗口需要重新灌数据）。
+        assert!(take_if_changed(&last, &first, true));
+        assert!(!take_if_changed(&last, &first, false));
         // 顺序变化算变化（最近使用是有序列表）。
         let reordered = vec![recent("demo.plugin.b"), recent("demo.plugin.a")];
-        assert!(take_if_changed(&last, &reordered));
+        assert!(take_if_changed(&last, &reordered, false));
         // 内容变化。
         let third = vec![recent("demo.plugin.c")];
-        assert!(take_if_changed(&last, &third));
+        assert!(take_if_changed(&last, &third, false));
         // 空列表也能正常记录。
-        assert!(take_if_changed(&last, &[]));
-        assert!(!take_if_changed(&last, &[]));
+        assert!(take_if_changed(&last, &[], false));
+        assert!(!take_if_changed(&last, &[], false));
     }
 
     #[tokio::test]
