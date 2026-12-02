@@ -326,6 +326,11 @@ impl ActionRegistry {
         self.plugins.iter().map(|(_, manifest)| manifest.clone()).collect()
     }
 
+    /// 按插件 id 返回 manifest；用于宿主回填展示信息。
+    pub fn manifest(&self, plugin_id: &str) -> Option<&PluginManifest> {
+        self.plugins.get(plugin_id)
+    }
+
     /// 返回给定动作所属插件的 id；所有动作都有归属。
     pub fn plugin_id_for_action(&self, id: &ActionId) -> Option<&str> {
         self.entries.get(id).map(|entry| entry.plugin_id.as_str())

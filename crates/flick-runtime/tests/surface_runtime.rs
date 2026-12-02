@@ -210,3 +210,36 @@ async fn open_surface_outcome_carries_provider_plugin_id() {
         other => panic!("unexpected outcome: {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn open_surface_backfills_plugin_display_name() {
+    let rt = setup(true).await;
+    match invoke_open(&rt).await {
+        ActionOutcome::OpenSurface { params, .. } => {
+            assert_eq!(
+                params.get("__flick.plugin_name").map(String::as_str),
+                Some("Surface"),
+                "必须回填归属插件展示名"
+            );
+            assert!(params.get("__flick.plugin_icon").is_none());
+        }
+        other => panic!("unexpected outcome: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn open_surface_backfills_plugin_icon_when_present() {
+    let rt = ActionRuntime::default();
+    let mut m = manifest(true);
+    m.icon = Some("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".into());
+    rt.register_plugin(&SurfacePlugin { m }).await.unwrap();
+    match invoke_open(&rt).await {
+        ActionOutcome::OpenSurface { params, .. } => {
+            assert_eq!(
+                params.get("__flick.plugin_icon").map(String::as_str),
+                Some("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>")
+            );
+        }
+        other => panic!("unexpected outcome: {other:?}"),
+    }
+}
