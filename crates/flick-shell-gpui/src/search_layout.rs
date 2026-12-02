@@ -89,14 +89,16 @@ pub fn build_result_sections(items: &[SearchResult]) -> Vec<ResultSection> {
     sections
 }
 
-/// 每行可放多少个 56px 方块（按内容宽度与行间距计算，至少 1 列）。
+/// 每行可放多少个 56px 方块（按内容宽度与行间距计算，最多 10 列，至少 1 列）。
+///
+/// 限制 10 列可避免宽屏下结果过于密集；方块本身始终保持 56×56。
 pub fn tile_columns(metrics: &Metrics) -> usize {
     let usable = (metrics.width - 2.0 * metrics.padding_h).max(0.0);
     let stride = metrics.row_height + metrics.row_gap;
     if stride <= 0.0 {
         return 1;
     }
-    (((usable + metrics.row_gap) / stride).floor() as usize).max(1)
+    (((usable + metrics.row_gap) / stride).floor() as usize).clamp(1, 10)
 }
 
 /// 给定条目数与列数，计算网格行数。
@@ -202,7 +204,10 @@ mod tests {
         let sections = build_result_sections(&[
             item("a", None),
             item("apps1", Some(("apps", "应用", SearchResultView::Grid))),
-            item("files1", Some(("files", "文件搜索", SearchResultView::List))),
+            item(
+                "files1",
+                Some(("files", "文件搜索", SearchResultView::List)),
+            ),
             item("apps2", Some(("apps", "应用", SearchResultView::Grid))),
         ]);
         assert_eq!(sections.len(), 3);
@@ -226,9 +231,9 @@ mod tests {
     #[test]
     fn columns_fit_content_width_with_gap() {
         let metrics = Metrics::default();
-        assert_eq!(tile_columns(&metrics), 11);
-        assert_eq!(grid_rows(23, 11), 3);
-        assert_eq!(grid_rows(0, 11), 0);
+        assert_eq!(tile_columns(&metrics), 10);
+        assert_eq!(grid_rows(23, 10), 3);
+        assert_eq!(grid_rows(0, 10), 0);
     }
 
     #[test]
