@@ -1,0 +1,648 @@
+//! 「符号表情」插件的原生自绘界面（基于 gpui-kit）。
+//!
+//! 配色与主机信息插件保持一致：暗色 / 亮色两套语义 token，卡片圆角与间距
+//! 复用同一套数值。Emoji 与特殊符号均以表格网格展示，点击复制；带颜色或
+//! 肤色变体的 Emoji 额外提供一个小下拉选择变体。
+
+use std::sync::Arc;
+
+use flick_builtins::symbol::emoji_data::{EmojiDef, VarKind, EMOJI_GROUPS};
+use flick_builtins::symbol::symbol_data::SYMBOL_GROUPS;
+use flick_builtins::symbol::{EMOJI_SURFACE_ID, PLUGIN_ID, SYMBOL_SURFACE_ID};
+use flick_ui::native::{
+    NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, NativeSurfaceRegistry,
+};
+use flick_ui::render::col;
+use gpui_kit::component::label::Label;
+use gpui_kit::*;
+
+/// 由 RGBA 四元组构成的颜色别名。
+type Rgba8 = (u8, u8, u8, u8);
+
+/// 语义配色面板（与主机信息插件一致）。
+#[derive(Clone, Copy)]
+struct Palette {
+    /// 页面背景。
+    bg: Rgba8,
+    /// 卡片背景。
+    card: Rgba8,
+    /// 主文本色。
+    text: Rgba8,
+    /// 次要文本色。
+    muted: Rgba8,
+    /// 边框色。
+    border: Rgba8,
+    /// 强调色。
+    accent: Rgba8,
+    /// 进度条 / 悬停轨道色。
+    track: Rgba8,
+}
+
+impl Palette {
+    /// 暗色主题。
+    fn dark() -> Self {
+        Self {
+            bg: (15, 17, 21, 255),
+            card: (26, 29, 36, 255),
+            text: (231, 234, 240, 255),
+            muted: (154, 163, 178, 255),
+            border: (42, 47, 58, 255),
+            accent: (76, 141, 255, 255),
+            track: (40, 46, 56, 255),
+        }
+    }
+
+    /// 亮色主题。
+    fn light() -> Self {
+        Self {
+            bg: (244, 246, 250, 255),
+            card: (255, 255, 255, 255),
+            text: (30, 35, 48, 255),
+            muted: (107, 114, 128, 255),
+            border: (226, 231, 239, 255),
+            accent: (59, 130, 246, 255),
+            track: (232, 237, 245, 255),
+        }
+    }
+}
+
+/// 创建一行文本。
+fn txt(s: impl Into<String>, size: f32, color: Rgba8) -> Label {
+    Label::new(s.into())
+        .text_size(px(size))
+        .text_color(col(color))
+}
+
+/// 标准卡片容器。
+fn card(p: &Palette) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .p(px(16.0))
+        .rounded(px(14.0))
+        .bg(col(p.card))
+        .border_1()
+        .border_color(col(p.border))
+}
+
+/// 从宿主面板背景亮度推断初始主题。
+fn inferred_dark(init: &NativeSurfaceInit<'_>) -> bool {
+    let (r0, g0, b0, _) = init.style.panel_bg;
+    let lum = (0.299 * r0 as f32 + 0.587 * g0 as f32 + 0.114 * b0 as f32) / 255.0;
+    lum < 0.5
+}
+
+/// 生成某一 Emoji 条目的全部变体（名称, 字符）。
+fn variants_for(item: &EmojiDef) -> Vec<(String, String)> {
+    match item.var {
+        VarKind::None => Vec::new(),
+        VarKind::Skin => {
+            let mut out = vec![("默认".to_string(), item.ch.to_string())];
+            for (label, tone) in [
+                ("浅", "\u{1F3FB}"),
+                ("中浅", "\u{1F3FC}"),
+                ("中", "\u{1F3FD}"),
+                ("中深", "\u{1F3FE}"),
+                ("深", "\u{1F3FF}"),
+            ] {
+                out.push((label.to_string(), format!("{}{}", item.ch, tone)));
+            }
+            out
+        }
+        VarKind::Hearts => vec![
+            ("红".into(), "❤️".into()),
+            ("橙".into(), "🧡".into()),
+            ("黄".into(), "💛".into()),
+            ("绿".into(), "💚".into()),
+            ("蓝".into(), "💙".into()),
+            ("紫".into(), "💜".into()),
+            ("棕".into(), "🤎".into()),
+            ("黑".into(), "🖤".into()),
+            ("白".into(), "🤍".into()),
+        ],
+        VarKind::Circles => vec![
+            ("红".into(), "🔴".into()),
+            ("橙".into(), "🟠".into()),
+            ("黄".into(), "🟡".into()),
+            ("绿".into(), "🟢".into()),
+            ("蓝".into(), "🔵".into()),
+            ("紫".into(), "🟣".into()),
+            ("棕".into(), "🟤".into()),
+            ("黑".into(), "⚫".into()),
+            ("白".into(), "⚪".into()),
+        ],
+        VarKind::Squares => vec![
+            ("红".into(), "🟥".into()),
+            ("橙".into(), "🟧".into()),
+            ("黄".into(), "🟨".into()),
+            ("绿".into(), "🟩".into()),
+            ("蓝".into(), "🟦".into()),
+            ("紫".into(), "🟪".into()),
+            ("棕".into(), "🟫".into()),
+            ("黑".into(), "⬛".into()),
+            ("白".into(), "⬜".into()),
+        ],
+        VarKind::Diamonds => vec![
+            ("橙".into(), "🔶".into()),
+            ("蓝".into(), "🔷".into()),
+            ("小橙".into(), "🔸".into()),
+            ("小蓝".into(), "🔹".into()),
+        ],
+        VarKind::Triangles => vec![("红".into(), "🔺".into()), ("红下".into(), "🔻".into())],
+    }
+}
+
+/// Emoji 原生视图。
+struct EmojiView {
+    /// 当前是否为暗色主题。
+    dark: bool,
+    /// 当前分类下标。
+    group: usize,
+    /// 当前分类每个条目的变体选择下标。
+    selected: Vec<usize>,
+    /// 当前展开变体下拉的条目下标。
+    variant_open: Option<usize>,
+    /// 最近一次复制的提示文本。
+    copied: Option<String>,
+    /// 当前分类最多展示的条目数（避免一次性构建过多元素）。
+    limit: usize,
+}
+
+impl EmojiView {
+    /// 创建视图。
+    fn new(dark: bool) -> Self {
+        let group = 0;
+        let selected = vec![0; EMOJI_GROUPS[group].1.len()];
+        Self {
+            dark,
+            group,
+            selected,
+            variant_open: None,
+            copied: None,
+            limit: 200,
+        }
+    }
+
+    /// 当前展示的字符（考虑变体选择）。
+    fn shown_char(&self, item: &EmojiDef, idx: usize) -> String {
+        let variants = variants_for(item);
+        let choice = self.selected.get(idx).copied().unwrap_or(0);
+        variants
+            .get(choice)
+            .map(|(_, ch)| ch.clone())
+            .unwrap_or_else(|| item.ch.to_string())
+    }
+}
+
+impl Render for EmojiView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = if self.dark {
+            Palette::dark()
+        } else {
+            Palette::light()
+        };
+        if self.group >= EMOJI_GROUPS.len() {
+            self.group = 0;
+        }
+        let (group_name, items) = EMOJI_GROUPS[self.group];
+        if self.selected.len() != items.len() {
+            self.selected = vec![0; items.len()];
+        }
+
+        // 顶部：分类切换标签。
+        let mut tabs = div().flex().flex_row().flex_wrap().gap(px(6.0)).w_full();
+        for (gi, (name, list)) in EMOJI_GROUPS.iter().enumerate() {
+            let active = gi == self.group;
+            let chip = div()
+                .id(format!("emoji-tab-{gi}"))
+                .px(px(11.0))
+                .py(px(6.0))
+                .rounded(px(9.0))
+                .bg(col(if active { p.accent } else { p.track }))
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.88))
+                .child(txt(
+                    format!("{name} {}", list.len()),
+                    11.0,
+                    if active { (255, 255, 255, 255) } else { p.text },
+                ))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _ev, _window, cx| {
+                        this.group = gi;
+                        this.selected = vec![0; EMOJI_GROUPS[gi].1.len()];
+                        this.variant_open = None;
+                        this.limit = 200;
+                        this.copied = None;
+                        cx.notify();
+                    }),
+                );
+            tabs = tabs.child(chip);
+        }
+        let tab_card = card(&p)
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .child(txt("Emoji 表情", 13.0, p.text).font_weight(FontWeight::SEMIBOLD))
+                    .child(txt(format!("{} 个", items.len()), 11.0, p.muted)),
+            )
+            .child(tabs);
+
+        // 变体下拉：选中带变体条目时，在标签下方展开一行颜色/肤色选项。
+        let mut variant_bar = div().flex().flex_row().items_center().gap(px(8.0)).w_full();
+        if let Some(open) = self.variant_open {
+            if let Some(item) = items.get(open) {
+                let variants = variants_for(item);
+                if !variants.is_empty() {
+                    variant_bar = variant_bar.child(txt("变体", 11.0, p.muted));
+                    let selected = self.selected.get(open).copied().unwrap_or(0);
+                    for (vi, (label, ch)) in variants.iter().enumerate() {
+                        let active = vi == selected;
+                        variant_bar = variant_bar.child(
+                            div()
+                                .id(format!("emoji-variant-{open}-{vi}"))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(4.0))
+                                .px(px(8.0))
+                                .py(px(4.0))
+                                .rounded(px(8.0))
+                                .bg(col(if active { p.accent } else { p.track }))
+                                .cursor_pointer()
+                                .child(txt(ch.clone(), 16.0, p.text))
+                                .child(txt(
+                                    label.clone(),
+                                    10.0,
+                                    if active {
+                                        (255, 255, 255, 255)
+                                    } else {
+                                        p.muted
+                                    },
+                                ))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _ev, _window, cx| {
+                                        if let Some(slot) = this.selected.get_mut(open) {
+                                            *slot = vi;
+                                        }
+                                        this.variant_open = None;
+                                        cx.notify();
+                                    }),
+                                ),
+                        );
+                    }
+                }
+            }
+        }
+
+        // Emoji 网格。
+        let shown = items.len().min(self.limit);
+        let mut grid = div().flex().flex_row().flex_wrap().gap(px(8.0)).w_full();
+        for idx in 0..shown {
+            let item = &items[idx];
+            let variants = variants_for(item);
+            let has_variant = !variants.is_empty();
+            let ch = self.shown_char(item, idx);
+            let display = if self.copied.as_deref() == Some(ch.as_str()) {
+                format!("{ch}✓")
+            } else {
+                ch.clone()
+            };
+            let copy_ch = ch.clone();
+
+            let mut cell = div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .w(px(54.0))
+                .h(px(64.0))
+                .rounded(px(10.0))
+                .bg(col(p.card))
+                .border_1()
+                .border_color(col(p.border))
+                .overflow_hidden();
+            cell = cell.child(
+                div()
+                    .id(format!("emoji-copy-{idx}"))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w_full()
+                    .h(px(46.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(col(p.track)))
+                    .child(txt(display, 24.0, p.text))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev, _window, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copy_ch.clone()));
+                            this.copied = Some(copy_ch.clone());
+                            cx.notify();
+                        }),
+                    ),
+            );
+            if has_variant {
+                cell = cell.child(
+                    div()
+                        .id(format!("emoji-variant-toggle-{idx}"))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w_full()
+                        .h(px(16.0))
+                        .cursor_pointer()
+                        .child(txt("▾", 9.0, p.muted))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _ev, _window, cx| {
+                                this.variant_open = if this.variant_open == Some(idx) {
+                                    None
+                                } else {
+                                    Some(idx)
+                                };
+                                cx.notify();
+                            }),
+                        ),
+                );
+            } else {
+                cell = cell.child(div().h(px(16.0)));
+            }
+            grid = grid.child(cell);
+        }
+
+        // 底部：加载更多 + 复制提示。
+        let mut footer = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .w_full();
+        if items.len() > self.limit {
+            footer = footer.child(
+                div()
+                    .id("emoji-more")
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .rounded(px(9.0))
+                    .bg(col(p.track))
+                    .cursor_pointer()
+                    .child(txt(
+                        format!("显示更多（剩余 {}）", items.len() - self.limit),
+                        11.0,
+                        p.text,
+                    ))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.limit = this.limit.saturating_add(200);
+                            cx.notify();
+                        }),
+                    ),
+            );
+        } else {
+            footer = footer.child(div());
+        }
+        let status = self
+            .copied
+            .as_ref()
+            .map(|ch| format!("已复制 {ch}"))
+            .unwrap_or_else(|| "点击表情复制；▾ 可切换颜色 / 肤色".to_string());
+        footer = footer.child(txt(status, 11.0, p.muted));
+
+        let content = card(&p)
+            .w_full()
+            .child(txt(
+                format!("{group_name} · {} 个", items.len()),
+                12.0,
+                p.muted,
+            ))
+            .child(grid)
+            .child(footer);
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .w_full()
+            .p(px(6.0))
+            .bg(col(p.bg))
+            .child(tab_card)
+            .child(variant_bar)
+            .child(content)
+    }
+}
+
+/// 特殊符号原生视图。
+struct SymbolView {
+    /// 当前是否为暗色主题。
+    dark: bool,
+    /// 当前分类下标。
+    group: usize,
+    /// 最近一次复制的符号。
+    copied: Option<String>,
+    /// 当前分类最多展示的符号数。
+    limit: usize,
+}
+
+impl SymbolView {
+    /// 创建视图。
+    fn new(dark: bool) -> Self {
+        Self {
+            dark,
+            group: 0,
+            copied: None,
+            limit: 240,
+        }
+    }
+}
+
+impl Render for SymbolView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = if self.dark {
+            Palette::dark()
+        } else {
+            Palette::light()
+        };
+        if self.group >= SYMBOL_GROUPS.len() {
+            self.group = 0;
+        }
+        let (group_name, items) = SYMBOL_GROUPS[self.group];
+
+        let mut tabs = div().flex().flex_row().flex_wrap().gap(px(6.0)).w_full();
+        for (gi, (name, list)) in SYMBOL_GROUPS.iter().enumerate() {
+            let active = gi == self.group;
+            let chip = div()
+                .id(format!("symbol-tab-{gi}"))
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded(px(9.0))
+                .bg(col(if active { p.accent } else { p.track }))
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.88))
+                .child(txt(
+                    format!("{name} {}", list.len()),
+                    11.0,
+                    if active { (255, 255, 255, 255) } else { p.text },
+                ))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _ev, _window, cx| {
+                        this.group = gi;
+                        this.limit = 240;
+                        this.copied = None;
+                        cx.notify();
+                    }),
+                );
+            tabs = tabs.child(chip);
+        }
+        let tab_card = card(&p)
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .child(txt("特殊符号", 13.0, p.text).font_weight(FontWeight::SEMIBOLD))
+                    .child(txt(format!("{} 个", items.len()), 11.0, p.muted)),
+            )
+            .child(tabs);
+
+        // 符号网格；变音符号等组合字符使用虚线圆占位以便可见。
+        let shown = items.len().min(self.limit);
+        let mut grid = div().flex().flex_row().flex_wrap().gap(px(6.0)).w_full();
+        for (idx, sym) in items.iter().take(shown).enumerate() {
+            let copy_sym = (*sym).to_string();
+            let display = if group_name == "变音符号" {
+                format!("◌{sym}")
+            } else {
+                (*sym).to_string()
+            };
+            grid = grid.child(
+                div()
+                    .id(format!("symbol-copy-{idx}"))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(46.0))
+                    .h(px(46.0))
+                    .rounded(px(9.0))
+                    .bg(col(p.card))
+                    .border_1()
+                    .border_color(col(p.border))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(col(p.track)))
+                    .child(txt(display, 22.0, p.text))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev, _window, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copy_sym.clone()));
+                            this.copied = Some(copy_sym.clone());
+                            cx.notify();
+                        }),
+                    ),
+            );
+        }
+
+        let mut footer = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .w_full();
+        if items.len() > self.limit {
+            footer = footer.child(
+                div()
+                    .id("symbol-more")
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .rounded(px(9.0))
+                    .bg(col(p.track))
+                    .cursor_pointer()
+                    .child(txt(
+                        format!("显示更多（剩余 {}）", items.len() - self.limit),
+                        11.0,
+                        p.text,
+                    ))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.limit = this.limit.saturating_add(240);
+                            cx.notify();
+                        }),
+                    ),
+            );
+        } else {
+            footer = footer.child(div());
+        }
+        let status = self
+            .copied
+            .as_ref()
+            .map(|s| format!("已复制 {s}"))
+            .unwrap_or_else(|| "点击符号复制".to_string());
+        footer = footer.child(txt(status, 11.0, p.muted));
+
+        let content = card(&p)
+            .w_full()
+            .child(txt(
+                format!("{group_name} · {} 个", items.len()),
+                12.0,
+                p.muted,
+            ))
+            .child(grid)
+            .child(footer);
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .w_full()
+            .p(px(6.0))
+            .bg(col(p.bg))
+            .child(tab_card)
+            .child(content)
+    }
+}
+
+/// Emoji 原生视图工厂。
+pub struct EmojiFactory;
+
+impl NativeSurfaceFactory for EmojiFactory {
+    fn create(&self, init: NativeSurfaceInit<'_>, cx: &mut App) -> NativeSurface {
+        let dark = inferred_dark(&init);
+        let entity = cx.new(|_cx| EmojiView::new(dark));
+        NativeSurface {
+            view: entity.into(),
+            push_search: None,
+        }
+    }
+}
+
+/// 特殊符号原生视图工厂。
+pub struct SymbolFactory;
+
+impl NativeSurfaceFactory for SymbolFactory {
+    fn create(&self, init: NativeSurfaceInit<'_>, cx: &mut App) -> NativeSurface {
+        let dark = inferred_dark(&init);
+        let entity = cx.new(|_cx| SymbolView::new(dark));
+        NativeSurface {
+            view: entity.into(),
+            push_search: None,
+        }
+    }
+}
+
+/// 向宿主注册本插件的原生视图工厂。
+pub fn register(registry: &mut NativeSurfaceRegistry) {
+    registry.register(PLUGIN_ID, EMOJI_SURFACE_ID, Arc::new(EmojiFactory));
+    registry.register(PLUGIN_ID, SYMBOL_SURFACE_ID, Arc::new(SymbolFactory));
+}
