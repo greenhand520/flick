@@ -129,9 +129,9 @@ mod tests {
         async fn route(&self, _query: &str, _input_kind: InputType) -> Vec<RouteItem> {
             Vec::new()
         }
-        async fn invoke(&self, request: ActionRequest) -> ActionOutcome {
+        async fn invoke(&self, request: ActionRequest) -> flick_domain::InvokeOutcome {
             self.requests.lock().unwrap().push(request);
-            ActionOutcome::Text("ok".into())
+            flick_domain::InvokeOutcome::Completed(ActionOutcome::Text("ok".into()))
         }
         async fn cancel(&self, _invocation_id: InvocationId) -> bool {
             false

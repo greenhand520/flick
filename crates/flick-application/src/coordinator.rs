@@ -497,28 +497,20 @@ async fn complete_invocation(
     };
     let result = service.invoke(request).await;
     let action_id = target.action_id().cloned();
+    // 首开与导航走同一个 Host 事件：外壳用同一段 restore_surface 处理。
+    if let InvocationResult::SurfaceOpened(open) = result {
+        if let Some(action_id) = action_id {
+            usage.record_use(&action_id);
+        }
+        sink.send(HostToUi::SurfaceOpened {
+            from_session_id: None,
+            surface_id: open.surface_id.clone(),
+            open,
+        });
+        return;
+    }
     let outcome = match result {
         InvocationResult::Completed(outcome) => outcome,
-        InvocationResult::SurfaceOpened {
-            session_id,
-            content,
-            needs_search,
-            plugin_id,
-            params,
-        } => {
-            let surface_id = target
-                .surface_id()
-                .map(str::to_string)
-                .unwrap_or_default();
-            ActionOutcome::OpenSurface {
-                surface_id,
-                content,
-                session_id: Some(session_id),
-                needs_search,
-                plugin_id,
-                params,
-            }
-        }
         InvocationResult::NeedsInput {
             submit,
             prefill,
@@ -546,6 +538,7 @@ async fn complete_invocation(
         InvocationResult::Invalid { message } => {
             ActionOutcome::Error(ActionError::Internal { message })
         }
+        InvocationResult::SurfaceOpened(_) => unreachable!("handled above"),
     };
     if let Some(action_id) = action_id {
         if !outcome_is_error(&outcome) {

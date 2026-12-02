@@ -27,7 +27,7 @@ struct FakeRuntime {
     /// 从查询文本到（路由、模拟延迟）的映射。
     route_responses: tokio::sync::Mutex<HashMap<String, (Vec<RouteItem>, Duration)>>,
     /// `invoke` 返回的结果。
-    invoke_outcome: Mutex<ActionOutcome>,
+    invoke_outcome: Mutex<InvokeOutcome>,
     /// `invoke` 的模拟耗时。
     invoke_delay: Duration,
     /// 记录每一次 `invoke` 调用以供断言。
@@ -50,9 +50,9 @@ impl FakeRuntime {
     fn new() -> Self {
         Self {
             route_responses: tokio::sync::Mutex::new(HashMap::new()),
-            invoke_outcome: Mutex::new(ActionOutcome::Notice {
+            invoke_outcome: Mutex::new(InvokeOutcome::Completed(ActionOutcome::Notice {
                 message: "ok".into(),
-            }),
+            })),
             invoke_delay: Duration::ZERO,
             invocations: Arc::new(Mutex::new(Vec::new())),
             cancellations: Arc::new(Mutex::new(Vec::new())),
@@ -62,6 +62,7 @@ impl FakeRuntime {
                 body: Vec::new(),
             }))),
             open_surface_result: Mutex::new(Ok(SurfaceOpen {
+                surface_id: "demo.surface".into(),
                 session_id: SurfaceSessionId::new(),
                 content: SurfaceContent {
                     schema_version: 1,
@@ -117,7 +118,7 @@ impl RuntimePort for FakeRuntime {
         self.plugin_results.lock().unwrap().clone()
     }
 
-    async fn invoke(&self, request: ActionRequest) -> ActionOutcome {
+    async fn invoke(&self, request: ActionRequest) -> InvokeOutcome {
         self.invocations.lock().unwrap().push(request);
         if !self.invoke_delay.is_zero() {
             tokio::time::sleep(self.invoke_delay).await;
@@ -304,7 +305,7 @@ async fn slow_invoke_returns_before_completion_and_then_completes() {
     );
     let runtime = Arc::new(FakeRuntime::with_slow_invoke(Duration::from_millis(300)));
     *runtime.route_responses.lock().await = routes;
-    *runtime.invoke_outcome.lock().unwrap() = ActionOutcome::Notice { message: "ok".into() };
+    *runtime.invoke_outcome.lock().unwrap() = InvokeOutcome::Completed(ActionOutcome::Notice { message: "ok".into() });
     let (sink, events) = FakeSink::new();
     let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
 
@@ -359,7 +360,7 @@ async fn invoke_from_ui_uses_ui_caller_and_forwards_completion() {
         ),
     );
     let runtime = Arc::new(FakeRuntime::with_routes(routes));
-    *runtime.invoke_outcome.lock().unwrap() = expected_outcome.clone();
+    *runtime.invoke_outcome.lock().unwrap() = InvokeOutcome::Completed(expected_outcome.clone());
     let invocations = runtime.invocations.clone();
     let (sink, events) = FakeSink::new();
     let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
@@ -442,7 +443,7 @@ async fn successful_invoke_records_usage_and_error_does_not() {
 
     // 情况二：失败（Error）不应记录。
     let runtime = Arc::new(FakeRuntime::with_routes(routes));
-    *runtime.invoke_outcome.lock().unwrap() = ActionOutcome::Error(ActionError::DeadlineExceeded);
+    *runtime.invoke_outcome.lock().unwrap() = InvokeOutcome::Completed(ActionOutcome::Error(ActionError::DeadlineExceeded));
     let (sink, events) = FakeSink::new();
     let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
     let usage = coord.usage_store();
@@ -466,6 +467,69 @@ async fn successful_invoke_records_usage_and_error_does_not() {
 }
 
 /// 没有当前路由快照时（例如 UI 直接构造 Invoke），宿主必须拒绝。
+#[tokio::test]
+async fn invoke_action_opening_surface_emits_surface_opened() {
+    let inv_id = InvocationId::new();
+    let action_id = ActionId::from_static("test.action.v1.open");
+    let session = SurfaceSessionId::new();
+
+    let mut routes = HashMap::new();
+    routes.insert(
+        "open".to_string(),
+        (
+            vec![RouteItem::action(action_id.clone(), "Open", 1.0)],
+            Duration::ZERO,
+        ),
+    );
+    let runtime = Arc::new(FakeRuntime::with_routes(routes));
+    *runtime.invoke_outcome.lock().unwrap() = InvokeOutcome::SurfaceOpened(SurfaceOpen {
+        surface_id: "demo.detail".into(),
+        session_id: session,
+        content: SurfaceContent {
+            schema_version: 1,
+            title: Some("Detail".into()),
+            body: Vec::new(),
+        },
+        needs_search: true,
+        plugin_id: Some("demo".into()),
+        params: BTreeMap::new(),
+    });
+    let (sink, events) = FakeSink::new();
+    let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
+
+    coord
+        .handle_ui(text_query(QueryGeneration::INITIAL, "open"))
+        .await;
+    coord
+        .handle_ui(UiToHost::Invoke {
+            generation: QueryGeneration::INITIAL,
+            result_id: format!("action:{action_id}"),
+            invocation_id: inv_id,
+            target: InvocationTarget::action_with_input(
+                action_id.clone(),
+                ActionInput::plain_text("open"),
+            ),
+        })
+        .await;
+    wait_events(&events, 2).await;
+
+    let emitted = events.lock().unwrap();
+    assert_eq!(emitted.len(), 2, "Routes then SurfaceOpened");
+    match &emitted[1] {
+        HostToUi::SurfaceOpened {
+            from_session_id,
+            surface_id,
+            open,
+        } => {
+            assert_eq!(*from_session_id, None);
+            assert_eq!(surface_id, "demo.detail");
+            assert_eq!(open.session_id, session);
+            assert!(open.needs_search);
+        }
+        other => panic!("expected SurfaceOpened, got {other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn invoke_without_current_routes_is_rejected() {
     let inv_id = InvocationId::new();
@@ -953,10 +1017,10 @@ impl RuntimePort for ExecutionRuntime {
         })
     }
 
-    async fn invoke(&self, _request: ActionRequest) -> ActionOutcome {
-        ActionOutcome::Notice {
+    async fn invoke(&self, _request: ActionRequest) -> InvokeOutcome {
+        InvokeOutcome::Completed(ActionOutcome::Notice {
             message: "unused".into(),
-        }
+        })
     }
 
     async fn cancel(&self, _invocation_id: InvocationId) -> bool {
@@ -1161,10 +1225,10 @@ impl RuntimePort for SlowSearchRuntime {
         Vec::new()
     }
 
-    async fn invoke(&self, _request: ActionRequest) -> ActionOutcome {
-        ActionOutcome::Notice {
+    async fn invoke(&self, _request: ActionRequest) -> InvokeOutcome {
+        InvokeOutcome::Completed(ActionOutcome::Notice {
             message: "unused".into(),
-        }
+        })
     }
 
     async fn cancel(&self, _invocation_id: InvocationId) -> bool {
@@ -1314,12 +1378,12 @@ async fn needs_input_action_accepts_refilled_submission() {
     };
 
     // 第一次调用：动作返回 NeedsInput。
-    *runtime.invoke_outcome.lock().unwrap() = ActionOutcome::NeedsInput {
+    *runtime.invoke_outcome.lock().unwrap() = InvokeOutcome::Completed(ActionOutcome::NeedsInput {
         field: "query".into(),
         label: "网页搜索".into(),
         placeholder: "输入…".into(),
         prefill: String::new(),
-    };
+    });
     coord
         .handle_ui(UiToHost::Invoke {
             generation: QueryGeneration::INITIAL,
@@ -1334,9 +1398,9 @@ async fn needs_input_action_accepts_refilled_submission() {
     wait_events(&events, 2).await;
 
     // 第二次调用：目标不在候选快照里，但属于待补参目标，应放行。
-    *runtime.invoke_outcome.lock().unwrap() = ActionOutcome::Notice {
+    *runtime.invoke_outcome.lock().unwrap() = InvokeOutcome::Completed(ActionOutcome::Notice {
         message: "done".into(),
-    };
+    });
     coord
         .handle_ui(UiToHost::Invoke {
             generation: QueryGeneration::INITIAL,

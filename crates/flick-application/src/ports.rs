@@ -82,7 +82,10 @@ pub trait RuntimePort: Send + Sync {
     }
 
     /// 执行动作请求并返回结果。
-    async fn invoke(&self, request: ActionRequest) -> ActionOutcome;
+    ///
+    /// 返回 [`flick_domain::InvokeOutcome`]：动作若请求打开 Surface，实现方
+    /// 应完成渲染并返回 `SurfaceOpened`。
+    async fn invoke(&self, request: ActionRequest) -> flick_domain::InvokeOutcome;
 
     /// 尝试取消正在进行的调用。
     ///
