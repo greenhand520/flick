@@ -53,7 +53,7 @@ impl RuntimePort for TestRuntimeAdapter {
     async fn route(&self, query: &str, input_kind: InputType) -> Vec<RouteItem> {
         self.runtime.route(query, input_kind).await
     }
-    async fn invoke(&self, request: ActionRequest) -> ActionOutcome {
+    async fn invoke(&self, request: ActionRequest) -> flick_domain::InvokeOutcome {
         self.runtime.invoke(request).await
     }
     async fn cancel(&self, invocation_id: InvocationId) -> bool {
@@ -258,7 +258,10 @@ async fn headless_apps_invoke_returns_data() {
         source: flick_domain::ActionSource::Ui,
         deadline: Deadline::from_secs(10),
     };
-    let outcome = runtime.invoke(request).await;
+    let outcome = match runtime.invoke(request).await {
+        flick_domain::InvokeOutcome::Completed(outcome) => outcome,
+        other => panic!("expected Completed, got {other:?}"),
+    };
     match outcome {
         ActionOutcome::Data(value) => assert!(value.is_array(), "expected array, got {value:?}"),
         other => panic!("expected Data, got {other:?}"),
@@ -577,7 +580,10 @@ async fn unknown_action_returns_structured_error() {
         source: flick_domain::ActionSource::Ui,
         deadline: Deadline::from_secs(5),
     };
-    let outcome = runtime.invoke(request).await;
+    let outcome = match runtime.invoke(request).await {
+        flick_domain::InvokeOutcome::Completed(outcome) => outcome,
+        other => panic!("expected Completed, got {other:?}"),
+    };
     match outcome {
         ActionOutcome::Error(ActionError::UnknownAction { action_id }) => {
             assert_eq!(action_id, "nonexistent");

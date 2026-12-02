@@ -491,7 +491,7 @@ impl flick_application::RuntimePort for StubPort {
         self.0.route(query, input_kind).await
     }
 
-    async fn invoke(&self, request: ActionRequest) -> ActionOutcome {
+    async fn invoke(&self, request: ActionRequest) -> flick_domain::InvokeOutcome {
         self.0.invoke(request).await
     }
 
