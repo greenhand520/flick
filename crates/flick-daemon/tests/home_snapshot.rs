@@ -388,9 +388,8 @@ async fn snapshot_pins_ordering_contracts() {
             .contains("s3cret-token")
     );
 
-    // 契约四：最近使用按插件去重（每个插件只留最近一次），再按时间降序。
-    // 三个插件各取最近一条：demo.run(1009)、bulk.06(1008)、alpha.close(1007)。
-    assert_eq!(snapshot.recent.len(), 3);
+    // 契约四：最近使用按 Action 逐条保留，再按时间降序，不按插件去重。
+    assert_eq!(snapshot.recent.len(), 10);
     let recent: Vec<(&str, u64)> = snapshot
         .recent
         .iter()
@@ -402,6 +401,13 @@ async fn snapshot_pins_ordering_contracts() {
             ("demo.plugin.run", 1_009),
             ("bulk.plugin.06", 1_008),
             ("alpha.plugin.close", 1_007),
+            ("bulk.plugin.05", 1_006),
+            ("bulk.plugin.04", 1_005),
+            ("bulk.plugin.02", 1_004),
+            ("alpha.plugin.open", 1_003),
+            ("bulk.plugin.01", 1_002),
+            ("bulk.plugin.03", 1_001),
+            ("demo.plugin.zeta", 1_000),
         ]
     );
     // 标题与所属插件从 catalog 解析而来。
@@ -665,7 +671,8 @@ async fn recent_entries_limit_is_ten() {
     );
 
     let entries = service.recent_entries();
-    // 按插件去重后只剩最近一次：a12。
-    assert_eq!(entries.len(), 1);
+    // 不再按插件去重：12 条记录取最新 10 条，同一插件的不同 Action 分别出现。
+    assert_eq!(entries.len(), 10, "同插件不同 Action 必须分别出现");
     assert_eq!(entries[0].action_id.as_str(), "limit.plugin.a12");
+    assert!(entries.iter().all(|entry| entry.plugin_id == "limit.plugin"));
 }

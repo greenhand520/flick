@@ -303,17 +303,13 @@ impl HomeService {
                 );
             }
         }
-        // 按插件去重：每个插件只保留最近一次使用，供搜索视图渲染方块入口。
-        let mut seen_plugins = std::collections::HashSet::new();
+        // 每个 Action 单独成条：最近使用方块要能直接执行具体动作，不按插件去重。
         self.usage
             .recent(HOME_RECENT_LIMIT)
             .into_iter()
             .filter_map(|record| {
                 let (title, plugin_id, plugin_name, plugin_icon) =
                     titles.get(record.action_id.as_str())?;
-                if !seen_plugins.insert(plugin_id.clone()) {
-                    return None;
-                }
                 Some(RecentEntry {
                     action_id: record.action_id.clone(),
                     title: title.clone(),
