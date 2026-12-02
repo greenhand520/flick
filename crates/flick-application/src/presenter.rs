@@ -34,6 +34,8 @@ pub enum PanelEvent {
     },
     Submitted,
     EscapePressed,
+    /// 退出当前 Surface，回到搜索框（面板保持可见）。
+    SurfaceBack,
     SelectionUp,
     SelectionDown,
     WindowClosed,
@@ -109,6 +111,23 @@ impl Default for SelectionState {
     }
 }
 
+/// 进入 Surface 前的面板快照，用于退出时恢复。
+#[derive(Debug, Clone)]
+struct SurfaceReturn {
+    /// 搜索文本。
+    query: String,
+    /// 待查询文本（兼容字段）。
+    pending_query: String,
+    /// 完整输入快照（文本/文件/图片）。
+    input: SearchInputSnapshot,
+    /// 结果列表。
+    routes: Vec<SearchResult>,
+    /// 选中下标。
+    selection_index: usize,
+    /// 查询代次。
+    generation: QueryGeneration,
+}
+
 /// 一次搜索面板会话的逻辑状态。
 #[derive(Debug)]
 pub struct PanelState {
@@ -135,6 +154,10 @@ pub struct PanelState {
     debounce_revision: u64,
     flushed_debounce_revision: Option<u64>,
     hidden_at: Option<Instant>,
+    /// 最近一次进入 Surface 的时刻（用于 autoclear 判定）。
+    surface_entered_at: Option<Instant>,
+    /// 进入 Surface 前的搜索快照，退出时按 autoclear 决定是否恢复。
+    pre_surface: Option<SurfaceReturn>,
     /// 结果区一次展示的最大条数（来自核心设置 `search.result_limit`）。
     result_limit: usize,
     /// 面板隐藏多久后自动清空输入；`Duration::ZERO` 表示永不自动清空。
@@ -181,6 +204,8 @@ impl PanelState {
             debounce_revision: 0,
             flushed_debounce_revision: None,
             hidden_at: None,
+            surface_entered_at: None,
+            pre_surface: None,
             result_limit: DEFAULT_RESULT_LIMIT,
             autoclear: Duration::ZERO,
             search_mode: None,
@@ -237,6 +262,7 @@ impl PanelState {
             PanelEvent::Show { activation_token } => self.on_show(activation_token, now),
             PanelEvent::Hide | PanelEvent::WindowClosed => self.on_hide(now),
             PanelEvent::EscapePressed => self.on_escape(now),
+            PanelEvent::SurfaceBack => self.on_exit_surface(now),
             PanelEvent::InputChanged(text) => self.on_input_changed(text),
             PanelEvent::InputCaptured(snapshot) => self.on_input_captured(snapshot),
             PanelEvent::DebounceFlush { revision } => self.on_debounce_flush(revision),
@@ -256,7 +282,7 @@ impl PanelState {
             PanelEvent::InvocationCompleted {
                 invocation_id,
                 outcome,
-            } => self.on_invocation_completed(invocation_id, outcome),
+            } => self.on_invocation_completed(invocation_id, outcome, now),
             PanelEvent::RuntimeStatus(status) => {
                 self.runtime_status = status;
                 vec![]
@@ -360,6 +386,8 @@ impl PanelState {
                 session_id: session,
             }));
         }
+        self.surface_entered_at = None;
+        self.pre_surface = None;
         actions
     }
 
@@ -378,6 +406,59 @@ impl PanelState {
         self.selection.set_total(0);
         self.search_mode = None;
         self.on_hide(now)
+    }
+
+    /// 退出当前 Surface 回到搜索框；面板保持可见。
+    ///
+    /// - `needs_search=true` 的 Surface：保留当前输入与结果。
+    /// - `needs_search=false` 的 Surface：未超过 `autoclear` 窗口则恢复进入前快照，
+    ///   超过则清空输入与结果（与 Esc 的「放弃搜索」语义一致）。
+    fn on_exit_surface(&mut self, now: Instant) -> Vec<PanelAction> {
+        let Some(session) = self.surface_session.take() else {
+            return vec![];
+        };
+        let had_search = self.surface_search;
+        self.surface_search = false;
+        let entered_at = self.surface_entered_at.take();
+        self.last_outcome = None;
+        let actions = vec![PanelAction::SendToHost(UiToHost::SurfaceClosed {
+            session_id: session,
+        })];
+
+        if had_search {
+            return actions;
+        }
+        let expired = match entered_at {
+            Some(entered) => {
+                !self.autoclear.is_zero()
+                    && now.saturating_duration_since(entered) >= self.autoclear
+            }
+            None => false,
+        };
+        if expired {
+            self.pre_surface = None;
+            self.query.clear();
+            self.pending_query.clear();
+            self.input = SearchInputSnapshot::text(String::new(), InputSource::Manual);
+            self.routes.clear();
+            self.selection.set_total(0);
+            self.generation = self.generation.next();
+            self.debounce_revision = self.debounce_revision.wrapping_add(1);
+            self.flushed_debounce_revision = None;
+        } else if let Some(saved) = self.pre_surface.take() {
+            self.query = saved.query;
+            self.pending_query = saved.pending_query;
+            self.input = saved.input;
+            self.routes = saved.routes;
+            self.generation = saved.generation;
+            self.selection = SelectionState {
+                index: saved
+                    .selection_index
+                    .min(self.routes.len().saturating_sub(1)),
+                total: self.routes.len(),
+            };
+        }
+        actions
     }
 
     fn on_input_changed(&mut self, text: String) -> Vec<PanelAction> {
@@ -609,6 +690,7 @@ impl PanelState {
         &mut self,
         invocation_id: InvocationId,
         outcome: ActionOutcome,
+        now: Instant,
     ) -> Vec<PanelAction> {
         // 调用可能在新查询或会话过期之后才完成。不要让它
         // 复活过期的结果界面。
@@ -655,6 +737,19 @@ impl PanelState {
         {
             self.surface_session = *session_id;
             self.surface_search = *needs_search;
+            self.surface_entered_at = Some(now);
+            self.pre_surface = if *needs_search {
+                None
+            } else {
+                Some(SurfaceReturn {
+                    query: self.query.clone(),
+                    pending_query: self.pending_query.clone(),
+                    input: self.input.clone(),
+                    routes: self.routes.clone(),
+                    selection_index: self.selection.index,
+                    generation: self.generation,
+                })
+            };
             if !*needs_search {
                 // `needs_search=false`：已进入插件独立窗口/动作自己的 UI，搜索阶段结束，
                 // 主搜索框必须清空并隐藏，`query/pending_query/routes/selection` 一并清空
@@ -706,6 +801,8 @@ impl PanelState {
         self.last_outcome = None;
         self.surface_session = None;
         self.surface_search = false;
+        self.surface_entered_at = None;
+        self.pre_surface = None;
     }
 }
 
@@ -1041,6 +1138,76 @@ mod tests {
             Instant::now(),
         );
         st
+    }
+
+    #[test]
+    fn surface_back_restores_previous_results_before_autoclear() {
+        let mut st = visible_manual_panel();
+        st.query = "abc".into();
+        st.pending_query = "abc".into();
+        st.input = SearchInputSnapshot::text("abc".to_string(), InputSource::Manual);
+        st.routes = vec![action_route("demo.one", "One", 1.0)];
+        st.selection.set_total(1);
+        st.set_autoclear(Duration::from_secs(600));
+        let invocation_id = InvocationId::new();
+        st.active_invocation = Some(invocation_id);
+        let session = SurfaceSessionId::new();
+
+        st.update_at(
+            PanelEvent::InvocationCompleted {
+                invocation_id,
+                outcome: open_surface_outcome(session, false, "plugin page"),
+            },
+            Instant::now(),
+        );
+        assert!(st.routes.is_empty(), "进入插件页时搜索阶段结果应清空");
+
+        let actions = st.update_at(PanelEvent::SurfaceBack, Instant::now());
+        assert!(st.visible, "退出插件页不隐藏面板");
+        assert_eq!(st.routes.len(), 1, "窗口期内应恢复进入前的结果");
+        assert_eq!(st.query, "abc");
+        assert!(actions.contains(&PanelAction::SendToHost(UiToHost::SurfaceClosed {
+            session_id: session,
+        })));
+        assert_eq!(st.surface_session(), None);
+    }
+
+    #[test]
+    fn surface_back_clears_after_autoclear_expired() {
+        let mut st = visible_manual_panel();
+        st.routes = vec![action_route("demo.one", "One", 1.0)];
+        st.selection.set_total(1);
+        st.set_autoclear(Duration::from_millis(1));
+        let invocation_id = InvocationId::new();
+        st.active_invocation = Some(invocation_id);
+        let session = SurfaceSessionId::new();
+        let entered = Instant::now();
+
+        st.update_at(
+            PanelEvent::InvocationCompleted {
+                invocation_id,
+                outcome: open_surface_outcome(session, false, "plugin page"),
+            },
+            entered,
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        st.update_at(PanelEvent::SurfaceBack, Instant::now());
+
+        assert!(st.routes.is_empty(), "超过 autoclear 窗口应保持清空");
+        assert!(st.query.is_empty());
+    }
+
+    #[test]
+    fn surface_back_keeps_input_for_surface_with_search() {
+        let session = SurfaceSessionId::new();
+        let mut st = state_in_surface_search(session);
+        st.query = "kept".into();
+        st.set_autoclear(Duration::from_millis(1));
+        let actions = st.update_at(PanelEvent::SurfaceBack, Instant::now());
+        assert_eq!(st.query, "kept", "needs_search=true 的 Surface 退出保留输入");
+        assert!(actions.contains(&PanelAction::SendToHost(UiToHost::SurfaceClosed {
+            session_id: session,
+        })));
     }
 
     /// 构造一个「面板可见且有进行中调用」的状态。
