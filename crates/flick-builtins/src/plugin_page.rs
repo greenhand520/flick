@@ -190,7 +190,6 @@ impl ActionHandler for OpenPageHandler {
         let contrib = contributions(&ctx, &plugin_id)?;
         Ok(ActionOutcome::open_surface_with_params(
             PLUGIN_PAGE_SURFACE_ID,
-            overview_content(&contrib),
             page_params(&contrib),
         ))
     }
@@ -218,10 +217,12 @@ impl ActionHandler for BrowsePageHandler {
     ) -> Result<ActionOutcome, ActionError> {
         let plugin_id = requested_plugin_id(&request)?;
         let contrib = contributions(&ctx, &plugin_id)?;
+        let mut params = page_params(&contrib);
+        // `mode=browse` 让 Surface 处理器渲染「仅动作」视图。
+        params.insert("mode".to_string(), "browse".to_string());
         Ok(ActionOutcome::open_surface_with_params(
             PLUGIN_PAGE_SURFACE_ID,
-            browse_content(&contrib),
-            page_params(&contrib),
+            params,
         ))
     }
 }
