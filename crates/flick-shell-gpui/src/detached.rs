@@ -133,6 +133,8 @@ pub struct DetachedSurfaceView {
     session_id: SurfaceSessionId,
     needs_search: bool,
     theme: ThemeMode,
+    /// 宿主主题快照；原生 Surface 首次创建与主题切换时读取。
+    pub surface_theme: flick_domain::ThemeMode,
     focus: FocusHandle,
     /// 搜索框（仅 `needs_search` 时建立），其 Change → SearchChanged，
     /// Enter → Submitted{node_id:"__search__"}。
@@ -161,6 +163,7 @@ impl DetachedSurfaceView {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
+        let surface_theme = theme.into();
         let mut widget_subs: Vec<Subscription> = Vec::new();
         let search_input = if needs_search {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索"));
@@ -194,6 +197,7 @@ impl DetachedSurfaceView {
             session_id,
             needs_search,
             theme,
+            surface_theme,
             focus,
             search_input,
             surface_tx,
@@ -284,6 +288,7 @@ impl DetachedSurfaceView {
     /// 主题广播：更新配色并请求重绘。
     pub fn set_theme(&mut self, theme: ThemeMode, cx: &mut Context<Self>) {
         self.theme = theme;
+        self.surface_theme = theme.into();
         cx.notify();
     }
 

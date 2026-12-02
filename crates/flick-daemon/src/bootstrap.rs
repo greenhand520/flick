@@ -751,6 +751,7 @@ impl SettingSecretReader for SettingsAdapter {
 /// 任务在 `cancel` 触发或广播通道关闭时退出。
 pub fn spawn_settings_forwarder(
     service: Arc<SettingsService>,
+    runtime: Arc<ActionRuntime>,
     host_tx: mpsc::UnboundedSender<HostToUi>,
     cancel: CancellationToken,
     // 唤出快捷键变化时通知调用方重绑（`notify_one`，不阻塞）。
@@ -782,6 +783,7 @@ pub fn spawn_settings_forwarder(
                         if theme != last_theme {
                             last_theme = theme;
                             if let Some(mode) = theme {
+                                runtime.set_theme(mode.into());
                                 let _ = host_tx.send(HostToUi::ThemeChanged { mode: mode.into() });
                             }
                         }
@@ -1564,8 +1566,10 @@ mod init_settings_tests {
 
         let (tx, mut rx) = mpsc::unbounded_channel::<HostToUi>();
         let cancel = CancellationToken::new();
+        let runtime = Arc::new(ActionRuntime::default());
         let worker = spawn_settings_forwarder(
             Arc::clone(&service),
+            Arc::clone(&runtime),
             tx,
             cancel.clone(),
             Arc::new(tokio::sync::Notify::new()),
@@ -1586,6 +1590,8 @@ mod init_settings_tests {
             }
             other => panic!("Expected ThemeChanged, actually {other:?}"),
         }
+        // 转发器同时把主题写入运行时，后续新建的插件上下文才能读到。
+        assert_eq!(runtime.theme(), flick_domain::ThemeMode::Light);
 
         // 上限变化 → SettingsChanged(core) 之后跟 ResultLimitChanged。
         let limit_key = SettingKey::new(SettingNamespace::Core, "search.result_limit");
@@ -1794,6 +1800,7 @@ mod init_settings_tests {
         let cancel = CancellationToken::new();
         let worker = spawn_settings_forwarder(
             Arc::clone(&service),
+            Arc::new(ActionRuntime::default()),
             tx,
             cancel.clone(),
             Arc::new(tokio::sync::Notify::new()),
