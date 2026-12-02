@@ -192,6 +192,132 @@ fn detect_target(
     (None, SelectionSource::Fallback, notes)
 }
 
+/// 读取一个清单目录下所有 json 的 `ICD.library_path`，按文件路径排序保证确定性。
+fn manifest_library_paths(dir: &Path) -> Vec<(std::path::PathBuf, String)> {
+    let mut result = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return result;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        if let Some(library_path) = value
+            .get("ICD")
+            .and_then(|icd| icd.get("library_path"))
+            .and_then(|v| v.as_str())
+        {
+            result.push((path, library_path.to_string()));
+        }
+    }
+    result.sort_by(|a, b| a.0.cmp(&b.0));
+    result
+}
+
+/// Vulkan 清单按厂商匹配（AMD 的库名可能含 radeon 或 amd）。
+fn vulkan_matches(library_path: &str, vendor: GpuVendor) -> bool {
+    let lower = library_path.to_ascii_lowercase();
+    match vendor {
+        GpuVendor::Amd => lower.contains("radeon") || lower.contains("amd"),
+        GpuVendor::Nvidia => lower.contains("nvidia"),
+        GpuVendor::Intel => lower.contains("intel"),
+    }
+}
+
+/// EGL 厂商库按厂商匹配（AMD/Intel 共用 mesa）。
+fn egl_matches(library_path: &str, vendor: GpuVendor) -> bool {
+    let lower = library_path.to_ascii_lowercase();
+    match vendor {
+        GpuVendor::Amd | GpuVendor::Intel => lower.contains("mesa"),
+        GpuVendor::Nvidia => lower.contains("nvidia"),
+    }
+}
+
+/// 为指定厂商拼出最小环境变量；找不到 Vulkan 清单则返回 None（调用方需回退）。
+fn build_env(
+    vendor: GpuVendor,
+    icd_dir: &Path,
+    egl_dir: &Path,
+    notes: &mut Vec<String>,
+) -> Option<Vec<(String, String)>> {
+    let vulkan: Vec<String> = manifest_library_paths(icd_dir)
+        .into_iter()
+        .filter(|(_, lib)| vulkan_matches(lib, vendor))
+        .map(|(path, _)| path.to_string_lossy().to_string())
+        .collect();
+    if vulkan.is_empty() {
+        notes.push(format!("no vulkan icd found for {}", vendor.name()));
+        return None;
+    }
+    let joined = vulkan.join(":");
+    let mut env = vec![
+        ("VK_DRIVER_FILES".to_string(), joined.clone()),
+        ("VK_ICD_FILENAMES".to_string(), joined),
+    ];
+    let egl: Vec<String> = manifest_library_paths(egl_dir)
+        .into_iter()
+        .filter(|(_, lib)| egl_matches(lib, vendor))
+        .map(|(path, _)| path.to_string_lossy().to_string())
+        .collect();
+    if !egl.is_empty() {
+        env.push(("__EGL_VENDOR_LIBRARY_FILENAMES".to_string(), egl.join(":")));
+    }
+    let glx = match vendor {
+        GpuVendor::Amd | GpuVendor::Intel => "mesa",
+        GpuVendor::Nvidia => "nvidia",
+    };
+    env.push(("__GLX_VENDOR_LIBRARY_NAME".to_string(), glx.to_string()));
+    Some(env)
+}
+
+/// 判断是否被环境变量显式关闭（`FLICK_GPU_VENDOR=all` 或 `FLICK_GPU_SELECT=0`）。
+fn selection_disabled(override_vendor: Option<&str>, select: Option<&str>) -> bool {
+    matches!(override_vendor, Some("all")) || matches!(select, Some("0"))
+}
+
+/// 纯函数：读目录判定目标厂商并拼出环境变量，不产生副作用。
+fn plan_selection(
+    drm_root: &Path,
+    icd_dir: &Path,
+    egl_dir: &Path,
+    override_vendor: Option<&str>,
+) -> GpuSelection {
+    let cards = read_cards(drm_root);
+    let (vendor, source, mut notes) = detect_target(&cards, override_vendor);
+    let mut selection = GpuSelection {
+        vendor,
+        source,
+        applied: false,
+        notes: Vec::new(),
+        env: Vec::new(),
+    };
+    let Some(vendor) = vendor else {
+        selection.notes = notes;
+        return selection;
+    };
+    match build_env(vendor, icd_dir, egl_dir, &mut notes) {
+        Some(env) => {
+            selection.applied = true;
+            selection.env = env;
+            selection.notes = notes;
+            selection
+        }
+        None => {
+            selection.vendor = None;
+            selection.source = SelectionSource::Fallback;
+            selection.notes = notes;
+            selection
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,5 +418,80 @@ mod tests {
         let (vendor, source, _) = detect_target(&cards, Some("nvidia"));
         assert_eq!(vendor, Some(GpuVendor::Nvidia));
         assert_eq!(source, SelectionSource::Override);
+    }
+
+    fn make_icd(dir: &Path, file: &str, library_path: &str) {
+        write(
+            &dir.join(file),
+            &format!("{{\"file_format_version\":\"1.0.1\",\"ICD\":{{\"library_path\":\"{library_path}\"}}}}"),
+        );
+    }
+
+    #[test]
+    fn plan_sets_vulkan_and_glx_for_amd() {
+        let root = scratch("plan-amd");
+        let drm = root.join("drm");
+        let icd = root.join("icd.d");
+        let egl = root.join("egl_vendor.d");
+        make_card(&drm, "card0", "0x10de", None, 0);
+        make_card(&drm, "card1", "0x1002", Some((536_870_912, 16_391_151_616)), 1);
+        make_icd(&icd, "radeon_icd.json", "libvulkan_radeon.so");
+        make_icd(&icd, "nvidia_icd.json", "libGLX_nvidia.so.0");
+        make_icd(&egl, "50_mesa.json", "libEGL_mesa.so.0");
+        make_icd(&egl, "10_nvidia.json", "libEGL_nvidia.so.0");
+
+        let selection = plan_selection(&drm, &icd, &egl, None);
+        assert!(selection.applied);
+        assert_eq!(selection.vendor, Some(GpuVendor::Amd));
+        let get = |key: &str| {
+            selection
+                .env
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.clone())
+        };
+        assert!(get("VK_DRIVER_FILES").unwrap().ends_with("radeon_icd.json"));
+        assert!(get("VK_ICD_FILENAMES").unwrap().ends_with("radeon_icd.json"));
+        assert!(get("__EGL_VENDOR_LIBRARY_FILENAMES").unwrap().ends_with("50_mesa.json"));
+        assert_eq!(get("__GLX_VENDOR_LIBRARY_NAME").as_deref(), Some("mesa"));
+    }
+
+    #[test]
+    fn missing_vulkan_listing_falls_back() {
+        let root = scratch("plan-missing");
+        let drm = root.join("drm");
+        let icd = root.join("icd.d");
+        let egl = root.join("egl_vendor.d");
+        make_card(&drm, "card0", "0x10de", None, 0);
+        make_card(&drm, "card1", "0x1002", Some((536_870_912, 16_391_151_616)), 1);
+        make_icd(&icd, "nvidia_icd.json", "libGLX_nvidia.so.0");
+
+        let selection = plan_selection(&drm, &icd, &egl, None);
+        assert!(!selection.applied);
+        assert!(selection.env.is_empty());
+        assert_eq!(selection.source, SelectionSource::Fallback);
+        assert_eq!(selection.vendor, None);
+    }
+
+    #[test]
+    fn single_gpu_produces_no_env() {
+        let root = scratch("plan-single");
+        let drm = root.join("drm");
+        let icd = root.join("icd.d");
+        let egl = root.join("egl_vendor.d");
+        make_card(&drm, "card0", "0x1002", Some((536_870_912, 16_391_151_616)), 1);
+        make_icd(&icd, "radeon_icd.json", "libvulkan_radeon.so");
+
+        let selection = plan_selection(&drm, &icd, &egl, None);
+        assert!(!selection.applied);
+        assert!(selection.env.is_empty());
+    }
+
+    #[test]
+    fn explicit_disable() {
+        assert!(selection_disabled(Some("all"), None));
+        assert!(selection_disabled(None, Some("0")));
+        assert!(!selection_disabled(None, None));
+        assert!(!selection_disabled(Some("amd"), None));
     }
 }
