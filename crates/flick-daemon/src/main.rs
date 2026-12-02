@@ -289,6 +289,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                     bootstrap::spawn_retention_worker(Arc::clone(service), lifecycle.token());
                     bootstrap::spawn_settings_forwarder(
                         Arc::clone(service),
+                        Arc::clone(&runtime),
                         host_event_tx.clone(),
                         lifecycle.token(),
                         Arc::clone(&rebind_notify),

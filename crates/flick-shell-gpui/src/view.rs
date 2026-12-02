@@ -235,6 +235,12 @@ impl AppView {
     /// 主题广播入口：更新本地主题并重绘（由应用级泵调用）。
     pub fn set_theme(&mut self, theme: ThemeMode, cx: &mut Context<Self>) {
         self.state.theme = theme;
+        if let Some((_, native)) = self.native.as_ref() {
+            if let Some(apply) = native.apply_theme.as_ref() {
+                let style = crate::detached::surface_style(theme);
+                apply(cx, theme.into(), &style);
+            }
+        }
         cx.notify();
     }
 
