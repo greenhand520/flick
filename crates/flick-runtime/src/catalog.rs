@@ -143,6 +143,7 @@ mod tests {
             trigger: None,
             debounce_ms: 0,
             max_results: 10,
+            result_view: flick_domain::SearchResultView::Grid,
         }
     }
 

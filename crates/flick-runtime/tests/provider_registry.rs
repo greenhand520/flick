@@ -8,6 +8,7 @@ use flick_domain::{
     DependencyRequirement, InputContext, InputSource, PluginCatalog, PluginContext,
     PluginDependency, PluginKind, PluginManifest, PluginProfile, QueryGeneration,
     SearchInputSnapshot, SearchProvider, SearchProviderDescriptor, SearchResult,
+    SearchResultView,
 };
 use flick_runtime::{ActionHandler, ActionRuntime, ActionSpec, Plugin};
 
@@ -44,6 +45,7 @@ impl TestProvider {
                 trigger: None,
                 debounce_ms: 0,
                 max_results: 10,
+                result_view: SearchResultView::Grid,
             },
             rows,
             delay: std::time::Duration::ZERO,
@@ -94,6 +96,7 @@ impl SearchProvider for TestProvider {
                 highlight: None,
                 execution: None,
                 facet: None,
+                source: None,
             })
             .collect()
     }

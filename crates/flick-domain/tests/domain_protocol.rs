@@ -253,6 +253,7 @@ fn execution_results_event_carries_generation_and_items() {
             highlight: None,
             execution: None,
             facet: None,
+            source: None,
         }],
     };
     let json = serde_json::to_string(&message).unwrap();

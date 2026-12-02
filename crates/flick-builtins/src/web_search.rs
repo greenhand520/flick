@@ -145,6 +145,7 @@ impl Default for WebSearchProvider {
                 trigger: Some("duck".into()),
                 debounce_ms: 300,
                 max_results: 8,
+                result_view: flick_domain::SearchResultView::Grid,
             },
         }
     }
@@ -175,6 +176,7 @@ impl SearchProvider for WebSearchProvider {
             highlight: None,
             execution: None,
             facet: None,
+            source: None,
         }]
     }
 }

@@ -105,7 +105,7 @@ impl ProviderRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flick_domain::{InputSource, SearchInputSnapshot, SearchResult};
+    use flick_domain::{InputSource, SearchInputSnapshot, SearchResult, SearchResultView};
 
     /// 固定返回空结果、可指定 trigger 的最小 Provider。
     struct StubProvider {
@@ -121,6 +121,7 @@ mod tests {
                     trigger: trigger.map(|value| value.to_string()),
                     debounce_ms: 0,
                     max_results: 10,
+                    result_view: SearchResultView::Grid,
                 },
             }
         }
