@@ -442,10 +442,6 @@ pub fn search_disabled(state: &AppState) -> bool {
     }
 }
 
-/// 「最近使用」一行的高度（逻辑像素）；`show_recent` 为假或列表为空时不占高度。
-/// 最近使用方块入口的行高（方块 56 + 上下留白）。
-pub const RECENT_TILE_ROW_HEIGHT: f32 = 72.0;
-
 /// 附件 chip 行固定高度（文件/图片存在时占用）。
 pub const ATTACHMENT_ROW_HEIGHT: f32 = 24.0;
 /// 剪贴板图片预览的最大高度（逻辑像素）；宽度在 view 层按 96 等比布局。
@@ -462,54 +458,61 @@ pub(crate) fn attachment_height(panel: &PanelState) -> f32 {
     }
 }
 
-/// 由内容计算逻辑窗口尺寸（宽, 高）。修复 iced 缺陷 #2/#4 的核心公式。
+/// 由内容计算逻辑窗口尺寸（宽, 高）。
 ///
-/// 主页视图高度固定（不随导航页与内容变化）；搜索视图沿用搜索框 / 结果 /
-/// Surface 的口径。
+/// 用 `None` 的视口上限时退回 `panel_max_height`，供旧测试与 Surface/主页路径使用。
 pub fn desired_size(state: &AppState, m: &Metrics) -> (f32, f32) {
+    desired_size_with_limit(state, m, None)
+}
+
+/// 由内容计算逻辑窗口尺寸，并允许搜索视图按真实视口收紧最大高度。
+pub fn desired_size_with_limit(
+    state: &AppState,
+    m: &Metrics,
+    search_max: Option<f32>,
+) -> (f32, f32) {
     if state.view == PanelView::Home {
         return (m.width, home_height(m));
     }
     let panel = &state.panel;
     let attachments_h = attachment_height(panel);
-    // 「最近使用」一行只在搜索视图、开关打开且有数据时占高度。
-    let recent_h = if state.show_recent
-        && !state.recent.is_empty()
-        && active_surface(&state.panel).is_none()
-    {
-        RECENT_TILE_ROW_HEIGHT
-    } else {
-        0.0
-    };
     // Surface 优先：内容即当前动作的输出视图，替换结果列表。
     if let Some(surface) = active_surface(panel) {
         let content_h = estimate_height(surface, &SurfaceStyle::default());
-        // 统一搜索框之后，Surface 无论 `needs_search` 与否都保留一行输入高度，
-        // 只是 `needs_search=false` 时输入框禁用（见 view.rs 的搜索行渲染）。
         let input_h = m.input_height;
         let height =
-            (input_h + recent_h + m.content_gap + content_h + m.padding_bottom + attachments_h)
+            (input_h + m.content_gap + content_h + m.padding_bottom + attachments_h)
                 .min(m.panel_max_height);
-        return (m.width, height.max(input_h + recent_h + attachments_h));
+        return (m.width, height.max(input_h + attachments_h));
     }
+
     let has_results = !(panel.routes.is_empty() && panel.last_outcome.is_none());
+    let sections = crate::search_layout::build_result_sections(&panel.routes);
     let results_h = if has_results {
-        let rows = panel.routes.len().max(1) as f32;
-        let raw = rows * m.row_height + (rows - 1.0) * m.row_gap;
-        raw.min(m.results_max_height)
+        if sections.is_empty() {
+            m.row_height
+        } else {
+            crate::search_layout::sections_height(&sections, m)
+        }
+    } else {
+        0.0
+    };
+    // 有结果时隐藏「最近使用」；空查询才显示该小节。
+    let recent_h = if state.show_recent && !state.recent.is_empty() && !has_results {
+        crate::search_layout::recent_section_height(state.recent.len(), m)
     } else {
         0.0
     };
     let gap = if results_h > 0.0 { m.content_gap } else { 0.0 };
-    // 附件行（文件/图片）也需要底部内边距，否则 chip 会贴住面板底边。
     let bottom = if results_h > 0.0 || attachments_h > 0.0 {
         m.padding_bottom
     } else {
         0.0
     };
-    let height = (m.input_height + recent_h + gap + results_h + bottom + attachments_h)
-        .min(m.panel_max_height);
-    (m.width, height.max(m.input_height + recent_h + attachments_h + bottom))
+    let max_h = search_max.unwrap_or(m.panel_max_height);
+    let height = (m.input_height + recent_h + gap + results_h + bottom + attachments_h).min(max_h);
+    let minimum = (m.input_height + recent_h + attachments_h).min(max_h);
+    (m.width, height.max(minimum))
 }
 
 #[cfg(test)]
@@ -524,9 +527,52 @@ mod tests {
     }
 
     #[test]
-    fn recent_tiles_are_square_and_taller_than_old_row() {
-        assert_eq!(crate::app::RECENT_TILE_ROW_HEIGHT, 72.0);
-        assert!(crate::app::RECENT_TILE_ROW_HEIGHT > 56.0);
+    fn recent_section_adds_one_tile_row_with_header() {
+        let mut s = state();
+        s.recent = vec![flick_domain::RecentEntry {
+            action_id: ActionId::from_static("demo.action.v1.run"),
+            title: "Demo".into(),
+            plugin_id: "demo.plugin".into(),
+            plugin_name: "Demo".into(),
+            plugin_icon: None,
+            used_at_secs: 1,
+        }];
+        let (_, h) = desired_size(&s, &Metrics::default());
+        // 输入 64 + 「最近使用」tag(24) + 间距(8) + 方块行(56)
+        assert_eq!(h, 64.0 + 24.0 + 8.0 + 56.0);
+    }
+
+    #[test]
+    fn results_are_laid_out_as_grid_rows() {
+        let mut s = state();
+        s.panel.routes = (0..23)
+            .map(|i| {
+                flick_search::project_route_item(&RouteItem::action(
+                    ActionId::new(format!("a{i}")).unwrap(),
+                    format!("T{i}"),
+                    1.0,
+                ))
+            })
+            .collect();
+        let (_, h) = desired_size(&s, &Metrics::default());
+        // 23 条按 11 列排成 3 行(192)，加「搜索结果」tag(24+8)、输入(64)、间距(8)、底距(12)。
+        assert_eq!(h, 64.0 + 8.0 + 32.0 + 192.0 + 12.0);
+    }
+
+    #[test]
+    fn search_viewport_limit_clamps_window_height() {
+        let mut s = state();
+        s.panel.routes = (0..200)
+            .map(|i| {
+                flick_search::project_route_item(&RouteItem::action(
+                    ActionId::new(format!("a{i}")).unwrap(),
+                    format!("T{i}"),
+                    1.0,
+                ))
+            })
+            .collect();
+        let (_, h) = desired_size_with_limit(&s, &Metrics::default(), Some(300.0));
+        assert_eq!(h, 300.0);
     }
 
     #[test]
@@ -627,7 +673,7 @@ mod tests {
     #[test]
     fn desired_size_clamps_to_max_height() {
         let mut s = state();
-        s.panel.routes = (0..20)
+        s.panel.routes = (0..200)
             .map(|i| {
                 flick_search::project_route_item(&RouteItem::action(
                     ActionId::new(format!("a{i}")).unwrap(),

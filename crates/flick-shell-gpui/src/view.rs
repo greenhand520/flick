@@ -30,7 +30,7 @@ use gpui_kit::component::{Icon, IconName, Sizable};
 use gpui_kit::*;
 use tokio::sync::mpsc;
 
-use crate::app::{AppState, DEBOUNCE_MILLIS, DetachPayload, Effect, UiEvent, desired_size};
+use crate::app::{AppState, DEBOUNCE_MILLIS, DetachPayload, Effect, UiEvent};
 use crate::clipboard_watch::ClipboardWatch;
 use crate::home::{
     HOME_ABOUT_ROW_HEIGHT, HOME_ACTION_ROW_HEIGHT, HOME_BAR_ROW_HEIGHT, HOME_CHART_HEIGHT,
@@ -56,6 +56,8 @@ actions!(
 pub struct AppView {
     state: AppState,
     metrics: Metrics,
+    /// 创建窗口时的显示器逻辑高度；用于把搜索结果视图限制在屏幕内。
+    search_viewport_height: f32,
     input: Entity<InputState>,
     focus: FocusHandle,
     /// 输入框自身的焦点句柄（打开即聚焦 / 失焦隐藏 / 重新显示时再聚焦）。
@@ -182,9 +184,11 @@ impl AppView {
         app_state.panel.set_autoclear(config.autoclear);
         app_state.show_recent = config.show_recent;
         app_state.autopaste = config.autopaste;
+        let search_viewport_height = f32::from(window.viewport_size().height);
         let mut view = Self {
             state: app_state,
             metrics: Metrics::default(),
+            search_viewport_height,
             input,
             focus,
             input_focus: input_focus.clone(),
@@ -651,7 +655,10 @@ impl Render for AppView {
             });
 
         let (ui, _metrics) = theme::resolve(self.state.theme);
-        let (_, target_h) = desired_size(&self.state, &self.metrics);
+        let search_max =
+            crate::search_layout::search_max_height(self.search_viewport_height);
+        let (_, target_h) =
+            crate::app::desired_size_with_limit(&self.state, &self.metrics, Some(search_max));
         // 窗口与面板等大（不再留 1px 透明边），避免出现一圈「透明边框」。
         let panel_h = target_h;
         let has_body = crate::app::active_surface(&self.state.panel).is_some()
@@ -1592,7 +1599,7 @@ impl AppView {
         let mut row = div()
             .id("flick-recent-row")
             .w_full()
-            .h(px(crate::app::RECENT_TILE_ROW_HEIGHT))
+            .h(px(crate::search_layout::RESULT_TILE_SIZE))
             .flex()
             .items_center()
             .gap(px(8.0))
