@@ -7,8 +7,8 @@ use rusqlite::Connection;
 use crate::error::DataError;
 
 /// 当前程序支持的数据库 schema 版本。
-/// 当前数据库结构版本。v2 增加步进/单位列与使用统计表。
-pub const SCHEMA_VERSION: i64 = 2;
+/// 当前数据库结构版本。v2 增加步进/单位列与使用统计表；v3 增加插件命名空间 KV 表。
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// 打开连接后需要统一设置的 PRAGMA（见设计文档 §7.2 / §10.1）。
 pub fn apply_pragmas(conn: &Connection) -> Result<(), DataError> {
@@ -96,6 +96,17 @@ CREATE TABLE IF NOT EXISTS action_usage (
 );
 ";
 
+/// v3 迁移：插件命名空间键值表。
+const MIGRATION_V3: &str = "
+CREATE TABLE IF NOT EXISTS plugin_kv (
+    plugin_id      TEXT NOT NULL,
+    key            TEXT NOT NULL,
+    value_json     TEXT NOT NULL,
+    updated_at_secs INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (plugin_id, key)
+);
+";
+
 /// 迁移数据库到 [`SCHEMA_VERSION`]。
 pub fn migrate(conn: &Connection) -> Result<(), DataError> {
     let current: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -107,6 +118,9 @@ pub fn migrate(conn: &Connection) -> Result<(), DataError> {
     }
     if current < 2 {
         conn.execute_batch(MIGRATION_V2)?;
+    }
+    if current < 3 {
+        conn.execute_batch(MIGRATION_V3)?;
     }
     if current < SCHEMA_VERSION {
         conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
