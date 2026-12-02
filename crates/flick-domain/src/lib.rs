@@ -1,11 +1,12 @@
 //! `flick-domain` — Flick 运行时的核心领域类型。
 //!
 //! 本 crate 包含 UI、CLI、Runtime 和 IPC 层共享的
-//! 与框架无关的类型。它不依赖 Iced、Portal、D-Bus、SQLite、
-//! Tokio（`ActionContext` 中的 `CancellationToken` 除外）、XDG、systemd、
-//! 或 Unix Socket。
+//! 与框架无关的类型。它不依赖 GPUI、Portal、D-Bus、SQLite、Tokio、
+//! XDG、systemd 或 Unix Socket；取消能力通过 [`cancellation::Cancellation`]
+//! 抽象暴露，具体实现由宿主注入。
 
 pub mod action;
+pub mod cancellation;
 pub mod capability;
 pub mod catalog;
 pub mod descriptor;
@@ -35,6 +36,7 @@ pub const APP_ID: &str = "io.github.greenhand520.Flick";
 
 // 为方便使用，在 crate 根目录重新导出关键类型。
 pub use action::PluginContext;
+pub use cancellation::{Cancellation, Uncancelable, uncancelable};
 pub use action::{
     ActionDescriptor, ActionInput, ActionOutcome, ActionRequest, ActionVisibility,
     ConcurrencyPolicy, Deadline, FileInput, FileRef, ImageData, InputType, OutputType,

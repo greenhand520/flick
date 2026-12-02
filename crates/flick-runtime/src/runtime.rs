@@ -15,6 +15,24 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
+/// 把 tokio 的取消令牌适配为领域层的取消句柄。
+struct TokioCancellation(tokio_util::sync::CancellationToken);
+
+#[async_trait::async_trait]
+impl flick_domain::Cancellation for TokioCancellation {
+    fn cancel(&self) {
+        self.0.cancel();
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled()
+    }
+
+    async fn cancelled(&self) {
+        self.0.cancelled().await;
+    }
+}
+
 /// 搜索阶段单个 Action 最多展开多少条执行项（设计文档 §7.4 / §9 约束 8）。
 pub const MAX_EXECUTION_ITEMS_PER_ACTION: usize = 20;
 
@@ -298,7 +316,7 @@ impl ActionRuntime {
     fn context_with(&self, cancellation: CancellationToken, plugin_id: &str) -> PluginContext {
         let settings = self.snapshot_for(plugin_id);
         let mut context = PluginContext::new(
-            cancellation,
+            Arc::new(TokioCancellation(cancellation)),
             Arc::clone(&self.host_info),
             settings,
             plugin_id,
@@ -880,7 +898,7 @@ impl InvocationCore {
             None => ConfigSnapshot::empty(),
         };
         let mut ctx = PluginContext::new(
-            token.clone(),
+            Arc::new(TokioCancellation(token.clone())),
             Arc::clone(&self.host_info),
             settings,
             &plugin_id,

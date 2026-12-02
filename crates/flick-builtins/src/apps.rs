@@ -666,7 +666,7 @@ mod tests {
 
     fn test_ctx() -> PluginContext {
         PluginContext::new(
-            tokio_util::sync::CancellationToken::new(),
+            flick_domain::uncancelable(),
             Arc::new(HostInfo::default()),
             ConfigSnapshot::empty(),
             "flick.builtin.apps",
