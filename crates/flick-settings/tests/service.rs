@@ -72,18 +72,18 @@ fn set_get_and_list_round_trip() {
         .unwrap();
     let limit = SettingKey::new(SettingNamespace::Core, "search.result_limit");
 
-    // 35 不在 [5, 30] 的合法区间内，改用区间内的 25（同时落在步进 5 的网格上）。
-    let revision = settings.set(&limit, SettingValue::Integer(25)).unwrap();
+    // 结果上限合法区间是 [8, 40]、步进 8，因此取 24。
+    let revision = settings.set(&limit, SettingValue::Integer(24)).unwrap();
     assert_eq!(revision, 1);
     assert_eq!(
         settings.get(&limit).unwrap(),
-        Some(SettingValue::Integer(25))
+        Some(SettingValue::Integer(24))
     );
     let snapshot = settings.list("core").unwrap();
     assert_eq!(snapshot.revision, 1);
     assert_eq!(
         snapshot.get("search.result_limit"),
-        Some(&SettingValue::Integer(25))
+        Some(&SettingValue::Integer(24))
     );
 }
 

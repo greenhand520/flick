@@ -16,7 +16,7 @@ use flick_search::merge_execution_results;
 /// 结果区默认展示条数上限（与核心设置 `search.result_limit` 的声明默认值一致）。
 ///
 /// 外壳启动时会用 [`PanelState::set_result_limit`] 覆盖为设置系统中的实际值。
-pub const DEFAULT_RESULT_LIMIT: usize = 20;
+pub const DEFAULT_RESULT_LIMIT: usize = 16;
 
 /// [`PanelState`] 接受的事件。
 #[derive(Debug, Clone)]
