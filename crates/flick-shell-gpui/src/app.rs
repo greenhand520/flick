@@ -554,9 +554,12 @@ mod tests {
                 ))
             })
             .collect();
-        let (_, h) = desired_size(&s, &Metrics::default());
-        // 23 条按最多 10 列排成 3 行(192)，加「搜索结果」tag(24+8)、输入(64)、间距(8)、底距(12)。
-        assert_eq!(h, 64.0 + 8.0 + 32.0 + 192.0 + 12.0);
+        let metrics = Metrics::default();
+        let (_, h) = desired_size(&s, &metrics);
+        // 23 条按最多 10 列排成 3 行；方块边长按 800 宽与 12px 列间距反算为 66.8。
+        let tile = crate::search_layout::grid_tile_size(&metrics, 10);
+        let expected = 64.0 + 8.0 + 32.0 + (3.0 * tile + 2.0 * metrics.row_gap) + 12.0;
+        assert!((h - expected).abs() < 0.001);
     }
 
     #[test]

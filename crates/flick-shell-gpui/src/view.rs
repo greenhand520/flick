@@ -1555,7 +1555,7 @@ impl AppView {
         }
     }
 
-    /// 渲染聚合模式（Grid）：56×56 方块，图标在上、名称在下。
+    /// 渲染聚合模式（Grid）：方块按面板宽度均分，图标在上、名称在下。
     fn render_result_grid(
         &self,
         section: &crate::search_layout::ResultSection,
@@ -1563,24 +1563,39 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let anchor = section.positions.first().copied().unwrap_or(0);
+        let columns = crate::search_layout::tile_columns(&self.metrics);
+        let column_gap = crate::search_layout::grid_column_gap(&self.metrics, columns);
+        let tile_size = crate::search_layout::grid_tile_size(&self.metrics, columns);
+        let entries: Vec<_> = section
+            .items
+            .iter()
+            .zip(section.positions.iter().copied())
+            .collect();
         let mut grid = div()
             .id(format!("flick-result-grid-{anchor}"))
             .w_full()
             .flex()
-            .flex_wrap()
+            .flex_col()
             .gap(px(self.metrics.row_gap))
             .px(px(self.metrics.padding_h));
-        for (item, position) in section.items.iter().zip(section.positions.iter().copied()) {
-            grid = grid.child(self.render_result_tile(item, position, ui, cx));
+        // 显式按列数切行：flex_wrap 会按宽度“能塞几个塞几个”，无法保证真正的 10 列。
+        // 行不强制 w_full，避免 GPUI 在尾部再计入一次 gap 而把最后一个方块顶出右边缘。
+        for row_entries in entries.chunks(columns.max(1)) {
+            let mut row = div().flex().gap(px(column_gap));
+            for &(item, position) in row_entries {
+                row = row.child(self.render_result_tile(item, position, tile_size, ui, cx));
+            }
+            grid = grid.child(row);
         }
         grid.into_any_element()
     }
 
-    /// 渲染单个 56×56 方块。
+    /// 渲染单个网格方块；`size` 为按面板宽度反算出的边长，保持宽高一致。
     fn render_result_tile(
         &self,
         item: &flick_domain::SearchResult,
         index: usize,
+        size: f32,
         ui: &theme::UiTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1593,8 +1608,8 @@ impl AppView {
         let bytes = self.result_icon_bytes(item);
         let mut tile = div()
             .id(format!("flick-result-tile-{}", item.id))
-            .w(px(crate::search_layout::RESULT_TILE_SIZE))
-            .h(px(crate::search_layout::RESULT_TILE_SIZE))
+            .w(px(size))
+            .h(px(size))
             .flex_none()
             .flex()
             .flex_col()
@@ -1795,7 +1810,7 @@ impl AppView {
         let mut row = div()
             .id("flick-recent-row")
             .w_full()
-            .h(px(crate::search_layout::RESULT_TILE_SIZE))
+            .h(px(crate::search_layout::RECENT_TILE_SIZE))
             .flex()
             .items_center()
             .gap(px(8.0))
@@ -1819,8 +1834,8 @@ impl AppView {
                 .and_then(|key| self.state.icon_cache.get(key).cloned().flatten());
             let mut tile = div()
                 .id(format!("flick-recent-{}", entry.plugin_id))
-                .w(px(56.0))
-                .h(px(56.0))
+                .w(px(crate::search_layout::RECENT_TILE_SIZE))
+                .h(px(crate::search_layout::RECENT_TILE_SIZE))
                 .flex_none()
                 .flex()
                 .flex_col()
