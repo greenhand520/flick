@@ -331,12 +331,19 @@ fn open_detached_window(
     close_tx: mpsc::UnboundedSender<AnyWindowHandle>,
     host_tx: mpsc::UnboundedSender<UiToHost>,
     index: usize,
+    native_surfaces: std::sync::Arc<flick_ui::native::NativeSurfaceRegistry>,
 ) -> Result<AnyWindowHandle, String> {
     let DetachPayload {
         session_id,
         content,
         needs_search,
+        plugin_id,
+        surface_id,
+        params,
     } = payload;
+    let Some(session_id) = session_id else {
+        return Err("detached surface requires a session".to_string());
+    };
     // 位置与尺寸统一由纯函数 `detached_bounds` 计算：基准居中 + 级联，并夹进显示器
     // （越界时回落到规范位置），避免高窗口底边/级联把窗推到屏幕外。
     let (x, y, w, h) = match app.primary_display() {
@@ -385,6 +392,10 @@ fn open_detached_window(
                     session_id,
                     needs_search,
                     theme,
+                    native_surfaces,
+                    plugin_id,
+                    surface_id,
+                    params,
                     close_tx,
                     host_tx,
                     window,
@@ -720,10 +731,13 @@ pub fn run_with_config(
                                         close_tx.clone(),
                                         host_tx_open.clone(),
                                         detach_seq,
+                                        std::sync::Arc::clone(&native_surfaces),
                                     )
                                 }) {
                                     Ok(h) => {
-                                        detached.push((session_id, h));
+                                        if let Some(session_id) = session_id {
+                                            detached.push((session_id, h));
+                                        }
                                         detach_seq += 1;
                                     }
                                     Err(err) => {
