@@ -188,21 +188,14 @@ impl HomeService {
         };
         let outcome = match self.invocation.invoke(request).await {
             InvocationResult::Completed(outcome) => outcome,
-            InvocationResult::SurfaceOpened {
-                session_id,
-                content,
-                needs_search,
-                plugin_id,
-                params,
-            } => ActionOutcome::OpenSurface {
-                // 主页只执行 Action，Surface 分支的 id 由运行时给出，这里留空。
-                surface_id: String::new(),
-                content,
-                session_id: Some(session_id),
-                needs_search,
-                plugin_id,
-                params,
-            },
+            InvocationResult::SurfaceOpened(open) => {
+                // 主页只执行 Action；首开 Surface 与搜索路径走同一个 Host 事件。
+                return HostToUi::SurfaceOpened {
+                    from_session_id: None,
+                    surface_id: open.surface_id.clone(),
+                    open,
+                };
+            }
             InvocationResult::NeedsInput { ui, prefill, .. } => ActionOutcome::NeedsInput {
                 field: ui.label.clone(),
                 label: ui.label,
