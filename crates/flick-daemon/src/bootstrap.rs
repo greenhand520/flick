@@ -1579,13 +1579,13 @@ mod init_settings_tests {
 
         // 上限变化 → SettingsChanged(core) 之后跟 ResultLimitChanged。
         let limit_key = SettingKey::new(SettingNamespace::Core, "search.result_limit");
-        service.set(&limit_key, SettingValue::Integer(5)).unwrap();
+        service.set(&limit_key, SettingValue::Integer(8)).unwrap();
         match rx.recv().await {
             Some(HostToUi::SettingsChanged { namespace }) => assert_eq!(namespace, "core"),
             other => panic!("Expected SettingsChanged, actually {other:?}"),
         }
         match rx.recv().await {
-            Some(HostToUi::ResultLimitChanged { limit }) => assert_eq!(limit, 5),
+            Some(HostToUi::ResultLimitChanged { limit }) => assert_eq!(limit, 8),
             other => panic!("Expected ResultLimitChanged, but actually {other:?}"),
         }
 
@@ -1826,11 +1826,11 @@ mod init_settings_tests {
                 .register_schema(core_schema(), version, version)
                 .unwrap();
             let key = SettingKey::new(SettingNamespace::Core, "search.result_limit");
-            // 结果上限的合法区间是 [5, 30] 且步进 5，所以取 10 而不是 7。
-            service.set(&key, SettingValue::Integer(10)).unwrap();
+            // 结果上限的合法区间是 [8, 40] 且步进 8，所以取 16 而不是 7。
+            service.set(&key, SettingValue::Integer(16)).unwrap();
         }
         let config = shell_config_at(dirs, keys);
-        assert_eq!(config.result_limit, 10);
+        assert_eq!(config.result_limit, 16);
     }
 
     fn adapter_service(temp: &tempfile::TempDir) -> Arc<SettingsService> {

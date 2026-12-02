@@ -392,7 +392,7 @@ mod tests {
         // 非 Accelerator：未落库时回退声明默认值
         assert_eq!(
             entry.values.get("search.result_limit"),
-            Some(&SettingValue::Integer(20))
+            Some(&SettingValue::Integer(16))
         );
         assert_eq!(
             entry.values.get("theme.mode"),
