@@ -144,6 +144,8 @@ pub struct PanelState {
     pub selection: SelectionState,
     pub active_invocation: Option<InvocationId>,
     pub last_outcome: Option<ActionOutcome>,
+    /// 当前打开的 Surface（若在 Surface 会话中）。非 Surface 结果仍放 `last_outcome`。
+    opened_surface: Option<SurfaceOpen>,
     pub runtime_status: RuntimeStatus,
     pub activation_token: Option<String>,
     pub activation_token_applied: bool,
@@ -196,6 +198,7 @@ impl PanelState {
             selection: SelectionState::new(),
             active_invocation: None,
             last_outcome: None,
+            opened_surface: None,
             runtime_status: RuntimeStatus::Running,
             activation_token: None,
             activation_token_applied: false,
@@ -245,32 +248,60 @@ impl PanelState {
         self.surface_search = needs_search;
     }
 
-    /// 从返回栈恢复一个旧的 Surface 会话。
+    /// 进入一个已打开的 Surface 会话（首开与导航共用）。
+    ///
+    /// 除写入 `opened_surface` / `surface_session` / 清空 `active_invocation` 外，
+    /// 还要**接管**原 `on_invocation_completed` 里 `OpenSurface` 分支的全部逻辑：
+    /// 记录 `surface_entered_at`、按 `needs_search` 保存 `pre_surface` 快照，
+    /// 以及在 `needs_search == false` 时清空 query/routes、推进代次、作废防抖。
     pub fn restore_surface(
         &mut self,
-        outcome: ActionOutcome,
+        open: SurfaceOpen,
         query: String,
         surface_search: bool,
+        now: Instant,
     ) {
-        let session_id = match &outcome {
-            ActionOutcome::OpenSurface { session_id, .. } => *session_id,
-            _ => None,
-        };
+        let needs_search = open.needs_search;
         self.query = query;
         self.pending_query.clone_from(&self.query);
         self.input = SearchInputSnapshot::text(self.query.clone(), InputSource::Manual);
-        self.last_outcome = Some(outcome);
-        self.surface_session = session_id;
+        self.opened_surface = Some(open);
+        self.surface_session = self.opened_surface.as_ref().map(|o| o.session_id);
         self.surface_search = surface_search;
+        self.surface_entered_at = Some(now);
+        self.pre_surface = if needs_search {
+            None
+        } else {
+            Some(SurfaceReturn {
+                query: self.query.clone(),
+                pending_query: self.pending_query.clone(),
+                input: self.input.clone(),
+                routes: self.routes.clone(),
+                selection_index: self.selection.index,
+                generation: self.generation,
+            })
+        };
+        if !needs_search {
+            self.query.clear();
+            self.pending_query.clear();
+            self.input = SearchInputSnapshot::text(String::new(), InputSource::Manual);
+            self.routes.clear();
+            self.selection.set_total(0);
+            self.generation = self.generation.next();
+            self.debounce_revision = self.debounce_revision.wrapping_add(1);
+            self.flushed_debounce_revision = None;
+        }
         self.active_invocation = None;
+    }
+
+    /// 当前打开的 Surface（若在 Surface 会话中）。
+    pub fn opened_surface(&self) -> Option<&SurfaceOpen> {
+        self.opened_surface.as_ref()
     }
 
     /// 当前 outcome 对应的 Surface id；没有时为 None。
     pub fn last_outcome_surface_id(&self) -> Option<String> {
-        match &self.last_outcome {
-            Some(ActionOutcome::OpenSurface { surface_id, .. }) => Some(surface_id.clone()),
-            _ => None,
-        }
+        self.opened_surface.as_ref().map(|o| o.surface_id.clone())
     }
 
     pub fn surface_session(&self) -> Option<SurfaceSessionId> {
@@ -353,6 +384,7 @@ impl PanelState {
             self.routes.clear();
             self.selection.set_total(0);
             self.last_outcome = None;
+            self.opened_surface = None;
             // 让宿主按当前输入重新查询，重建本会话的候选（快照与展示保持一致）。
             if self.surface_search {
                 // `surface_search` 为真但会话为空时不发 SurfaceEvent（不硬造 id）。
@@ -454,7 +486,7 @@ impl PanelState {
         let had_search = self.surface_search;
         self.surface_search = false;
         let entered_at = self.surface_entered_at.take();
-        self.last_outcome = None;
+        self.opened_surface = None;
         let actions = vec![PanelAction::SendToHost(UiToHost::SurfaceClosed {
             session_id: session,
         })];
@@ -521,6 +553,7 @@ impl PanelState {
         // 新一次查询的结果会整批替换旧结果（不再跨批次累积），
         // 因此这里保留旧行避免输入过程中结果区闪烁，等新批次到达后覆盖。
         self.last_outcome = None;
+        self.opened_surface = None;
         // 新查询取代旧调用：先请求取消，再清空本地跟踪。
         let mut actions = self.cancel_active_invocation();
         actions.push(PanelAction::StartDebounce {
@@ -551,6 +584,7 @@ impl PanelState {
             self.selection.set_total(0);
         }
         self.last_outcome = None;
+        self.opened_surface = None;
         // 新输入取代旧调用：先请求取消，再清空本地跟踪。
         let mut actions = self.cancel_active_invocation();
         actions.push(PanelAction::StartDebounce {
@@ -724,7 +758,7 @@ impl PanelState {
         &mut self,
         invocation_id: InvocationId,
         outcome: ActionOutcome,
-        now: Instant,
+        _now: Instant,
     ) -> Vec<PanelAction> {
         // 调用可能在新查询或会话过期之后才完成。不要让它
         // 复活过期的结果界面。
@@ -762,46 +796,10 @@ impl PanelState {
             return vec![];
         }
 
-        // 记录/清除 Surface 会话：只有打开 Surface 才进入会话模式。
-        if let ActionOutcome::OpenSurface {
-            session_id,
-            needs_search,
-            ..
-        } = &outcome
-        {
-            self.surface_session = *session_id;
-            self.surface_search = *needs_search;
-            self.surface_entered_at = Some(now);
-            self.pre_surface = if *needs_search {
-                None
-            } else {
-                Some(SurfaceReturn {
-                    query: self.query.clone(),
-                    pending_query: self.pending_query.clone(),
-                    input: self.input.clone(),
-                    routes: self.routes.clone(),
-                    selection_index: self.selection.index,
-                    generation: self.generation,
-                })
-            };
-            if !*needs_search {
-                // `needs_search=false`：已进入插件独立窗口/动作自己的 UI，搜索阶段结束，
-                // 主搜索框必须清空并隐藏，`query/pending_query/routes/selection` 一并清空
-                // （设计文档「输入搜索、路由与结果输出」§7.3 / 决策 15）。
-                self.query.clear();
-                self.pending_query.clear();
-                self.input = SearchInputSnapshot::text(String::new(), InputSource::Manual);
-                self.routes.clear();
-                self.selection.set_total(0);
-                // 推进代次并作废未触发的防抖，避免迟到的查询把结果灌回隐藏的搜索框。
-                self.generation = self.generation.next();
-                self.debounce_revision = self.debounce_revision.wrapping_add(1);
-                self.flushed_debounce_revision = None;
-            }
-        } else {
-            self.surface_session = None;
-            self.surface_search = false;
-        }
+        // 运行时不再经 InvocationCompleted 返回 Surface（首开走 SurfaceOpened 通道），
+        // 这里只需清掉可能残留的 Surface 会话标记。
+        self.surface_session = None;
+        self.surface_search = false;
 
         self.last_outcome = Some(outcome);
         vec![]
@@ -809,14 +807,9 @@ impl PanelState {
 
     fn on_surface_updated(&mut self, content: SurfaceContent) -> Vec<PanelAction> {
         if let Some(session) = self.surface_session {
-            if let Some(ActionOutcome::OpenSurface {
-                session_id: Some(current),
-                content: slot,
-                ..
-        }) = self.last_outcome.as_mut()
-            {
-                if *current == session {
-                    *slot = content;
+            if let Some(open) = self.opened_surface.as_mut() {
+                if open.session_id == session {
+                    open.content = content;
                 }
             }
         }
@@ -833,6 +826,7 @@ impl PanelState {
         self.selection.set_total(0);
         self.active_invocation = None;
         self.last_outcome = None;
+        self.opened_surface = None;
         self.surface_session = None;
         self.surface_search = false;
         self.surface_entered_at = None;
@@ -864,15 +858,15 @@ mod tests {
         }
     }
 
-    fn open_surface_outcome(
+    fn open_surface(
         session: SurfaceSessionId,
         needs_search: bool,
         text: &str,
-    ) -> ActionOutcome {
-        ActionOutcome::OpenSurface {
+    ) -> SurfaceOpen {
+        SurfaceOpen {
             surface_id: "surface".into(),
+            session_id: session,
             content: make_content(text),
-            session_id: Some(session),
             needs_search,
             plugin_id: None,
             params: std::collections::BTreeMap::new(),
@@ -885,7 +879,7 @@ mod tests {
         st.active_invocation = Some(InvocationId::new());
         st.surface_session = Some(session);
         st.surface_search = true;
-        st.last_outcome = Some(open_surface_outcome(session, true, "old"));
+        st.opened_surface = Some(open_surface(session, true, "old"));
         st
     }
 
@@ -902,8 +896,8 @@ mod tests {
         );
         // 关键：Surface 搜索模式下输入变化绝不清空当前结果。
         assert!(
-            matches!(st.last_outcome, Some(ActionOutcome::OpenSurface { .. })),
-            "surface input must not clear last_outcome"
+            st.opened_surface.is_some(),
+            "surface input must not clear opened_surface"
         );
         assert_eq!(st.active_invocation, before_active);
 
@@ -944,16 +938,9 @@ mod tests {
             content: new_content.clone(),
         });
         assert!(actions.is_empty());
-        match st.last_outcome.as_ref().expect("last_outcome present") {
-            ActionOutcome::OpenSurface {
-                content,
-                session_id,
-                .. } => {
-                assert_eq!(*content, new_content);
-                assert_eq!(*session_id, Some(session));
-            }
-            other => panic!("expected OpenSurface, got {other:?}"),
-        }
+        let open = st.opened_surface.as_ref().expect("opened_surface present");
+        assert_eq!(open.content, new_content);
+        assert_eq!(open.session_id, session);
         assert_eq!(st.surface_session(), Some(session));
     }
 
@@ -1020,20 +1007,21 @@ mod tests {
     }
 
     #[test]
-    fn invocation_completed_records_surface_session_and_search() {
+    fn restore_surface_records_session_and_search() {
         let session = SurfaceSessionId::new();
         let mut st = PanelState::new();
         st.visible = true;
-        let invocation_id = InvocationId::new();
-        st.active_invocation = Some(invocation_id);
+        st.active_invocation = Some(InvocationId::new());
 
-        let actions = st.update(PanelEvent::InvocationCompleted {
-            invocation_id,
-            outcome: open_surface_outcome(session, true, "x"),
-        });
-        assert!(actions.is_empty());
+        st.restore_surface(
+            open_surface(session, true, "x"),
+            String::new(),
+            true,
+            Instant::now(),
+        );
         assert_eq!(st.surface_session(), Some(session));
         assert!(st.surface_search());
+        assert!(st.active_invocation.is_none());
     }
 
     #[test]
@@ -1047,14 +1035,14 @@ mod tests {
         st.selection.set_total(1);
         let generation_before = st.generation;
 
-        let invocation_id = InvocationId::new();
-        st.active_invocation = Some(invocation_id);
-        let actions = st.update(PanelEvent::InvocationCompleted {
-            invocation_id,
-            outcome: open_surface_outcome(session, false, "x"),
-        });
+        st.active_invocation = Some(InvocationId::new());
+        st.restore_surface(
+            open_surface(session, false, "x"),
+            "echo".into(),
+            false,
+            Instant::now(),
+        );
 
-        assert!(actions.is_empty());
         assert_eq!(st.surface_session(), Some(session));
         assert!(
             !st.surface_search(),
@@ -1182,17 +1170,17 @@ mod tests {
         assert_eq!(st.surface_session(), Some(first));
         assert!(st.surface_search());
 
-        let outcome = ActionOutcome::OpenSurface {
+        let open = SurfaceOpen {
             surface_id: "detail".into(),
+            session_id: first,
             content: make_content("detail"),
-            session_id: Some(first),
             needs_search: true,
             plugin_id: Some("demo".into()),
             params: Default::default(),
         };
-        st.restore_surface(outcome.clone(), "query".into(), true);
+        st.restore_surface(open.clone(), "query".into(), true, Instant::now());
         assert_eq!(st.surface_session(), Some(first));
-        assert_eq!(st.last_outcome, Some(outcome));
+        assert_eq!(st.opened_surface, Some(open));
         assert_eq!(st.query, "query");
     }
 
@@ -1209,11 +1197,10 @@ mod tests {
         st.active_invocation = Some(invocation_id);
         let session = SurfaceSessionId::new();
 
-        st.update_at(
-            PanelEvent::InvocationCompleted {
-                invocation_id,
-                outcome: open_surface_outcome(session, false, "plugin page"),
-            },
+        st.restore_surface(
+            open_surface(session, false, "plugin page"),
+            "abc".into(),
+            false,
             Instant::now(),
         );
         assert!(st.routes.is_empty(), "进入插件页时搜索阶段结果应清空");
@@ -1239,11 +1226,10 @@ mod tests {
         let session = SurfaceSessionId::new();
         let entered = Instant::now();
 
-        st.update_at(
-            PanelEvent::InvocationCompleted {
-                invocation_id,
-                outcome: open_surface_outcome(session, false, "plugin page"),
-            },
+        st.restore_surface(
+            open_surface(session, false, "plugin page"),
+            String::new(),
+            false,
             entered,
         );
         std::thread::sleep(Duration::from_millis(5));

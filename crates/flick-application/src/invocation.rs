@@ -56,13 +56,17 @@ impl InvocationService {
                 };
                 let outcome = self.runtime.invoke(action_request).await;
                 match outcome {
+                    // 动作请求打开 Surface：运行时已渲染完成，直接透传。
+                    flick_domain::InvokeOutcome::SurfaceOpened(open) => {
+                        InvocationResult::SurfaceOpened(open)
+                    }
                     // 动作缺参：把提交目标与提示转成结构化结果，由协调器进入搜索模式。
-                    flick_domain::ActionOutcome::NeedsInput {
+                    flick_domain::InvokeOutcome::Completed(flick_domain::ActionOutcome::NeedsInput {
                         field: _,
                         label,
                         placeholder,
                         prefill,
-                    } => InvocationResult::NeedsInput {
+                    }) => InvocationResult::NeedsInput {
                         submit: request.target.clone(),
                         schema: flick_domain::InputSchema::empty(),
                         prefill: prefill.clone(),
@@ -72,7 +76,7 @@ impl InvocationService {
                             placeholder,
                         },
                     },
-                    other => InvocationResult::Completed(other),
+                    flick_domain::InvokeOutcome::Completed(other) => InvocationResult::Completed(other),
                 }
             }
             InvocationTarget::Surface {
@@ -80,13 +84,7 @@ impl InvocationService {
                 surface_id,
                 params,
             } => match self.runtime.open_surface(plugin_id, surface_id, params).await {
-                Ok(open) => InvocationResult::SurfaceOpened {
-                    session_id: open.session_id,
-                    content: open.content,
-                    needs_search: open.needs_search,
-                    plugin_id: open.plugin_id,
-                    params: open.params,
-                },
+                Ok(open) => InvocationResult::SurfaceOpened(open),
                 Err(message) => InvocationResult::Invalid { message },
             },
         }
@@ -138,11 +136,11 @@ mod tests {
             Vec::new()
         }
 
-        async fn invoke(&self, request: ActionRequest) -> ActionOutcome {
+        async fn invoke(&self, request: ActionRequest) -> flick_domain::InvokeOutcome {
             self.requests.lock().unwrap().push(request);
-            ActionOutcome::Notice {
+            flick_domain::InvokeOutcome::Completed(ActionOutcome::Notice {
                 message: "done".to_string(),
-            }
+            })
         }
 
         async fn cancel(&self, _invocation_id: InvocationId) -> bool {
@@ -229,6 +227,7 @@ mod tests {
     async fn surface_target_opens_session() {
         let session_id = SurfaceSessionId::new();
         let runtime = Arc::new(FakeRuntime::with_surface(Ok(flick_domain::SurfaceOpen {
+            surface_id: "flick.plugin.page".into(),
             session_id,
             content: SurfaceContent {
                 schema_version: 1,
@@ -250,7 +249,7 @@ mod tests {
         let result = service.invoke(request).await;
         assert!(matches!(
             result,
-            InvocationResult::SurfaceOpened { session_id: id, .. } if id == session_id
+            InvocationResult::SurfaceOpened(open) if open.session_id == session_id
         ));
     }
 }
