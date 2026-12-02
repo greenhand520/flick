@@ -483,7 +483,6 @@ async fn doctor_reports_plugin_dependency_status() {
                 .filter_map(|entry| entry["plugin_id"].as_str())
                 .collect();
             assert!(ids.contains(&"flick.builtin.echo"), "got {ids:?}");
-            assert!(ids.contains(&"flick.builtin.host"), "got {ids:?}");
             assert!(ids.contains(&"flick.builtin.apps"), "got {ids:?}");
             for entry in plugins {
                 assert_eq!(

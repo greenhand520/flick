@@ -17,6 +17,12 @@ pub async fn register_all(runtime: &ActionRuntime) -> usize {
             Err(error) => tracing::warn!(?error, "failed to register external plugin"),
         }
     }
+    for plugin in flick_plugin_bridge_flick_plugin_host_info::plugins() {
+        match runtime.register_external_plugin(plugin.as_ref()).await {
+            Ok(()) => registered += 1,
+            Err(error) => tracing::warn!(?error, "failed to register external plugin"),
+        }
+    }
 // END GENERATED
     let _ = runtime;
     registered
@@ -27,5 +33,8 @@ pub async fn register_all(runtime: &ActionRuntime) -> usize {
 pub fn register_native(registry: &mut flick_ui::native::NativeSurfaceRegistry) {
     let _ = registry;
     // BEGIN GENERATED NATIVE
+    for (plugin_id, surface_id, factory) in flick_plugin_bridge_flick_plugin_host_info::native_factories() {
+        registry.register(&plugin_id, &surface_id, factory);
+    }
 // END GENERATED NATIVE
 }

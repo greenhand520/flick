@@ -1,10 +1,9 @@
 //! `flick-builtins` —— 随 Flick 一起提供的内置动作。
 //!
-//! 内置插件：**echo**、**host** 与 **apps**（应用搜索）。
+//! 内置插件：**echo** 与 **apps**（应用搜索）。
 
 pub mod apps;
 pub mod echo;
-pub mod host;
 pub mod ocr;
 pub mod plugin_page;
 pub mod web_search;
@@ -16,11 +15,10 @@ use flick_runtime::{ActionRuntime, PluginRegistrationError};
 use crate::ocr::OcrPlugin;
 use crate::plugin_page::PluginPagePlugin;
 pub use web_search::{WEB_SEARCH_ACTION_ID, WebSearchPlugin, WebSearchProvider};
-pub use host::{HOST_ACTION_ID, HostPlugin};
 
-/// 将所有内置动作注册到给定的运行时（echo + host + apps）。
+/// 将所有内置动作注册到给定的运行时（echo + apps）。
 ///
-/// 通过插件注册表注册 [`EchoPlugin`]、[`HostPlugin`]、[`AppsPlugin`] 与 [`PluginPagePlugin`]。`register_plugin`
+/// 通过插件注册表注册 [`EchoPlugin`]、[`AppsPlugin`] 与 [`PluginPagePlugin`]。`register_plugin`
 /// 对重复动作 ID 返回 `IdCollision`（不做静默覆盖），因此每个运行时只应调用一次。
 /// 注册完成后应调用 [`ActionRuntime::activate_all_plugins`] 统一激活生命周期。
 ///
@@ -33,7 +31,6 @@ pub use host::{HOST_ACTION_ID, HostPlugin};
 /// 宿主不再手动注册。
 pub async fn register_builtin(runtime: &ActionRuntime) -> Result<(), PluginRegistrationError> {
     runtime.register_plugin(&EchoPlugin).await?;
-    runtime.register_plugin(&HostPlugin).await?;
     runtime.register_plugin(&AppsPlugin::default()).await?;
     runtime.register_plugin(&PluginPagePlugin).await?;
     runtime.register_plugin(&WebSearchPlugin).await?;
