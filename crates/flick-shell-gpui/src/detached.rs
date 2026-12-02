@@ -4,10 +4,12 @@
 //! 窗口的创建与销毁由 `lib.rs` 的应用级事件泵统一管理：本视图只负责渲染，并在
 //! Esc 时通过 `close_tx` 请求泵在窗口更新帧之外 `remove_window`。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use flick_domain::{SurfaceContent, SurfaceEventKind, SurfaceSessionId, UiToHost};
+use flick_ui::native::{NativeSurface, NativeSurfaceHost, NativeSurfaceInit, NativeSurfaceRegistry};
 use flick_ui::render::{InputWidgetSpec, col, render_surface_with_inputs};
 use flick_ui::style::{SurfaceStyle, estimate_height};
 use gpui_kit::component::Sizable;
@@ -135,6 +137,8 @@ pub struct DetachedSurfaceView {
     theme: ThemeMode,
     /// 宿主主题快照；原生 Surface 首次创建与主题切换时读取。
     pub surface_theme: flick_domain::ThemeMode,
+    /// 插件原生 Surface；存在时优先于声明式内容渲染。
+    native: Option<NativeSurface>,
     focus: FocusHandle,
     /// 搜索框（仅 `needs_search` 时建立），其 Change → SearchChanged，
     /// Enter → Submitted{node_id:"__search__"}。
@@ -157,6 +161,10 @@ impl DetachedSurfaceView {
         session_id: SurfaceSessionId,
         needs_search: bool,
         theme: ThemeMode,
+        native_surfaces: Arc<NativeSurfaceRegistry>,
+        plugin_id: Option<String>,
+        surface_id: String,
+        params: BTreeMap<String, String>,
         close_tx: mpsc::UnboundedSender<AnyWindowHandle>,
         surface_tx: mpsc::UnboundedSender<UiToHost>,
         window: &mut Window,
@@ -192,12 +200,56 @@ impl DetachedSurfaceView {
             None
         };
 
+        let native = plugin_id.as_deref().and_then(|plugin_id| {
+            native_surfaces.lookup(plugin_id, &surface_id).map(|factory| {
+                let host_session = Some(session_id);
+                let surface_tx_close = surface_tx.clone();
+                let surface_tx_nav = surface_tx.clone();
+                let surface_tx_back = surface_tx.clone();
+                let host = NativeSurfaceHost {
+                    close: Rc::new(move |_cx| {
+                        if let Some(session_id) = host_session {
+                            let _ =
+                                surface_tx_close.send(UiToHost::SurfaceClosed { session_id });
+                        }
+                    }),
+                    navigate: Rc::new(move |_cx, target, params| {
+                        if let Some(from_session_id) = host_session {
+                            let _ = surface_tx_nav.send(UiToHost::SurfaceNavigate {
+                                from_session_id,
+                                surface_id: target.to_string(),
+                                params,
+                            });
+                        }
+                    }),
+                    back: Rc::new(move |_cx| {
+                        if let Some(from_session_id) = host_session {
+                            let _ = surface_tx_back
+                                .send(UiToHost::SurfaceBack { from_session_id });
+                        }
+                    }),
+                };
+                let style = surface_style(theme);
+                let init = NativeSurfaceInit {
+                    plugin_id,
+                    surface_id: &surface_id,
+                    params: &params,
+                    theme: surface_theme,
+                    style: &style,
+                    catalog: None,
+                    host,
+                };
+                factory.create(init, cx)
+            })
+        });
+
         let mut view = Self {
             content,
             session_id,
             needs_search,
             theme,
             surface_theme,
+            native,
             focus,
             search_input,
             surface_tx,
@@ -289,6 +341,12 @@ impl DetachedSurfaceView {
     pub fn set_theme(&mut self, theme: ThemeMode, cx: &mut Context<Self>) {
         self.theme = theme;
         self.surface_theme = theme.into();
+        if let Some(native) = self.native.as_ref() {
+            if let Some(apply) = native.apply_theme.as_ref() {
+                let style = surface_style(theme);
+                apply(cx, self.surface_theme, &style);
+            }
+        }
         cx.notify();
     }
 
@@ -304,6 +362,9 @@ impl DetachedSurfaceView {
 
 impl Render for DetachedSurfaceView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(native) = self.native.as_ref() {
+            return native.view.clone().into_any_element();
+        }
         let (ui, metrics) = theme::resolve(self.theme);
         let style = surface_style(self.theme);
 
@@ -409,6 +470,7 @@ impl Render for DetachedSurfaceView {
             .key_context("FlickDetached")
             .on_action(cx.listener(Self::on_close))
             .child(panel)
+            .into_any_element()
     }
 }
 
@@ -424,6 +486,23 @@ mod tests {
     use crate::theme::ThemeMode;
     use flick_domain::{SURFACE_SCHEMA_VERSION, SurfaceContent, SurfaceNode};
     use flick_ui::style::SurfaceStyle;
+
+    #[test]
+    fn detached_payload_round_trip_keeps_surface_id() {
+        let payload = crate::app::DetachPayload {
+            session_id: None,
+            content: SurfaceContent {
+                schema_version: SURFACE_SCHEMA_VERSION,
+                title: None,
+                body: Vec::new(),
+            },
+            needs_search: false,
+            plugin_id: Some("demo".into()),
+            surface_id: "page".into(),
+            params: Default::default(),
+        };
+        assert_eq!(payload.surface_id, "page");
+    }
 
     /// 1366x768 显示器：`(x, y, w, h)`。
     const DISPLAY_1366X768: (f32, f32, f32, f32) = (0.0, 0.0, 1366.0, 768.0);

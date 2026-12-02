@@ -49,9 +49,16 @@ pub enum UiEvent {
 /// 把一个自带会话的 Surface 分离为独立窗口所需的负载。
 #[derive(Debug, Clone, PartialEq)]
 pub struct DetachPayload {
-    pub session_id: SurfaceSessionId,
+    /// 来源 Surface 会话；缺失时只能打开无原生实现的快照窗口。
+    pub session_id: Option<SurfaceSessionId>,
     pub content: SurfaceContent,
     pub needs_search: bool,
+    /// 提供原生实现的插件 id；None 表示只能渲染声明式内容。
+    pub plugin_id: Option<String>,
+    /// 原生 Surface id。
+    pub surface_id: String,
+    /// 原生 Surface 参数。
+    pub params: std::collections::BTreeMap<String, String>,
 }
 
 /// app 层要求视图层执行的效果。
@@ -453,16 +460,21 @@ impl AppState {
                     content,
                     session_id,
                     needs_search,
-                    ..
+                    plugin_id,
+                    params,
+                    surface_id,
                 }) = &self.panel.last_outcome
                 {
                     let renderable = !content.body.is_empty() || content.title.is_some();
                     if let Some(session_id) = self.panel.surface_session().or(*session_id) {
                         if renderable {
                             return vec![Effect::Detach(DetachPayload {
-                                session_id,
+                                session_id: Some(session_id),
                                 content: content.clone(),
                                 needs_search: *needs_search,
+                                plugin_id: plugin_id.clone(),
+                                surface_id: surface_id.clone(),
+                                params: params.clone(),
                             })];
                         }
                     }
@@ -1278,8 +1290,26 @@ mod tests {
             })
             .expect("should produce Effect::Detach");
         assert_eq!(payload.content, content);
-        assert_eq!(payload.session_id, session_id);
+        assert_eq!(payload.session_id, Some(session_id));
         assert!(payload.needs_search);
+    }
+
+    #[test]
+    fn detach_payload_carries_surface_identity() {
+        let payload = DetachPayload {
+            session_id: None,
+            content: SurfaceContent {
+                schema_version: SURFACE_SCHEMA_VERSION,
+                title: None,
+                body: Vec::new(),
+            },
+            needs_search: false,
+            plugin_id: Some("demo".into()),
+            surface_id: "page".into(),
+            params: Default::default(),
+        };
+        assert_eq!(payload.surface_id, "page");
+        assert_eq!(payload.plugin_id.as_deref(), Some("demo"));
     }
 
     #[test]
