@@ -240,6 +240,15 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                 // 持久化的使用统计（frecency 与「最近使用」）。
                 let settings = bootstrap::init_settings(&runtime, Some(dirs)).await;
 
+                // 插件私有数据与设置共用同一个 SQLite；没有设置存储时插件数据 API 返回不可用。
+                if let Some(service) = settings.as_ref() {
+                    runtime.set_plugin_data_store(std::sync::Arc::new(
+                        flick_data::SqlitePluginDataStore::new(std::sync::Arc::clone(
+                            service.storage(),
+                        )),
+                    ));
+                }
+
                 // 使用统计：设置存储可用时落 SQLite，否则退回内存版（重启即丢）。
                 let usage: Arc<dyn flick_domain::UsageStore> = match &settings {
                     Some(service) => Arc::new(flick_data::SqliteUsageStore::new(Arc::clone(
