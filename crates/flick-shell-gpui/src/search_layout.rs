@@ -15,6 +15,11 @@ pub const SECTION_HEADER_HEIGHT: f32 = 24.0;
 pub const SECTION_GAP: f32 = 8.0;
 /// 搜索网格方块的最小边长；实际边长由 `grid_tile_size` 按面板宽度均分。
 pub const GRID_TILE_MIN_SIZE: f32 = 56.0;
+/// 搜索结果每行最多展示的方块数。
+///
+/// 方块内改为「图标 + 两行文字」三层后，10 列会让图标显得拥挤，
+/// 因此上限收敛到 8 列，把更大的宽度留给应用图标与文字。
+pub const MAX_GRID_COLUMNS: usize = 8;
 /// 面板底边距屏幕底部的最小安全距离。
 pub const SEARCH_BOTTOM_SAFE: f32 = 24.0;
 /// 普通结果的固定小节标题。
@@ -98,21 +103,22 @@ pub fn build_result_sections(items: &[SearchResult]) -> Vec<ResultSection> {
     sections
 }
 
-/// 每行可放多少个方块（按内容宽度与行间距计算，最多 10 列，至少 1 列）。
+/// 每行可放多少个方块（按内容宽度与行间距计算，最多 8 列，至少 1 列）。
 ///
-/// 限制 10 列可避免宽屏下结果过于密集；方块实际边长由 `grid_tile_size` 反算。
+/// 8 列上限在宽屏下保持图标与两行文字的呼吸感；方块实际边长由
+/// [`grid_tile_size`] 反算，保证左右边距严格相等。
 pub fn tile_columns(metrics: &Metrics) -> usize {
     let usable = (metrics.width - 2.0 * metrics.padding_h).max(0.0);
     let stride = GRID_TILE_MIN_SIZE + metrics.row_gap;
     if stride <= 0.0 {
         return 1;
     }
-    (((usable + metrics.row_gap) / stride).floor() as usize).clamp(1, 10)
+    (((usable + metrics.row_gap) / stride).floor() as usize).clamp(1, MAX_GRID_COLUMNS)
 }
 
 /// 网格的列间距：固定使用 `Metrics::row_gap`（默认 12px）。
 ///
-/// 为了让 10 列在面板宽度内严格等距，方块边长由 [`grid_tile_size`]
+/// 为了让所有列在面板宽度内严格等距，方块边长由 [`grid_tile_size`]
 /// 反算，而不是继续固定为 56px。
 pub fn grid_column_gap(metrics: &Metrics, _columns: usize) -> f32 {
     metrics.row_gap
@@ -120,8 +126,8 @@ pub fn grid_column_gap(metrics: &Metrics, _columns: usize) -> f32 {
 
 /// 网格方块的实际边长：在固定列间距下，把内容宽度均分给各列。
 ///
-/// 默认 800 宽、左右各 12 内边距、10 列、列间距 12px 时：
-/// `(800 - 24 - 9 * 12) / 10 = 66.8`，方块保持 66.8×66.8。
+/// 默认 800 宽、左右各 12 内边距、8 列、列间距 12px 时：
+/// `(800 - 24 - 7 * 12) / 8 = 86.5`，方块保持 86.5×86.5。
 pub fn grid_tile_size(metrics: &Metrics, columns: usize) -> f32 {
     let columns = columns.max(1);
     let usable = (metrics.width - 2.0 * metrics.padding_h).max(0.0);
@@ -282,19 +288,19 @@ mod tests {
     #[test]
     fn columns_fit_content_width_with_gap() {
         let metrics = Metrics::default();
-        assert_eq!(tile_columns(&metrics), 10);
-        assert_eq!(grid_rows(23, 10), 3);
-        assert_eq!(grid_rows(0, 10), 0);
+        assert_eq!(tile_columns(&metrics), MAX_GRID_COLUMNS);
+        assert_eq!(grid_rows(23, MAX_GRID_COLUMNS), 3);
+        assert_eq!(grid_rows(0, MAX_GRID_COLUMNS), 0);
     }
 
     #[test]
-    fn ten_columns_span_exact_width_with_equal_side_margins() {
+    fn eight_columns_span_exact_width_with_equal_side_margins() {
         let metrics = Metrics::default();
         let columns = tile_columns(&metrics);
         let gap = grid_column_gap(&metrics, columns);
-        assert_eq!(columns, 10);
+        assert_eq!(columns, MAX_GRID_COLUMNS);
         assert_eq!(gap, 12.0);
-        assert!((grid_tile_size(&metrics, columns) - 66.8).abs() < 0.001);
+        assert!((grid_tile_size(&metrics, columns) - 86.5).abs() < 0.001);
         let span = 2.0 * metrics.padding_h
             + columns as f32 * grid_tile_size(&metrics, columns)
             + (columns - 1) as f32 * gap;
@@ -304,11 +310,11 @@ mod tests {
     #[test]
     fn narrower_width_keeps_grid_edges_symmetric() {
         let metrics = Metrics {
-            width: 600.0,
+            width: 500.0,
             ..Metrics::default()
         };
         let columns = tile_columns(&metrics);
-        assert!(columns < 10);
+        assert!(columns < MAX_GRID_COLUMNS);
         let gap = grid_column_gap(&metrics, columns);
         let span = 2.0 * metrics.padding_h
             + columns as f32 * grid_tile_size(&metrics, columns)
@@ -319,18 +325,17 @@ mod tests {
     #[test]
     fn block_heights_use_tile_size_and_gap() {
         let metrics = Metrics::default();
-        let expected_grid = 2.0 * grid_tile_size(&metrics, 10) + metrics.row_gap;
+        let expected_grid = 2.0 * grid_tile_size(&metrics, MAX_GRID_COLUMNS) + metrics.row_gap;
         assert!((grid_block_height(2, &metrics) - expected_grid).abs() < 0.001);
         assert!(
-            (recent_tile_size(&metrics) - grid_tile_size(&metrics, tile_columns(&metrics)))
-                .abs()
+            (recent_tile_size(&metrics) - grid_tile_size(&metrics, tile_columns(&metrics))).abs()
                 < 0.001
         );
         assert_eq!(list_block_height(2, &metrics), 124.0);
         assert!(
             (recent_section_height(1, &metrics)
                 - (SECTION_HEADER_HEIGHT + SECTION_GAP + recent_tile_size(&metrics)))
-                .abs()
+            .abs()
                 < 0.001
         );
     }
@@ -342,8 +347,8 @@ mod tests {
             item("a", None),
             item("f", Some(("files", "文件", SearchResultView::List))),
         ]);
-        // 第一节是 Grid（方块 66.8），第二节是 List（1 行 56），再加小节间距 8。
-        let expected = (24.0 + 8.0 + grid_tile_size(&metrics, 10))
+        // 第一节是 Grid（方块 86.5），第二节是 List（1 行 56），再加小节间距 8。
+        let expected = (24.0 + 8.0 + grid_tile_size(&metrics, MAX_GRID_COLUMNS))
             + (24.0 + 8.0 + metrics.row_height)
             + 8.0;
         assert!((sections_height(&sections, &metrics) - expected).abs() < 0.001);

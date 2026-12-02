@@ -20,8 +20,12 @@ pub struct DesktopApp {
     pub name: String,
     /// 已去除 field codes（如 `%u`/`%f`）的启动命令。
     pub exec: String,
-    /// 图标名（`Icon` 字段，可选）。
+    /// 图标声明原文（`Icon` 字段，可选；可能是图标名、绝对路径或 SVG 文本）。
     pub icon: Option<String>,
+    /// 启动扫描时已解析到的图片文件路径；无可用文件时为 `None`。
+    ///
+    /// 把图标解析放在启动期，避免每次搜索都重新查 icon theme。
+    pub icon_path: Option<PathBuf>,
     /// 搜索关键词（`Keywords` 字段按 `;` 拆分）。
     pub keywords: Vec<String>,
 }
@@ -60,9 +64,10 @@ pub(crate) fn desktop_dirs_from_env() -> Vec<PathBuf> {
 /// 按扫描顺序（即 `dirs` 顺序，对应 XDG 优先级）按 `id` 去重，**先出现的胜出**；
 /// 随后按名称（忽略大小写）稳定排序。
 pub(crate) fn scan_apps_from_dirs(dirs: &[PathBuf]) -> Vec<DesktopApp> {
+    let icons = IconResolver::from_env();
     let mut apps = Vec::new();
     for dir in dirs {
-        scan_dir(dir, &mut apps);
+        scan_dir(dir, &icons, &mut apps);
     }
     let mut seen = HashSet::new();
     apps.retain(|app| seen.insert(app.id.clone()));
@@ -71,16 +76,16 @@ pub(crate) fn scan_apps_from_dirs(dirs: &[PathBuf]) -> Vec<DesktopApp> {
 }
 
 /// 递归扫描单个目录并收集应用。
-fn scan_dir(dir: &Path, out: &mut Vec<DesktopApp>) {
+fn scan_dir(dir: &Path, icons: &IconResolver, out: &mut Vec<DesktopApp>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            scan_dir(&path, out);
+            scan_dir(&path, icons, out);
         } else if path.extension().and_then(|e| e.to_str()) == Some("desktop") {
-            if let Some(app) = parse_desktop(&path) {
+            if let Some(app) = parse_desktop(&path, icons) {
                 out.push(app);
             }
         }
@@ -91,7 +96,7 @@ fn scan_dir(dir: &Path, out: &mut Vec<DesktopApp>) {
 ///
 /// 只读取 `[Desktop Entry]` 组内的键，忽略 `[Desktop Action …]` 等其它组，
 /// 避免子动作覆盖主条目的 Name/Exec。
-fn parse_desktop(path: &Path) -> Option<DesktopApp> {
+fn parse_desktop(path: &Path, icons: &IconResolver) -> Option<DesktopApp> {
     let text = std::fs::read_to_string(path).ok()?;
     let mut name = None;
     let mut exec = None;
@@ -144,13 +149,174 @@ fn parse_desktop(path: &Path) -> Option<DesktopApp> {
     }
     let stem = path.file_stem()?.to_string_lossy();
     let id = format!("app:{stem}");
+    let icon_path = icon.as_deref().and_then(|raw| icons.resolve(raw));
     Some(DesktopApp {
         id,
         name,
         exec,
         icon,
+        icon_path,
         keywords,
     })
+}
+
+/// 图标查找器：启动时收集 icon theme 目录，扫描 `.desktop` 时按名称解析文件。
+#[derive(Debug, Default)]
+struct IconResolver {
+    /// 需要查找的目录：可能是主题目录（`<root>/hicolor`）或 pixmap 平铺目录。
+    roots: Vec<IconRoot>,
+}
+
+/// 图标目录类型。
+#[derive(Debug)]
+enum IconRoot {
+    /// 一套 icon theme（内部按 `size/context` 组织）。
+    Theme(PathBuf),
+    /// 平铺目录（如 `/usr/share/pixmaps`）。
+    Flat(PathBuf),
+}
+
+impl IconResolver {
+    /// 从 XDG 环境变量构造查找器；只做一次目录枚举。
+    fn from_env() -> Self {
+        let mut bases = Vec::new();
+        if let Ok(home) = std::env::var("XDG_DATA_HOME") {
+            bases.push(PathBuf::from(home));
+        } else if let Ok(home) = std::env::var("HOME") {
+            let home = PathBuf::from(home);
+            bases.push(home.join(".local/share"));
+            bases.push(home.join(".icons"));
+        }
+        bases.extend(
+            std::env::var("XDG_DATA_DIRS")
+                .unwrap_or_else(|_| "/usr/local/share:/usr/share".into())
+                .split(':')
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from),
+        );
+        Self::from_bases(&bases)
+    }
+
+    fn from_bases(bases: &[PathBuf]) -> Self {
+        let mut roots = Vec::new();
+        let mut seen = HashSet::new();
+        for base in bases {
+            // `$HOME/.icons` 本身就是主题集合；普通 data dir 用 `<base>/icons`。
+            let icons_root = if base.ends_with(".icons") {
+                base.clone()
+            } else {
+                base.join("icons")
+            };
+            if let Ok(entries) = std::fs::read_dir(&icons_root) {
+                let mut themes: Vec<PathBuf> = entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| path.is_dir())
+                    .collect();
+                // hicolor 是桌面环境约定的兜底主题，优先查它。
+                themes.sort_by_key(|path| {
+                    (
+                        path.file_name().and_then(|n| n.to_str()) != Some("hicolor"),
+                        path.clone(),
+                    )
+                });
+                for theme in themes {
+                    if seen.insert(theme.clone()) {
+                        roots.push(IconRoot::Theme(theme));
+                    }
+                }
+            }
+            let pixmaps = base.join("pixmaps");
+            if pixmaps.is_dir() && seen.insert(pixmaps.clone()) {
+                roots.push(IconRoot::Flat(pixmaps));
+            }
+        }
+        Self { roots }
+    }
+
+    /// 解析图标声明：绝对/相对路径直接校验，纯名称按 icon theme 目录查找。
+    fn resolve(&self, raw: &str) -> Option<PathBuf> {
+        let raw = raw.trim();
+        if raw.is_empty() || raw.starts_with('<') {
+            return None;
+        }
+        let path = Path::new(raw);
+        if path.is_absolute() {
+            return path.is_file().then(|| path.to_path_buf());
+        }
+        if path.is_file() {
+            return Some(path.to_path_buf());
+        }
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
+            let candidate = dir.join(path);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        // 纯图标名（可带扩展名）才查主题目录；带路径分隔符的相对路径不再乱猜。
+        if raw.contains('/') {
+            return None;
+        }
+        let explicit_ext = path.extension().and_then(|ext| ext.to_str());
+        for root in &self.roots {
+            match root {
+                IconRoot::Theme(theme) => {
+                    if let Some(found) = lookup_theme_icon(theme, raw, explicit_ext) {
+                        return Some(found);
+                    }
+                }
+                IconRoot::Flat(dir) => {
+                    if let Some(found) = lookup_flat_icon(dir, raw, explicit_ext) {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+/// 主题目录优先的尺寸顺序：大图优先，最后尝试可缩放 SVG。
+const ICON_SIZES: &[&str] = &[
+    "256x256", "128x128", "64x64", "48x48", "32x32", "24x24", "512x512", "scalable",
+];
+/// 支持的图标扩展名，SVG 优先。
+const ICON_EXTENSIONS: &[&str] = &["svg", "png", "xpm"];
+
+fn lookup_theme_icon(theme: &Path, raw: &str, explicit_ext: Option<&str>) -> Option<PathBuf> {
+    for size in ICON_SIZES {
+        for context in ["apps", "applications"] {
+            let dir = theme.join(size).join(context);
+            if let Some(found) = lookup_flat_icon(&dir, raw, explicit_ext) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn lookup_flat_icon(dir: &Path, raw: &str, explicit_ext: Option<&str>) -> Option<PathBuf> {
+    if let Some(ext) = explicit_ext {
+        let candidate = dir.join(raw);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        // `Icon=firefox.png` 有时实际文件名是 `firefox.svg`，继续按 stem 试其它扩展。
+        let _ = ext;
+    }
+    let stem = Path::new(raw)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(raw);
+    for ext in ICON_EXTENSIONS {
+        let candidate = dir.join(format!("{stem}.{ext}"));
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 /// 去掉 Exec 中的 field codes（以 `%` 开头的 token，如 `%u`、`%f`、`%F`）。
@@ -239,11 +405,13 @@ impl SearchProvider for AppsProvider {
                     id: app.id.clone(),
                     title: app.name.clone(),
                     subtitle: Some(app.exec.clone()),
-                    icon: app.icon.as_ref().map(|icon| {
-                        if icon.trim_start().starts_with("<svg") {
-                            IconRef::Svg(icon.clone())
+                    icon: app.icon.as_ref().and_then(|raw| {
+                        if raw.trim_start().starts_with("<svg") {
+                            Some(IconRef::Svg(raw.clone()))
                         } else {
-                            IconRef::Path(icon.clone())
+                            app.icon_path
+                                .as_ref()
+                                .map(|path| IconRef::Path(path.to_string_lossy().into_owned()))
                         }
                     }),
                     score: 0.0,
@@ -256,7 +424,11 @@ impl SearchProvider for AppsProvider {
                         invocation_id,
                         title: app.name.clone(),
                         subtitle: Some(app.exec.clone()),
-                        icon: app.icon.clone(),
+                        icon: app
+                            .icon_path
+                            .as_ref()
+                            .map(|path| path.to_string_lossy().into_owned())
+                            .or_else(|| app.icon.clone()),
                         badge: None,
                         output: serde_json::json!({ "id": app.id }),
                     }),
@@ -398,7 +570,11 @@ impl ActionHandler for AppsSearchHandler {
                     "id": app.id,
                     "title": app.name,
                     "subtitle": app.exec,
-                    "icon": app.icon,
+                    "icon": app
+                        .icon_path
+                        .as_ref()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .or_else(|| app.icon.clone()),
                 })
             })
             .collect();
@@ -715,5 +891,44 @@ mod tests {
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
         assert_eq!(args, vec!["/tmp/ok.txt"]);
+    }
+
+    #[test]
+    fn icon_resolver_finds_theme_icon_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let icon_dir = dir.path().join("icons/hicolor/128x128/apps");
+        std::fs::create_dir_all(&icon_dir).unwrap();
+        let icon = icon_dir.join("firefox.png");
+        std::fs::write(&icon, b"png").unwrap();
+        let resolver = IconResolver::from_bases(&[dir.path().to_path_buf()]);
+        assert_eq!(resolver.resolve("firefox"), Some(icon));
+    }
+
+    #[test]
+    fn icon_resolver_accepts_absolute_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let icon = dir.path().join("custom.svg");
+        std::fs::write(&icon, b"<svg/>").unwrap();
+        let resolver = IconResolver::from_bases(&[]);
+        assert_eq!(resolver.resolve(icon.to_str().unwrap()), Some(icon));
+    }
+
+    #[test]
+    fn scan_resolves_absolute_app_icon_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let apps_dir = dir.path().join("applications");
+        let icon = dir.path().join("custom.png");
+        std::fs::write(&icon, b"png").unwrap();
+        write_desktop(
+            &apps_dir,
+            "custom.desktop",
+            &format!(
+                "[Desktop Entry]\nType=Application\nName=Custom\nExec=custom\nIcon={}\n",
+                icon.display()
+            ),
+        );
+        let apps = scan_apps_from_dirs(&[apps_dir]);
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].icon_path.as_deref(), Some(icon.as_path()));
     }
 }

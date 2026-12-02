@@ -58,11 +58,15 @@ pub struct DetachPayload {
 #[derive(Debug, PartialEq)]
 pub enum Effect {
     Send(UiToHost),
-    StartDebounce { revision: u64 },
+    StartDebounce {
+        revision: u64,
+    },
     Quit,
     Detach(DetachPayload),
     /// 延迟 `delay_ms` 后重拉主页快照（设置变更的 200ms 节流）。
-    HomeRefresh { delay_ms: u64 },
+    HomeRefresh {
+        delay_ms: u64,
+    },
 }
 
 /// 面板状态 + 主题 + 当前视图。
@@ -194,7 +198,8 @@ impl AppState {
                         if self.view == PanelView::Home
                             && matches!(
                                 outcome,
-                                ActionOutcome::OpenSurface { .. } | ActionOutcome::NeedsInput { .. }
+                                ActionOutcome::OpenSurface { .. }
+                                    | ActionOutcome::NeedsInput { .. }
                             )
                         {
                             self.view = PanelView::Search;
@@ -514,9 +519,8 @@ pub fn desired_size_with_limit(
     if let Some(surface) = active_surface(panel) {
         let content_h = estimate_height(surface, &SurfaceStyle::default());
         let input_h = m.input_height;
-        let height =
-            (input_h + m.content_gap + content_h + m.padding_bottom + attachments_h)
-                .min(m.panel_max_height);
+        let height = (input_h + m.content_gap + content_h + m.padding_bottom + attachments_h)
+            .min(m.panel_max_height);
         return (m.width, height.max(input_h + attachments_h));
     }
 
@@ -553,9 +557,9 @@ pub fn desired_size_with_limit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::PANEL_WIDTH;
     use flick_domain::{ActionId, RouteItem};
     use flick_domain::{ActionOutcome, SURFACE_SCHEMA_VERSION, SurfaceContent, SurfaceNode};
-    use crate::theme::PANEL_WIDTH;
 
     fn state() -> AppState {
         AppState::new(ThemeMode::Dark)
@@ -574,7 +578,7 @@ mod tests {
         }];
         let m = Metrics::default();
         let (_, h) = desired_size(&s, &m);
-        // 输入 64 + 「最近使用」tag(24) + 间距(8) + 方块行(66.8) + 底部内边距(12)
+        // 输入 64 + 「最近使用」tag(24) + 间距(8) + 方块行(86.5) + 底部内边距(12)
         assert_eq!(
             h,
             64.0 + 24.0 + 8.0 + crate::search_layout::recent_tile_size(&m) + m.padding_bottom
@@ -596,9 +600,7 @@ mod tests {
         let (_, h) = desired_size(&s, &m);
         assert_eq!(
             h,
-            m.input_height
-                + crate::search_layout::recent_section_height(1, &m)
-                + m.padding_bottom
+            m.input_height + crate::search_layout::recent_section_height(1, &m) + m.padding_bottom
         );
     }
 
@@ -616,8 +618,9 @@ mod tests {
             .collect();
         let metrics = Metrics::default();
         let (_, h) = desired_size(&s, &metrics);
-        // 23 条按最多 10 列排成 3 行；方块边长按 800 宽与 12px 列间距反算为 66.8。
-        let tile = crate::search_layout::grid_tile_size(&metrics, 10);
+        // 23 条按最多 8 列排成 3 行；方块边长按 800 宽与 12px 列间距反算为 86.5。
+        let columns = crate::search_layout::MAX_GRID_COLUMNS;
+        let tile = crate::search_layout::grid_tile_size(&metrics, columns);
         let expected = 64.0 + 8.0 + 32.0 + (3.0 * tile + 2.0 * metrics.row_gap) + 12.0;
         assert!((h - expected).abs() < 0.001);
     }
@@ -1307,7 +1310,9 @@ mod tests {
     #[test]
     fn shell_config_events_update_state() {
         let mut s = state();
-        let effects = s.update(UiEvent::Host(HostToUi::ShowRecentChanged { enabled: false }));
+        let effects = s.update(UiEvent::Host(HostToUi::ShowRecentChanged {
+            enabled: false,
+        }));
         assert!(effects.is_empty());
         assert!(!s.show_recent);
         s.update(UiEvent::Host(HostToUi::AutoPasteChanged {
