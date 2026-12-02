@@ -57,7 +57,8 @@ pub use host::HostInfo;
 pub use hotkey::{HotkeyBinding, HotkeyBindingId, HotkeyError, normalize_shortcut};
 pub use id::{ActionId, InvocationId, QueryGeneration, SurfaceSessionId};
 pub use invocation::{
-    InputPromptUi, InvocationRequest, InvocationResult, SurfaceOpen, InvocationSource, InvocationTarget,
+    InputPromptUi, InvocationRequest, InvocationResult, InvokeOutcome, InvocationSource,
+    InvocationTarget, SurfaceOpen,
 };
 pub use input::{
     InputContext, InputFacet, InputFacetKind, InputSource, PathLikeKind, SearchInputSnapshot,

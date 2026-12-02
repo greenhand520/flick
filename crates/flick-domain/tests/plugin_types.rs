@@ -98,15 +98,7 @@ fn action_outcome_new_variants_roundtrip() {
         }),
         ActionOutcome::OpenSurface {
             surface_id: "info".into(),
-            content: flick_domain::SurfaceContent {
-                schema_version: flick_domain::SURFACE_SCHEMA_VERSION,
-                title: None,
-                body: vec![],
-            },
-            session_id: None,
-            needs_search: false,
-            plugin_id: None,
-                    params: std::collections::BTreeMap::new(),
+            params: std::collections::BTreeMap::new(),
         },
     ];
     for c in cases {

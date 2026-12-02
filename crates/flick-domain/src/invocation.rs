@@ -143,6 +143,8 @@ pub struct InputPromptUi {
 /// 一次 Surface 打开的结果：新会话 id + 首帧内容 + 是否需要搜索框。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SurfaceOpen {
+    /// 目标 Surface 的 id（在所属插件内唯一）。
+    pub surface_id: String,
     /// 新建会话 id。
     pub session_id: SurfaceSessionId,
     /// 首帧内容（由插件 `render` 生成）。
@@ -155,24 +157,22 @@ pub struct SurfaceOpen {
     pub params: BTreeMap<String, String>,
 }
 
+/// 一次动作调用的结果：普通完成，或打开了一个 Surface。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum InvokeOutcome {
+    /// 动作正常完成（Text / Notice / Error / NeedsInput 等，但不含 OpenSurface）。
+    Completed(ActionOutcome),
+    /// 动作请求打开 Surface，运行时已完成渲染与会话创建。
+    SurfaceOpened(SurfaceOpen),
+}
+
 /// 调用结果。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum InvocationResult {
     /// Action 执行完成。
     Completed(ActionOutcome),
     /// Surface 已打开（附带首帧内容，UI 可直接渲染）。
-    SurfaceOpened {
-        /// 新建的 Surface 会话 id。
-        session_id: SurfaceSessionId,
-        /// 首帧内容。
-        content: SurfaceContent,
-        /// 该 Surface 是否需要宿主搜索框。
-        needs_search: bool,
-        /// 该 Surface 所属插件 id（供 GUI 查找原生工厂）。
-        plugin_id: Option<String>,
-        /// 打开 Surface 时携带的参数。
-        params: BTreeMap<String, String>,
-    },
+    SurfaceOpened(SurfaceOpen),
     /// 目标不存在或不可用（动态结果失效、插件被禁用等）。
     TargetNotFound {
         /// 原始目标，便于调用方记录。

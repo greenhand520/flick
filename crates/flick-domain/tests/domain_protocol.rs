@@ -215,6 +215,7 @@ fn host_to_ui_round_trips() {
             from_session_id: Some(SurfaceSessionId::new()),
             surface_id: "detail".into(),
             open: flick_domain::SurfaceOpen {
+                surface_id: "detail".into(),
                 session_id: SurfaceSessionId::new(),
                 content: flick_domain::SurfaceContent {
                     schema_version: flick_domain::SURFACE_SCHEMA_VERSION,

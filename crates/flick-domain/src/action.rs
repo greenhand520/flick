@@ -452,19 +452,10 @@ pub enum ActionOutcome {
         /// 预填文本。
         prefill: String,
     },
-    /// 请求打开一个 Surface（内容为强类型的数据驱动节点树）。
+    /// 请求打开一个 Surface（纯跳转请求：内容由目标 Surface 的处理器渲染）。
     OpenSurface {
+        /// 目标 Surface 的 id（在所属插件内唯一）。
         surface_id: String,
-        content: crate::surface::SurfaceContent,
-        /// 会话 id；由插件构造时为 None，由 `ActionRuntime::invoke` 回填。
-        #[serde(default)]
-        session_id: Option<crate::id::SurfaceSessionId>,
-        /// 该动作所属插件是否需要宿主搜索框；由运行时按 manifest 回填。
-        #[serde(default)]
-        needs_search: bool,
-        /// 该 Surface 所属插件 id；插件构造时为 None，由运行时回填。
-        #[serde(default)]
-        plugin_id: Option<String>,
         /// 打开 Surface 时携带的参数（如插件页的被查看插件 id）。
         #[serde(default)]
         params: std::collections::BTreeMap<String, String>,
@@ -472,39 +463,27 @@ pub enum ActionOutcome {
 }
 
 impl ActionOutcome {
-    /// 构造一个 `OpenSurface` 结果。
+    /// 构造「打开 Surface」请求（无参数）。
     ///
-    /// 插件 handler 应使用此 helper；`session_id` 保持 `None`、`needs_search`
-    /// 保持 `false`，随后由 `ActionRuntime::invoke` 回填真实值。
-    pub fn open_surface(
-        surface_id: impl Into<String>,
-        content: crate::surface::SurfaceContent,
-    ) -> Self {
+    /// 插件 handler 应使用此 helper；Surface 的首帧内容由目标 Surface 的
+    /// 处理器渲染，运行时据此创建会话。
+    pub fn open_surface(surface_id: impl Into<String>) -> Self {
         Self::OpenSurface {
             surface_id: surface_id.into(),
-            content,
-            session_id: None,
-            needs_search: false,
-            plugin_id: None,
             params: std::collections::BTreeMap::new(),
         }
     }
 
-    /// 构造一个携带打开参数的 `OpenSurface` 结果。
+    /// 构造「打开 Surface」请求（带参数）。
     ///
-    /// 插件身份由运行时按 manifest 回填；参数会传入 `SurfaceSession.params`
-    /// 并随结果返回，供宿主与原生视图读取（如插件页的被查看插件 id）。
+    /// 参数会传入 `SurfaceSession.params`，供宿主与原生视图读取
+    /// （如插件页的被查看插件 id）。
     pub fn open_surface_with_params(
         surface_id: impl Into<String>,
-        content: crate::surface::SurfaceContent,
         params: std::collections::BTreeMap<String, String>,
     ) -> Self {
         Self::OpenSurface {
             surface_id: surface_id.into(),
-            content,
-            session_id: None,
-            needs_search: false,
-            plugin_id: None,
             params,
         }
     }
@@ -590,62 +569,38 @@ mod tests {
         }
     }
 
-    fn empty_surface() -> crate::surface::SurfaceContent {
-        crate::surface::SurfaceContent {
-            schema_version: crate::surface::SURFACE_SCHEMA_VERSION,
-            title: None,
-            body: vec![],
-        }
+    #[test]
+    fn open_surface_helper_is_pure_request() {
+        let outcome = ActionOutcome::open_surface("info");
+        assert!(matches!(
+            outcome,
+            ActionOutcome::OpenSurface { ref surface_id, .. } if surface_id == "info"
+        ));
     }
 
     #[test]
-    fn open_surface_helper_sets_placeholders() {
-        match ActionOutcome::open_surface("info", empty_surface()) {
-            ActionOutcome::OpenSurface {
-                surface_id,
-                session_id,
-                needs_search,
-                .. } => {
-                assert_eq!(surface_id, "info");
-                assert!(session_id.is_none());
-                assert!(!needs_search);
-            }
-            other => panic!("unexpected {other:?}"),
-        }
-    }
-
-    #[test]
-    fn legacy_open_surface_json_without_new_fields_decodes() {
-        // 旧版载荷：不含 session_id / needs_search。
-        let legacy = serde_json::json!({
-            "OpenSurface": {
-                "surface_id": "info",
-                "content": { "schema_version": 1, "body": [] }
-            }
-        });
-        let outcome: ActionOutcome = serde_json::from_value(legacy).unwrap();
+    fn open_surface_with_params_keeps_params() {
+        let outcome = ActionOutcome::open_surface_with_params(
+            "flick.plugin.page",
+            [("plugin_id".to_string(), "demo".to_string())]
+                .into_iter()
+                .collect(),
+        );
         match outcome {
-            ActionOutcome::OpenSurface {
-                session_id,
-                needs_search,
-                .. } => {
-                assert!(session_id.is_none());
-                assert!(!needs_search);
+            ActionOutcome::OpenSurface { surface_id, params } => {
+                assert_eq!(surface_id, "flick.plugin.page");
+                assert_eq!(params["plugin_id"], "demo");
             }
             other => panic!("unexpected {other:?}"),
         }
     }
 
     #[test]
-    fn open_surface_with_session_round_trips() {
-        let outcome = ActionOutcome::OpenSurface {
-            surface_id: "info".into(),
-            content: empty_surface(),
-            session_id: Some(crate::id::SurfaceSessionId::new()),
-            needs_search: true,
-            plugin_id: None,
-            params: std::collections::BTreeMap::new(),
-        };
+    fn open_surface_round_trips() {
+        let outcome = ActionOutcome::open_surface_with_params(
+            "info",
+            [("k".to_string(), "v".to_string())].into_iter().collect(),
+        );
         let json = serde_json::to_string(&outcome).unwrap();
         let back: ActionOutcome = serde_json::from_str(&json).unwrap();
         assert_eq!(outcome, back);

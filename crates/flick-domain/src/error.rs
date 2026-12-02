@@ -31,6 +31,10 @@ pub enum ActionError {
     #[error("unsupported session: {reason}")]
     UnsupportedSession { reason: String },
 
+    /// 动作请求打开的 Surface 没有注册处理器（无法渲染/交互）。
+    #[error("unknown surface: {plugin_id}:{surface_id}")]
+    UnknownSurface { plugin_id: String, surface_id: String },
+
     #[error("internal error: {message}")]
     Internal { message: String },
 }
@@ -46,6 +50,7 @@ impl ActionError {
             Self::Busy { .. } => "BUSY",
             Self::Unavailable { .. } => "UNAVAILABLE",
             Self::UnsupportedSession { .. } => "UNSUPPORTED_SESSION",
+            Self::UnknownSurface { .. } => "UNKNOWN_SURFACE",
             Self::Internal { .. } => "INTERNAL",
         }
     }
@@ -67,7 +72,23 @@ impl ActionError {
             Self::UnsupportedSession { reason } => {
                 format!("Unsupported session: {reason}")
             }
+            // 不暴露插件/surface id：保持不泄露内部细节的风格。
+            Self::UnknownSurface { .. } => "This surface cannot be opened.".into(),
             Self::Internal { .. } => "An internal error occurred.".into(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_surface_has_stable_code() {
+        let error = ActionError::UnknownSurface {
+            plugin_id: "demo.plugin".into(),
+            surface_id: "info".into(),
+        };
+        assert_eq!(error.code(), "UNKNOWN_SURFACE");
     }
 }
