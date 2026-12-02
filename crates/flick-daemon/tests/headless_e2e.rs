@@ -41,7 +41,7 @@ impl RuntimePort for TestRuntimeAdapter {
     async fn route(&self, query: &str, input_kind: InputType) -> Vec<RouteItem> {
         self.runtime.route(query, input_kind).await
     }
-    async fn invoke(&self, request: ActionRequest) -> ActionOutcome {
+    async fn invoke(&self, request: ActionRequest) -> flick_domain::InvokeOutcome {
         self.runtime.invoke(request).await
     }
     async fn cancel(&self, invocation_id: InvocationId) -> bool {
@@ -117,7 +117,16 @@ impl IpcDispatcher for TestDispatcher {
                     source: flick_domain::ActionSource::Ui,
                     deadline: Deadline::from_secs(30),
                 };
-                let outcome = self.runtime.invoke(request).await;
+                let outcome = match self.runtime.invoke(request).await {
+                    flick_domain::InvokeOutcome::Completed(outcome) => outcome,
+                    flick_domain::InvokeOutcome::SurfaceOpened(open) => {
+                        return IpcResult::Ok(serde_json::json!({
+                            "surface_id": open.surface_id,
+                            "session_id": open.session_id,
+                            "content": open.content,
+                        }));
+                    }
+                };
                 match outcome {
                     ActionOutcome::Data(val) => IpcResult::Ok(val),
                     ActionOutcome::Notice { message } => {
@@ -141,11 +150,8 @@ impl IpcDispatcher for TestDispatcher {
                     ActionOutcome::File(file) => IpcResult::Ok(
                         serde_json::to_value(&file).unwrap_or(serde_json::Value::Null),
                     ),
-                    ActionOutcome::OpenSurface {
-                        surface_id,
-                        content,
-                        .. } => IpcResult::Ok(
-                        serde_json::json!({ "surface_id": surface_id, "content": content }),
+                    ActionOutcome::OpenSurface { surface_id, .. } => IpcResult::Ok(
+                        serde_json::json!({ "surface_id": surface_id }),
                     ),
                     ActionOutcome::NeedsInput { placeholder, .. } => IpcResult::Error {
                         code: IpcErrorCode::NeedsInput,
