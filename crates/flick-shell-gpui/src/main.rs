@@ -74,7 +74,17 @@ async fn fake_host(
                             source: flick_domain::ActionSource::Ui,
                             deadline: Deadline::from_secs(30),
                         };
-                        runtime.invoke(request).await
+                        match runtime.invoke(request).await {
+                            flick_domain::InvokeOutcome::Completed(outcome) => outcome,
+                            flick_domain::InvokeOutcome::SurfaceOpened(open) => {
+                                let _ = host_tx.send(HostToUi::SurfaceOpened {
+                                    from_session_id: None,
+                                    surface_id: open.surface_id.clone(),
+                                    open,
+                                });
+                                return;
+                            }
+                        }
                     }
                     InvocationTarget::Surface { surface_id, .. } => {
                         ActionOutcome::Error(ActionError::UnknownAction {
