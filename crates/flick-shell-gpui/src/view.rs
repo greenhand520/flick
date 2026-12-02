@@ -794,7 +794,7 @@ impl Render for AppView {
                     }
                 });
 
-            let mut row = div()
+            let row = div()
                 .h(px(self.metrics.input_height))
                 .w_full()
                 .flex()
@@ -802,13 +802,6 @@ impl Render for AppView {
                 .gap(px(6.0))
                 .child(leading_button)
                 .child(div().flex_1().child(input));
-            if search_disabled {
-                row = row.child(
-                    Label::new("此页面不支持搜索")
-                        .text_size(px(12.0))
-                        .text_color(col(ui.text_muted)),
-                );
-            }
             panel = panel.child(
                 div()
                     .w_full()
