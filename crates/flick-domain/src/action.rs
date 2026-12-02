@@ -263,6 +263,8 @@ pub struct PluginContext {
     ///
     /// 保持可选：普通动作不需要它，测试替身也无需构造。
     pub catalog: Option<Arc<dyn crate::catalog::PluginCatalog>>,
+    /// 宿主当前主题；插件首次绘制与主题切换时读取。
+    theme: crate::ui::ThemeMode,
 }
 
 impl PluginContext {
@@ -285,6 +287,7 @@ impl PluginContext {
             secrets: None,
             paths,
             catalog: None,
+            theme: crate::ui::ThemeMode::Dark,
         }
     }
 
@@ -295,6 +298,17 @@ impl PluginContext {
     ) -> Self {
         self.catalog = catalog;
         self
+    }
+
+    /// 设置宿主主题，供运行时构造上下文时链式调用。
+    pub fn with_theme(mut self, theme: crate::ui::ThemeMode) -> Self {
+        self.theme = theme;
+        self
+    }
+
+    /// 返回宿主当前主题。
+    pub fn theme(&self) -> crate::ui::ThemeMode {
+        self.theme
     }
 
     /// 读取插件目录快照；宿主未注入时为 `None`。

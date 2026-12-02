@@ -17,6 +17,7 @@ struct Seen {
     plugin_id: String,
     enabled: Option<bool>,
     secret: Option<String>,
+    theme: ThemeMode,
 }
 
 fn snapshot() -> ConfigSnapshot {
@@ -40,6 +41,7 @@ impl Recorder {
             plugin_id: ctx.plugin_id().to_string(),
             enabled: ctx.settings().bool("enabled"),
             secret: ctx.secret("api_token"),
+            theme: ctx.theme(),
         });
     }
 }
@@ -85,6 +87,7 @@ impl SurfaceHandler for DemoSurface {
             plugin_id: c.plugin_id().to_string(),
             enabled: c.settings().bool("enabled"),
             secret: c.secret("api_token"),
+            theme: c.theme(),
         });
         Ok(SurfaceContent {
             schema_version: SURFACE_SCHEMA_VERSION,
@@ -106,6 +109,7 @@ impl PluginLifecycle for DemoLifecycle {
             plugin_id: c.plugin_id().to_string(),
             enabled: c.settings().bool("enabled"),
             secret: c.secret("api_token"),
+            theme: c.theme(),
         });
         Ok(())
     }
@@ -131,6 +135,7 @@ impl ActionHandler for OpenSurfaceHandler {
             plugin_id: c.plugin_id().to_string(),
             enabled: c.settings().bool("enabled"),
             secret: c.secret("api_token"),
+            theme: c.theme(),
         });
         let content = SurfaceContent {
             schema_version: SURFACE_SCHEMA_VERSION,
@@ -285,8 +290,22 @@ async fn invoke_sees_fixed_snapshot_plugin_id_and_secret() {
             plugin_id: "demo.settings".into(),
             enabled: Some(true),
             secret: Some("s3cr3t".into()),
+            theme: ThemeMode::Dark,
         }
     );
+}
+
+/// 运行时主题会进入随后创建的插件上下文。
+#[tokio::test]
+async fn plugin_context_uses_runtime_theme() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let rt = setup(Arc::clone(&seen)).await;
+    rt.set_theme(ThemeMode::Light);
+
+    rt.invoke(request("demo.settings.act")).await;
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen[0].theme, ThemeMode::Light);
 }
 
 #[tokio::test]

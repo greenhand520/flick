@@ -163,6 +163,8 @@ pub struct ActionRuntime {
     paths: Arc<dyn PluginPaths>,
     /// 插件目录快照；注册与依赖解析后刷新，供插件页动作读取单个插件贡献。
     catalog: Arc<std::sync::RwLock<Arc<crate::catalog::CatalogSnapshot>>>,
+    /// 宿主当前主题；新建插件上下文时复制。
+    theme: std::sync::RwLock<flick_domain::ThemeMode>,
 }
 
 /// 一次动作调用所需的最小运行时上下文。
@@ -187,6 +189,8 @@ struct InvocationCore {
     paths: Arc<dyn PluginPaths>,
     /// 插件目录快照（与运行时共享；插件页动作读取）。
     catalog: Arc<std::sync::RwLock<Arc<crate::catalog::CatalogSnapshot>>>,
+    /// 宿主当前主题快照。
+    theme: flick_domain::ThemeMode,
 }
 
 impl ActionRuntime {
@@ -206,6 +210,7 @@ impl ActionRuntime {
             catalog: Arc::new(std::sync::RwLock::new(Arc::new(
                 crate::catalog::CatalogSnapshot::default(),
             ))),
+            theme: std::sync::RwLock::new(flick_domain::ThemeMode::Dark),
         }
     }
 
@@ -220,7 +225,23 @@ impl ActionRuntime {
             secrets: Arc::clone(&self.secrets),
             paths: Arc::clone(&self.paths),
             catalog: Arc::clone(&self.catalog),
+            theme: self.theme(),
         }
+    }
+
+    /// 更新宿主主题；随后新建的插件上下文会使用新主题。
+    pub fn set_theme(&self, theme: flick_domain::ThemeMode) {
+        if let Ok(mut current) = self.theme.write() {
+            *current = theme;
+        }
+    }
+
+    /// 读取宿主当前主题。
+    pub fn theme(&self) -> flick_domain::ThemeMode {
+        self.theme
+            .read()
+            .map(|theme| *theme)
+            .unwrap_or(flick_domain::ThemeMode::Dark)
     }
 
     /// 注入使用频率存储（由 Application 层提供）；用于搜索结果里的 frecency 加成。
@@ -269,6 +290,7 @@ impl ActionRuntime {
             let snapshot: Arc<dyn flick_domain::PluginCatalog> = inner;
             Some(snapshot)
         })
+        .with_theme(self.theme())
     }
 
     /// 订阅某插件的设置变更。
@@ -800,7 +822,8 @@ impl InvocationCore {
             let inner: Arc<crate::catalog::CatalogSnapshot> = Arc::clone(&guard);
             let snapshot: Arc<dyn flick_domain::PluginCatalog> = inner;
             Some(snapshot)
-        });
+        })
+        .with_theme(self.theme);
 
         // 存入活动映射，以便 `cancel()` 能找到它。
         // 用守卫托管清理：即使本 future 中途被丢弃，也会移除条目。
