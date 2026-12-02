@@ -58,6 +58,11 @@ impl TestProvider {
         self
     }
 
+    fn with_result_view(mut self, view: SearchResultView) -> Self {
+        self.descriptor.result_view = view;
+        self
+    }
+
     fn with_delay(mut self, delay: std::time::Duration) -> Self {
         self.delay = delay;
         self
@@ -316,4 +321,71 @@ async fn provider_results_are_truncated_to_max_results() {
         .filter(|row| row.id.starts_with("many.provider:"))
         .count();
     assert_eq!(count, 3);
+}
+
+#[tokio::test]
+async fn provider_results_carry_source_and_grid_comes_before_list() {
+    let runtime = ActionRuntime::default();
+    runtime
+        .register_plugin(&plugin(
+            "demo.plugin",
+            vec![
+                Arc::new(TestProvider::new("z.grid.provider", 1)),
+                Arc::new(
+                    TestProvider::new("a.list.provider", 1)
+                        .with_result_view(SearchResultView::List),
+                ),
+            ],
+        ))
+        .await
+        .expect("register plugin");
+
+    let rows = runtime.search_plugins(&context("hello")).await;
+    let provider_rows: Vec<_> = rows
+        .iter()
+        .filter(|row| row.source.is_some())
+        .collect();
+    assert_eq!(provider_rows.len(), 2);
+    assert_eq!(
+        provider_rows[0].source.as_ref().unwrap().provider_id,
+        "z.grid.provider"
+    );
+    assert_eq!(
+        provider_rows[0].source.as_ref().unwrap().view,
+        SearchResultView::Grid
+    );
+    assert_eq!(
+        provider_rows[1].source.as_ref().unwrap().provider_id,
+        "a.list.provider"
+    );
+    assert_eq!(
+        provider_rows[1].source.as_ref().unwrap().view,
+        SearchResultView::List
+    );
+}
+
+#[tokio::test]
+async fn provider_results_keep_provider_order_not_completion_order() {
+    let runtime = ActionRuntime::default();
+    runtime
+        .register_plugin(&plugin(
+            "demo.plugin",
+            vec![
+                Arc::new(
+                    TestProvider::new("a.slow.provider", 1)
+                        .with_delay(std::time::Duration::from_millis(80)),
+                ),
+                Arc::new(TestProvider::new("b.fast.provider", 1)),
+            ],
+        ))
+        .await
+        .expect("register plugin");
+
+    let rows = runtime.search_plugins(&context("hello")).await;
+    let ids: Vec<_> = rows
+        .iter()
+        .filter(|row| row.source.is_some())
+        .map(|row| row.id.clone())
+        .collect();
+    assert_eq!(ids, vec!["a.slow.provider:0", "b.fast.provider:0"]);
 }
