@@ -69,6 +69,19 @@ pub enum Effect {
     },
 }
 
+/// 一层 Surface 历史帧；返回时恢复该帧的 outcome 与查询文本。
+#[derive(Clone)]
+pub struct SurfaceFrameInfo {
+    /// 该帧的 Surface 会话。
+    pub session_id: flick_domain::SurfaceSessionId,
+    /// 该帧的打开结果。
+    pub outcome: ActionOutcome,
+    /// 该帧的查询文本。
+    pub query: String,
+    /// 该帧是否显示宿主搜索框。
+    pub surface_search: bool,
+}
+
 /// 面板状态 + 主题 + 当前视图。
 pub struct AppState {
     pub panel: PanelState,
@@ -87,6 +100,8 @@ pub struct AppState {
     pub recent: Vec<flick_domain::RecentEntry>,
     /// 插件图标字节缓存，键为 manifest.icon 的原始字符串。
     pub icon_cache: HashMap<String, Option<Arc<[u8]>>>,
+    /// Surface 导航返回栈；栈顶是当前 Surface 的上一帧。
+    pub surface_stack: Vec<SurfaceFrameInfo>,
 }
 
 impl AppState {
@@ -101,12 +116,74 @@ impl AppState {
             autopaste: Duration::from_secs(6),
             recent: Vec::new(),
             icon_cache: HashMap::new(),
+            surface_stack: Vec::new(),
         }
     }
 
     /// 当前面板的 Surface 交互错误消息（若有）。
     pub fn surface_error(&self) -> Option<&str> {
         self.surface_error.as_deref()
+    }
+
+    /// 把当前 Surface 压入返回栈，并切换到新打开的 Surface。
+    pub fn push_surface_frame(
+        &mut self,
+        from: flick_domain::SurfaceSessionId,
+        open: flick_domain::SurfaceOpen,
+        surface_id: String,
+    ) {
+        if self.panel.surface_session() != Some(from) {
+            self.surface_stack.clear();
+        }
+        // `last_outcome` 会被 take，先取出旧 Surface id 与查询文本。
+        let previous_surface_id = self.panel.last_outcome_surface_id();
+        let previous_query = self.panel.query.clone();
+        let previous_surface_search = self.panel.surface_search();
+        if let Some(ActionOutcome::OpenSurface {
+            content,
+            session_id,
+            needs_search,
+            plugin_id,
+            params,
+            ..
+        }) = self.panel.last_outcome.take()
+        {
+            self.surface_stack.push(SurfaceFrameInfo {
+                session_id: from,
+                outcome: ActionOutcome::OpenSurface {
+                    surface_id: previous_surface_id.unwrap_or_default(),
+                    content,
+                    session_id,
+                    needs_search,
+                    plugin_id,
+                    params,
+                },
+                query: previous_query,
+                surface_search: previous_surface_search,
+            });
+        }
+        self.panel.restore_surface(
+            ActionOutcome::OpenSurface {
+                surface_id,
+                content: open.content,
+                session_id: Some(open.session_id),
+                needs_search: open.needs_search,
+                plugin_id: open.plugin_id,
+                params: open.params,
+            },
+            String::new(),
+            open.needs_search,
+        );
+    }
+
+    /// 弹出一层 Surface 返回栈并恢复上一帧；栈空返回 false。
+    pub fn pop_surface_frame(&mut self) -> bool {
+        let Some(frame) = self.surface_stack.pop() else {
+            return false;
+        };
+        self.panel
+            .restore_surface(frame.outcome, frame.query, frame.surface_search);
+        true
     }
 
     /// 应用一条事件，返回视图层需执行的效果。
@@ -210,8 +287,42 @@ impl AppState {
                             outcome,
                         }
                     }
-                    // 导航事件在 Task 3 接入 Surface 返回栈；先保证协议穷尽。
-                    HostToUi::SurfaceOpened { .. } | HostToUi::SurfaceBackRequested { .. } => {
+                    HostToUi::SurfaceOpened {
+                        from_session_id,
+                        surface_id,
+                        open,
+                    } => {
+                        if let Some(from) = from_session_id {
+                            self.push_surface_frame(from, open, surface_id);
+                        } else {
+                            // 搜索面板直接打开：清空旧栈，按普通打开处理。
+                            self.surface_stack.clear();
+                            self.panel.restore_surface(
+                                ActionOutcome::OpenSurface {
+                                    surface_id,
+                                    content: open.content,
+                                    session_id: Some(open.session_id),
+                                    needs_search: open.needs_search,
+                                    plugin_id: open.plugin_id,
+                                    params: open.params,
+                                },
+                                String::new(),
+                                open.needs_search,
+                            );
+                        }
+                        return Vec::new();
+                    }
+                    HostToUi::SurfaceBackRequested { from_session_id } => {
+                        if self.panel.surface_session() == Some(from_session_id) {
+                            let child = self.panel.surface_session();
+                            if self.pop_surface_frame() {
+                                if let Some(child) = child {
+                                    return vec![Effect::Send(UiToHost::SurfaceClosed {
+                                        session_id: child,
+                                    })];
+                                }
+                            }
+                        }
                         return Vec::new();
                     }
                     HostToUi::RuntimeStatus(status) => PanelEvent::RuntimeStatus(status),
@@ -318,7 +429,19 @@ impl AppState {
             }
             UiEvent::Submitted => self.apply_panel_event(PanelEvent::Submitted),
             UiEvent::EscapePressed => self.apply_panel_event(PanelEvent::EscapePressed),
-            UiEvent::SurfaceBack => self.apply_panel_event(PanelEvent::SurfaceBack),
+            UiEvent::SurfaceBack => {
+                if self.surface_stack.is_empty() {
+                    // 顶层：沿用现有 presenter 的退出 Surface 逻辑（会发 SurfaceClosed）。
+                    self.apply_panel_event(PanelEvent::SurfaceBack)
+                } else if let Some(session_id) = self.panel.surface_session() {
+                    // 非顶层：交给协调器确认后回到上一帧，由 HostToUi::SurfaceBackRequested 执行弹栈。
+                    vec![Effect::Send(UiToHost::SurfaceBack {
+                        from_session_id: session_id,
+                    })]
+                } else {
+                    Vec::new()
+                }
+            }
             UiEvent::SelectionUp => self.apply_panel_event(PanelEvent::SelectionUp),
             UiEvent::SelectionDown => self.apply_panel_event(PanelEvent::SelectionDown),
             UiEvent::DebounceElapsed { revision } => {
@@ -567,6 +690,42 @@ mod tests {
 
     fn state() -> AppState {
         AppState::new(ThemeMode::Dark)
+    }
+
+    fn test_surface(title: &str) -> flick_domain::SurfaceContent {
+        flick_domain::SurfaceContent {
+            schema_version: flick_domain::SURFACE_SCHEMA_VERSION,
+            title: Some(title.into()),
+            body: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn push_surface_frame_keeps_previous_surface_for_back() {
+        let mut state = state();
+        let from = flick_domain::SurfaceSessionId::new();
+        state.panel.last_outcome = Some(flick_domain::ActionOutcome::OpenSurface {
+            surface_id: "first".into(),
+            content: test_surface("first"),
+            session_id: Some(from),
+            needs_search: false,
+            plugin_id: Some("demo".into()),
+            params: Default::default(),
+        });
+        state.push_surface_frame(
+            from,
+            flick_domain::SurfaceOpen {
+                session_id: flick_domain::SurfaceSessionId::new(),
+                content: test_surface("second"),
+                needs_search: false,
+                plugin_id: Some("demo".into()),
+                params: Default::default(),
+            },
+            "second".into(),
+        );
+        assert_eq!(state.surface_stack.len(), 1);
+        assert_eq!(state.surface_stack[0].session_id, from);
+        assert!(state.pop_surface_frame());
     }
 
     #[test]
