@@ -3,14 +3,12 @@
 //! 内置插件：**echo** 与 **apps**（应用搜索）。
 
 pub mod apps;
-pub mod echo;
 pub mod ocr;
 pub mod plugin_page;
 pub mod symbol;
 pub mod web_search;
 
 use crate::apps::AppsPlugin;
-pub use echo::{ECHO_ACTION_ID, EchoHandler, EchoPlugin};
 use flick_runtime::{ActionRuntime, PluginRegistrationError};
 
 use crate::ocr::OcrPlugin;
@@ -32,7 +30,6 @@ pub use web_search::{WEB_SEARCH_ACTION_ID, WebSearchPlugin, WebSearchProvider};
 /// [`flick_runtime::Plugin::search_providers`] 自带，随插件注册一并收编，
 /// 宿主不再手动注册。
 pub async fn register_builtin(runtime: &ActionRuntime) -> Result<(), PluginRegistrationError> {
-    runtime.register_plugin(&EchoPlugin).await?;
     runtime.register_plugin(&AppsPlugin::default()).await?;
     runtime.register_plugin(&SymbolPlugin).await?;
     runtime.register_plugin(&PluginPagePlugin).await?;
