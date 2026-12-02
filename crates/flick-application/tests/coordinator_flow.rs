@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 
@@ -28,6 +28,8 @@ struct FakeRuntime {
     route_responses: tokio::sync::Mutex<HashMap<String, (Vec<RouteItem>, Duration)>>,
     /// `invoke` 返回的结果。
     invoke_outcome: Mutex<ActionOutcome>,
+    /// `invoke` 的模拟耗时。
+    invoke_delay: Duration,
     /// 记录每一次 `invoke` 调用以供断言。
     invocations: Arc<Mutex<Vec<ActionRequest>>>,
     /// 记录每一次 `cancel` 调用以供断言。
@@ -51,6 +53,7 @@ impl FakeRuntime {
             invoke_outcome: Mutex::new(ActionOutcome::Notice {
                 message: "ok".into(),
             }),
+            invoke_delay: Duration::ZERO,
             invocations: Arc::new(Mutex::new(Vec::new())),
             cancellations: Arc::new(Mutex::new(Vec::new())),
             surface_event_result: Mutex::new(Ok(SurfaceReply::Content(SurfaceContent {
@@ -73,6 +76,13 @@ impl FakeRuntime {
             surface_closed: Arc::new(Mutex::new(Vec::new())),
             plugin_results: Mutex::new(Vec::new()),
         }
+    }
+
+    fn with_slow_invoke(delay: Duration) -> Self {
+        let runtime = Self::new();
+        let mut runtime = runtime;
+        runtime.invoke_delay = delay;
+        runtime
     }
 
     fn with_routes(routes: HashMap<String, (Vec<RouteItem>, Duration)>) -> Self {
@@ -109,6 +119,9 @@ impl RuntimePort for FakeRuntime {
 
     async fn invoke(&self, request: ActionRequest) -> ActionOutcome {
         self.invocations.lock().unwrap().push(request);
+        if !self.invoke_delay.is_zero() {
+            tokio::time::sleep(self.invoke_delay).await;
+        }
         self.invoke_outcome.lock().unwrap().clone()
     }
 
@@ -276,6 +289,55 @@ async fn newer_query_generation_wins_when_results_complete_out_of_order() {
     );
 }
 
+/// 慢动作不得阻塞 `handle_ui`；完成事件稍后异步送达。
+#[tokio::test]
+async fn slow_invoke_returns_before_completion_and_then_completes() {
+    let action_id = ActionId::from_static("test.action.v1.slow");
+    let mut routes = HashMap::new();
+    routes.insert(
+        "slow".to_string(),
+        (
+            vec![RouteItem::action(action_id.clone(), "Slow", 1.0)],
+            Duration::ZERO,
+        ),
+    );
+    let runtime = Arc::new(FakeRuntime::with_slow_invoke(Duration::from_millis(300)));
+    *runtime.route_responses.lock().await = routes;
+    *runtime.invoke_outcome.lock().unwrap() = ActionOutcome::Notice { message: "ok".into() };
+    let (sink, events) = FakeSink::new();
+    let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
+
+    coord
+        .handle_ui(text_query(QueryGeneration::INITIAL, "slow"))
+        .await;
+    let before = Instant::now();
+    coord
+        .handle_ui(UiToHost::Invoke {
+            generation: QueryGeneration::INITIAL,
+            result_id: format!("action:{action_id}"),
+            invocation_id: InvocationId::new(),
+            target: InvocationTarget::action_with_input(
+                action_id,
+                ActionInput::plain_text("slow"),
+            ),
+        })
+        .await;
+    assert!(
+        before.elapsed() < Duration::from_millis(150),
+        "handle_ui 必须立即返回，实际耗时 {:?}",
+        before.elapsed()
+    );
+    wait_events(&events, 2).await;
+    assert!(
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, HostToUi::InvocationCompleted { .. })),
+        "完成事件必须最终送达"
+    );
+}
+
 /// 来自 UI 的 `Invoke` 必须使用 `Caller::ui("search-panel")`，并且
 /// `InvocationCompleted` 事件必须被转发到接收器。
 #[tokio::test]
@@ -313,6 +375,7 @@ async fn invoke_from_ui_uses_ui_caller_and_forwards_completion() {
             target: InvocationTarget::action_with_input(action_id.clone(), ActionInput::plain_text("hello")),
         })
         .await;
+    wait_events(&events, 2).await;
 
     // 验证运行时收到了正确的请求。
     {
@@ -356,7 +419,7 @@ async fn successful_invoke_records_usage_and_error_does_not() {
 
     // 情况一：成功（Notice）。
     let runtime = Arc::new(FakeRuntime::with_routes(routes.clone()));
-    let (sink, _events) = FakeSink::new();
+    let (sink, events) = FakeSink::new();
     let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
     let usage = coord.usage_store();
     coord
@@ -370,6 +433,7 @@ async fn successful_invoke_records_usage_and_error_does_not() {
             target: InvocationTarget::action_with_input(action_id.clone(), ActionInput::plain_text("hello")),
         })
         .await;
+    wait_events(&events, 2).await;
     assert!(
         usage.frecency_boost(&action_id) > 0.0,
         "成功调用应记录一次使用"
@@ -378,7 +442,7 @@ async fn successful_invoke_records_usage_and_error_does_not() {
     // 情况二：失败（Error）不应记录。
     let runtime = Arc::new(FakeRuntime::with_routes(routes));
     *runtime.invoke_outcome.lock().unwrap() = ActionOutcome::Error(ActionError::DeadlineExceeded);
-    let (sink, _events) = FakeSink::new();
+    let (sink, events) = FakeSink::new();
     let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
     let usage = coord.usage_store();
     coord
@@ -392,6 +456,7 @@ async fn successful_invoke_records_usage_and_error_does_not() {
             target: InvocationTarget::action_with_input(action_id.clone(), ActionInput::plain_text("hello")),
         })
         .await;
+    wait_events(&events, 2).await;
     assert_eq!(
         usage.frecency_boost(&action_id),
         0.0,
@@ -966,6 +1031,7 @@ async fn execution_activated_forwards_to_parent_and_emits_completion() {
             event: ExecutionEventKind::Activate,
         })
         .await;
+    wait_events(&events, 3).await;
 
     assert_eq!(
         *calls.lock().unwrap(),
@@ -995,7 +1061,7 @@ async fn execution_activated_receives_attachment_input_of_its_generation() {
     let runtime = Arc::new(ExecutionRuntime::new());
     let calls = runtime.calls.clone();
     let parent = runtime.parent.clone();
-    let (sink, _events) = FakeSink::new();
+    let (sink, events) = FakeSink::new();
     let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
     let file = FileInput {
         uri: "file:///tmp/a.txt".into(),
@@ -1021,6 +1087,7 @@ async fn execution_activated_receives_attachment_input_of_its_generation() {
             event: ExecutionEventKind::Activate,
         })
         .await;
+    wait_events(&events, 3).await;
 
     let recorded = calls.lock().unwrap();
     let (_, _, _, input) = recorded.last().expect("recorded call");
@@ -1212,6 +1279,7 @@ async fn plugin_rows_are_returned_before_action_rows_and_are_invocable() {
             target: plugin_row.target.clone(),
         })
         .await;
+    wait_events(&events, 2).await;
     assert_eq!(invocations.lock().unwrap().len(), 1);
 }
 
@@ -1261,6 +1329,7 @@ async fn needs_input_action_accepts_refilled_submission() {
             ),
         })
         .await;
+    wait_events(&events, 2).await;
 
     // 第二次调用：目标不在候选快照里，但属于待补参目标，应放行。
     *runtime.invoke_outcome.lock().unwrap() = ActionOutcome::Notice {
@@ -1277,6 +1346,7 @@ async fn needs_input_action_accepts_refilled_submission() {
             ),
         })
         .await;
+    wait_events(&events, 3).await;
 
     let invocs = invocations.lock().unwrap();
     assert_eq!(invocs.len(), 2, "两次调用都应到达运行时");
