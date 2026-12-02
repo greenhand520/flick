@@ -7,7 +7,8 @@
 //! 用法：
 //! 配置在 `plugins/plugins.toml`（TOML）。
 //!
-//! - `cargo xtask plugins sync`   同步（必要时克隆）并生成桥接 crate
+//! - `cargo xtask plugins sync`   同步（必要时克隆）并生成桥接 crate（不联网更新已有仓库）
+//! - `cargo xtask plugins update` 联网更新已存在的插件仓库（rev 锁定 / branch 跟随 / 缺省默认分支）
 //! - `cargo xtask plugins --check` 校验生成结果是否与配置一致（CI 用）
 //! - `cargo xtask plugins test`   逐个 `cargo test` 已启用的插件
 
@@ -29,8 +30,10 @@ pub struct PluginEntry {
     pub crate_dir: Option<String>,
     /// 仓库地址（缺失时不同步克隆）。
     pub url: Option<String>,
-    /// 固定版本（commit / tag）。
+    /// 固定版本（commit / tag）；配置后忽略 `branch`。
     pub rev: Option<String>,
+    /// 跟随的分支（仅当未配置 `rev` 时生效；缺省则用远端默认分支）。
+    pub branch: Option<String>,
     /// 插件 crate 里实现了 `Plugin` 的类型名（如 `ClipboardPlugin`）。
     ///
     /// 桥接 crate 按这些类型名实例化并交给聚合 crate 注册；空列表表示
@@ -68,6 +71,10 @@ pub fn parse_conf(text: &str) -> Result<Vec<PluginEntry>, String> {
                 .map(str::to_string),
             url: table.get("url").and_then(toml::Value::as_str).map(str::to_string),
             rev: table.get("rev").and_then(toml::Value::as_str).map(str::to_string),
+            branch: table
+                .get("branch")
+                .and_then(toml::Value::as_str)
+                .map(str::to_string),
             plugins: table
                 .get("plugins")
                 .and_then(toml::Value::as_array)
@@ -189,13 +196,23 @@ fn package_name(manifest: &Path) -> Option<String> {
 }
 
 /// 生成一条插件的桥接 crate（返回包名）。
-fn sync_entry(entry: &PluginEntry, workspace: &Path) -> Result<Option<(String, bool)>, String> {
+fn sync_entry(entry: &PluginEntry, workspace: &Path, update: bool) -> Result<Option<(String, bool)>, String> {
     if !entry.enabled {
         return Ok(None);
     }
     let plugin_dir = workspace.join(&entry.path);
     if !plugin_dir.is_dir() {
+        // 目录缺失：克隆并按 rev/branch 落位。
         sync_repository(entry, &plugin_dir)?;
+    } else if update {
+        // 已存在且要求更新：必须是 git 仓库，否则视为半初始化状态直接报错。
+        if !plugin_dir.join(".git").exists() {
+            return Err(format!(
+                "{} exists but is not a git repository; cannot update",
+                plugin_dir.display()
+            ));
+        }
+        update_repository(entry, &plugin_dir)?;
     }
     // 优先使用配置里显式声明的 crate 目录；未声明时才自动探测。
     let declared = entry
@@ -243,7 +260,114 @@ fn sync_entry(entry: &PluginEntry, workspace: &Path) -> Result<Option<(String, b
     Ok(Some((bridge_package_name(&entry.name), entry.native)))
 }
 
-/// 缺失插件仓库时按 `url`/`rev` 克隆。
+/// 插件仓库的目标版本来源。
+#[derive(Debug, PartialEq, Eq)]
+enum PullTarget {
+    /// 固定的 commit / tag。
+    Rev(String),
+    /// 跟随的远端分支。
+    Branch(String),
+    /// 远端默认分支。
+    Default,
+}
+
+/// 根据配置决定目标版本来源：`rev` > `branch` > 默认分支。
+fn pull_target(entry: &PluginEntry) -> PullTarget {
+    if let Some(rev) = &entry.rev {
+        PullTarget::Rev(rev.clone())
+    } else if let Some(branch) = &entry.branch {
+        PullTarget::Branch(branch.clone())
+    } else {
+        PullTarget::Default
+    }
+}
+
+/// 从 `git ls-remote --symref origin HEAD` 的输出里解析默认分支名。
+///
+/// 期望首行形如 `ref: refs/heads/main\tHEAD`。
+fn parse_symref_branch(output: &str) -> Option<String> {
+    for line in output.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("ref: ") {
+            let reference = rest.split('\t').next().unwrap_or(rest).trim();
+            if let Some(branch) = reference.strip_prefix("refs/heads/") {
+                return Some(branch.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// 探测远端默认分支：优先 `ls-remote --symref`，失败退回本地 `origin/HEAD`。
+fn remote_default_branch(dir: &Path) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["ls-remote", "--symref", "origin", "HEAD"])
+        .output()
+        .map_err(|error| format!("git ls-remote failed: {error}"))?;
+    let symref = if output.status.success() {
+        parse_symref_branch(&String::from_utf8_lossy(&output.stdout))
+    } else {
+        None
+    };
+    if let Some(branch) = symref {
+        return Ok(branch);
+    }
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+        .output()
+        .map_err(|error| format!("git symbolic-ref failed: {error}"))?;
+    if output.status.success() {
+        let reference = String::from_utf8_lossy(&output.stdout);
+        if let Some(branch) = reference.trim().strip_prefix("origin/") {
+            return Ok(branch.to_string());
+        }
+    }
+    Err("cannot determine remote default branch".to_string())
+}
+
+/// 在 `dir` 内执行一条 git 命令，非零退出即报错。
+fn run_git(dir: &Path, args: &[&str]) -> Result<(), String> {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .status()
+        .map_err(|error| format!("git {} failed: {error}", args.join(" ")))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("git {} failed", args.join(" ")))
+    }
+}
+
+/// 读取当前 HEAD 的短 hash（失败返回 `None`，仅用于打印）。
+fn head_short(dir: &Path) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--short", "HEAD"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// 克隆完成后按目标来源落位（分支 / rev）。默认分支无需额外操作。
+fn checkout_target(entry: &PluginEntry, dir: &Path) -> Result<(), String> {
+    match pull_target(entry) {
+        PullTarget::Rev(rev) => run_git(dir, &["checkout", rev.as_str()]),
+        PullTarget::Branch(branch) => run_git(dir, &["checkout", branch.as_str()]),
+        PullTarget::Default => Ok(()),
+    }
+}
+
+/// 缺失插件仓库时按 `url` 克隆，并按 rev/branch 落位。
 fn sync_repository(entry: &PluginEntry, target: &Path) -> Result<(), String> {
     let Some(url) = &entry.url else {
         return Err(format!("{} does not exist and no url is configured", target.display()));
@@ -256,17 +380,27 @@ fn sync_repository(entry: &PluginEntry, target: &Path) -> Result<(), String> {
     if !status.success() {
         return Err(format!("git clone {url} failed"));
     }
-    if let Some(rev) = &entry.rev {
-        let status = Command::new("git")
-            .arg("-C")
-            .arg(target)
-            .args(["checkout", rev])
-            .status()
-            .map_err(|error| format!("git checkout failed: {error}"))?;
-        if !status.success() {
-            return Err(format!("git checkout {rev} failed"));
+    checkout_target(entry, target)
+}
+
+/// 把已存在的插件仓库更新到目标来源（`plugins update` 使用，会联网）。
+fn update_repository(entry: &PluginEntry, dir: &Path) -> Result<(), String> {
+    let before = head_short(dir).unwrap_or_else(|| "?".to_string());
+    run_git(dir, &["fetch", "--prune", "--tags", "origin"])?;
+    match pull_target(entry) {
+        PullTarget::Rev(rev) => run_git(dir, &["checkout", rev.as_str()])?,
+        PullTarget::Branch(branch) => {
+            let tracking = format!("origin/{branch}");
+            run_git(dir, &["checkout", "-B", branch.as_str(), tracking.as_str()])?;
+        }
+        PullTarget::Default => {
+            let branch = remote_default_branch(dir)?;
+            let tracking = format!("origin/{branch}");
+            run_git(dir, &["checkout", "-B", branch.as_str(), tracking.as_str()])?;
         }
     }
+    let after = head_short(dir).unwrap_or_else(|| "?".to_string());
+    println!("updated {}: {before} -> {after}", entry.name);
     Ok(())
 }
 
@@ -409,7 +543,18 @@ fn main() {
                     packages.push((bridge_package_name(&entry.name), entry.native));
                 }
             }
-            _ => match sync_entry(entry, &workspace) {
+            "update" => match sync_entry(entry, &workspace, true) {
+                Ok(Some((package, native))) => {
+                    println!("generated {package}");
+                    packages.push((package, native));
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    eprintln!("{error}");
+                    failed = true;
+                }
+            },
+            _ => match sync_entry(entry, &workspace, false) {
                 Ok(Some((package, native))) => {
                     println!("generated {package}");
                     packages.push((package, native));
@@ -422,7 +567,7 @@ fn main() {
             },
         }
     }
-    if sub == "sync" && !failed {
+    if (sub == "sync" || sub == "update") && !failed {
         if let Err(error) = rewrite_aggregator(&workspace, &packages) {
             eprintln!("failed to update aggregator crate: {error}");
             failed = true;
@@ -475,6 +620,55 @@ mod tests {
         assert_eq!(entries[0].rev.as_deref(), Some("9f3c1ab"));
         assert_eq!(entries[0].plugins, vec!["ClipboardPlugin".to_string()]);
         assert!(entries[0].enabled);
+    }
+
+    #[test]
+    fn parses_branch_field() {
+        let conf = r#"
+[plugin.demo]
+    path = "plugins/demo"
+    url = "https://example.com/demo.git"
+    branch = "develop"
+    plugins = ["DemoPlugin"]
+    enabled = true
+"#;
+        let entries = parse_conf(conf).expect("should parse");
+        assert_eq!(entries[0].branch.as_deref(), Some("develop"));
+        assert_eq!(entries[0].rev, None);
+    }
+
+    #[test]
+    fn pull_target_prefers_rev_then_branch_then_default() {
+        let base = PluginEntry {
+            name: "demo".into(),
+            path: "plugins/demo".into(),
+            crate_dir: None,
+            url: None,
+            rev: None,
+            branch: None,
+            plugins: vec![],
+            enabled: true,
+            native: false,
+        };
+        assert_eq!(pull_target(&base), PullTarget::Default);
+        let with_branch = PluginEntry {
+            branch: Some("dev".into()),
+            ..base.clone()
+        };
+        assert_eq!(pull_target(&with_branch), PullTarget::Branch("dev".into()));
+        let with_rev = PluginEntry {
+            rev: Some("abc".into()),
+            branch: Some("dev".into()),
+            ..base.clone()
+        };
+        assert_eq!(pull_target(&with_rev), PullTarget::Rev("abc".into()));
+    }
+
+    #[test]
+    fn parses_default_branch_from_symref_output() {
+        let output = "ref: refs/heads/main\tHEAD\n1234567890abcdef\tHEAD\n";
+        assert_eq!(parse_symref_branch(output).as_deref(), Some("main"));
+        assert_eq!(parse_symref_branch("no symref here\n"), None);
     }
 
     #[test]
@@ -544,11 +738,12 @@ mod tests {
             crate_dir: Some("crates/demo".into()),
             url: None,
             rev: None,
+            branch: None,
             plugins: vec!["DemoPlugin".into()],
             enabled: true,
             native: false,
         };
-        let (package, native) = sync_entry(&entry, &root).unwrap().expect("should generate bridge");
+        let (package, native) = sync_entry(&entry, &root, false).unwrap().expect("should generate bridge");
         assert_eq!(package, "flick-plugin-bridge-demo");
         assert!(!native);
         let manifest = std::fs::read_to_string(
