@@ -136,6 +136,7 @@ fn ui_to_host_round_trips() {
         },
         UiToHost::SurfaceNavigate {
             from_session_id: SurfaceSessionId::new(),
+            plugin_id: None,
             surface_id: "detail".into(),
             params: [("id".to_string(), "42".to_string())].into_iter().collect(),
         },

@@ -81,10 +81,11 @@ impl RuntimePort for RuntimeAdapter {
     }
     async fn open_surface(
         &self,
+        plugin_id: Option<&str>,
         surface_id: &str,
         params: &std::collections::BTreeMap<String, String>,
     ) -> Result<SurfaceOpen, String> {
-        self.runtime.open_surface(surface_id, params).await
+        self.runtime.open_surface(plugin_id, surface_id, params).await
     }
     async fn surface_closed(&self, session: SurfaceSessionId) {
         self.runtime.surface_closed(session).await;

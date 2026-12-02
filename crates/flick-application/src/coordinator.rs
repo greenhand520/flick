@@ -358,8 +358,16 @@ impl ApplicationCoordinator {
                             content,
                         });
                     }
-                    Ok(flick_domain::SurfaceReply::Navigate { surface_id, params }) => {
-                        match self.runtime.open_surface(&surface_id, &params).await {
+                    Ok(flick_domain::SurfaceReply::Navigate {
+                        plugin_id,
+                        surface_id,
+                        params,
+                    }) => {
+                        match self
+                            .runtime
+                            .open_surface(Some(plugin_id.as_str()), &surface_id, &params)
+                            .await
+                        {
                             Ok(open) => self.sink.send(HostToUi::SurfaceOpened {
                                 from_session_id: Some(session_id),
                                 surface_id,
@@ -381,9 +389,14 @@ impl ApplicationCoordinator {
             }
             UiToHost::SurfaceNavigate {
                 from_session_id,
+                plugin_id,
                 surface_id,
                 params,
-            } => match self.runtime.open_surface(&surface_id, &params).await {
+            } => match self
+                .runtime
+                .open_surface(plugin_id.as_deref(), &surface_id, &params)
+                .await
+            {
                 Ok(open) => self.sink.send(HostToUi::SurfaceOpened {
                     from_session_id: Some(from_session_id),
                     surface_id,

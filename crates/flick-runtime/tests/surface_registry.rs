@@ -15,6 +15,8 @@ use flick_runtime::{
 enum Kind {
     One,
     Two,
+    Three,
+    Four,
 }
 
 struct Labelled {
@@ -46,6 +48,8 @@ impl Labelled {
         let text = match self.kind {
             Kind::One => "surface one",
             Kind::Two => "surface two",
+            Kind::Three => "shared a",
+            Kind::Four => "shared b",
         };
         Ok(SurfaceContent {
             schema_version: 1,
@@ -143,8 +147,8 @@ async fn each_surface_uses_its_own_handler() {
         .expect("register ok");
 
     let params = std::collections::BTreeMap::new();
-    let one = runtime.open_surface("test.two.one", &params).await.expect("one");
-    let two = runtime.open_surface("test.two.two", &params).await.expect("two");
+    let one = runtime.open_surface(None, "test.two.one", &params).await.expect("one");
+    let two = runtime.open_surface(None, "test.two.two", &params).await.expect("two");
 
     let text = |content: &SurfaceContent| match &content.body[0] {
         flick_domain::SurfaceNode::Text { text, .. } => text.clone(),
@@ -159,7 +163,7 @@ async fn undeclared_surface_is_not_registered() {
     let runtime = flick_runtime::ActionRuntime::default();
     runtime.register_plugin(&TwoSurfacePlugin).await.unwrap();
     let params = std::collections::BTreeMap::new();
-    assert!(runtime.open_surface("test.two.three", &params).await.is_err());
+    assert!(runtime.open_surface(None, "test.two.three", &params).await.is_err());
 }
 
 #[test]
@@ -187,4 +191,84 @@ fn plugin_registration_is_stable() {
     }
     assert!(Empty.surface_handlers().is_empty());
     let _: Option<PluginRegistrationError> = None;
+}
+
+/// 声明同名 Surface `shared` 的插件；两个实例用不同 id 与处理器，验证按插件解析。
+struct SharedPlugin {
+    id: &'static str,
+    kind: Kind,
+}
+
+impl Plugin for SharedPlugin {
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest {
+            id: self.id.into(),
+            name: "Shared".into(),
+            author: "test".into(),
+            version: "1.0.0".into(),
+            kind: PluginKind::BuiltInRust,
+            keywords: vec![],
+            icon: None,
+            profile: PluginProfile::default(),
+            permissions: vec![],
+            plugin_dependencies: vec![],
+            settings: vec![],
+            surfaces: vec![UiSurfaceDecl {
+                id: "shared".into(),
+                title: "Shared".into(),
+                kind: SurfaceKind::Panel,
+                default_placement: SurfacePlacement::BelowSearchBox,
+            }],
+            supported_os: vec![],
+            supported_architectures: vec![],
+            needs_search: false,
+            capabilities: vec![],
+            capability_dependencies: vec![],
+        }
+    }
+
+    fn actions(&self) -> Vec<ActionSpec> {
+        vec![ActionSpec {
+            descriptor: ActionDescriptor::new(
+                ActionId::new(format!("{}.v1.run", self.id)).unwrap(),
+                "Run",
+                vec![],
+                ConcurrencyPolicy::Parallel,
+            ),
+            handler: Arc::new(NoopAction),
+        }]
+    }
+
+    fn surface_handlers(&self) -> Vec<(String, Arc<dyn SurfaceHandler>)> {
+        vec![("shared".to_string(), Arc::new(Labelled { kind: self.kind }))]
+    }
+}
+
+#[tokio::test]
+async fn same_surface_id_across_plugins_resolves_by_plugin_id() {
+    let runtime = flick_runtime::ActionRuntime::default();
+    runtime
+        .register_plugin(&SharedPlugin { id: "pkg.a", kind: Kind::Three })
+        .await
+        .expect("register a");
+    runtime
+        .register_plugin(&SharedPlugin { id: "pkg.b", kind: Kind::Four })
+        .await
+        .expect("register b");
+
+    let params = std::collections::BTreeMap::new();
+    let a = runtime
+        .open_surface(Some("pkg.a"), "shared", &params)
+        .await
+        .expect("a opens");
+    let b = runtime
+        .open_surface(Some("pkg.b"), "shared", &params)
+        .await
+        .expect("b opens");
+    let text = |content: &SurfaceContent| match &content.body[0] {
+        flick_domain::SurfaceNode::Text { text, .. } => text.clone(),
+        _ => String::new(),
+    };
+    assert_eq!(text(&a.content), "shared a");
+    assert_eq!(text(&b.content), "shared b");
 }
