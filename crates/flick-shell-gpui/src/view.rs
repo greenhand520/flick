@@ -527,7 +527,12 @@ impl AppView {
     }
 
     fn on_hide_panel(&mut self, _: &HidePanel, window: &mut Window, cx: &mut Context<Self>) {
-        self.dispatch(UiEvent::EscapePressed, window, cx);
+        let event = if crate::app::active_surface(&self.state.panel).is_some() {
+            UiEvent::SurfaceBack
+        } else {
+            UiEvent::EscapePressed
+        };
+        self.dispatch(event, window, cx);
     }
 
     fn on_overlay_mouse_move(
@@ -695,6 +700,7 @@ impl Render for AppView {
         // 主页视图整条不画，搜索框的进入/返回由主页自身的导航承担。
         if self.state.view == PanelView::Search {
             let search_disabled = crate::app::search_disabled(&self.state);
+            let surface_identity = crate::app::surface_display(&self.state.panel);
             let icon_button = div()
                 .id("flick-search-icon")
                 .w(px(28.0))
@@ -718,6 +724,47 @@ impl Render for AppView {
                         .with_size(gpui_kit::component::Size::Small)
                         .text_color(col(ui.text_muted)),
                 );
+
+            let leading_button = match surface_identity {
+                Some((name, icon)) => {
+                    let mut button = div()
+                        .id("flick-surface-plugin")
+                        .h(px(28.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(col(ui.hover_bg)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.dispatch(UiEvent::SurfaceBack, window, cx);
+                                cx.stop_propagation();
+                            }),
+                        );
+                    let bytes = icon
+                        .as_deref()
+                        .and_then(|key| self.state.icon_cache.get(key).cloned().flatten());
+                    button = match bytes {
+                        Some(bytes) => button.w(px(28.0)).child(
+                            Icon::new(IconName::Search)
+                                .data(bytes.as_ref())
+                                .with_size(gpui_kit::component::Size::Small)
+                                .text_color(col(ui.text_muted)),
+                        ),
+                        None => button.px(px(10.0)).child(
+                            Label::new(name)
+                                .text_size(px(13.0))
+                                .text_color(col(ui.text))
+                                .truncate(),
+                        ),
+                    };
+                    button
+                }
+                None => icon_button,
+            };
 
             let input = Input::new(&self.input)
                 .appearance(false)
@@ -753,7 +800,7 @@ impl Render for AppView {
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .child(icon_button)
+                .child(leading_button)
                 .child(div().flex_1().child(input));
             if search_disabled {
                 row = row.child(
@@ -781,7 +828,9 @@ impl Render for AppView {
         }
 
         // 「最近使用」一行：搜索视图、开关打开且有数据时才渲染。
-        if self.state.view == PanelView::Search {
+        if self.state.view == PanelView::Search
+            && crate::app::active_surface(&self.state.panel).is_none()
+        {
             if let Some(row) = self.render_recent_row(&ui, cx) {
                 panel = panel.child(row);
             }

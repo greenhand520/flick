@@ -8,6 +8,8 @@ use flick_domain::{
     ActionOutcome, HostToUi, SearchInputSnapshot, SurfaceContent, SurfaceSessionId, UiToHost,
 };
 use flick_ui::style::{SurfaceStyle, estimate_height};
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// 输入防抖窗口（毫秒）。仅决定何时发协议，不决定显示。
@@ -21,6 +23,8 @@ pub enum UiEvent {
     InputCaptured(SearchInputSnapshot),
     Submitted,
     EscapePressed,
+    /// 退出当前 Surface 回到搜索框（面板保持可见）。
+    SurfaceBack,
     SelectionUp,
     SelectionDown,
     DebounceElapsed {
@@ -77,6 +81,8 @@ pub struct AppState {
     pub autopaste: Duration,
     /// 最近使用列表（由 `HostToUi::RecentUsed` 覆盖）。
     pub recent: Vec<flick_domain::RecentEntry>,
+    /// 插件图标字节缓存，键为 manifest.icon 的原始字符串。
+    pub icon_cache: HashMap<String, Option<Arc<[u8]>>>,
 }
 
 impl AppState {
@@ -90,6 +96,7 @@ impl AppState {
             show_recent: true,
             autopaste: Duration::from_secs(6),
             recent: Vec::new(),
+            icon_cache: HashMap::new(),
         }
     }
 
@@ -173,6 +180,14 @@ impl AppState {
                         invocation_id,
                         outcome,
                     } => {
+                        // 缓存插件页/动作 Surface 携带的图标，供头部即时渲染。
+                        if let ActionOutcome::OpenSurface { params, .. } = &outcome {
+                            if let Some(icon) = params.get("__flick.plugin_icon") {
+                                self.icon_cache
+                                    .entry(icon.clone())
+                                    .or_insert_with(|| plugin_icon_bytes(icon));
+                            }
+                        }
                         // 主页执行的动作若产生了要展示的结果（Surface / 缺参），
                         // 必须切回搜索视图，否则结果落在主页背后看不见。
                         if self.view == PanelView::Home
@@ -286,6 +301,7 @@ impl AppState {
             }
             UiEvent::Submitted => self.apply_panel_event(PanelEvent::Submitted),
             UiEvent::EscapePressed => self.apply_panel_event(PanelEvent::EscapePressed),
+            UiEvent::SurfaceBack => self.apply_panel_event(PanelEvent::SurfaceBack),
             UiEvent::SelectionUp => self.apply_panel_event(PanelEvent::SelectionUp),
             UiEvent::SelectionDown => self.apply_panel_event(PanelEvent::SelectionDown),
             UiEvent::DebounceElapsed { revision } => {
@@ -382,6 +398,32 @@ pub fn active_surface(panel: &PanelState) -> Option<&SurfaceContent> {
     }
 }
 
+/// 从 Surface 的 params 读取展示用插件标识（名称, 可选图标字符串）。
+pub fn surface_display(panel: &PanelState) -> Option<(String, Option<String>)> {
+    let Some(ActionOutcome::OpenSurface { params, .. }) = &panel.last_outcome else {
+        return None;
+    };
+    let name = params.get("__flick.plugin_name")?.clone();
+    let icon = params.get("__flick.plugin_icon").cloned();
+    Some((name, icon))
+}
+
+/// 读取插件图标字节：内联 `<svg>` 直接取字节，否则按相对可执行文件的路径读文件。
+pub fn plugin_icon_bytes(icon: &str) -> Option<Arc<[u8]>> {
+    let trimmed = icon.trim_start();
+    if trimmed.starts_with("<svg") {
+        return Some(Arc::from(trimmed.as_bytes()));
+    }
+    let candidate = std::path::Path::new(icon);
+    let path = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        std::env::current_exe().ok()?.parent()?.join(candidate)
+    };
+    let bytes = std::fs::read(path).ok()?;
+    Some(Arc::from(bytes))
+}
+
 /// 当前搜索框是否应处于禁用态（Surface 明确声明不需要搜索时）。
 ///
 /// 统一搜索框之后输入框始终占位，只在不可搜索的 Surface 上禁用。
@@ -422,7 +464,10 @@ pub fn desired_size(state: &AppState, m: &Metrics) -> (f32, f32) {
     let panel = &state.panel;
     let attachments_h = attachment_height(panel);
     // 「最近使用」一行只在搜索视图、开关打开且有数据时占高度。
-    let recent_h = if state.show_recent && !state.recent.is_empty() {
+    let recent_h = if state.show_recent
+        && !state.recent.is_empty()
+        && active_surface(&state.panel).is_none()
+    {
         RECENT_ROW_HEIGHT
     } else {
         0.0
@@ -467,6 +512,43 @@ mod tests {
 
     fn state() -> AppState {
         AppState::new(ThemeMode::Dark)
+    }
+
+    #[test]
+    fn surface_display_reads_injected_params() {
+        let mut panel = PanelState::new();
+        let mut params = std::collections::BTreeMap::new();
+        params.insert("__flick.plugin_name".to_string(), "Clipboard".to_string());
+        params.insert("__flick.plugin_icon".to_string(), "<svg/>".to_string());
+        panel.last_outcome = Some(ActionOutcome::OpenSurface {
+            surface_id: "flick.plugin.page".into(),
+            content: SurfaceContent {
+                schema_version: 1,
+                title: None,
+                body: vec![],
+            },
+            session_id: None,
+            needs_search: true,
+            plugin_id: Some("demo".into()),
+            params,
+        });
+        assert_eq!(
+            surface_display(&panel),
+            Some(("Clipboard".to_string(), Some("<svg/>".to_string())))
+        );
+    }
+
+    #[test]
+    fn plugin_icon_bytes_accepts_inline_svg() {
+        assert_eq!(
+            plugin_icon_bytes("<svg xmlns=\"x\"></svg>").map(|b| b.to_vec()),
+            Some(b"<svg xmlns=\"x\"></svg>".to_vec())
+        );
+    }
+
+    #[test]
+    fn plugin_icon_bytes_rejects_missing_file() {
+        assert!(plugin_icon_bytes("does/not/exist.svg").is_none());
     }
 
     #[test]
