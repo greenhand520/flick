@@ -1036,12 +1036,26 @@ impl ActionRuntime {
         // 四个安全点：①并发（总耗时约等于最慢那个）；②每个任务 150ms 硬超时；
         // ③单任务 panic/超时只让自己缺席（`join_next` 的 `Err` 被跳过）；
         // ④结果按 `descriptor.max_results` 截断，数量不受插件控制。
-        let providers = self.registry.read().await.providers_for_query(context);
+        let mut providers = self.registry.read().await.providers_for_query(context);
+        // 展示顺序：聚合（Grid）在前、列表（List）在后；同模式按 Provider id 升序。
+        providers.sort_by(|a, b| {
+            let a = a.descriptor();
+            let b = b.descriptor();
+            let rank_a = u8::from(!matches!(a.result_view, flick_domain::SearchResultView::Grid));
+            let rank_b = u8::from(!matches!(b.result_view, flick_domain::SearchResultView::Grid));
+            rank_a.cmp(&rank_b).then_with(|| a.id.cmp(&b.id))
+        });
         if !providers.is_empty() {
             let mut set = tokio::task::JoinSet::new();
-            for provider in providers {
+            for (order, provider) in providers.into_iter().enumerate() {
                 let context = context.clone();
-                let limit = provider.descriptor().max_results;
+                let descriptor = provider.descriptor().clone();
+                let limit = descriptor.max_results;
+                let source = flick_domain::SearchSource {
+                    provider_id: descriptor.id.clone(),
+                    title: descriptor.title.clone(),
+                    view: descriptor.result_view,
+                };
                 set.spawn(async move {
                     match tokio::time::timeout(
                         std::time::Duration::from_millis(SEARCH_PROVIDER_TIMEOUT_MS),
@@ -1051,22 +1065,30 @@ impl ActionRuntime {
                     {
                         Ok(mut rows) => {
                             rows.truncate(limit);
-                            rows
+                            for row in &mut rows {
+                                row.source = Some(source.clone());
+                            }
+                            (order, rows)
                         }
                         Err(_) => {
                             tracing::warn!(
-                                provider = %provider.descriptor().id,
+                                provider = %source.provider_id,
                                 "provider search timed out"
                             );
-                            Vec::new()
+                            (order, Vec::new())
                         }
                     }
                 });
             }
+            let mut collected: Vec<(usize, Vec<flick_domain::SearchResult>)> = Vec::new();
             while let Some(joined) = set.join_next().await {
-                if let Ok(mut rows) = joined {
-                    plugin_results.append(&mut rows);
+                if let Ok(pair) = joined {
+                    collected.push(pair);
                 }
+            }
+            collected.sort_by_key(|(order, _)| *order);
+            for (_, mut rows) in collected {
+                plugin_results.append(&mut rows);
             }
         }
         plugin_results
