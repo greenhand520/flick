@@ -827,9 +827,12 @@ impl Render for AppView {
             }
         }
 
-        // 「最近使用」一行：搜索视图、开关打开且有数据时才渲染。
+        // 「最近使用」一节：搜索视图、无活动 Surface、且当前没有搜索结果时才渲染。
+        let search_has_results = !self.state.panel.routes.is_empty()
+            || self.state.panel.last_outcome.is_some();
         if self.state.view == PanelView::Search
             && crate::app::active_surface(&self.state.panel).is_none()
+            && !search_has_results
         {
             if let Some(row) = self.render_recent_row(&ui, cx) {
                 panel = panel.child(row);
