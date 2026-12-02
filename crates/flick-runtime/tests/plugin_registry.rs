@@ -262,6 +262,41 @@ fn register_plugin_rejects_duplicate_surface_id() {
     }
 }
 
+#[test]
+fn register_plugin_rejects_cross_plugin_surface_id_collision() {
+    // 两个不同插件声明同名 surface_id 必须被拒绝：`open_surface` 只按 surface_id
+    // 定位插件，重复会让导航落到未预期的插件。
+    let mut reg = ActionRegistry::default();
+    let surface = UiSurfaceDecl {
+        id: "info".into(),
+        title: "Info".into(),
+        kind: SurfaceKind::Panel,
+        default_placement: SurfacePlacement::BelowSearchBox,
+    };
+    let mut first = manifest("demo.one");
+    first.surfaces = vec![surface.clone()];
+    reg.register_plugin(&P {
+        m: first,
+        a: vec![spec("demo.one.run")],
+    })
+    .expect("first plugin should register");
+
+    let mut second = manifest("demo.two");
+    second.surfaces = vec![surface];
+    match reg
+        .register_plugin(&P {
+            m: second,
+            a: vec![spec("demo.two.run")],
+        })
+        .unwrap_err()
+    {
+        PluginRegistrationError::SurfaceIdCollision { surface_id } => {
+            assert_eq!(surface_id, "info")
+        }
+        e => panic!("expected cross-plugin surface id collision, got {e:?}"),
+    }
+}
+
 #[tokio::test]
 async fn runtime_register_plugin_routes_and_invokes() {
     let rt = flick_runtime::ActionRuntime::default();

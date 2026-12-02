@@ -142,6 +142,20 @@ impl ActionRegistry {
                 });
             }
         }
+        // 2b. Surface id 全局唯一：`open_surface` 只按 surface_id 定位插件，
+        //     两个插件声明同名 Surface 会让导航随机落到其中一个。与 ActionId 冲突
+        //     一样需要注册表状态（同插件内重复已由 `validate_manifest` 挡住）。
+        for surface in &manifest.surfaces {
+            let duplicated = self
+                .plugins
+                .iter()
+                .any(|(_, existing)| existing.surfaces.iter().any(|s| s.id == surface.id));
+            if duplicated {
+                return Err(PluginRegistrationError::SurfaceIdCollision {
+                    surface_id: surface.id.clone(),
+                });
+            }
+        }
         // 3. Provider 预检：id 全局唯一。任何一个冲突都整体拒绝，避免半注册状态；
         //    同一插件在同一次返回里重复声明也算冲突。
         let providers = plugin.search_providers();
@@ -288,19 +302,25 @@ impl ActionRegistry {
 
     /// 查找声明了某 Surface 的插件及其处理器。
     ///
-    /// 按插件 id 升序遍历，第一个声明该 surface_id 的插件胜出。
+    /// Surface id 在整个宿主内唯一（注册时已强制），因此至多命中一个插件。
+    /// 若该插件声明了 Surface 但处理器已被移除（例如依赖不满足被标记不可用），
+    /// 这里返回 `None`，由调用方报「未注册的 Surface」，不要误以为可回退到别的插件。
     pub fn plugin_for_surface(
         &self,
         surface_id: &str,
     ) -> Option<(String, Arc<dyn SurfaceHandler>)> {
         for (plugin_id, manifest) in self.plugins.iter() {
-            if manifest.surfaces.iter().any(|surface| surface.id == surface_id) {
-                let handler = self
-                    .surface_handlers
-                    .get(&(plugin_id.clone(), surface_id.to_string()))
-                    .cloned()?;
+            if !manifest.surfaces.iter().any(|surface| surface.id == surface_id) {
+                continue;
+            }
+            if let Some(handler) = self
+                .surface_handlers
+                .get(&(plugin_id.clone(), surface_id.to_string()))
+                .cloned()
+            {
                 return Some((plugin_id.clone(), handler));
             }
+            // 声明了但没有可用处理器（如被依赖解析移除）：继续扫描，避免提前返回错过后续插件。
         }
         None
     }
