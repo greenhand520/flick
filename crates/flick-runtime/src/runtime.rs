@@ -321,6 +321,19 @@ impl ActionRuntime {
         result
     }
 
+    /// 注册通过 `plugins/plugins.toml` 配置的外部插件。
+    ///
+    /// 宿主强制把类型标记为 `PluginKind::ExtRust`，与内置插件区分。
+    pub async fn register_external_plugin(
+        &self,
+        plugin: &dyn Plugin,
+    ) -> Result<(), PluginRegistrationError> {
+        let mut registry = self.registry.write().await;
+        let result = registry.register_plugin_with_kind(plugin, Some(flick_domain::PluginKind::ExtRust));
+        self.refresh_catalog(&registry);
+        result
+    }
+
     /// 返回当前 catalog 快照的共享句柄。
     ///
     /// catalog 在注册与依赖解析后由 [`ActionRuntime::refresh_catalog`] 重建，

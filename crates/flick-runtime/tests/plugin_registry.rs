@@ -114,6 +114,37 @@ fn register_plugin_success() {
 }
 
 #[test]
+fn register_external_plugin_overrides_kind_to_ext_rust() {
+    let mut reg = ActionRegistry::default();
+    let mut m = manifest("demo.external");
+    m.kind = PluginKind::BuiltInRust;
+    let p = P {
+        m,
+        a: vec![spec("demo.external.run")],
+    };
+    reg.register_plugin_with_kind(&p, Some(PluginKind::ExtRust))
+        .unwrap();
+    let manifests = reg.plugin_manifests();
+    assert_eq!(manifests.len(), 1);
+    assert_eq!(
+        manifests[0].kind,
+        PluginKind::ExtRust,
+        "通过配置注册的外部插件必须标记为 ExtRust"
+    );
+}
+
+#[test]
+fn register_plugin_keeps_manifest_kind() {
+    let mut reg = ActionRegistry::default();
+    let p = P {
+        m: manifest("demo.builtin"),
+        a: vec![spec("demo.builtin.run")],
+    };
+    reg.register_plugin(&p).unwrap();
+    assert_eq!(reg.plugin_manifests()[0].kind, PluginKind::BuiltInRust);
+}
+
+#[test]
 fn register_plugin_rejects_empty_author() {
     let mut reg = ActionRegistry::new();
     let mut m = manifest("demo.plugin");
