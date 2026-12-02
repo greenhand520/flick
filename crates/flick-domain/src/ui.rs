@@ -3,7 +3,7 @@
 use crate::action::{ActionInput, ActionOutcome};
 use crate::execution::ExecutionEventKind;
 use crate::home::{HomeSnapshot, HomeTab, RecentEntry};
-use crate::invocation::InvocationTarget;
+use crate::invocation::{InvocationTarget, SurfaceOpen};
 use crate::id::{ActionId, InvocationId, QueryGeneration, SurfaceSessionId};
 use crate::input::SearchInputSnapshot;
 use crate::search::SearchResult;
@@ -171,6 +171,20 @@ pub enum UiToHost {
     },
     /// 用户关闭了某个 Surface 会话。
     SurfaceClosed { session_id: SurfaceSessionId },
+    /// 从当前 Surface 导航到另一个 Surface。
+    SurfaceNavigate {
+        /// 发起导航的当前 Surface 会话。
+        from_session_id: SurfaceSessionId,
+        /// 目标 Surface id。
+        surface_id: String,
+        /// 目标 Surface 参数。
+        params: std::collections::BTreeMap<String, String>,
+    },
+    /// 从当前 Surface 返回上一级。
+    SurfaceBack {
+        /// 发起返回的当前 Surface 会话。
+        from_session_id: SurfaceSessionId,
+    },
     /// 用户在面板内切换主题（快捷键），要求宿主持久化到
     /// 设置系统 `core.theme.mode`；写入成功后宿主再广播
     /// [`HostToUi::ThemeChanged`] 给所有窗口。
@@ -269,6 +283,20 @@ pub enum HostToUi {
     SurfaceFailed {
         session_id: SurfaceSessionId,
         message: String,
+    },
+    /// 宿主已打开一个（可能由 Surface 导航触发的）Surface。
+    SurfaceOpened {
+        /// 触发本次打开的上一个 Surface；None 表示搜索面板直接打开。
+        from_session_id: Option<SurfaceSessionId>,
+        /// 本次打开的 Surface id。
+        surface_id: String,
+        /// 打开结果。
+        open: SurfaceOpen,
+    },
+    /// 宿主确认返回上一级；UI 负责恢复上一帧内容。
+    SurfaceBackRequested {
+        /// 发起返回的当前 Surface 会话。
+        from_session_id: SurfaceSessionId,
     },
     /// 主题设置发生变化（来自设置系统的变更通知），UI 应立即切换。
     ThemeChanged {

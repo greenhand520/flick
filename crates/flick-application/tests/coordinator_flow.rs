@@ -3,7 +3,7 @@
 //! 每个测试都用伪造的 Runtime 和 Sink 实现构建协调器，
 //! 并端到端验证消息流程。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -34,6 +34,8 @@ struct FakeRuntime {
     cancellations: Arc<Mutex<Vec<InvocationId>>>,
     /// `surface_event` 的返回值。
     surface_event_result: Mutex<Result<SurfaceReply, String>>,
+    /// `open_surface` 的返回值。
+    open_surface_result: Mutex<Result<SurfaceOpen, String>>,
     /// 记录每一次 `surface_event` 调用。
     surface_events: Arc<Mutex<Vec<(SurfaceSessionId, SurfaceEventKind)>>>,
     /// 记录每一次 `surface_closed` 调用。
@@ -56,6 +58,17 @@ impl FakeRuntime {
                 title: None,
                 body: Vec::new(),
             }))),
+            open_surface_result: Mutex::new(Ok(SurfaceOpen {
+                session_id: SurfaceSessionId::new(),
+                content: SurfaceContent {
+                    schema_version: 1,
+                    title: None,
+                    body: Vec::new(),
+                },
+                needs_search: false,
+                plugin_id: None,
+                params: BTreeMap::new(),
+            })),
             surface_events: Arc::new(Mutex::new(Vec::new())),
             surface_closed: Arc::new(Mutex::new(Vec::new())),
             plugin_results: Mutex::new(Vec::new()),
@@ -113,6 +126,14 @@ impl RuntimePort for FakeRuntime {
         self.surface_event_result.lock().unwrap().clone()
     }
 
+    async fn open_surface(
+        &self,
+        _surface_id: &str,
+        _params: &BTreeMap<String, String>,
+    ) -> Result<SurfaceOpen, String> {
+        self.open_surface_result.lock().unwrap().clone()
+    }
+
     async fn surface_closed(&self, session: SurfaceSessionId) {
         self.surface_closed.lock().unwrap().push(session);
     }
@@ -139,6 +160,24 @@ impl HostEventSink for FakeSink {
     fn send(&self, event: HostToUi) {
         self.events.lock().unwrap().push(event);
     }
+}
+
+/// 构造一个 `surface_event` 返回固定回复的协调器，并返回事件接收端。
+fn coordinator_with_surface_reply(
+    reply: SurfaceReply,
+) -> (
+    ApplicationCoordinator,
+    Arc<Mutex<Vec<HostToUi>>>,
+    Arc<FakeRuntime>,
+) {
+    let runtime = Arc::new(FakeRuntime::new());
+    *runtime.surface_event_result.lock().unwrap() = Ok(reply);
+    let (sink, events) = FakeSink::new();
+    (
+        ApplicationCoordinator::new(runtime.clone(), Arc::new(sink)),
+        events,
+        runtime,
+    )
 }
 
 // ─── 辅助函数 ─────────────────────────────────────────────────────────────────
@@ -634,6 +673,64 @@ fn toggle_emits_show_then_hide_without_stopping_runtime() {
 
     // 运行时未被触碰。
     assert!(invocations.lock().unwrap().is_empty());
+}
+
+// ─── Surface 导航测试 ───────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn surface_event_navigate_opens_target_and_returns_surface_opened() {
+    let (coordinator, events, runtime) = coordinator_with_surface_reply(
+        SurfaceReply::Navigate {
+            surface_id: "detail".into(),
+            params: [("id".into(), "42".into())].into_iter().collect(),
+        },
+    );
+    coordinator
+        .handle_ui(UiToHost::SurfaceEvent {
+            session_id: SurfaceSessionId::new(),
+            kind: SurfaceEventKind::Click {
+                node_id: "open".into(),
+            },
+        })
+        .await;
+    let emitted = events.lock().unwrap();
+    assert_eq!(emitted.len(), 1);
+    match &emitted[0] {
+        HostToUi::SurfaceOpened {
+            from_session_id,
+            surface_id,
+            open,
+        } => {
+            assert!(from_session_id.is_some());
+            assert_eq!(surface_id, "detail");
+            assert!(!open.needs_search);
+        }
+        other => panic!("expected SurfaceOpened, got {other:?}"),
+    }
+    assert_eq!(runtime.surface_events.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn surface_back_emits_back_requested() {
+    let (coordinator, events, _runtime) = coordinator_with_surface_reply(SurfaceReply::Content(
+        SurfaceContent {
+            schema_version: SURFACE_SCHEMA_VERSION,
+            title: None,
+            body: vec![],
+        },
+    ));
+    let from = SurfaceSessionId::new();
+    coordinator
+        .handle_ui(UiToHost::SurfaceBack {
+            from_session_id: from,
+        })
+        .await;
+    let emitted = events.lock().unwrap();
+    assert_eq!(emitted.len(), 1);
+    assert!(matches!(
+        emitted[0],
+        HostToUi::SurfaceBackRequested { from_session_id } if from_session_id == from
+    ));
 }
 
 // ─── Surface 转发测试 ───────────────────────────────────────────────────────

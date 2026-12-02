@@ -1132,6 +1132,16 @@ pub fn spawn_headless_event_worker(
                     Some(HostToUi::SurfaceFailed { session_id, message }) => {
                         info!("UI: Surface {session_id} failed: {message}")
                     }
+                    Some(HostToUi::SurfaceOpened {
+                        from_session_id,
+                        surface_id,
+                        ..
+                    }) => info!(
+                        "UI: Surface {surface_id} opened from {from_session_id:?}"
+                    ),
+                    Some(HostToUi::SurfaceBackRequested { from_session_id }) => {
+                        info!("UI: Surface back requested from {from_session_id}")
+                    }
                     Some(HostToUi::ThemeChanged { mode }) => {
                         info!("UI: theme changed to {mode:?}")
                     }
