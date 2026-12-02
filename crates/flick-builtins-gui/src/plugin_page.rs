@@ -166,15 +166,15 @@ impl NativeSurfaceFactory for PluginPageFactory {
             style,
         });
         let weak = entity.downgrade();
-        NativeSurface {
-            view: entity.into(),
-            push_search: Some(Box::new(move |cx: &mut App, text: &str| {
+        NativeSurface::new(
+            entity.into(),
+            Some(Box::new(move |cx: &mut App, text: &str| {
                 let _ = weak.update(cx, |this, cx| {
                     this.set_query(text);
                     cx.notify();
                 });
             })),
-        }
+        )
     }
 }
 

@@ -890,13 +890,36 @@ impl Render for AppView {
                         params = opened.clone();
                     }
                     if needs_create {
+                        let host_session = session;
+                        let host_tx_close = self.host_tx.clone();
+                        let host_tx_nav = self.host_tx.clone();
+                        let host_tx_back = self.host_tx.clone();
                         let host = flick_ui::native::NativeSurfaceHost {
-                            close: Rc::new(|_cx: &mut gpui_kit::App| {}),
+                            close: Rc::new(move |_cx| {
+                                if let Some(session_id) = host_session {
+                                    let _ = host_tx_close.send(UiToHost::SurfaceClosed { session_id });
+                                }
+                            }),
+                            navigate: Rc::new(move |_cx, surface_id, params| {
+                                if let Some(from_session_id) = host_session {
+                                    let _ = host_tx_nav.send(UiToHost::SurfaceNavigate {
+                                        from_session_id,
+                                        surface_id: surface_id.to_string(),
+                                        params,
+                                    });
+                                }
+                            }),
+                            back: Rc::new(move |_cx| {
+                                if let Some(from_session_id) = host_session {
+                                    let _ = host_tx_back.send(UiToHost::SurfaceBack { from_session_id });
+                                }
+                            }),
                         };
                         let init = flick_ui::native::NativeSurfaceInit {
                             plugin_id: &plugin_id,
                             surface_id: &surface_id,
                             params: &params,
+                            theme: self.state.theme.into(),
                             style: &surface_style,
                             catalog: None,
                             host,
