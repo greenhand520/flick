@@ -66,11 +66,169 @@ impl Palette {
     }
 }
 
+/// 探测系统实际安装的 UI 无衬线字体族。
+///
+/// gpui-kit 的 `Label` 默认使用 `.SystemUIFont`，Linux 上并不存在该别名；
+/// 带 `.font_weight(SEMIBOLD)` 时会因找不到匹配字重而反复输出
+/// `failed to load font ... .SystemUIFont ...` 警告。这里用 `fc-match` 选一个
+/// 真实存在的族，并由 `txt()` 显式设置，避免走 `.SystemUIFont`。
+fn ui_font_family() -> &'static str {
+    static FONT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| {
+        std::process::Command::new("fc-match")
+            .args(["-f", "%{family}", "sans-serif"])
+            .output()
+            .ok()
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .and_then(|text| {
+                text.split(',')
+                    .next()
+                    .map(|name| name.trim().to_string())
+                    .filter(|name| !name.is_empty())
+            })
+            .unwrap_or_else(|| "Noto Sans CJK SC".to_string())
+    })
+}
+
+/// Emoji 彩色字体是否已成功加载。
+///
+/// GPUI 只把 postscript 名为 `NotoColorEmoji` 的字体当作 emoji 字体，并用
+/// `Source::ColorOutline(0)` / `ColorBitmap` 渲染彩色字形；但它的 `load_family`
+/// 又会跳过没有拉丁 `m` 字形的字体面。这里在首次打开 Emoji 页时给系统
+/// Noto Color Emoji 打一个只改 cmap 的补丁（把 `m` 映射到已有字形），再注入
+/// 字体系统，既保留彩色渲染又不触发字体匹配错误。
+static COLOR_EMOJI_READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// 探测可用的 Emoji 彩色字体族；Noto 不可用时退回 Segoe。
+fn emoji_font_family() -> &'static str {
+    if COLOR_EMOJI_READY.get().copied().unwrap_or(false) {
+        "Noto Color Emoji"
+    } else {
+        "Segoe UI Emoji"
+    }
+}
+
+/// 读取并修补系统 Noto Color Emoji，使其能通过 GPUI 的 `m` 字形检查。
+fn ensure_color_emoji_font(cx: &App) -> bool {
+    *COLOR_EMOJI_READY.get_or_init(|| {
+        for path in [
+            "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+            "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+            "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
+        ] {
+            let Ok(mut bytes) = std::fs::read(path) else {
+                continue;
+            };
+            if !patch_noto_emoji_cmap(&mut bytes) {
+                continue;
+            }
+            if cx
+                .text_system()
+                .add_fonts(vec![std::borrow::Cow::Owned(bytes)])
+                .is_ok()
+            {
+                return true;
+            }
+        }
+        false
+    })
+}
+
+fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> {
+    bytes
+        .get(offset..offset + 2)
+        .map(|b| u16::from_be_bytes([b[0], b[1]]))
+}
+
+fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    bytes
+        .get(offset..offset + 4)
+        .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+fn write_u32(bytes: &mut [u8], offset: usize, value: u32) -> bool {
+    let Some(slot) = bytes.get_mut(offset..offset + 4) else {
+        return false;
+    };
+    slot.copy_from_slice(&value.to_be_bytes());
+    true
+}
+
+/// 只在 Noto Color Emoji 的 cmap(format 12) 中扩展数字字符组 `0x30..0x39`
+/// 到 `0x30..0x6d`，让 `charmap().map('m')` 返回一个合法 glyph id。
+///
+/// 不改字体表长度、不新增表，避免破坏原始彩色位图数据。
+fn patch_noto_emoji_cmap(bytes: &mut [u8]) -> bool {
+    fn inner(bytes: &mut [u8]) -> Option<()> {
+        if bytes.get(0..4)? != b"\0\x01\0\0" {
+            return None;
+        }
+        let table_count = read_u16(bytes, 4)? as usize;
+        let mut cmap_offset = None;
+        for i in 0..table_count {
+            let record = 12 + 16 * i;
+            if bytes.get(record..record + 4)? == b"cmap" {
+                cmap_offset = Some(read_u32(bytes, record + 8)? as usize);
+                break;
+            }
+        }
+        let cmap = cmap_offset?;
+        let subtable_count = read_u16(bytes, cmap + 2)? as usize;
+        for i in 0..subtable_count {
+            let record = cmap + 4 + 8 * i;
+            let sub_offset = read_u32(bytes, record + 4)? as usize;
+            let sub = cmap + sub_offset;
+            if read_u16(bytes, sub)? != 12 {
+                continue;
+            }
+            let group_count = read_u32(bytes, sub + 12)? as usize;
+            let groups = sub + 16;
+            for g in 0..group_count {
+                let group = groups + 12 * g;
+                let start = read_u32(bytes, group)?;
+                let end = read_u32(bytes, group + 4)?;
+                if start == 0x30 && end == 0x39 {
+                    // 只为通过 GPUI 的字体面检测；emoji 文本不会渲染这些字符。
+                    if write_u32(bytes, group + 4, 0x6d) {
+                        return Some(());
+                    }
+                }
+            }
+        }
+        None
+    }
+    inner(bytes).is_some()
+}
+
 /// 创建一行文本。
 fn txt(s: impl Into<String>, size: f32, color: Rgba8) -> Label {
     Label::new(s.into())
+        .font_family(ui_font_family())
         .text_size(px(size))
         .text_color(col(color))
+}
+
+/// Emoji 文本：强制使用彩色 Emoji 字体。
+///
+/// 不指定字体时，GPUI 的字形回退可能先命中 DejaVu Sans 等字体的黑白线条
+/// 字形。这里优先使用注入的 Noto Color Emoji（已做 cmap 补丁以通过 GPUI
+/// 的 `m` 字形检查），不可用时退回 Segoe UI Emoji。
+fn emoji_txt(s: impl Into<String>, size: f32, color: Rgba8) -> AnyElement {
+    let text = s.into();
+    let len = text.len();
+    // 除了在父容器上声明字体，还对整段文本做显式 font_family override：
+    // GPUI 的 StyledText 默认取 window.text_style()，仅设置 Label 的样式时
+    // 某些路径仍会回退到无彩色字形的字体。
+    let family = emoji_font_family();
+    div()
+        .font_family(family)
+        .text_size(px(size))
+        .text_color(col(color))
+        .child(
+            StyledText::new(text)
+                .with_font_family_overrides(vec![(0..len, SharedString::from(family))]),
+        )
+        .into_any_element()
 }
 
 /// 标准卡片容器。
@@ -276,7 +434,7 @@ impl Render for EmojiView {
                                 .rounded(px(8.0))
                                 .bg(col(if active { p.accent } else { p.track }))
                                 .cursor_pointer()
-                                .child(txt(ch.clone(), 16.0, p.text))
+                                .child(emoji_txt(ch.clone(), 16.0, p.text))
                                 .child(txt(
                                     label.clone(),
                                     10.0,
@@ -354,7 +512,7 @@ impl Render for EmojiView {
                     .w_full()
                     .h(px(46.0))
                     .cursor_pointer()
-                    .child(txt(display, 24.0, p.text))
+                    .child(emoji_txt(display, 24.0, p.text))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _ev, _window, cx| {
@@ -413,10 +571,7 @@ impl Render for EmojiView {
             ))
             .child(txt(status, 11.0, p.muted));
 
-        let mut content = card(&p)
-            .w_full()
-            .child(header)
-            .child(grid);
+        let mut content = card(&p).w_full().child(header).child(grid);
         if page_count > 1 {
             let prev = div()
                 .id("emoji-prev")
@@ -638,10 +793,7 @@ impl Render for SymbolView {
             ))
             .child(txt(status, 11.0, p.muted));
 
-        let mut content = card(&p)
-            .w_full()
-            .child(header)
-            .child(grid);
+        let mut content = card(&p).w_full().child(header).child(grid);
         if page_count > 1 {
             let prev = div()
                 .id("symbol-prev")
@@ -716,6 +868,8 @@ pub struct EmojiFactory;
 
 impl NativeSurfaceFactory for EmojiFactory {
     fn create(&self, init: NativeSurfaceInit<'_>, cx: &mut App) -> NativeSurface {
+        // 在创建视图前注入修补后的 Noto Color Emoji，保证首帧就能彩色渲染。
+        ensure_color_emoji_font(cx);
         let dark = inferred_dark(&init);
         let entity = cx.new(|_cx| EmojiView::new(dark));
         NativeSurface {
