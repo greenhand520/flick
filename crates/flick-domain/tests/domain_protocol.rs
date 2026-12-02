@@ -148,6 +148,7 @@ fn ui_to_host_round_trips() {
         UiToHost::InvokeAction {
             invocation_id: InvocationId::new(),
             action_id: ActionId::from_static("flick.builtin.echo.v1.echo"),
+            input: flick_domain::ActionInput::plain_text("demo.plugin"),
         },
         UiToHost::SetSetting {
             key: flick_domain::SettingKey::new(
@@ -224,6 +225,8 @@ fn host_to_ui_round_trips() {
                 action_id: flick_domain::ActionId::from_static("demo.a"),
                 title: "示例".into(),
                 plugin_id: "demo.plugin".into(),
+                plugin_name: "Demo".into(),
+                plugin_icon: None,
                 used_at_secs: 1_700_000_000,
             }],
         },

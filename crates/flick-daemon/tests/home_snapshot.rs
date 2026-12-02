@@ -388,9 +388,9 @@ async fn snapshot_pins_ordering_contracts() {
             .contains("s3cret-token")
     );
 
-    // 契约四：最近使用按时间降序，且至多 10 条。这里共 10 条记录，
-    // 只有把 `HOME_RECENT_LIMIT` 真正传给存储层才会得到 10 条。
-    assert_eq!(snapshot.recent.len(), 10);
+    // 契约四：最近使用按插件去重（每个插件只留最近一次），再按时间降序。
+    // 三个插件各取最近一条：demo.run(1009)、bulk.06(1008)、alpha.close(1007)。
+    assert_eq!(snapshot.recent.len(), 3);
     let recent: Vec<(&str, u64)> = snapshot
         .recent
         .iter()
@@ -402,13 +402,6 @@ async fn snapshot_pins_ordering_contracts() {
             ("demo.plugin.run", 1_009),
             ("bulk.plugin.06", 1_008),
             ("alpha.plugin.close", 1_007),
-            ("bulk.plugin.05", 1_006),
-            ("bulk.plugin.04", 1_005),
-            ("bulk.plugin.02", 1_004),
-            ("alpha.plugin.open", 1_003),
-            ("bulk.plugin.01", 1_002),
-            ("bulk.plugin.03", 1_001),
-            ("demo.plugin.zeta", 1_000),
         ]
     );
     // 标题与所属插件从 catalog 解析而来。
@@ -535,7 +528,11 @@ async fn invoke_action_returns_completion() {
 
     let invocation_id = InvocationId::new();
     let event = service
-        .invoke_action(invocation_id, ActionId::new("demo.plugin.run").unwrap())
+        .invoke_action(
+            invocation_id,
+            ActionId::new("demo.plugin.run").unwrap(),
+            flick_domain::ActionInput::none(),
+        )
         .await;
     match event {
         HostToUi::InvocationCompleted {
@@ -668,8 +665,7 @@ async fn recent_entries_limit_is_ten() {
     );
 
     let entries = service.recent_entries();
-    // 上限 10：a01 / a02 被截掉。
-    assert_eq!(entries.len(), 10);
+    // 按插件去重后只剩最近一次：a12。
+    assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].action_id.as_str(), "limit.plugin.a12");
-    assert_eq!(entries[9].action_id.as_str(), "limit.plugin.a03");
 }

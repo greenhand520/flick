@@ -1,6 +1,6 @@
 //! UI ↔ Host 通信协议。
 
-use crate::action::ActionOutcome;
+use crate::action::{ActionInput, ActionOutcome};
 use crate::execution::ExecutionEventKind;
 use crate::home::{HomeSnapshot, HomeTab, RecentEntry};
 use crate::invocation::InvocationTarget;
@@ -195,6 +195,8 @@ pub enum UiToHost {
         invocation_id: InvocationId,
         /// 要执行的动作。
         action_id: ActionId,
+        /// 携带的输入（最近使用入口用插件 id 作为纯文本输入）。
+        input: ActionInput,
     },
     /// 主页偏好设置页写入一个设置值。
     SetSetting {

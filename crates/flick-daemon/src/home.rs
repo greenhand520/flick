@@ -9,10 +9,10 @@ use std::sync::Arc;
 
 use flick_application::invocation::InvocationService;
 use flick_domain::{
-    ActionEntry, ActionError, ActionId, ActionOutcome, Deadline, HomeSnapshot, HostToUi,
-    InvocationId, InvocationRequest, InvocationResult, InvocationSource, InvocationTarget,
-    PluginCatalog, PluginSize, PluginUsage, RecentEntry, SettingKey, SettingKind, SettingNamespace,
-    SettingSchema, SettingSnapshot, SettingValue, SettingsPageEntry, UsageStore,
+    ActionEntry, ActionError, ActionId, ActionInput, ActionOutcome, Deadline, HomeSnapshot,
+    HostToUi, InvocationId, InvocationRequest, InvocationResult, InvocationSource,
+    InvocationTarget, PluginCatalog, PluginSize, PluginUsage, RecentEntry, SettingKey, SettingKind,
+    SettingNamespace, SettingSchema, SettingSnapshot, SettingValue, SettingsPageEntry, UsageStore,
 };
 use flick_runtime::ActionRuntime;
 use flick_settings::SettingsService;
@@ -178,10 +178,11 @@ impl HomeService {
         &self,
         invocation_id: InvocationId,
         action_id: ActionId,
+        input: ActionInput,
     ) -> HostToUi {
         let request = InvocationRequest {
             invocation_id,
-            target: InvocationTarget::action(action_id.clone()),
+            target: InvocationTarget::action_with_input(action_id.clone(), input),
             source: InvocationSource::Internal,
             deadline: Deadline::from_secs(30),
         };
@@ -285,7 +286,7 @@ impl HomeService {
         &self,
         catalog: &std::sync::Arc<flick_runtime::CatalogSnapshot>,
     ) -> Vec<RecentEntry> {
-        let mut titles: BTreeMap<String, (String, String)> = BTreeMap::new();
+        let mut titles: BTreeMap<String, (String, String, String, Option<String>)> = BTreeMap::new();
         for plugin_id in catalog.plugin_ids() {
             let Some(contributions) = catalog.contributions(&plugin_id) else {
                 continue;
@@ -293,19 +294,32 @@ impl HomeService {
             for metadata in &contributions.actions {
                 titles.insert(
                     metadata.id.as_str().to_string(),
-                    (metadata.title.clone(), plugin_id.clone()),
+                    (
+                        metadata.title.clone(),
+                        plugin_id.clone(),
+                        contributions.name.clone(),
+                        contributions.icon.clone(),
+                    ),
                 );
             }
         }
+        // 按插件去重：每个插件只保留最近一次使用，供搜索视图渲染方块入口。
+        let mut seen_plugins = std::collections::HashSet::new();
         self.usage
             .recent(HOME_RECENT_LIMIT)
             .into_iter()
             .filter_map(|record| {
-                let (title, plugin_id) = titles.get(record.action_id.as_str())?;
+                let (title, plugin_id, plugin_name, plugin_icon) =
+                    titles.get(record.action_id.as_str())?;
+                if !seen_plugins.insert(plugin_id.clone()) {
+                    return None;
+                }
                 Some(RecentEntry {
                     action_id: record.action_id.clone(),
                     title: title.clone(),
                     plugin_id: plugin_id.clone(),
+                    plugin_name: plugin_name.clone(),
+                    plugin_icon: plugin_icon.clone(),
                     used_at_secs: record.last_used_secs,
                 })
             })
