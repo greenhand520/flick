@@ -81,7 +81,7 @@ impl RuntimePort for RuntimeAdapter {
     }
     async fn open_surface(
         &self,
-        plugin_id: Option<&str>,
+        plugin_id: &str,
         surface_id: &str,
         params: &std::collections::BTreeMap<String, String>,
     ) -> Result<SurfaceOpen, String> {

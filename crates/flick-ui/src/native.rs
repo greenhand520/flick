@@ -36,8 +36,9 @@ pub struct NativeSurfaceHost {
     pub close: Rc<dyn Fn(&mut App)>,
     /// 导航到另一个 Surface：`(cx, plugin_id, surface_id, params)`。
     ///
-    /// `plugin_id` 为目标 Surface 所属插件；`None` 时宿主按全局唯一 surface_id 解析。
-    pub navigate: Rc<dyn Fn(&mut App, Option<&str>, &str, std::collections::BTreeMap<String, String>)>,
+    /// `plugin_id` 为目标 Surface 所属插件 id（必填），宿主按
+    /// `(plugin_id, surface_id)` 精确解析。
+    pub navigate: Rc<dyn Fn(&mut App, &str, &str, std::collections::BTreeMap<String, String>)>,
     /// 返回上一级。
     pub back: Rc<dyn Fn(&mut App)>,
 }

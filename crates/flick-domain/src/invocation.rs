@@ -20,7 +20,12 @@ pub enum InvocationTarget {
         input: ActionInput,
     },
     /// 打开插件提供的 Surface。
+    ///
+    /// Surface id 只在插件内部唯一，因此这里必须同时携带所属插件 id，
+    /// 由宿主按 `(plugin_id, surface_id)` 精确解析，避免同名 Surface 误命中。
     Surface {
+        /// 目标 Surface 所属插件 id。
+        plugin_id: String,
         /// Surface id。
         surface_id: String,
         /// 打开参数（键值对，由 Surface 自行解释）。
@@ -43,8 +48,9 @@ impl InvocationTarget {
     }
 
     /// 构造一个不带参数的 Surface 目标。
-    pub fn surface(surface_id: impl Into<String>) -> Self {
+    pub fn surface(plugin_id: impl Into<String>, surface_id: impl Into<String>) -> Self {
         Self::Surface {
+            plugin_id: plugin_id.into(),
             surface_id: surface_id.into(),
             params: BTreeMap::new(),
         }
@@ -52,10 +58,12 @@ impl InvocationTarget {
 
     /// 构造带打开参数的 Surface 目标。
     pub fn surface_with_params(
+        plugin_id: impl Into<String>,
         surface_id: impl Into<String>,
         params: BTreeMap<String, String>,
     ) -> Self {
         Self::Surface {
+            plugin_id: plugin_id.into(),
             surface_id: surface_id.into(),
             params,
         }
@@ -74,6 +82,14 @@ impl InvocationTarget {
         match self {
             Self::Action { .. } => None,
             Self::Surface { surface_id, .. } => Some(surface_id.as_str()),
+        }
+    }
+
+    /// 若目标是 Surface，返回其所属插件 id。
+    pub fn surface_plugin_id(&self) -> Option<&str> {
+        match self {
+            Self::Action { .. } => None,
+            Self::Surface { plugin_id, .. } => Some(plugin_id.as_str()),
         }
     }
 }
@@ -199,7 +215,8 @@ mod tests {
 
     #[test]
     fn surface_target_carries_params() {
-        let mut target = InvocationTarget::surface("flick.builtin.apps.library");
+        let mut target =
+            InvocationTarget::surface("flick.builtin.apps", "flick.builtin.apps.library");
         if let InvocationTarget::Surface { params, .. } = &mut target {
             params.insert("group".to_string(), "dev".to_string());
         }

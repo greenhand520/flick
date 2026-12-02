@@ -179,6 +179,7 @@ fn invoke_action_target_roundtrips() {
 fn invoke_surface_target_roundtrips() {
     let command = IpcCommand::Invoke {
         target: flick_domain::InvocationTarget::Surface {
+            plugin_id: "flick.builtin.apps".to_string(),
             surface_id: "flick.builtin.apps.library".to_string(),
             params: std::collections::BTreeMap::from([(
                 "query".to_string(),

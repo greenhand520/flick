@@ -286,32 +286,6 @@ impl ActionRegistry {
         self.plugins.search_plugins(context)
     }
 
-    /// 按全局唯一的 `surface_id` 查找声明它的插件及其处理器。
-    ///
-    /// 这是 `open_surface(plugin_id = None)` 的兼容路径：Surface id 只在插件内部
-    /// 唯一，因此可能有多个插件声明同名 Surface，这里按插件 id 升序返回第一个
-    /// 「声明且仍有处理器」的匹配。导航路径应携带 `plugin_id`，走
-    /// [`Self::surface_handler_for`] 精确解析，避免同名 Surface 误命中。
-    pub fn plugin_for_surface(
-        &self,
-        surface_id: &str,
-    ) -> Option<(String, Arc<dyn SurfaceHandler>)> {
-        for (plugin_id, manifest) in self.plugins.iter() {
-            if !manifest.surfaces.iter().any(|surface| surface.id == surface_id) {
-                continue;
-            }
-            if let Some(handler) = self
-                .surface_handlers
-                .get(&(plugin_id.clone(), surface_id.to_string()))
-                .cloned()
-            {
-                return Some((plugin_id.clone(), handler));
-            }
-            // 声明了但没有可用处理器（如被依赖解析移除）：继续扫描，避免提前返回错过后续插件。
-        }
-        None
-    }
-
     /// 本次查询应参与的 Provider（按 id 升序，保证确定性）。
     pub fn providers_for_query(&self, context: &InputContext) -> Vec<Arc<dyn SearchProvider>> {
         self.providers.for_query(context)

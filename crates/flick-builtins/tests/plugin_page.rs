@@ -166,7 +166,7 @@ async fn open_surface_by_target_renders_page_and_supports_scoped_search() {
     params.insert("plugin_id".to_string(), "flick.builtin.apps".to_string());
 
     let open = runtime
-        .open_surface(None, "flick.plugin.page", &params)
+        .open_surface("flick.builtin.plugin_page", "flick.plugin.page", &params)
         .await
         .expect("surface opens");
     assert!(flat_text(&open.content.body).contains("应用搜索"));
@@ -192,5 +192,8 @@ async fn open_surface_by_target_renders_page_and_supports_scoped_search() {
 async fn unknown_surface_is_rejected() {
     let runtime = runtime().await;
     let params = std::collections::BTreeMap::new();
-    assert!(runtime.open_surface(None, "flick.unknown.page", &params).await.is_err());
+    assert!(runtime
+        .open_surface("flick.builtin.plugin_page", "flick.unknown.page", &params)
+        .await
+        .is_err());
 }

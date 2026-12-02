@@ -141,7 +141,7 @@ impl RuntimePort for FakeRuntime {
 
     async fn open_surface(
         &self,
-        _plugin_id: Option<&str>,
+        _plugin_id: &str,
         _surface_id: &str,
         _params: &BTreeMap<String, String>,
     ) -> Result<SurfaceOpen, String> {

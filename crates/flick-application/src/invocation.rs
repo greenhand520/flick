@@ -75,18 +75,20 @@ impl InvocationService {
                     other => InvocationResult::Completed(other),
                 }
             }
-            InvocationTarget::Surface { surface_id, params } => {
-                match self.runtime.open_surface(None, surface_id, params).await {
-                    Ok(open) => InvocationResult::SurfaceOpened {
-                        session_id: open.session_id,
-                        content: open.content,
-                        needs_search: open.needs_search,
-                        plugin_id: open.plugin_id,
-                        params: open.params,
-                    },
-                    Err(message) => InvocationResult::Invalid { message },
-                }
-            }
+            InvocationTarget::Surface {
+                plugin_id,
+                surface_id,
+                params,
+            } => match self.runtime.open_surface(plugin_id, surface_id, params).await {
+                Ok(open) => InvocationResult::SurfaceOpened {
+                    session_id: open.session_id,
+                    content: open.content,
+                    needs_search: open.needs_search,
+                    plugin_id: open.plugin_id,
+                    params: open.params,
+                },
+                Err(message) => InvocationResult::Invalid { message },
+            },
         }
     }
 }
@@ -157,7 +159,7 @@ mod tests {
 
         async fn open_surface(
             &self,
-            _plugin_id: Option<&str>,
+            _plugin_id: &str,
             surface_id: &str,
             _params: &std::collections::BTreeMap<String, String>,
         ) -> Result<flick_domain::SurfaceOpen, String> {
@@ -213,7 +215,7 @@ mod tests {
         let service = InvocationService::new(runtime.clone());
         let request = InvocationRequest {
             invocation_id: InvocationId::new(),
-            target: InvocationTarget::surface("flick.plugin.page"),
+            target: InvocationTarget::surface("flick.builtin.plugin_page", "flick.plugin.page"),
             source: InvocationSource::Search,
             deadline: Deadline::from_secs(30),
         };
@@ -240,7 +242,7 @@ mod tests {
         let service = InvocationService::new(runtime);
         let request = InvocationRequest {
             invocation_id: InvocationId::new(),
-            target: InvocationTarget::surface("flick.plugin.page"),
+            target: InvocationTarget::surface("flick.builtin.plugin_page", "flick.plugin.page"),
             source: InvocationSource::Search,
             deadline: Deadline::from_secs(30),
         };

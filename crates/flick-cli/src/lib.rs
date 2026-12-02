@@ -58,10 +58,12 @@ pub fn action_invocation(action_id: &str, text: &str) -> Result<IpcCommand, Stri
 
 /// 构造快捷键绑定的调用目标。
 ///
-/// `--action` 与 `--surface` 必须且只能给一个；`text` 只对 Action 目标生效。
+/// `--action` 与 `--surface` 必须且只能给一个；`text` 只对 Action 目标生效；
+/// 指定 `--surface` 时必须同时给出 `--plugin-id`（Surface 只在插件内部唯一）。
 pub fn hotkey_target(
     action: Option<&str>,
     surface: Option<&str>,
+    plugin_id: Option<&str>,
     text: &str,
 ) -> Result<flick_domain::InvocationTarget, String> {
     match (action, surface) {
@@ -72,7 +74,10 @@ pub fn hotkey_target(
                 flick_domain::ActionInput::plain_text(text),
             ))
         }
-        (None, Some(surface)) => Ok(flick_domain::InvocationTarget::surface(surface)),
+        (None, Some(surface)) => match plugin_id {
+            Some(plugin_id) => Ok(flick_domain::InvocationTarget::surface(plugin_id, surface)),
+            None => Err("--plugin-id is required when --surface is given".into()),
+        },
         _ => Err("exactly one of --action or --surface is required".into()),
     }
 }

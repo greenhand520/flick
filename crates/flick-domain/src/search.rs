@@ -143,7 +143,7 @@ mod tests {
             subtitle: None,
             icon: None,
             score: 0.0,
-            target: InvocationTarget::surface("flick.builtin.apps.library"),
+            target: InvocationTarget::surface("flick.builtin.apps", "flick.builtin.apps.library"),
             group: None,
             highlight: None,
             execution: None,

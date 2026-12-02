@@ -175,8 +175,8 @@ pub enum UiToHost {
     SurfaceNavigate {
         /// 发起导航的当前 Surface 会话。
         from_session_id: SurfaceSessionId,
-        /// 目标 Surface 所属插件 id；`None` 表示按全局唯一 `surface_id` 解析（旧行为）。
-        plugin_id: Option<String>,
+        /// 目标 Surface 所属插件 id（必填）：宿主按 `(plugin_id, surface_id)` 精确解析。
+        plugin_id: String,
         /// 目标 Surface id。
         surface_id: String,
         /// 目标 Surface 参数。
