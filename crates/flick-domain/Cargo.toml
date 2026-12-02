@@ -8,7 +8,6 @@ serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true }
 uuid = { workspace = true }
 thiserror = { workspace = true }
-tokio-util = { workspace = true }
 async-trait = { workspace = true }
 
 [dev-dependencies]

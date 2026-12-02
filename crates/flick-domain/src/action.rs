@@ -247,8 +247,8 @@ impl Deadline {
 /// 都必须由 [`Self::new`] 显式传入，单测也需注入 `NoopPaths` / `HostInfo::default()`
 /// 等 Fake；只有 `secrets` 保持可选，通过 [`Self::with_secrets`] 补充。
 pub struct PluginContext {
-    /// 协作式取消令牌。
-    pub cancellation: tokio_util::sync::CancellationToken,
+    /// 协作式取消句柄（具体实现由宿主注入）。
+    pub cancellation: std::sync::Arc<dyn crate::cancellation::Cancellation>,
     /// 启动时注入的宿主信息（由适配器采集）。
     pub host_info: Arc<crate::host::HostInfo>,
     /// 本次调用固定的设置快照（只含非 secret 值，已合并声明默认值）。
@@ -275,7 +275,7 @@ impl PluginContext {
     /// 单测可传 `Arc::new(HostInfo::default())`、`ConfigSnapshot::empty()`、
     /// `Arc::new(NoopPaths)` 等 Fake；`secrets` 用 [`Self::with_secrets`] 补充。
     pub fn new(
-        cancellation: tokio_util::sync::CancellationToken,
+        cancellation: std::sync::Arc<dyn crate::cancellation::Cancellation>,
         host_info: Arc<crate::host::HostInfo>,
         settings: crate::settings::ConfigSnapshot,
         plugin_id: impl Into<String>,

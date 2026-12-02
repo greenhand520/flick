@@ -114,7 +114,7 @@ mod tests {
 
     fn test_context(plugin_id: &str) -> PluginContext {
         PluginContext::new(
-            tokio_util::sync::CancellationToken::new(),
+            crate::cancellation::uncancelable(),
             Arc::new(HostInfo::default()),
             ConfigSnapshot::empty(),
             plugin_id,

@@ -216,7 +216,6 @@ fn plugin_id_rules_block_path_escapes() {
 // ─── S1-A：ConfigSnapshot 与 PluginContext ────────────────────────────────
 
 use flick_domain::{ConfigSnapshot, HostInfo, NoopPaths, PluginContext};
-use tokio_util::sync::CancellationToken;
 
 fn snapshot() -> ConfigSnapshot {
     let mut values = std::collections::BTreeMap::new();
@@ -260,7 +259,7 @@ fn empty_snapshot_is_degraded_default() {
 #[test]
 fn plugin_context_has_no_secret_reader_by_default() {
     let ctx = PluginContext::new(
-        CancellationToken::new(),
+        flick_domain::uncancelable(),
         Arc::new(HostInfo::default()),
         snapshot(),
         "flick.demo",
