@@ -11,6 +11,7 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -655,8 +656,7 @@ impl Render for AppView {
             });
 
         let (ui, _metrics) = theme::resolve(self.state.theme);
-        let search_max =
-            crate::search_layout::search_max_height(self.search_viewport_height);
+        let search_max = crate::search_layout::search_max_height(self.search_viewport_height);
         let (_, target_h) =
             crate::app::desired_size_with_limit(&self.state, &self.metrics, Some(search_max));
         // 窗口与面板等大（不再留 1px 透明边），避免出现一圈「透明边框」。
@@ -972,10 +972,10 @@ impl Render for AppView {
             let has_results =
                 !self.state.panel.routes.is_empty() || self.state.panel.last_outcome.is_some();
             if has_results {
-                let results_max = (crate::search_layout::search_max_height(
-                    self.search_viewport_height,
-                ) - self.metrics.input_height)
-                    .max(0.0);
+                let results_max =
+                    (crate::search_layout::search_max_height(self.search_viewport_height)
+                        - self.metrics.input_height)
+                        .max(0.0);
                 let mut results = div()
                     .id("flick-results")
                     .flex()
@@ -1541,12 +1541,55 @@ impl AppView {
             .into_any_element()
     }
 
-    /// 从结果图标声明解析出可渲染的字节；没有图标时返回 `None`。
-    fn result_icon_bytes(&self, item: &flick_domain::SearchResult) -> Option<Arc<[u8]>> {
+    /// 从结果图标声明解析出可渲染来源；没有图标时返回 `None`。
+    ///
+    /// SVG 继续走 `Icon::data`；PNG/JPEG 等位图返回文件路径，交给
+    /// `gpui::img` 的图片缓存渲染，避免把非 UTF-8 字节塞给 SVG 渲染器。
+    fn result_icon(&self, item: &flick_domain::SearchResult) -> Option<ResultIcon> {
         match item.icon.as_ref()? {
-            flick_domain::IconRef::Svg(text) | flick_domain::IconRef::Path(text) => {
-                crate::app::plugin_icon_bytes(text)
+            flick_domain::IconRef::Svg(text) => {
+                crate::app::plugin_icon_bytes(text).map(ResultIcon::Svg)
             }
+            flick_domain::IconRef::Path(text) => {
+                // 先按路径判断位图：位图不能读成字符串，也不能交给 SVG 渲染。
+                if let Some(path) = resolve_icon_file_path(text)
+                    && is_raster_image_path(&path)
+                {
+                    return Some(ResultIcon::Raster(path));
+                }
+                crate::app::plugin_icon_bytes(text).map(ResultIcon::Svg)
+            }
+        }
+    }
+
+    /// 渲染搜索结果图标：SVG 用 `Icon::data`，位图用 `gpui::img`，无图标回退首字符。
+    fn render_result_icon(
+        &self,
+        item: &flick_domain::SearchResult,
+        icon_size: f32,
+        ui: &theme::UiTheme,
+    ) -> AnyElement {
+        match self.result_icon(item) {
+            Some(ResultIcon::Svg(bytes)) => Icon::new(IconName::Search)
+                .data(bytes.as_ref())
+                .with_size(gpui_kit::component::Size::Size(px(icon_size)))
+                .text_color(col(ui.text_muted))
+                .into_any_element(),
+            Some(ResultIcon::Raster(path)) => gpui_kit::img(path)
+                .w(px(icon_size))
+                .h(px(icon_size))
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+            None => Label::new(
+                item.title
+                    .chars()
+                    .next()
+                    .map(String::from)
+                    .unwrap_or_default(),
+            )
+            .text_size(px(16.0))
+            .text_color(col(ui.text_muted))
+            .into_any_element(),
         }
     }
 
@@ -1566,14 +1609,14 @@ impl AppView {
             .iter()
             .zip(section.positions.iter().copied())
             .collect();
-        // 面板本身已有 `padding_h` 左右内边距，这里不能再加，否则 10 列会超界。
+        // 面板本身已有 `padding_h` 左右内边距，这里不能再加，否则最后一列会超界。
         let mut grid = div()
             .id(format!("flick-result-grid-{anchor}"))
             .w_full()
             .flex()
             .flex_col()
             .gap(px(self.metrics.row_gap));
-        // 显式按列数切行：flex_wrap 会按宽度“能塞几个塞几个”，无法保证真正的 10 列。
+        // 显式按列数切行：flex_wrap 会按宽度“能塞几个塞几个”，无法保证真正按列数排。
         // 行不强制 w_full，避免 GPUI 在尾部再计入一次 gap 而把最后一个方块顶出右边缘。
         for row_entries in entries.chunks(columns.max(1)) {
             let mut row = div().flex().gap(px(column_gap));
@@ -1600,8 +1643,9 @@ impl AppView {
         } else {
             (ui.surface, ui.text)
         };
-        let bytes = self.result_icon_bytes(item);
-        let mut tile = div()
+        let icon = self.render_result_icon(item, 24.0, ui);
+        let (first_line, second_line) = split_tile_title(&item.title, size);
+        let tile = div()
             .id(format!("flick-result-tile-{}", item.id))
             .w(px(size))
             .h(px(size))
@@ -1620,8 +1664,8 @@ impl AppView {
             .hover(|style| style.bg(col(ui.hover_bg)))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.state.panel.selection.index != index {
-                    this.state.panel.selection.index = index
-                        .clamp(0, this.state.panel.selection.total.saturating_sub(1));
+                    this.state.panel.selection.index =
+                        index.clamp(0, this.state.panel.selection.total.saturating_sub(1));
                     cx.notify();
                 }
             }))
@@ -1633,26 +1677,10 @@ impl AppView {
                     cx.stop_propagation();
                 }),
             );
-        tile = match bytes {
-            Some(bytes) => tile.child(
-                Icon::new(IconName::Search)
-                    .data(bytes.as_ref())
-                    .with_size(gpui_kit::component::Size::Small)
-                    .text_color(col(ui.text_muted)),
-            ),
-            None => tile.child(
-                Label::new(item.title.chars().next().map(String::from).unwrap_or_default())
-                    .text_size(px(16.0))
-                    .text_color(col(ui.text_muted)),
-            ),
-        };
-        tile.child(
-            Label::new(item.title.clone())
-                .text_size(px(11.0))
-                .text_color(col(ui.text_muted))
-                .truncate(),
-        )
-        .into_any_element()
+        tile.child(icon)
+            .child(render_tile_text_line(&first_line, ui))
+            .child(render_tile_text_line(&second_line, ui))
+            .into_any_element()
     }
 
     /// 渲染列表模式（List）：图标 + 标题/副标题双行，行高 56。
@@ -1689,7 +1717,7 @@ impl AppView {
         } else {
             (ui.surface, ui.text)
         };
-        let bytes = self.result_icon_bytes(item);
+        let icon = self.render_result_icon(item, 20.0, ui);
         let mut row = div()
             .id(format!("flick-result-row-{}", item.id))
             .h(px(self.metrics.row_height))
@@ -1703,8 +1731,8 @@ impl AppView {
             .text_color(col(fg))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.state.panel.selection.index != index {
-                    this.state.panel.selection.index = index
-                        .clamp(0, this.state.panel.selection.total.saturating_sub(1));
+                    this.state.panel.selection.index =
+                        index.clamp(0, this.state.panel.selection.total.saturating_sub(1));
                     cx.notify();
                 }
             }))
@@ -1717,17 +1745,6 @@ impl AppView {
                 }),
             );
 
-        let icon = match bytes {
-            Some(bytes) => Icon::new(IconName::Search)
-                .data(bytes.as_ref())
-                .with_size(gpui_kit::component::Size::Small)
-                .text_color(col(ui.text_muted))
-                .into_any_element(),
-            None => Label::new(item.title.chars().next().map(String::from).unwrap_or_default())
-                .text_size(px(16.0))
-                .text_color(col(ui.text_muted))
-                .into_any_element(),
-        };
         row = row.child(
             div()
                 .w(px(24.0))
@@ -1796,11 +1813,7 @@ impl AppView {
     ///
     /// 方块点击走 `UiToHost::InvokeAction`：它不要求查询代次与候选身份，
     /// 用插件 id 作为纯文本输入直接打开该插件的插件页。
-    fn render_recent_row(
-        &self,
-        ui: &theme::UiTheme,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    fn render_recent_row(&self, ui: &theme::UiTheme, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !crate::app::recent_section_visible(&self.state) {
             return None;
         }
@@ -1829,7 +1842,19 @@ impl AppView {
                 .plugin_icon
                 .as_deref()
                 .and_then(|key| self.state.icon_cache.get(key).cloned().flatten());
-            let mut tile = div()
+            let (first_line, second_line) = split_tile_title(&name, size);
+            let icon = match bytes {
+                Some(bytes) => Icon::new(IconName::Search)
+                    .data(bytes.as_ref())
+                    .with_size(gpui_kit::component::Size::Size(px(24.0)))
+                    .text_color(col(ui.text_muted))
+                    .into_any_element(),
+                None => Label::new(name.chars().next().map(String::from).unwrap_or_default())
+                    .text_size(px(16.0))
+                    .text_color(col(ui.text_muted))
+                    .into_any_element(),
+            };
+            let tile = div()
                 .id(format!("flick-recent-{}", entry.plugin_id))
                 .w(px(size))
                 .h(px(size))
@@ -1846,42 +1871,26 @@ impl AppView {
                 .cursor_pointer()
                 .text_color(col(ui.text))
                 .hover(|style| style.bg(col(ui.hover_bg)));
-            tile = match bytes {
-                Some(bytes) => tile.child(
-                    Icon::new(IconName::Search)
-                        .data(bytes.as_ref())
-                        .with_size(gpui_kit::component::Size::Small)
-                        .text_color(col(ui.text_muted)),
-                ),
-                None => tile.child(
-                    Label::new(name.chars().next().map(String::from).unwrap_or_default())
-                        .text_size(px(16.0))
-                        .text_color(col(ui.text_muted)),
-                ),
-            };
             row = row.child(
-                tile.child(
-                    Label::new(name)
-                        .text_size(px(11.0))
-                        .text_color(col(ui.text_muted))
-                        .truncate(),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _window, cx| {
-                        // 点击方块直接打开该插件的插件页；用插件 id 作为纯文本输入。
-                        let invocation_id = flick_domain::InvocationId::new();
-                        this.state.panel.active_invocation = Some(invocation_id);
-                        let _ = this.host_tx.send(UiToHost::InvokeAction {
-                            invocation_id,
-                            action_id: flick_domain::ActionId::from_static(
-                                flick_domain::PLUGIN_PAGE_OPEN_ACTION_ID,
-                            ),
-                            input: flick_domain::ActionInput::plain_text(plugin_id.clone()),
-                        });
-                        cx.stop_propagation();
-                    }),
-                ),
+                tile.child(icon)
+                    .child(render_tile_text_line(&first_line, ui))
+                    .child(render_tile_text_line(&second_line, ui))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _window, cx| {
+                            // 点击方块直接打开该插件的插件页；用插件 id 作为纯文本输入。
+                            let invocation_id = flick_domain::InvocationId::new();
+                            this.state.panel.active_invocation = Some(invocation_id);
+                            let _ = this.host_tx.send(UiToHost::InvokeAction {
+                                invocation_id,
+                                action_id: flick_domain::ActionId::from_static(
+                                    flick_domain::PLUGIN_PAGE_OPEN_ACTION_ID,
+                                ),
+                                input: flick_domain::ActionInput::plain_text(plugin_id.clone()),
+                            });
+                            cx.stop_propagation();
+                        }),
+                    ),
             );
         }
         Some(
@@ -2556,6 +2565,84 @@ fn render_attachment_chips(
     Some(row.into_any_element())
 }
 
+/// 搜索结果图标的可渲染来源。
+enum ResultIcon {
+    /// 内联或文件里的 SVG 文本，交给 `Icon::data`。
+    Svg(Arc<[u8]>),
+    /// PNG/JPEG 等位图文件，交给 `gpui::img` 走图片缓存。
+    Raster(PathBuf),
+}
+
+/// 把图标声明里的路径解析为本地文件；支持绝对路径、当前目录和可执行文件同目录。
+fn resolve_icon_file_path(raw: &str) -> Option<PathBuf> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.starts_with('<') {
+        return None;
+    }
+    let path = Path::new(raw);
+    if path.is_absolute() {
+        return path.is_file().then(|| path.to_path_buf());
+    }
+    if path.is_file() {
+        return Some(path.to_path_buf());
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(path)))
+        .filter(|candidate| candidate.is_file())
+}
+
+/// 是否是可交给图片渲染器的位图扩展名（SVG 走单独的文本路径）。
+fn is_raster_image_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .is_some_and(|ext| {
+            matches!(
+                ext.as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "ico"
+            )
+        })
+}
+
+/// 把方块标题拆成两层：整体放得下就只占第一层；放不下时按第一个空白切分。
+///
+/// 应用名常见「Visual Studio Code」这类多词名称，用户要求过长时按第一个空格
+/// 拆成两行；动作/插件标题走同一规则。无穷小/无空格的长标题交给 Label 截断。
+fn split_tile_title(title: &str, tile_size: f32) -> (String, String) {
+    let title = title.trim();
+    let available = (tile_size - 12.0).max(0.0);
+    if title.is_empty() || estimated_label_width(title) <= available {
+        return (title.to_string(), String::new());
+    }
+    if let Some((index, _)) = title.char_indices().find(|(_, ch)| ch.is_whitespace()) {
+        let first = title[..index].trim();
+        let second = title[index..].trim();
+        if !first.is_empty() && !second.is_empty() {
+            return (first.to_string(), second.to_string());
+        }
+    }
+    (title.to_string(), String::new())
+}
+
+/// 渲染方块里的一层文字（固定高度，保证图标 + 两行文字的三层结构稳定）。
+fn render_tile_text_line(text: &str, ui: &theme::UiTheme) -> AnyElement {
+    div()
+        .w_full()
+        .h(px(14.0))
+        .px(px(6.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            Label::new(text.to_string())
+                .text_size(px(11.0))
+                .text_color(col(ui.text_muted))
+                .truncate(),
+        )
+        .into_any_element()
+}
+
 /// 文件 chip 之间的间距。
 const CHIP_GAP: f32 = 6.0;
 /// 图片预览宽度上限（逻辑像素）。
@@ -2709,17 +2796,23 @@ pub(crate) fn collect_inputs(nodes: &[SurfaceNode], out: &mut Vec<InputSpec>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        accelerator_from_keystroke, estimated_label_width, setting_value_from_text,
-        split_title_by_range, stepped_value, visible_file_count,
+        accelerator_from_keystroke, estimated_label_width, is_raster_image_path,
+        setting_value_from_text, split_tile_title, split_title_by_range, stepped_value,
+        visible_file_count,
     };
     use flick_domain::{FileInput, SettingKind, SettingValue};
+    use std::path::Path;
     // `gpui_kit` 把 gpui 自身重导出为 `gpui`，测试模块里要单独引入。
     use gpui_kit::gpui;
 
     /// 整数设置项只在范围内才提交，越界与非法文本都丢弃。
     #[test]
     fn integer_setting_rejects_out_of_range_and_garbage() {
-        let kind = SettingKind::Integer { min: 1, max: 20, step: None };
+        let kind = SettingKind::Integer {
+            min: 1,
+            max: 20,
+            step: None,
+        };
         assert_eq!(
             setting_value_from_text(&kind, "5"),
             Some(SettingValue::Integer(5))
@@ -2829,6 +2922,38 @@ mod tests {
     #[test]
     fn estimated_label_width_treats_cjk_as_double_width() {
         assert!(estimated_label_width("截图.png") > estimated_label_width("ab.png"));
+    }
+
+    #[test]
+    fn split_tile_title_keeps_short_name_on_one_line() {
+        assert_eq!(
+            split_tile_title("Firefox", 86.5),
+            ("Firefox".to_string(), String::new())
+        );
+    }
+
+    #[test]
+    fn split_tile_title_splits_long_name_on_first_space() {
+        assert_eq!(
+            split_tile_title("Visual Studio Code", 86.5),
+            ("Visual".to_string(), "Studio Code".to_string())
+        );
+    }
+
+    #[test]
+    fn split_tile_title_without_space_stays_on_first_line() {
+        assert_eq!(
+            split_tile_title("一个非常非常长的无空格标题", 40.0),
+            ("一个非常非常长的无空格标题".to_string(), String::new())
+        );
+    }
+
+    #[test]
+    fn raster_image_path_recognizes_common_bitmap_extensions() {
+        assert!(is_raster_image_path(Path::new("/tmp/firefox.PNG")));
+        assert!(is_raster_image_path(Path::new("/tmp/icon.jpeg")));
+        assert!(!is_raster_image_path(Path::new("/tmp/icon.svg")));
+        assert!(!is_raster_image_path(Path::new("/tmp/icon")));
     }
 
     #[test]
