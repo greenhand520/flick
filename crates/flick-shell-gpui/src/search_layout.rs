@@ -1,0 +1,258 @@
+//! 搜索结果布局的纯函数：分组、列数、块高度与视口上限。
+//!
+//! 本模块不接触 gpui 元素，只做可单测的几何与分组计算；
+//! `app.rs` 用它算窗口高度，`view.rs` 用它决定网格列数。
+
+use std::collections::HashMap;
+
+use flick_domain::{SearchResult, SearchResultView};
+
+use crate::theme::Metrics;
+
+/// 小节 tag（标题）行高度。
+pub const SECTION_HEADER_HEIGHT: f32 = 24.0;
+/// 小节标题与内容块之间的间距，也是相邻小节之间的间距。
+pub const SECTION_GAP: f32 = 8.0;
+/// 网格方块边长，也是列表行高。
+pub const RESULT_TILE_SIZE: f32 = 56.0;
+/// 面板底边距屏幕底部的最小安全距离。
+pub const SEARCH_BOTTOM_SAFE: f32 = 24.0;
+/// 普通结果的固定小节标题。
+pub const ACTION_SECTION_TITLE: &str = "搜索结果";
+/// 「最近使用」的固定小节标题。
+pub const RECENT_SECTION_TITLE: &str = "最近使用";
+
+/// 小节身份：普通结果或某个 Provider。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SectionKey {
+    /// 无来源的普通 Action 结果。
+    Actions,
+    /// 某个 SearchProvider 的结果。
+    Provider(String),
+}
+
+/// 一个渲染小节。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResultSection {
+    /// 小节身份。
+    pub key: SectionKey,
+    /// 小节 tag 文本。
+    pub title: String,
+    /// 小节展示模式。
+    pub view: SearchResultView,
+    /// 小节内结果；顺序保持调用方传入顺序。
+    pub items: Vec<SearchResult>,
+}
+
+/// 按来源把结果切成小节，顺序保持各来源第一次出现的顺序。
+///
+/// 调用方必须先保证 `items` 已是展示顺序（runtime 已按 Grid→List、provider id 排序）。
+pub fn build_result_sections(items: &[SearchResult]) -> Vec<ResultSection> {
+    let mut actions = Vec::new();
+    let mut providers: Vec<ResultSection> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    for item in items {
+        match &item.source {
+            None => actions.push(item.clone()),
+            Some(source) => {
+                if let Some(&at) = index.get(&source.provider_id) {
+                    providers[at].items.push(item.clone());
+                } else {
+                    let title = if !source.title.is_empty() {
+                        source.title.clone()
+                    } else if !source.provider_id.is_empty() {
+                        source.provider_id.clone()
+                    } else {
+                        ACTION_SECTION_TITLE.to_string()
+                    };
+                    index.insert(source.provider_id.clone(), providers.len());
+                    providers.push(ResultSection {
+                        key: SectionKey::Provider(source.provider_id.clone()),
+                        title,
+                        view: source.view,
+                        items: vec![item.clone()],
+                    });
+                }
+            }
+        }
+    }
+    let mut sections = Vec::new();
+    if !actions.is_empty() {
+        sections.push(ResultSection {
+            key: SectionKey::Actions,
+            title: ACTION_SECTION_TITLE.to_string(),
+            view: SearchResultView::Grid,
+            items: actions,
+        });
+    }
+    sections.extend(providers);
+    sections
+}
+
+/// 每行可放多少个 56px 方块（按内容宽度与行间距计算，至少 1 列）。
+pub fn tile_columns(metrics: &Metrics) -> usize {
+    let usable = (metrics.width - 2.0 * metrics.padding_h).max(0.0);
+    let stride = metrics.row_height + metrics.row_gap;
+    if stride <= 0.0 {
+        return 1;
+    }
+    (((usable + metrics.row_gap) / stride).floor() as usize).max(1)
+}
+
+/// 给定条目数与列数，计算网格行数。
+pub fn grid_rows(item_count: usize, columns: usize) -> usize {
+    let columns = columns.max(1);
+    item_count.div_ceil(columns)
+}
+
+/// 网格块高度：行数 × 行高 + 行间间距。
+pub fn grid_block_height(rows: usize, metrics: &Metrics) -> f32 {
+    if rows == 0 {
+        0.0
+    } else {
+        rows as f32 * metrics.row_height + (rows - 1) as f32 * metrics.row_gap
+    }
+}
+
+/// 列表块高度：条目数 × 行高 + 行间间距。
+pub fn list_block_height(item_count: usize, metrics: &Metrics) -> f32 {
+    if item_count == 0 {
+        0.0
+    } else {
+        item_count as f32 * metrics.row_height + (item_count - 1) as f32 * metrics.row_gap
+    }
+}
+
+/// 单个小节的完整高度：tag 行 + 间距 + 内容块。
+fn section_height(section: &ResultSection, metrics: &Metrics) -> f32 {
+    let block = match section.view {
+        SearchResultView::Grid => {
+            let columns = tile_columns(metrics);
+            grid_block_height(grid_rows(section.items.len(), columns), metrics)
+        }
+        SearchResultView::List => list_block_height(section.items.len(), metrics),
+    };
+    SECTION_HEADER_HEIGHT + SECTION_GAP + block
+}
+
+/// 所有小节的合计高度（含小节之间的间距）。
+pub fn sections_height(sections: &[ResultSection], metrics: &Metrics) -> f32 {
+    if sections.is_empty() {
+        return 0.0;
+    }
+    let mut total: f32 = sections
+        .iter()
+        .map(|section| section_height(section, metrics))
+        .sum();
+    total += (sections.len() - 1) as f32 * SECTION_GAP;
+    total
+}
+
+/// 「最近使用」小节高度：tag 行 + 间距 + 一行网格。
+pub fn recent_section_height(item_count: usize, metrics: &Metrics) -> f32 {
+    if item_count == 0 {
+        return 0.0;
+    }
+    let columns = tile_columns(metrics);
+    let rows = grid_rows(item_count, columns);
+    SECTION_HEADER_HEIGHT + SECTION_GAP + grid_block_height(rows, metrics)
+}
+
+/// 搜索视图可达的最大总高度（含输入框）：视口高减去顶部偏移与底部安全距离。
+pub fn search_max_height(viewport_height: f32) -> f32 {
+    (viewport_height - crate::PANEL_TOP_MARGIN - SEARCH_BOTTOM_SAFE).max(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flick_domain::{ActionId, InvocationTarget, SearchSource};
+
+    fn item(id: &str, source: Option<(&str, &str, SearchResultView)>) -> SearchResult {
+        SearchResult {
+            id: id.to_string(),
+            title: id.to_string(),
+            subtitle: None,
+            icon: None,
+            score: 1.0,
+            target: InvocationTarget::action(ActionId::from_static("demo.action.v1.run")),
+            group: None,
+            highlight: None,
+            execution: None,
+            facet: None,
+            source: source.map(|(provider_id, title, view)| SearchSource {
+                provider_id: provider_id.to_string(),
+                title: title.to_string(),
+                view,
+            }),
+        }
+    }
+
+    #[test]
+    fn plain_results_become_action_section() {
+        let sections = build_result_sections(&[item("a", None), item("b", None)]);
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].title, ACTION_SECTION_TITLE);
+        assert_eq!(sections[0].view, SearchResultView::Grid);
+        assert_eq!(sections[0].items.len(), 2);
+    }
+
+    #[test]
+    fn provider_results_group_by_provider_and_keep_first_seen_order() {
+        let sections = build_result_sections(&[
+            item("a", None),
+            item("apps1", Some(("apps", "应用", SearchResultView::Grid))),
+            item("files1", Some(("files", "文件搜索", SearchResultView::List))),
+            item("apps2", Some(("apps", "应用", SearchResultView::Grid))),
+        ]);
+        assert_eq!(sections.len(), 3);
+        assert_eq!(sections[0].key, SectionKey::Actions);
+        assert_eq!(sections[1].key, SectionKey::Provider("apps".into()));
+        assert_eq!(sections[1].items.len(), 2);
+        assert_eq!(sections[2].key, SectionKey::Provider("files".into()));
+        assert_eq!(sections[2].title, "文件搜索");
+        assert_eq!(sections[2].view, SearchResultView::List);
+    }
+
+    #[test]
+    fn empty_provider_title_falls_back_to_provider_id() {
+        let sections = build_result_sections(&[item(
+            "x",
+            Some(("demo.provider", "", SearchResultView::Grid)),
+        )]);
+        assert_eq!(sections[0].title, "demo.provider");
+    }
+
+    #[test]
+    fn columns_fit_content_width_with_gap() {
+        let metrics = Metrics::default();
+        assert_eq!(tile_columns(&metrics), 11);
+        assert_eq!(grid_rows(23, 11), 3);
+        assert_eq!(grid_rows(0, 11), 0);
+    }
+
+    #[test]
+    fn block_heights_use_56_and_gap() {
+        let metrics = Metrics::default();
+        assert_eq!(grid_block_height(2, &metrics), 124.0);
+        assert_eq!(list_block_height(2, &metrics), 124.0);
+        assert_eq!(recent_section_height(1, &metrics), 88.0);
+    }
+
+    #[test]
+    fn sections_height_adds_header_gap_and_between_gap() {
+        let metrics = Metrics::default();
+        let sections = build_result_sections(&[
+            item("a", None),
+            item("f", Some(("files", "文件", SearchResultView::List))),
+        ]);
+        // 每节 24 + 8 + 56，共两节，再加 8 间距。
+        assert_eq!(sections_height(&sections, &metrics), 184.0);
+    }
+
+    #[test]
+    fn search_max_height_reserves_top_margin_and_bottom_safe_area() {
+        assert_eq!(search_max_height(1000.0), 676.0);
+        assert_eq!(search_max_height(200.0), 0.0);
+    }
+}

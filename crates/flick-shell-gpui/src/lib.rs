@@ -5,6 +5,7 @@ pub(crate) mod clipboard_watch;
 pub mod detached;
 pub mod home;
 pub(crate) mod input_capture;
+pub mod search_layout;
 pub mod theme;
 pub mod view;
 
