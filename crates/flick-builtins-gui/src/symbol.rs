@@ -872,10 +872,7 @@ impl NativeSurfaceFactory for EmojiFactory {
         ensure_color_emoji_font(cx);
         let dark = inferred_dark(&init);
         let entity = cx.new(|_cx| EmojiView::new(dark));
-        NativeSurface {
-            view: entity.into(),
-            push_search: None,
-        }
+        NativeSurface::new(entity.into(), None)
     }
 }
 
@@ -886,10 +883,7 @@ impl NativeSurfaceFactory for SymbolFactory {
     fn create(&self, init: NativeSurfaceInit<'_>, cx: &mut App) -> NativeSurface {
         let dark = inferred_dark(&init);
         let entity = cx.new(|_cx| SymbolView::new(dark));
-        NativeSurface {
-            view: entity.into(),
-            push_search: None,
-        }
+        NativeSurface::new(entity.into(), None)
     }
 }
 

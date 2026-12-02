@@ -19,6 +19,8 @@ pub struct NativeSurfaceInit<'a> {
     pub surface_id: &'a str,
     /// 打开 Surface 时携带的参数（与 `SurfaceSession.params` 一致）。
     pub params: &'a BTreeMap<String, String>,
+    /// 宿主当前主题，插件首次绘制时使用。
+    pub theme: flick_domain::ThemeMode,
     /// 宿主主题（只读快照）。
     pub style: &'a SurfaceStyle,
     /// 只读的插件贡献目录（同一插件内的贡献可由 `params` 携带，此字段为可选补充）。
@@ -32,6 +34,10 @@ pub struct NativeSurfaceInit<'a> {
 pub struct NativeSurfaceHost {
     /// 请求宿主关闭当前 Surface（走现有 Surface 关闭流程）。
     pub close: Rc<dyn Fn(&mut App)>,
+    /// 导航到另一个 Surface。
+    pub navigate: Rc<dyn Fn(&mut App, &str, std::collections::BTreeMap<String, String>)>,
+    /// 返回上一级。
+    pub back: Rc<dyn Fn(&mut App)>,
 }
 
 /// 创建结果：视图实体 + 可选的搜索文本推送入口。
@@ -40,6 +46,22 @@ pub struct NativeSurface {
     pub view: AnyView,
     /// 宿主搜索框文本变化时调用；`None` 表示该 Surface 不接受搜索。
     pub push_search: Option<Box<dyn Fn(&mut App, &str)>>,
+    /// 可选的主题切换回调；插件自行决定如何重绘。
+    pub apply_theme: Option<Box<dyn Fn(&mut App, flick_domain::ThemeMode, &SurfaceStyle)>>,
+}
+
+impl NativeSurface {
+    /// 创建一个不带主题回调的原生 Surface。
+    pub fn new(
+        view: AnyView,
+        push_search: Option<Box<dyn Fn(&mut App, &str)>>,
+    ) -> Self {
+        Self {
+            view,
+            push_search,
+            apply_theme: None,
+        }
+    }
 }
 
 /// 原生 Surface 工厂：由插件实现，宿主按 `(plugin_id, surface_id)` 查找。
