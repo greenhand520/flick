@@ -134,6 +134,8 @@ async fn fake_host(
             UiToHost::SurfaceClosed { session_id } => {
                 runtime.surface_closed(session_id).await;
             }
+            // demo 不维护 Surface 返回栈。
+            UiToHost::SurfaceNavigate { .. } | UiToHost::SurfaceBack { .. } => {}
             // demo 不持久化主题。
             UiToHost::SetTheme { .. } => {}
             // demo 不实现主页。

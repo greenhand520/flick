@@ -210,6 +210,10 @@ impl AppState {
                             outcome,
                         }
                     }
+                    // 导航事件在 Task 3 接入 Surface 返回栈；先保证协议穷尽。
+                    HostToUi::SurfaceOpened { .. } | HostToUi::SurfaceBackRequested { .. } => {
+                        return Vec::new();
+                    }
                     HostToUi::RuntimeStatus(status) => PanelEvent::RuntimeStatus(status),
                     HostToUi::SurfaceUpdated {
                         session_id,

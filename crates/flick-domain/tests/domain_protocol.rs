@@ -134,6 +134,14 @@ fn ui_to_host_round_trips() {
                 ActionInput::plain_text("hello"),
             ),
         },
+        UiToHost::SurfaceNavigate {
+            from_session_id: SurfaceSessionId::new(),
+            surface_id: "detail".into(),
+            params: [("id".to_string(), "42".to_string())].into_iter().collect(),
+        },
+        UiToHost::SurfaceBack {
+            from_session_id: SurfaceSessionId::new(),
+        },
         UiToHost::Cancel {
             invocation_id: InvocationId::new(),
         },
@@ -202,6 +210,24 @@ fn host_to_ui_round_trips() {
         HostToUi::HideSearchPanel,
         HostToUi::Shutdown,
         HostToUi::RuntimeStatus(RuntimeStatus::Running),
+        HostToUi::SurfaceOpened {
+            from_session_id: Some(SurfaceSessionId::new()),
+            surface_id: "detail".into(),
+            open: flick_domain::SurfaceOpen {
+                session_id: SurfaceSessionId::new(),
+                content: flick_domain::SurfaceContent {
+                    schema_version: flick_domain::SURFACE_SCHEMA_VERSION,
+                    title: None,
+                    body: Vec::new(),
+                },
+                needs_search: false,
+                plugin_id: Some("demo.plugin".into()),
+                params: [("id".to_string(), "42".to_string())].into_iter().collect(),
+            },
+        },
+        HostToUi::SurfaceBackRequested {
+            from_session_id: SurfaceSessionId::new(),
+        },
         HostToUi::HomeSnapshot {
             request_id: 3,
             snapshot: flick_domain::HomeSnapshot::default(),

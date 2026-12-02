@@ -418,7 +418,19 @@ impl ApplicationCoordinator {
                             content,
                         });
                     }
-                    Ok(flick_domain::SurfaceReply::Navigate { .. }) => {}
+                    Ok(flick_domain::SurfaceReply::Navigate { surface_id, params }) => {
+                        match self.runtime.open_surface(&surface_id, &params).await {
+                            Ok(open) => self.sink.send(HostToUi::SurfaceOpened {
+                                from_session_id: Some(session_id),
+                                surface_id,
+                                open,
+                            }),
+                            Err(message) => self.sink.send(HostToUi::SurfaceFailed {
+                                session_id,
+                                message,
+                            }),
+                        }
+                    }
                     Err(message) => {
                         self.sink.send(HostToUi::SurfaceFailed {
                             session_id,
@@ -426,6 +438,24 @@ impl ApplicationCoordinator {
                         });
                     }
                 }
+            }
+            UiToHost::SurfaceNavigate {
+                from_session_id,
+                surface_id,
+                params,
+            } => match self.runtime.open_surface(&surface_id, &params).await {
+                Ok(open) => self.sink.send(HostToUi::SurfaceOpened {
+                    from_session_id: Some(from_session_id),
+                    surface_id,
+                    open,
+                }),
+                Err(message) => self.sink.send(HostToUi::SurfaceFailed {
+                    session_id: from_session_id,
+                    message,
+                }),
+            },
+            UiToHost::SurfaceBack { from_session_id } => {
+                self.sink.send(HostToUi::SurfaceBackRequested { from_session_id });
             }
             // Surface 关闭：通知运行时清理会话，无需回送 UI。
             UiToHost::SurfaceClosed { session_id } => {
