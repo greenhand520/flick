@@ -17,11 +17,55 @@ async fn register_builtin_registers_apps_plugin() {
     );
 }
 
-/// 端到端：搜索阶段返回 Execution 项，激活时交给父 Action 启动进程。
+/// 应用搜索结果必须作为独立 Provider 暴露，UI 才能渲染「应用」小节。
+#[tokio::test]
+async fn apps_are_exposed_as_search_provider_with_application_section() {
+    use flick_builtins::apps::AppsPlugin;
+    use flick_domain::{InputContext, InputSource, QueryGeneration, SearchInputSnapshot};
+
+    let dir = tempfile::tempdir().unwrap();
+    let apps_dir = dir.path().join("applications");
+    std::fs::create_dir_all(&apps_dir).unwrap();
+    std::fs::write(
+        apps_dir.join("true.desktop"),
+        "[Desktop Entry]\nType=Application\nName=TrueApp\nExec=/bin/true\n",
+    )
+    .unwrap();
+
+    let runtime = ActionRuntime::default();
+    runtime
+        .register_plugin(&AppsPlugin::with_dirs(vec![apps_dir]))
+        .await
+        .unwrap();
+    runtime.activate_all_plugins().await;
+
+    let snapshot = SearchInputSnapshot::text("true".to_string(), InputSource::Manual);
+    let context = InputContext::from_snapshot(QueryGeneration::INITIAL, &snapshot);
+    let items = runtime.search_plugins(&context).await;
+    let app = items
+        .iter()
+        .find(|item| item.title == "TrueApp")
+        .unwrap_or_else(|| panic!("missing TrueApp, got {items:#?}"));
+
+    let source = app.source.as_ref().expect("app result must carry source");
+    assert_eq!(source.provider_id, "flick.builtin.apps.provider");
+    assert_eq!(source.title, "应用");
+    let execution = app.execution.as_ref().expect("app row must be executable");
+    assert_eq!(
+        execution.parent_action_id.as_str(),
+        "flick.builtin.apps.search"
+    );
+    assert_eq!(execution.item_id, "app:true");
+}
+
+/// 端到端：Provider 返回 Execution 项，激活时交给父 Action 启动进程。
 #[tokio::test]
 async fn apps_execution_item_activates_through_runtime() {
     use flick_builtins::apps::AppsPlugin;
-    use flick_domain::{ActionId, ExecutionEventKind};
+    use flick_domain::{
+        ActionId, ExecutionEventKind, InputContext, InputSource, QueryGeneration,
+        SearchInputSnapshot,
+    };
 
     let dir = tempfile::tempdir().unwrap();
     let apps_dir = dir.path().join("applications");
@@ -37,20 +81,18 @@ async fn apps_execution_item_activates_through_runtime() {
     runtime.register_plugin(&plugin).await.unwrap();
     runtime.activate_all_plugins().await;
 
-    let items = runtime
-        .search_invoke(
-            flick_domain::QueryGeneration::INITIAL,
-            flick_domain::ActionInput::plain_text("true"),
-        )
-        .await;
+    let snapshot = SearchInputSnapshot::text("true".to_string(), InputSource::Manual);
+    let context = InputContext::from_snapshot(QueryGeneration::INITIAL, &snapshot);
+    let items = runtime.search_plugins(&context).await;
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].title, "TrueApp");
-    assert_eq!(items[0].item_id, "app:true");
+    let execution = items[0].execution.as_ref().expect("execution item");
+    assert_eq!(execution.item_id, "app:true");
 
     let outcome = runtime
         .execution_event(
             ActionId::from_static("flick.builtin.apps.search"),
-            &items[0].item_id,
+            &execution.item_id,
             ExecutionEventKind::Activate,
             flick_domain::ActionInput::none(),
         )
