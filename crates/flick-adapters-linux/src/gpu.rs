@@ -318,6 +318,34 @@ fn plan_selection(
     }
 }
 
+/// 读取环境变量覆盖，检测 GPU，并在需要时设置驱动选择环境变量。
+pub fn apply_gpu_selection() -> GpuSelection {
+    let override_vendor = std::env::var("FLICK_GPU_VENDOR").ok();
+    let select = std::env::var("FLICK_GPU_SELECT").ok();
+    if selection_disabled(override_vendor.as_deref(), select.as_deref()) {
+        return GpuSelection {
+            vendor: None,
+            source: SelectionSource::Override,
+            applied: false,
+            notes: vec!["gpu selection disabled".to_string()],
+            env: Vec::new(),
+        };
+    }
+    let selection = plan_selection(
+        Path::new("/sys/class/drm"),
+        Path::new("/usr/share/vulkan/icd.d"),
+        Path::new("/usr/share/glvnd/egl_vendor.d"),
+        override_vendor.as_deref(),
+    );
+    if selection.applied {
+        // 安全：本函数在进程启动最早期、单线程调用，尚无线程并发读取环境变量。
+        for (key, value) in &selection.env {
+            unsafe { std::env::set_var(key, value) };
+        }
+    }
+    selection
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
