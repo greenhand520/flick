@@ -42,21 +42,27 @@ pub struct ResultSection {
     pub view: SearchResultView,
     /// 小节内结果；顺序保持调用方传入顺序。
     pub items: Vec<SearchResult>,
+    /// 每个结果在原始 `routes` 中的下标，用于点击/选择时回指真实候选。
+    ///
+    /// 小节会按“普通结果在前、Provider 在后”重排，不能再用小节内偏移
+    /// 直接索引 `routes`；这里保留原始下标避免点到别的结果。
+    pub positions: Vec<usize>,
 }
 
 /// 按来源把结果切成小节，顺序保持各来源第一次出现的顺序。
 ///
 /// 调用方必须先保证 `items` 已是展示顺序（runtime 已按 Grid→List、provider id 排序）。
 pub fn build_result_sections(items: &[SearchResult]) -> Vec<ResultSection> {
-    let mut actions = Vec::new();
+    let mut actions: Vec<(usize, SearchResult)> = Vec::new();
     let mut providers: Vec<ResultSection> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
-    for item in items {
+    for (position, item) in items.iter().enumerate() {
         match &item.source {
-            None => actions.push(item.clone()),
+            None => actions.push((position, item.clone())),
             Some(source) => {
                 if let Some(&at) = index.get(&source.provider_id) {
                     providers[at].items.push(item.clone());
+                    providers[at].positions.push(position);
                 } else {
                     let title = if !source.title.is_empty() {
                         source.title.clone()
@@ -71,6 +77,7 @@ pub fn build_result_sections(items: &[SearchResult]) -> Vec<ResultSection> {
                         title,
                         view: source.view,
                         items: vec![item.clone()],
+                        positions: vec![position],
                     });
                 }
             }
@@ -78,11 +85,13 @@ pub fn build_result_sections(items: &[SearchResult]) -> Vec<ResultSection> {
     }
     let mut sections = Vec::new();
     if !actions.is_empty() {
+        let (positions, items) = actions.into_iter().unzip();
         sections.push(ResultSection {
             key: SectionKey::Actions,
             title: ACTION_SECTION_TITLE.to_string(),
             view: SearchResultView::Grid,
-            items: actions,
+            items,
+            positions,
         });
     }
     sections.extend(providers);
@@ -197,6 +206,24 @@ mod tests {
         assert_eq!(sections[0].title, ACTION_SECTION_TITLE);
         assert_eq!(sections[0].view, SearchResultView::Grid);
         assert_eq!(sections[0].items.len(), 2);
+        assert_eq!(sections[0].positions, vec![0, 1]);
+    }
+
+    /// 小节重排后必须保留每个结果在原始 routes 中的下标，
+    /// 否则点击/选择会落到别的候选上。
+    #[test]
+    fn sections_keep_original_route_positions_after_reordering() {
+        let sections = build_result_sections(&[
+            item("apps1", Some(("apps", "应用", SearchResultView::Grid))),
+            item("action1", None),
+            item("apps2", Some(("apps", "应用", SearchResultView::Grid))),
+            item("action2", None),
+        ]);
+        assert_eq!(sections.len(), 2);
+        assert_eq!(sections[0].key, SectionKey::Actions);
+        assert_eq!(sections[0].positions, vec![1, 3]);
+        assert_eq!(sections[1].key, SectionKey::Provider("apps".into()));
+        assert_eq!(sections[1].positions, vec![0, 2]);
     }
 
     #[test]

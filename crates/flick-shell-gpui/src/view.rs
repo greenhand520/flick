@@ -996,14 +996,13 @@ impl Render for AppView {
 
                 let sections =
                     crate::search_layout::build_result_sections(&self.state.panel.routes);
-                let mut start = 0usize;
                 for section in &sections {
                     let block = match section.view {
                         flick_domain::SearchResultView::Grid => {
-                            self.render_result_grid(section, start, &ui, cx)
+                            self.render_result_grid(section, &ui, cx)
                         }
                         flick_domain::SearchResultView::List => {
-                            self.render_result_list(section, start, &ui, cx)
+                            self.render_result_list(section, &ui, cx)
                         }
                     };
                     results = results.child(
@@ -1015,7 +1014,6 @@ impl Render for AppView {
                             .child(self.render_section_header(&section.title, &ui))
                             .child(block),
                     );
-                    start += section.items.len();
                 }
 
                 if let Some(outcome) = &self.state.panel.last_outcome {
@@ -1561,19 +1559,19 @@ impl AppView {
     fn render_result_grid(
         &self,
         section: &crate::search_layout::ResultSection,
-        start: usize,
         ui: &theme::UiTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let anchor = section.positions.first().copied().unwrap_or(0);
         let mut grid = div()
-            .id(format!("flick-result-grid-{start}"))
+            .id(format!("flick-result-grid-{anchor}"))
             .w_full()
             .flex()
             .flex_wrap()
             .gap(px(self.metrics.row_gap))
             .px(px(self.metrics.padding_h));
-        for (offset, item) in section.items.iter().enumerate() {
-            grid = grid.child(self.render_result_tile(item, start + offset, ui, cx));
+        for (item, position) in section.items.iter().zip(section.positions.iter().copied()) {
+            grid = grid.child(self.render_result_tile(item, position, ui, cx));
         }
         grid.into_any_element()
     }
@@ -1649,18 +1647,18 @@ impl AppView {
     fn render_result_list(
         &self,
         section: &crate::search_layout::ResultSection,
-        start: usize,
         ui: &theme::UiTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let anchor = section.positions.first().copied().unwrap_or(0);
         let mut list = div()
-            .id(format!("flick-result-list-{start}"))
+            .id(format!("flick-result-list-{anchor}"))
             .w_full()
             .flex()
             .flex_col()
             .gap(px(self.metrics.row_gap));
-        for (offset, item) in section.items.iter().enumerate() {
-            list = list.child(self.render_result_list_row(item, start + offset, ui, cx));
+        for (item, position) in section.items.iter().zip(section.positions.iter().copied()) {
+            list = list.child(self.render_result_list_row(item, position, ui, cx));
         }
         list.into_any_element()
     }
