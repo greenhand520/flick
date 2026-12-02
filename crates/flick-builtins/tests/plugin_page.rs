@@ -66,7 +66,7 @@ fn flat_text(nodes: &[SurfaceNode]) -> String {
 async fn open_action_lists_contributions_of_requested_plugin() {
     let runtime = runtime().await;
     let outcome = runtime
-        .invoke(request(PLUGIN_PAGE_OPEN_ACTION_ID, "flick.builtin.echo"))
+        .invoke(request(PLUGIN_PAGE_OPEN_ACTION_ID, "flick.builtin.apps"))
         .await;
 
     let ActionOutcome::OpenSurface {
@@ -83,15 +83,15 @@ async fn open_action_lists_contributions_of_requested_plugin() {
     assert_eq!(plugin_id.as_deref(), Some("flick.builtin.plugin_page"));
     assert_eq!(
         params.get("plugin_id").map(String::as_str),
-        Some("flick.builtin.echo"),
+        Some("flick.builtin.apps"),
         "被查看插件 id 应放入 params"
     );
     let text = flat_text(&content.body);
     // 插件基本信息与三类贡献的标题都应出现。
-    assert!(text.contains("Echo"), "content: {text}");
-    assert!(text.contains("flick.builtin.echo"), "content: {text}");
+    assert!(text.contains("应用搜索"), "content: {text}");
+    assert!(text.contains("flick.builtin.apps"), "content: {text}");
     assert!(text.contains("动作（1）"), "content: {text}");
-    assert!(text.contains("搜索 Provider（0）"), "content: {text}");
+    assert!(text.contains("搜索 Provider（1）"), "content: {text}");
     assert!(text.contains("Surface（0）"), "content: {text}");
 }
 
@@ -99,13 +99,13 @@ async fn open_action_lists_contributions_of_requested_plugin() {
 async fn browse_action_lists_only_actions() {
     let runtime = runtime().await;
     let outcome = runtime
-        .invoke(request(PLUGIN_PAGE_BROWSE_ACTION_ID, "flick.builtin.echo"))
+        .invoke(request(PLUGIN_PAGE_BROWSE_ACTION_ID, "flick.builtin.apps"))
         .await;
     let ActionOutcome::OpenSurface { content, .. } = outcome else {
         panic!("expected OpenSurface");
     };
     let text = flat_text(&content.body);
-    assert!(text.contains("Echo 的动作"), "content: {text}");
+    assert!(text.contains("应用搜索 的动作"), "content: {text}");
     assert!(text.contains("动作"), "content: {text}");
 }
 
@@ -163,19 +163,19 @@ async fn plugin_page_manifest_declares_surface() {
 async fn open_surface_by_target_renders_page_and_supports_scoped_search() {
     let runtime = runtime().await;
     let mut params = std::collections::BTreeMap::new();
-    params.insert("plugin_id".to_string(), "flick.builtin.echo".to_string());
+    params.insert("plugin_id".to_string(), "flick.builtin.apps".to_string());
 
     let open = runtime
         .open_surface("flick.plugin.page", &params)
         .await
         .expect("surface opens");
-    assert!(flat_text(&open.content.body).contains("Echo"));
+    assert!(flat_text(&open.content.body).contains("应用搜索"));
 
     let filtered = runtime
         .surface_event(
             open.session_id,
             flick_domain::SurfaceEventKind::SearchChanged {
-                text: "echo".to_string(),
+                text: "应用".to_string(),
             },
         )
         .await

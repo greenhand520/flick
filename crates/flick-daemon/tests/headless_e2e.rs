@@ -259,7 +259,7 @@ async fn e2e_status_reports_running() {
 }
 
 #[tokio::test]
-async fn e2e_echo_trigger_returns_data() {
+async fn e2e_plugin_page_trigger_returns_surface() {
     let tmpdir = TempDir::new().unwrap();
     let (path, _) = spawn_headless_daemon(&tmpdir).await;
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -267,17 +267,17 @@ async fn e2e_echo_trigger_returns_data() {
     let resp = send_ipc(
         &path,
         IpcCommand::Trigger {
-            action_id: "flick.builtin.echo.v1.echo".into(),
-            text: "hello world".into(),
+            action_id: "flick.builtin.plugin_page.v1.open".into(),
+            text: "flick.builtin.apps".into(),
         },
     )
     .await;
 
     match &resp.result {
         IpcResult::Ok(val) => {
-            assert_eq!(val["echo"], "hello world");
+            assert_eq!(val["surface_id"], "flick.plugin.page");
         }
-        other => panic!("expected Ok with echo data, got {other:?}"),
+        other => panic!("expected Ok with plugin page surface, got {other:?}"),
     }
 }
 

@@ -235,22 +235,32 @@ async fn build_test_stack() -> (
 // ─── 测试 ──────────────────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn headless_runtime_registers_echo() {
+async fn headless_runtime_registers_apps_search() {
     let (_, runtime, _) = build_test_stack().await;
 
-    let routes = runtime.route("echo hello", InputType::PlainText).await;
-    assert_eq!(routes.len(), 1);
-    assert_eq!(routes[0].action_id.as_str(), "flick.builtin.echo.v1.echo");
+    let routes = runtime.route("应用", InputType::PlainText).await;
+    assert!(
+        routes
+            .iter()
+            .any(|route| route.action_id.as_str() == "flick.builtin.apps.search"),
+        "routes: {routes:?}"
+    );
 }
 
 #[tokio::test]
-async fn headless_echo_invoke_returns_data() {
+async fn headless_apps_invoke_returns_data() {
     let (_, runtime, _) = build_test_stack().await;
 
-    let request = ActionRequest::new_echo("test");
+    let request = ActionRequest {
+        invocation_id: InvocationId::new(),
+        action_id: ActionId::from_static("flick.builtin.apps.search"),
+        input: ActionInput::plain_text("test"),
+        source: flick_domain::ActionSource::Ui,
+        deadline: Deadline::from_secs(10),
+    };
     let outcome = runtime.invoke(request).await;
     match outcome {
-        ActionOutcome::Data(val) => assert_eq!(val["echo"], "test"),
+        ActionOutcome::Data(value) => assert!(value.is_array(), "expected array, got {value:?}"),
         other => panic!("expected Data, got {other:?}"),
     }
 }
@@ -273,7 +283,7 @@ async fn coordinator_portal_intent_does_not_invoke_runtime() {
     let (coordinator, runtime, mut events) = build_test_stack().await;
 
     // 通过路由检查记录初始调用次数
-    let routes_before = runtime.route("echo", InputType::PlainText).await;
+    let routes_before = runtime.route("应用", InputType::PlainText).await;
 
     coordinator.handle_intent(UiIntent::ShowSearchPanel {
         activation_token: Some("test-token".into()),
@@ -288,7 +298,7 @@ async fn coordinator_portal_intent_does_not_invoke_runtime() {
     }
 
     // Runtime 不应被触及
-    let routes_after = runtime.route("echo", InputType::PlainText).await;
+    let routes_after = runtime.route("应用", InputType::PlainText).await;
     assert_eq!(routes_before.len(), routes_after.len());
 }
 
@@ -300,20 +310,20 @@ async fn coordinator_invoke_from_ui_returns_completion() {
     coordinator
         .handle_ui(UiToHost::QueryChanged {
             generation: QueryGeneration::INITIAL,
-            input: SearchInputSnapshot::text("echo", InputSource::Manual),
+            input: SearchInputSnapshot::text("应用", InputSource::Manual),
         })
         .await;
     let item_id = match events.recv().await.unwrap() {
         HostToUi::Routes { generation, items } => {
             assert_eq!(generation, QueryGeneration::INITIAL);
-            let echo = items
+            let candidate = items
                 .iter()
                 .find(|item| {
                     item.target.action_id().map(ActionId::as_str)
-                        == Some("flick.builtin.echo.v1.echo")
+                        == Some("flick.builtin.apps.search")
                 })
-                .expect("echo candidate");
-            echo.id.clone()
+                .expect("apps candidate");
+            candidate.id.clone()
         }
         other => panic!("expected Routes, got {other:?}"),
     };
@@ -324,7 +334,7 @@ async fn coordinator_invoke_from_ui_returns_completion() {
             result_id: item_id,
             invocation_id: InvocationId::new(),
             target: InvocationTarget::action_with_input(
-                ActionId::from_static("flick.builtin.echo.v1.echo"),
+                ActionId::from_static("flick.builtin.apps.search"),
                 ActionInput::plain_text("hello"),
             ),
         })
@@ -333,7 +343,7 @@ async fn coordinator_invoke_from_ui_returns_completion() {
     let event = events.recv().await.unwrap();
     match event {
         HostToUi::InvocationCompleted { outcome, .. } => match outcome {
-            ActionOutcome::Data(val) => assert_eq!(val["echo"], "hello"),
+            ActionOutcome::Data(val) => assert!(val.is_array(), "expected array, got {val:?}"),
             other => panic!("expected Data, got {other:?}"),
         },
         other => panic!("expected InvocationCompleted, got {other:?}"),
@@ -347,7 +357,7 @@ async fn coordinator_query_changed_returns_routes() {
     coordinator
         .handle_ui(UiToHost::QueryChanged {
             generation: QueryGeneration::INITIAL,
-            input: SearchInputSnapshot::text("echo", InputSource::Manual),
+            input: SearchInputSnapshot::text("应用", InputSource::Manual),
         })
         .await;
 
@@ -482,8 +492,8 @@ async fn doctor_reports_plugin_dependency_status() {
                 .iter()
                 .filter_map(|entry| entry["plugin_id"].as_str())
                 .collect();
-            assert!(ids.contains(&"flick.builtin.echo"), "got {ids:?}");
             assert!(ids.contains(&"flick.builtin.apps"), "got {ids:?}");
+            assert!(ids.contains(&"flick.builtin.plugin_page"), "got {ids:?}");
             for entry in plugins {
                 assert_eq!(
                     entry["dependencies"].as_array().map(Vec::len),
@@ -601,21 +611,21 @@ async fn shutdown_removes_only_the_socket_and_preserves_its_parent_directory() {
 }
 
 #[tokio::test]
-async fn ipc_invoke_command_returns_echo_data() {
+async fn ipc_invoke_command_returns_data() {
     let (dispatcher, _) = build_dispatcher(None).await;
 
     let result = dispatcher
         .dispatch(IpcCommand::Invoke {
             target: InvocationTarget::action_with_input(
-                ActionId::from_static("flick.builtin.echo.v1.echo"),
+                ActionId::from_static("flick.builtin.apps.search"),
                 ActionInput::plain_text("hello"),
             ),
         })
         .await;
 
     match result {
-        IpcResult::Ok(value) => assert_eq!(value["echo"], "hello"),
-        other => panic!("expected echo data, got {other:?}"),
+        IpcResult::Ok(value) => assert!(value.is_array(), "expected array, got {value:?}"),
+        other => panic!("expected data, got {other:?}"),
     }
 }
 
@@ -625,14 +635,14 @@ async fn ipc_trigger_command_is_equivalent_to_invoke() {
 
     let result = dispatcher
         .dispatch(IpcCommand::Trigger {
-            action_id: "flick.builtin.echo.v1.echo".into(),
+            action_id: "flick.builtin.apps.search".into(),
             text: "legacy".into(),
         })
         .await;
 
     match result {
-        IpcResult::Ok(value) => assert_eq!(value["echo"], "legacy"),
-        other => panic!("expected echo data, got {other:?}"),
+        IpcResult::Ok(value) => assert!(value.is_array(), "expected array, got {value:?}"),
+        other => panic!("expected data, got {other:?}"),
     }
 }
 
@@ -663,7 +673,7 @@ async fn hotkey_commands_manage_and_persist_bindings() {
         lifecycle: lifecycle::DaemonLifecycle::new(),
     };
 
-    let target = InvocationTarget::action(ActionId::from_static("flick.builtin.echo.v1.echo"));
+    let target = InvocationTarget::action(ActionId::from_static("flick.builtin.apps.search"));
     let result = dispatcher
         .dispatch(IpcCommand::HotkeySet {
             id: Some("dev".into()),
