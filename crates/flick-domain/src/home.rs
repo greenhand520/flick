@@ -87,15 +87,19 @@ pub struct ActionEntry {
     pub plugin_id: String,
 }
 
-/// 主页「最近使用」的一行。
+/// 主页「最近使用」的一行（按插件聚合后的入口）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecentEntry {
-    /// 被使用的动作。
+    /// 被使用次数最多的动作（点击入口时用于回退）。
     pub action_id: ActionId,
-    /// 展示标题（来自 catalog，解析不到时丢弃该条）。
+    /// 展示标题。
     pub title: String,
-    /// 所属插件 id。
+    /// 所属插件 id（按此字段去重）。
     pub plugin_id: String,
+    /// 所属插件展示名（缺省时回退 plugin_id）。
+    pub plugin_name: String,
+    /// 所属插件图标（SVG 字符串或相对路径）。
+    pub plugin_icon: Option<String>,
     /// 最近一次使用的 Unix 秒。
     pub used_at_secs: u64,
 }

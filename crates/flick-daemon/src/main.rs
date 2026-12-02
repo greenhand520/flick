@@ -340,11 +340,16 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                         let _ = tx.send(event);
                                     });
                                 }
-                                Some(UiToHost::InvokeAction { invocation_id, action_id }) => {
+                                Some(UiToHost::InvokeAction {
+                                    invocation_id,
+                                    action_id,
+                                    input,
+                                }) => {
                                     let service = Arc::clone(&ui_home);
                                     let tx = ui_host_tx.clone();
                                     tokio::spawn(async move {
-                                        let event = service.invoke_action(invocation_id, action_id).await;
+                                        let event =
+                                            service.invoke_action(invocation_id, action_id, input).await;
                                         let _ = tx.send(event);
                                     });
                                 }

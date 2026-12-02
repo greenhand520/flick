@@ -137,6 +137,7 @@ impl AppState {
                 return vec![Effect::Send(UiToHost::InvokeAction {
                     invocation_id,
                     action_id,
+                    input: flick_domain::ActionInput::none(),
                 })];
             }
             // Esc 在主页先回搜索页，再按一次才按原逻辑隐藏。
@@ -284,6 +285,13 @@ impl AppState {
                         return Vec::new();
                     }
                     HostToUi::RecentUsed { items } => {
+                        for item in &items {
+                            if let Some(icon) = &item.plugin_icon {
+                                self.icon_cache
+                                    .entry(icon.clone())
+                                    .or_insert_with(|| plugin_icon_bytes(icon));
+                            }
+                        }
                         self.recent = items;
                         return Vec::new();
                     }
@@ -435,7 +443,8 @@ pub fn search_disabled(state: &AppState) -> bool {
 }
 
 /// 「最近使用」一行的高度（逻辑像素）；`show_recent` 为假或列表为空时不占高度。
-pub const RECENT_ROW_HEIGHT: f32 = 28.0;
+/// 最近使用方块入口的行高（方块 56 + 上下留白）。
+pub const RECENT_TILE_ROW_HEIGHT: f32 = 72.0;
 
 /// 附件 chip 行固定高度（文件/图片存在时占用）。
 pub const ATTACHMENT_ROW_HEIGHT: f32 = 24.0;
@@ -468,7 +477,7 @@ pub fn desired_size(state: &AppState, m: &Metrics) -> (f32, f32) {
         && !state.recent.is_empty()
         && active_surface(&state.panel).is_none()
     {
-        RECENT_ROW_HEIGHT
+        RECENT_TILE_ROW_HEIGHT
     } else {
         0.0
     };
@@ -512,6 +521,12 @@ mod tests {
 
     fn state() -> AppState {
         AppState::new(ThemeMode::Dark)
+    }
+
+    #[test]
+    fn recent_tiles_are_square_and_taller_than_old_row() {
+        assert_eq!(crate::app::RECENT_TILE_ROW_HEIGHT, 72.0);
+        assert!(crate::app::RECENT_TILE_ROW_HEIGHT > 56.0);
     }
 
     #[test]
@@ -822,6 +837,7 @@ mod tests {
             Effect::Send(UiToHost::InvokeAction {
                 invocation_id,
                 action_id,
+                ..
             }),
         ] = effects.as_slice()
         else {
@@ -1139,6 +1155,8 @@ mod tests {
             action_id: ActionId::from_static("demo.plugin.a"),
             title: "示例 A".into(),
             plugin_id: "demo.plugin".into(),
+            plugin_name: "Demo".into(),
+            plugin_icon: None,
             used_at_secs: 1_700_000_000,
         }];
         let effects = s.update(UiEvent::Host(HostToUi::RecentUsed { items: first }));
@@ -1150,12 +1168,16 @@ mod tests {
                 action_id: ActionId::from_static("demo.plugin.b"),
                 title: "示例 B".into(),
                 plugin_id: "demo.plugin".into(),
+                plugin_name: "Demo".into(),
+                plugin_icon: None,
                 used_at_secs: 1_700_000_100,
             },
             flick_domain::RecentEntry {
                 action_id: ActionId::from_static("demo.plugin.c"),
                 title: "示例 C".into(),
                 plugin_id: "demo.plugin".into(),
+                plugin_name: "Demo".into(),
+                plugin_icon: None,
                 used_at_secs: 1_700_000_050,
             },
         ];

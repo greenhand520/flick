@@ -1641,6 +1641,8 @@ mod init_settings_tests {
             action_id: flick_domain::ActionId::new(action_id).expect("action id"),
             title: action_id.to_string(),
             plugin_id: "demo.plugin".to_string(),
+            plugin_name: "Demo".to_string(),
+            plugin_icon: None,
             used_at_secs: 1_700_000_000,
         }
     }

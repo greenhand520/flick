@@ -1584,10 +1584,10 @@ impl AppView {
     }
 
     /// 偏好设置：按命名空间分组，逐项渲染控件；改动即时提交。
-    /// 渲染「最近使用」一行；不可见时返回 `None`（完全不占高度）。
+    /// 渲染「最近使用」一行：按插件去重的方形入口；不可见时返回 `None`。
     ///
-    /// chip 点击走 `UiToHost::InvokeAction`：它不要求查询代次与候选身份，
-    /// 与主页条目同性质（`Invoke` 会被协调器的候选校验判成 `UnknownAction`）。
+    /// 方块点击走 `UiToHost::InvokeAction`：它不要求查询代次与候选身份，
+    /// 用插件 id 作为纯文本输入直接打开该插件的插件页。
     fn render_recent_row(
         &self,
         ui: &theme::UiTheme,
@@ -1599,10 +1599,10 @@ impl AppView {
         let mut row = div()
             .id("flick-recent-row")
             .w_full()
-            .h(px(crate::app::RECENT_ROW_HEIGHT))
+            .h(px(crate::app::RECENT_TILE_ROW_HEIGHT))
             .flex()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(8.0))
             .min_w(px(0.0))
             .overflow_x_scroll()
             .px(px(self.metrics.input_padding_h))
@@ -1611,40 +1611,66 @@ impl AppView {
                 cx.listener(|_, _, _, cx| cx.stop_propagation()),
             );
         for entry in &self.state.recent {
-            let action_id = entry.action_id.clone();
+            let plugin_id = entry.plugin_id.clone();
+            let name = if entry.plugin_name.is_empty() {
+                entry.plugin_id.clone()
+            } else {
+                entry.plugin_name.clone()
+            };
+            let bytes = entry
+                .plugin_icon
+                .as_deref()
+                .and_then(|key| self.state.icon_cache.get(key).cloned().flatten());
+            let mut tile = div()
+                .id(format!("flick-recent-{}", entry.plugin_id))
+                .w(px(56.0))
+                .h(px(56.0))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(4.0))
+                .rounded(px(8.0))
+                .cursor_pointer()
+                .text_color(col(ui.text))
+                .hover(|style| style.bg(col(ui.hover_bg)));
+            tile = match bytes {
+                Some(bytes) => tile.child(
+                    Icon::new(IconName::Search)
+                        .data(bytes.as_ref())
+                        .with_size(gpui_kit::component::Size::Small)
+                        .text_color(col(ui.text_muted)),
+                ),
+                None => tile.child(
+                    Label::new(name.chars().next().map(String::from).unwrap_or_default())
+                        .text_size(px(16.0))
+                        .text_color(col(ui.text_muted)),
+                ),
+            };
             row = row.child(
-                div()
-                    .id(format!("flick-recent-{}", entry.action_id))
-                    .h(px(22.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .px(px(8.0))
-                    .rounded(px(6.0))
-                    .cursor_pointer()
-                    .bg(col(ui.surface))
-                    .text_color(col(ui.text))
-                    .hover(|style| style.bg(col(ui.hover_bg)))
-                    .child(
-                        Label::new(entry.title.clone())
-                            .text_size(px(12.0))
-                            .truncate(),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _window, cx| {
-                            // 必须登记 `active_invocation`，否则 presenter 会把完成结果
-                            // 当成过期调用丢弃（与主页条目同构）。
-                            let invocation_id = flick_domain::InvocationId::new();
-                            this.state.panel.active_invocation = Some(invocation_id);
-                            let _ = this.host_tx.send(UiToHost::InvokeAction {
-                                invocation_id,
-                                action_id: action_id.clone(),
-                            });
-                            cx.stop_propagation();
-                        }),
-                    ),
+                tile.child(
+                    Label::new(name)
+                        .text_size(px(11.0))
+                        .text_color(col(ui.text_muted))
+                        .truncate(),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _window, cx| {
+                        // 点击方块直接打开该插件的插件页；用插件 id 作为纯文本输入。
+                        let invocation_id = flick_domain::InvocationId::new();
+                        this.state.panel.active_invocation = Some(invocation_id);
+                        let _ = this.host_tx.send(UiToHost::InvokeAction {
+                            invocation_id,
+                            action_id: flick_domain::ActionId::from_static(
+                                flick_domain::PLUGIN_PAGE_OPEN_ACTION_ID,
+                            ),
+                            input: flick_domain::ActionInput::plain_text(plugin_id.clone()),
+                        });
+                        cx.stop_propagation();
+                    }),
+                ),
             );
         }
         Some(row.into_any_element())
