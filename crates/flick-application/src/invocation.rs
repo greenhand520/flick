@@ -99,8 +99,8 @@ mod tests {
 
     use async_trait::async_trait;
     use flick_domain::{
-        ActionId, ActionInput, ActionOutcome, Deadline, InvocationId, RouteItem,
-        SurfaceContent, SurfaceEventKind, SurfaceSessionId,
+        ActionId, ActionInput, ActionOutcome, Deadline, InvocationId, RouteItem, SurfaceContent,
+        SurfaceEventKind, SurfaceReply, SurfaceSessionId,
     };
 
     /// 只关心 `invoke` 的测试替身，其它端口方法给最小实现。
@@ -151,7 +151,7 @@ mod tests {
             &self,
             _session: SurfaceSessionId,
             _kind: SurfaceEventKind,
-        ) -> Result<SurfaceContent, String> {
+        ) -> Result<SurfaceReply, String> {
             Err("not implemented".to_string())
         }
 

@@ -412,12 +412,13 @@ impl ApplicationCoordinator {
             // 失败则回送 SurfaceFailed（保留 UI 既有内容）。
             UiToHost::SurfaceEvent { session_id, kind } => {
                 match self.runtime.surface_event(session_id, kind).await {
-                    Ok(content) => {
+                    Ok(flick_domain::SurfaceReply::Content(content)) => {
                         self.sink.send(HostToUi::SurfaceUpdated {
                             session_id,
                             content,
                         });
                     }
+                    Ok(flick_domain::SurfaceReply::Navigate { .. }) => {}
                     Err(message) => {
                         self.sink.send(HostToUi::SurfaceFailed {
                             session_id,

@@ -11,7 +11,7 @@ use flick_domain::settings::ConfigSnapshot;
 use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionInput, ActionOutcome, ActionRequest,
     ExecutionEventKind, PluginContext, PluginManifest, SearchProvider, SurfaceContent,
-    SurfaceEventKind, SurfaceSessionId,
+    SurfaceEventKind, SurfaceReply, SurfaceSessionId,
 };
 
 /// 每个注册的 Action 所实现的 trait。
@@ -91,6 +91,19 @@ pub trait SurfaceHandler: Send + Sync {
         event: SurfaceEventKind,
         ctx: PluginContext,
     ) -> Result<SurfaceContent, SurfaceError>;
+
+    /// 处理 Surface 事件并返回“内容更新”或“导航”两种回复。
+    ///
+    /// 默认实现把 `on_event` 的内容包装成 `SurfaceReply::Content`，因此既有插件
+    /// 不实现此方法也能工作；需要导航的插件覆盖此方法即可。
+    async fn on_event_reply(
+        &self,
+        session: &SurfaceSession,
+        event: SurfaceEventKind,
+        ctx: PluginContext,
+    ) -> Result<SurfaceReply, SurfaceError> {
+        self.on_event(session, event, ctx).await.map(SurfaceReply::Content)
+    }
 
     /// 直接打开 Surface 时生成首帧内容（`InvocationTarget::Surface` 路径）。
     ///

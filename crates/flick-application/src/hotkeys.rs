@@ -140,7 +140,7 @@ mod tests {
             &self,
             _session: SurfaceSessionId,
             _kind: SurfaceEventKind,
-        ) -> Result<SurfaceContent, String> {
+        ) -> Result<SurfaceReply, String> {
             Err("unsupported".into())
         }
         async fn surface_closed(&self, _session: SurfaceSessionId) {}

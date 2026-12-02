@@ -23,6 +23,29 @@ pub struct SurfaceContent {
     pub body: Vec<SurfaceNode>,
 }
 
+/// Surface 事件处理结果。
+///
+/// `Content` 表示就地更新当前 Surface；`Navigate` 表示请求宿主打开另一个 Surface，
+/// 由宿主维护返回栈。插件不持有返回栈。
+#[derive(Debug, Clone, PartialEq)]
+pub enum SurfaceReply {
+    /// 就地更新当前 Surface 内容。
+    Content(SurfaceContent),
+    /// 导航到另一个 Surface，并把参数交给目标 Surface。
+    Navigate {
+        /// 目标 Surface id。
+        surface_id: String,
+        /// 目标 Surface 的打开参数。
+        params: std::collections::BTreeMap<String, String>,
+    },
+}
+
+impl From<SurfaceContent> for SurfaceReply {
+    fn from(content: SurfaceContent) -> Self {
+        Self::Content(content)
+    }
+}
+
 /// Surface 节点。每个变体自带可选 `id`（为未来事件协议预留，Plan 2 不消费）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -268,6 +291,25 @@ mod tests {
             let back: SurfaceEventKind = serde_json::from_str(&json).unwrap();
             assert_eq!(e, back);
         }
+    }
+
+    #[test]
+    fn surface_reply_from_content_and_navigate_carry_payload() {
+        let content = SurfaceContent {
+            schema_version: SURFACE_SCHEMA_VERSION,
+            title: Some("t".into()),
+            body: Vec::new(),
+        };
+        let reply: SurfaceReply = content.clone().into();
+        assert_eq!(reply, SurfaceReply::Content(content));
+
+        let navigate = SurfaceReply::Navigate {
+            surface_id: "detail".into(),
+            params: [("id".to_string(), "42".to_string())].into_iter().collect(),
+        };
+        assert!(
+            matches!(navigate, SurfaceReply::Navigate { surface_id, .. } if surface_id == "detail")
+        );
     }
 
     #[test]

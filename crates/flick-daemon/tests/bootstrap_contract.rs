@@ -63,7 +63,7 @@ impl RuntimePort for TestRuntimeAdapter {
         &self,
         session: SurfaceSessionId,
         kind: SurfaceEventKind,
-    ) -> Result<SurfaceContent, String> {
+    ) -> Result<SurfaceReply, String> {
         self.runtime
             .surface_event(session, kind)
             .await
