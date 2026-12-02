@@ -28,6 +28,7 @@ task_plan.md
 # 外部插件克隆与生成的桥接 crate（本机产物）
 /plugins/*
 !/plugins/plugins.toml
+!/plugins/README.md
 # 桥接 crate 与注册 crate 的真实文件均由 `cargo xtask plugins sync` 生成
 /plugin-bridges/flick-plugin-bridge-*/
 /plugin-bridges/flick-plugin-register/Cargo.toml
