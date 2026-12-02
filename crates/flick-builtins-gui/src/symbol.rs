@@ -210,20 +210,21 @@ impl Render for EmojiView {
             self.selected = vec![0; items.len()];
         }
 
-        // 顶部：分类切换标签。
-        let mut tabs = div().flex().flex_row().flex_wrap().gap(px(6.0)).w_full();
+        // 顶部：分类切换标签；文字后附带该分类的第一个 Emoji。
+        let mut tabs = div().flex().flex_row().gap(px(4.0)).w_full();
         for (gi, (name, list)) in EMOJI_GROUPS.iter().enumerate() {
             let active = gi == self.group;
+            let first = list.first().map(|item| item.ch).unwrap_or("");
             let chip = div()
                 .id(format!("emoji-tab-{gi}"))
-                .px(px(11.0))
-                .py(px(6.0))
+                .px(px(7.0))
+                .py(px(5.0))
                 .rounded(px(9.0))
                 .bg(col(if active { p.accent } else { p.track }))
                 .cursor_pointer()
                 .hover(|s| s.opacity(0.88))
                 .child(txt(
-                    format!("{name} {}", list.len()),
+                    format!("{name} {first}"),
                     11.0,
                     if active { (255, 255, 255, 255) } else { p.text },
                 ))
@@ -249,8 +250,7 @@ impl Render for EmojiView {
                     .items_center()
                     .justify_between()
                     .w_full()
-                    .child(txt("Emoji 表情", 13.0, p.text).font_weight(FontWeight::SEMIBOLD))
-                    .child(txt(format!("{} 个", items.len()), 11.0, p.muted)),
+                    .child(txt("Emoji 表情", 13.0, p.text).font_weight(FontWeight::SEMIBOLD)),
             )
             .child(tabs);
 
@@ -304,7 +304,14 @@ impl Render for EmojiView {
 
         // Emoji 网格。
         let shown = items.len().min(self.limit);
-        let mut grid = div().flex().flex_row().flex_wrap().gap(px(8.0)).w_full();
+        // 居中对齐：铺满一行时首尾与卡片边缘的距离保持一致。
+        let mut grid = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .justify_center()
+            .gap(px(8.0))
+            .w_full();
         for idx in 0..shown {
             let item = &items[idx];
             let variants = variants_for(item);
@@ -318,6 +325,7 @@ impl Render for EmojiView {
             let copy_ch = ch.clone();
 
             let mut cell = div()
+                .id(format!("emoji-cell-{idx}"))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -328,7 +336,9 @@ impl Render for EmojiView {
                 .bg(col(p.card))
                 .border_1()
                 .border_color(col(p.border))
-                .overflow_hidden();
+                .overflow_hidden()
+                // 悬停高亮放在外层圆角容器上，保证高亮形状与圆角边框一致。
+                .hover(|s| s.bg(col(p.track)));
             cell = cell.child(
                 div()
                     .id(format!("emoji-copy-{idx}"))
@@ -338,7 +348,6 @@ impl Render for EmojiView {
                     .w_full()
                     .h(px(46.0))
                     .cursor_pointer()
-                    .hover(|s| s.bg(col(p.track)))
                     .child(txt(display, 24.0, p.text))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -378,54 +387,59 @@ impl Render for EmojiView {
             grid = grid.child(cell);
         }
 
-        // 底部：加载更多 + 复制提示。
-        let mut footer = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .w_full();
-        if items.len() > self.limit {
-            footer = footer.child(
-                div()
-                    .id("emoji-more")
-                    .px(px(12.0))
-                    .py(px(6.0))
-                    .rounded(px(9.0))
-                    .bg(col(p.track))
-                    .cursor_pointer()
-                    .child(txt(
-                        format!("显示更多（剩余 {}）", items.len() - self.limit),
-                        11.0,
-                        p.text,
-                    ))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _ev, _window, cx| {
-                            this.limit = this.limit.saturating_add(200);
-                            cx.notify();
-                        }),
-                    ),
-            );
-        } else {
-            footer = footer.child(div());
-        }
+        // 顶部提示行：左侧当前分类与数量，右侧复制提示 / 已复制状态。
         let status = self
             .copied
             .as_ref()
             .map(|ch| format!("已复制 {ch}"))
             .unwrap_or_else(|| "点击表情复制；▾ 可切换颜色 / 肤色".to_string());
-        footer = footer.child(txt(status, 11.0, p.muted));
-
-        let content = card(&p)
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
             .w_full()
             .child(txt(
                 format!("{group_name} · {} 个", items.len()),
                 12.0,
                 p.muted,
             ))
-            .child(grid)
-            .child(footer);
+            .child(txt(status, 11.0, p.muted));
+
+        let mut content = card(&p)
+            .w_full()
+            .child(header)
+            .child(grid);
+        if items.len() > self.limit {
+            content = content.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .w_full()
+                    .child(
+                        div()
+                            .id("emoji-more")
+                            .px(px(12.0))
+                            .py(px(6.0))
+                            .rounded(px(9.0))
+                            .bg(col(p.track))
+                            .cursor_pointer()
+                            .child(txt(
+                                format!("显示更多（剩余 {}）", items.len() - self.limit),
+                                11.0,
+                                p.text,
+                            ))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.limit = this.limit.saturating_add(200);
+                                    cx.notify();
+                                }),
+                            ),
+                    ),
+            );
+        }
 
         div()
             .flex()
@@ -476,20 +490,25 @@ impl Render for SymbolView {
         }
         let (group_name, items) = SYMBOL_GROUPS[self.group];
 
-        let mut tabs = div().flex().flex_row().flex_wrap().gap(px(6.0)).w_full();
-        for (gi, (name, list)) in SYMBOL_GROUPS.iter().enumerate() {
+        // 分类标签只显示名称；固定宽度使每行正好 10 个、共三行，
+        // 从而让「埃及象形文字」稳定对齐上一行的「圆圈中文字符」。
+        let mut tabs = div().flex().flex_row().flex_wrap().gap(px(4.0)).w_full();
+        for (gi, (name, _list)) in SYMBOL_GROUPS.iter().enumerate() {
             let active = gi == self.group;
             let chip = div()
                 .id(format!("symbol-tab-{gi}"))
-                .px(px(10.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(66.0))
                 .py(px(5.0))
                 .rounded(px(9.0))
                 .bg(col(if active { p.accent } else { p.track }))
                 .cursor_pointer()
                 .hover(|s| s.opacity(0.88))
                 .child(txt(
-                    format!("{name} {}", list.len()),
-                    11.0,
+                    (*name).to_string(),
+                    10.0,
                     if active { (255, 255, 255, 255) } else { p.text },
                 ))
                 .on_mouse_down(
@@ -512,14 +531,20 @@ impl Render for SymbolView {
                     .items_center()
                     .justify_between()
                     .w_full()
-                    .child(txt("特殊符号", 13.0, p.text).font_weight(FontWeight::SEMIBOLD))
-                    .child(txt(format!("{} 个", items.len()), 11.0, p.muted)),
+                    .child(txt("特殊符号", 13.0, p.text).font_weight(FontWeight::SEMIBOLD)),
             )
             .child(tabs);
 
         // 符号网格；变音符号等组合字符使用虚线圆占位以便可见。
         let shown = items.len().min(self.limit);
-        let mut grid = div().flex().flex_row().flex_wrap().gap(px(6.0)).w_full();
+        // 居中对齐：铺满一行时首尾与卡片边缘的距离保持一致。
+        let mut grid = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .justify_center()
+            .gap(px(6.0))
+            .w_full();
         for (idx, sym) in items.iter().take(shown).enumerate() {
             let copy_sym = (*sym).to_string();
             let display = if group_name == "变音符号" {
@@ -553,53 +578,59 @@ impl Render for SymbolView {
             );
         }
 
-        let mut footer = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .w_full();
-        if items.len() > self.limit {
-            footer = footer.child(
-                div()
-                    .id("symbol-more")
-                    .px(px(12.0))
-                    .py(px(6.0))
-                    .rounded(px(9.0))
-                    .bg(col(p.track))
-                    .cursor_pointer()
-                    .child(txt(
-                        format!("显示更多（剩余 {}）", items.len() - self.limit),
-                        11.0,
-                        p.text,
-                    ))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _ev, _window, cx| {
-                            this.limit = this.limit.saturating_add(240);
-                            cx.notify();
-                        }),
-                    ),
-            );
-        } else {
-            footer = footer.child(div());
-        }
+        // 顶部提示行：左侧当前分类与数量，右侧复制提示 / 已复制状态。
         let status = self
             .copied
             .as_ref()
             .map(|s| format!("已复制 {s}"))
             .unwrap_or_else(|| "点击符号复制".to_string());
-        footer = footer.child(txt(status, 11.0, p.muted));
-
-        let content = card(&p)
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
             .w_full()
             .child(txt(
                 format!("{group_name} · {} 个", items.len()),
                 12.0,
                 p.muted,
             ))
-            .child(grid)
-            .child(footer);
+            .child(txt(status, 11.0, p.muted));
+
+        let mut content = card(&p)
+            .w_full()
+            .child(header)
+            .child(grid);
+        if items.len() > self.limit {
+            content = content.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .w_full()
+                    .child(
+                        div()
+                            .id("symbol-more")
+                            .px(px(12.0))
+                            .py(px(6.0))
+                            .rounded(px(9.0))
+                            .bg(col(p.track))
+                            .cursor_pointer()
+                            .child(txt(
+                                format!("显示更多（剩余 {}）", items.len() - self.limit),
+                                11.0,
+                                p.text,
+                            ))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.limit = this.limit.saturating_add(240);
+                                    cx.notify();
+                                }),
+                            ),
+                    ),
+            );
+        }
 
         div()
             .flex()
