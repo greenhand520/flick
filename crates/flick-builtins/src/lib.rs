@@ -6,6 +6,7 @@ pub mod apps;
 pub mod echo;
 pub mod ocr;
 pub mod plugin_page;
+pub mod symbol;
 pub mod web_search;
 
 use crate::apps::AppsPlugin;
@@ -14,6 +15,7 @@ use flick_runtime::{ActionRuntime, PluginRegistrationError};
 
 use crate::ocr::OcrPlugin;
 use crate::plugin_page::PluginPagePlugin;
+use crate::symbol::SymbolPlugin;
 pub use web_search::{WEB_SEARCH_ACTION_ID, WebSearchPlugin, WebSearchProvider};
 
 /// 将所有内置动作注册到给定的运行时（echo + apps）。
@@ -32,6 +34,7 @@ pub use web_search::{WEB_SEARCH_ACTION_ID, WebSearchPlugin, WebSearchProvider};
 pub async fn register_builtin(runtime: &ActionRuntime) -> Result<(), PluginRegistrationError> {
     runtime.register_plugin(&EchoPlugin).await?;
     runtime.register_plugin(&AppsPlugin::default()).await?;
+    runtime.register_plugin(&SymbolPlugin).await?;
     runtime.register_plugin(&PluginPagePlugin).await?;
     runtime.register_plugin(&WebSearchPlugin).await?;
     runtime.register_plugin(&OcrPlugin).await?;
