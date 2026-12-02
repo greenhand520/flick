@@ -278,9 +278,9 @@ impl IconResolver {
     }
 }
 
-/// 主题目录优先的尺寸顺序：大图优先，最后尝试可缩放 SVG。
+/// 主题目录优先的尺寸顺序：优先 `hicolor/scalable` 的彩色 SVG，没有再退到位图。
 const ICON_SIZES: &[&str] = &[
-    "256x256", "128x128", "64x64", "48x48", "32x32", "24x24", "512x512", "scalable",
+    "scalable", "256x256", "128x128", "64x64", "48x48", "32x32", "24x24", "512x512",
 ];
 /// 支持的图标扩展名，SVG 优先。
 const ICON_EXTENSIONS: &[&str] = &["svg", "png", "xpm"];
@@ -930,5 +930,19 @@ mod tests {
         let apps = scan_apps_from_dirs(&[apps_dir]);
         assert_eq!(apps.len(), 1);
         assert_eq!(apps[0].icon_path.as_deref(), Some(icon.as_path()));
+    }
+
+    #[test]
+    fn icon_resolver_prefers_scalable_svg_over_png() {
+        let dir = tempfile::tempdir().unwrap();
+        let svg_dir = dir.path().join("icons/hicolor/scalable/apps");
+        let png_dir = dir.path().join("icons/hicolor/128x128/apps");
+        std::fs::create_dir_all(&svg_dir).unwrap();
+        std::fs::create_dir_all(&png_dir).unwrap();
+        let svg = svg_dir.join("firefox.svg");
+        std::fs::write(&svg, b"<svg/>").unwrap();
+        std::fs::write(png_dir.join("firefox.png"), b"png").unwrap();
+        let resolver = IconResolver::from_bases(&[dir.path().to_path_buf()]);
+        assert_eq!(resolver.resolve("firefox"), Some(svg));
     }
 }

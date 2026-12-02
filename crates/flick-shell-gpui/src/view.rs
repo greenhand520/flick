@@ -1543,8 +1543,9 @@ impl AppView {
 
     /// 从结果图标声明解析出可渲染来源；没有图标时返回 `None`。
     ///
-    /// SVG 继续走 `Icon::data`；PNG/JPEG 等位图返回文件路径，交给
-    /// `gpui::img` 的图片缓存渲染，避免把非 UTF-8 字节塞给 SVG 渲染器。
+    /// SVG 返回内联字节（由 `gpui::img` 走 SVG 渲染器并保留颜色），
+    /// PNG/JPEG 等位图返回文件路径，交给 gpui 图片缓存；两者都不经过
+    /// 会按文字色重绘的 `Icon::data`。
     fn result_icon(&self, item: &flick_domain::SearchResult) -> Option<ResultIcon> {
         match item.icon.as_ref()? {
             flick_domain::IconRef::Svg(text) => {
@@ -1562,7 +1563,10 @@ impl AppView {
         }
     }
 
-    /// 渲染搜索结果图标：SVG 用 `Icon::data`，位图用 `gpui::img`，无图标回退首字符。
+    /// 渲染搜索结果图标：SVG/位图都走 `gpui::img`，无图标回退首字符。
+    ///
+    /// 不能把应用图标交给 `Icon::data`：它会按 `text_color` 重新着色，
+    /// 彩色 SVG 会被压成灰白单色；`gpui::img` 直接按图片原色渲染。
     fn render_result_icon(
         &self,
         item: &flick_domain::SearchResult,
@@ -1570,26 +1574,26 @@ impl AppView {
         ui: &theme::UiTheme,
     ) -> AnyElement {
         match self.result_icon(item) {
-            Some(ResultIcon::Svg(bytes)) => Icon::new(IconName::Search)
-                .data(bytes.as_ref())
-                .with_size(gpui_kit::component::Size::Size(px(icon_size)))
-                .text_color(col(ui.text_muted))
-                .into_any_element(),
-            Some(ResultIcon::Raster(path)) => gpui_kit::img(path)
+            Some(ResultIcon::Svg(bytes)) => render_svg_image(&bytes, icon_size),
+            Some(ResultIcon::Raster(path)) => render_raster_image(&path, icon_size),
+            None => div()
                 .w(px(icon_size))
                 .h(px(icon_size))
-                .object_fit(ObjectFit::Contain)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Label::new(
+                        item.title
+                            .chars()
+                            .next()
+                            .map(String::from)
+                            .unwrap_or_default(),
+                    )
+                    .text_size(px(16.0))
+                    .text_color(col(ui.text_muted)),
+                )
                 .into_any_element(),
-            None => Label::new(
-                item.title
-                    .chars()
-                    .next()
-                    .map(String::from)
-                    .unwrap_or_default(),
-            )
-            .text_size(px(16.0))
-            .text_color(col(ui.text_muted))
-            .into_any_element(),
         }
     }
 
@@ -1643,7 +1647,7 @@ impl AppView {
         } else {
             (ui.surface, ui.text)
         };
-        let icon = self.render_result_icon(item, 24.0, ui);
+        let icon = self.render_result_icon(item, tile_icon_size(size), ui);
         let (first_line, second_line) = split_tile_title(&item.title, size);
         let tile = div()
             .id(format!("flick-result-tile-{}", item.id))
@@ -1655,9 +1659,11 @@ impl AppView {
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
-            .gap(px(4.0))
-            .rounded(px(8.0))
+            .justify_start()
+            .gap(px(TILE_LAYER_GAP))
+            .pt(px(TILE_INNER_PADDING))
+            .pb(px(TILE_INNER_PADDING))
+            .rounded(px(RESULT_TILE_RADIUS))
             .bg(col(bg))
             .text_color(col(fg))
             .cursor_pointer()
@@ -1843,15 +1849,20 @@ impl AppView {
                 .as_deref()
                 .and_then(|key| self.state.icon_cache.get(key).cloned().flatten());
             let (first_line, second_line) = split_tile_title(&name, size);
+            let icon_size = tile_icon_size(size);
             let icon = match bytes {
-                Some(bytes) => Icon::new(IconName::Search)
-                    .data(bytes.as_ref())
-                    .with_size(gpui_kit::component::Size::Size(px(24.0)))
-                    .text_color(col(ui.text_muted))
-                    .into_any_element(),
-                None => Label::new(name.chars().next().map(String::from).unwrap_or_default())
-                    .text_size(px(16.0))
-                    .text_color(col(ui.text_muted))
+                Some(bytes) => render_svg_image(&bytes, icon_size),
+                None => div()
+                    .w(px(icon_size))
+                    .h(px(icon_size))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Label::new(name.chars().next().map(String::from).unwrap_or_default())
+                            .text_size(px(16.0))
+                            .text_color(col(ui.text_muted)),
+                    )
                     .into_any_element(),
             };
             let tile = div()
@@ -1864,9 +1875,11 @@ impl AppView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .justify_center()
-                .gap(px(4.0))
-                .rounded(px(8.0))
+                .justify_start()
+                .gap(px(TILE_LAYER_GAP))
+                .pt(px(TILE_INNER_PADDING))
+                .pb(px(TILE_INNER_PADDING))
+                .rounded(px(RESULT_TILE_RADIUS))
                 .bg(col(ui.surface))
                 .cursor_pointer()
                 .text_color(col(ui.text))
@@ -2565,9 +2578,44 @@ fn render_attachment_chips(
     Some(row.into_any_element())
 }
 
+/// 搜索结果 / 最近使用方块圆角，与搜索框保持一致。
+const RESULT_TILE_RADIUS: f32 = 13.0;
+/// 方块内容与左右/上下边框的统一内边距。
+const TILE_INNER_PADDING: f32 = 6.0;
+/// 方块内图标 / 文字两层之间的间距，与四周内边距保持一致。
+const TILE_LAYER_GAP: f32 = 2.0;
+/// 方块内每层文字固定占用的高度。
+const TILE_TEXT_LINE_HEIGHT: f32 = 14.0;
+
+/// 方块图标边长：把固定内边距、层间距和两行文字之外的剩余高度全部给图标，
+/// 使图标、两行文字与上下边框的间距都严格等于 [`TILE_INNER_PADDING`]。
+fn tile_icon_size(tile_size: f32) -> f32 {
+    (tile_size - 2.0 * TILE_INNER_PADDING - 2.0 * TILE_LAYER_GAP - 2.0 * TILE_TEXT_LINE_HEIGHT)
+        .max(16.0)
+}
+
+/// 渲染内联 SVG 字节；`Image::from_bytes` 会走 gpui 的 SVG 渲染器并保留颜色。
+fn render_svg_image(bytes: &[u8], size: f32) -> AnyElement {
+    let source = Arc::new(Image::from_bytes(ImageFormat::Svg, bytes.to_vec()));
+    gpui_kit::img(source)
+        .w(px(size))
+        .h(px(size))
+        .object_fit(ObjectFit::Contain)
+        .into_any_element()
+}
+
+/// 渲染磁盘位图文件，交给 gpui 图片缓存按路径加载。
+fn render_raster_image(path: &Path, size: f32) -> AnyElement {
+    gpui_kit::img(path.to_path_buf())
+        .w(px(size))
+        .h(px(size))
+        .object_fit(ObjectFit::Contain)
+        .into_any_element()
+}
+
 /// 搜索结果图标的可渲染来源。
 enum ResultIcon {
-    /// 内联或文件里的 SVG 文本，交给 `Icon::data`。
+    /// 内联或文件里的 SVG 文本；用 `gpui::img` 渲染以保留图标自身颜色。
     Svg(Arc<[u8]>),
     /// PNG/JPEG 等位图文件，交给 `gpui::img` 走图片缓存。
     Raster(PathBuf),
@@ -2629,8 +2677,8 @@ fn split_tile_title(title: &str, tile_size: f32) -> (String, String) {
 fn render_tile_text_line(text: &str, ui: &theme::UiTheme) -> AnyElement {
     div()
         .w_full()
-        .h(px(14.0))
-        .px(px(6.0))
+        .h(px(TILE_TEXT_LINE_HEIGHT))
+        .px(px(TILE_INNER_PADDING))
         .flex()
         .items_center()
         .justify_center()
@@ -2798,7 +2846,7 @@ mod tests {
     use super::{
         accelerator_from_keystroke, estimated_label_width, is_raster_image_path,
         setting_value_from_text, split_tile_title, split_title_by_range, stepped_value,
-        visible_file_count,
+        tile_icon_size, visible_file_count, RESULT_TILE_RADIUS,
     };
     use flick_domain::{FileInput, SettingKind, SettingValue};
     use std::path::Path;
@@ -2946,6 +2994,19 @@ mod tests {
             split_tile_title("一个非常非常长的无空格标题", 40.0),
             ("一个非常非常长的无空格标题".to_string(), String::new())
         );
+    }
+
+    #[test]
+    fn tile_icon_size_leaves_equal_padding_and_layer_gaps() {
+        // 86.5 - 2*6(padding) - 2*2(layer gap) - 2*14(text) = 42.5
+        assert!((tile_icon_size(86.5) - 42.5).abs() < 0.001);
+        // 极端窄方块下图标不再继续压缩到不可见。
+        assert_eq!(tile_icon_size(56.0), 16.0);
+    }
+
+    #[test]
+    fn result_tile_radius_matches_search_box() {
+        assert_eq!(RESULT_TILE_RADIUS, 13.0);
     }
 
     #[test]
