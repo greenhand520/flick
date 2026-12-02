@@ -994,7 +994,16 @@ impl Render for AppView {
         } else {
             let has_results =
                 !self.state.panel.routes.is_empty() || self.state.panel.last_outcome.is_some();
-            if has_results {
+            if should_show_running_row(self.state.panel.active_invocation) {
+                panel = panel.child(
+                    div()
+                        .w_full()
+                        .px_3()
+                        .py_2()
+                        .text_color(col(ui.text_muted))
+                        .child(Label::new("正在执行…")),
+                );
+            } else if has_results {
                 let results_max =
                     (crate::search_layout::search_max_height(self.search_viewport_height)
                         - self.metrics.input_height)
@@ -2864,12 +2873,17 @@ pub(crate) fn collect_inputs(nodes: &[SurfaceNode], out: &mut Vec<InputSpec>) {
     }
 }
 
+/// 是否应显示「正在执行」占位行；有活动调用时隐藏结果列表。
+fn should_show_running_row(active: Option<flick_domain::InvocationId>) -> bool {
+    active.is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         accelerator_from_keystroke, estimated_label_width, is_raster_image_path,
-        setting_value_from_text, split_tile_title, split_title_by_range, stepped_value,
-        tile_icon_size, visible_file_count, RESULT_TILE_RADIUS,
+        setting_value_from_text, should_show_running_row, split_tile_title, split_title_by_range,
+        stepped_value, tile_icon_size, visible_file_count, RESULT_TILE_RADIUS,
     };
     use flick_domain::{FileInput, SettingKind, SettingValue};
     use std::path::Path;
@@ -3025,6 +3039,12 @@ mod tests {
         assert!((tile_icon_size(86.5) - 42.5).abs() < 0.001);
         // 极端窄方块下图标不再继续压缩到不可见。
         assert_eq!(tile_icon_size(56.0), 16.0);
+    }
+
+    #[test]
+    fn running_invocation_hides_result_rows() {
+        assert!(should_show_running_row(Some(flick_domain::InvocationId::new())));
+        assert!(!should_show_running_row(None));
     }
 
     #[test]
