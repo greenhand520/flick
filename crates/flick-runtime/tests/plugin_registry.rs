@@ -305,5 +305,17 @@ async fn runtime_register_plugin_routes_and_invokes() {
     let mut req = ActionRequest::new_echo("x");
     req.action_id = ActionId::from_static("demo.plugin.run");
     let outcome = rt.invoke(req).await;
-    assert!(matches!(outcome, ActionOutcome::Data(_)));
+    assert!(matches!(
+        outcome,
+        flick_domain::InvokeOutcome::Completed(ActionOutcome::Data(_))
+    ));
+}
+
+/// 断言结果为 `Completed` 并取出内部 `ActionOutcome`。
+#[allow(dead_code)]
+fn completed(outcome: flick_domain::InvokeOutcome) -> ActionOutcome {
+    match outcome {
+        flick_domain::InvokeOutcome::Completed(outcome) => outcome,
+        other => panic!("expected Completed, got {other:?}"),
+    }
 }

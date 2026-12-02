@@ -112,7 +112,7 @@ async fn invoke_sees_paths_scoped_to_current_plugin() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let rt = setup(Arc::clone(&seen), Arc::new(FakePaths)).await;
 
-    let outcome = rt.invoke(request()).await;
+    let outcome = completed(rt.invoke(request()).await);
     assert!(matches!(outcome, ActionOutcome::Text(_)));
 
     let seen = seen.lock().unwrap();
@@ -138,4 +138,12 @@ async fn invoke_with_noop_paths_gets_no_dirs() {
     assert_eq!(seen[0].data, None);
     assert_eq!(seen[0].cache, None);
     assert_eq!(seen[0].tmp, None);
+}
+
+/// 断言结果为 `Completed` 并取出内部 `ActionOutcome`。
+fn completed(outcome: flick_domain::InvokeOutcome) -> ActionOutcome {
+    match outcome {
+        flick_domain::InvokeOutcome::Completed(outcome) => outcome,
+        other => panic!("expected Completed, got {other:?}"),
+    }
 }

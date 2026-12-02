@@ -182,8 +182,6 @@ struct InvocationCore {
     active: Arc<tokio::sync::Mutex<HashMap<InvocationId, ActiveEntry>>>,
     /// 宿主信息。
     host_info: Arc<flick_domain::HostInfo>,
-    /// 活动 Surface 会话表（`OpenSurface` 回填需要）。
-    surface_sessions: Arc<RwLock<HashMap<SurfaceSessionId, SurfaceSessionState>>>,
     /// 设置快照提供者（与运行时共享）。
     settings: Arc<std::sync::RwLock<Option<Arc<dyn SettingsProvider>>>>,
     /// secret 读取器（与运行时共享）。
@@ -226,7 +224,6 @@ impl ActionRuntime {
             registry: Arc::clone(&self.registry),
             active: Arc::clone(&self.active),
             host_info: Arc::clone(&self.host_info),
-            surface_sessions: Arc::clone(&self.surface_sessions),
             settings: Arc::clone(&self.settings),
             secrets: Arc::clone(&self.secrets),
             paths: Arc::clone(&self.paths),
@@ -586,9 +583,35 @@ impl ActionRuntime {
 
     /// 调用一个动作。
     ///
-    /// 委托给 [`InvocationCore::invoke`]，不附带父取消令牌。
-    pub async fn invoke(&self, request: ActionRequest) -> ActionOutcome {
-        self.core().invoke(request, None).await
+    /// 委托给 [`InvocationCore::invoke`]；若动作请求打开 Surface，
+    /// 则复用 [`Self::open_surface`] 完成渲染与会话创建，返回 [`InvokeOutcome::SurfaceOpened`]。
+    pub async fn invoke(&self, request: ActionRequest) -> flick_domain::InvokeOutcome {
+        let action_id = request.action_id.clone();
+        let outcome = self.core().invoke(request, None).await;
+        if let ActionOutcome::OpenSurface { surface_id, params } = outcome {
+            let plugin_id = {
+                let reg = self.registry.read().await;
+                reg.plugin_id_for_action(&action_id).map(str::to_string)
+            };
+            let Some(plugin_id) = plugin_id else {
+                return flick_domain::InvokeOutcome::Completed(ActionOutcome::Error(
+                    flick_domain::ActionError::UnknownSurface {
+                        plugin_id: String::new(),
+                        surface_id,
+                    },
+                ));
+            };
+            return match self.open_surface(&plugin_id, &surface_id, &params).await {
+                Ok(open) => flick_domain::InvokeOutcome::SurfaceOpened(open),
+                Err(_) => flick_domain::InvokeOutcome::Completed(ActionOutcome::Error(
+                    flick_domain::ActionError::UnknownSurface {
+                        plugin_id,
+                        surface_id,
+                    },
+                )),
+            };
+        }
+        flick_domain::InvokeOutcome::Completed(outcome)
     }
 
     /// 解析并执行一次能力调用（Phase 5）。
@@ -668,8 +691,21 @@ impl ActionRuntime {
                 .surface_handler_for(plugin_id, surface_id)
                 .ok_or_else(|| format!("未注册的 Surface：{plugin_id}:{surface_id}"))?;
             let plugin_id = plugin_id.to_string();
-            let manifest = reg.manifest(&plugin_id);
-            let needs_search = manifest.map(|m| m.needs_search).unwrap_or(false);
+            // 展示插件：插件页展示 `params["plugin_id"]` 指向的目标插件，
+            // 其它 Surface 展示所属插件。
+            let display_id = if surface_id == flick_domain::PLUGIN_PAGE_SURFACE_ID {
+                params
+                    .get("plugin_id")
+                    .cloned()
+                    .unwrap_or_else(|| plugin_id.clone())
+            } else {
+                plugin_id.clone()
+            };
+            let manifest = reg.manifest(&display_id);
+            let needs_search = reg
+                .manifest(&plugin_id)
+                .map(|m| m.needs_search)
+                .unwrap_or(false);
             let display_name = manifest.map(|m| m.name.clone());
             let display_icon = manifest.and_then(|m| m.icon.clone());
             (plugin_id, handler, needs_search, display_name, display_icon)
@@ -693,11 +729,14 @@ impl ActionRuntime {
             .render(&session, params, ctx)
             .await
             .map_err(|error| error.message)?;
+        // 渲染成功后先通知处理器「会话已打开」，再登记会话。
+        handler.on_open(&session).await;
         self.surface_sessions
             .write()
             .await
             .insert(session_id, SurfaceSessionState { session });
         Ok(flick_domain::SurfaceOpen {
+            surface_id: surface_id.to_string(),
             session_id,
             content,
             needs_search,
@@ -922,94 +961,10 @@ impl InvocationCore {
             }
         };
 
-        // ── 3.5 若返回 OpenSurface，则生成会话并回填 ──────────────
-        // 搜索阶段（SearchRoute）必须只读、无副作用：跳过会话创建与 on_open，
-        // 原样返回 outcome，由 `execution_route_items` 记录并丢弃 OpenSurface。
-        let outcome = if request.source == flick_domain::ActionSource::SearchRoute {
-            outcome
-        } else {
-            self.backfill_open_surface(outcome, &request).await
-        };
-
         // ── 4. 清理 ────────────────────────────────────────────
         // 由 `_active_guard` 的 `Drop` 负责移除（正常返回与 future 丢弃两条路径统一）。
 
         outcome
-    }
-
-    /// 若结果为 `OpenSurface` 且尚无会话，则生成会话 id、按 manifest
-    /// 回填 `needs_search`，注册会话并触发 `on_open`。
-    async fn backfill_open_surface(
-        &self,
-        outcome: ActionOutcome,
-        request: &ActionRequest,
-    ) -> ActionOutcome {
-        let (surface_id, content, declared_plugin, params) = match outcome {
-            ActionOutcome::OpenSurface {
-                surface_id,
-                content,
-                session_id: None,
-                plugin_id,
-                params,
-                ..
-            } => (surface_id, content, plugin_id, params),
-            other => return other,
-        };
-        let session_id = SurfaceSessionId::new();
-        let (needs_search, plugin_id, handler, display_name, display_icon) = {
-            let reg = self.registry.read().await;
-            let needs_search = reg
-                .plugin_for_action(&request.action_id)
-                .map(|m| m.needs_search)
-                .unwrap_or(false);
-            let plugin_id = reg
-                .plugin_id_for_action(&request.action_id)
-                .map(str::to_string)
-                .unwrap_or_default();
-            let handler = reg.surface_handler_for(&plugin_id, &surface_id);
-            // 展示插件：插件页展示 `params["plugin_id"]` 指向的目标插件，
-            // 其它 Surface 展示所属插件。
-            let display_id = if surface_id == flick_domain::PLUGIN_PAGE_SURFACE_ID {
-                params
-                    .get("plugin_id")
-                    .cloned()
-                    .unwrap_or_else(|| plugin_id.clone())
-            } else {
-                plugin_id.clone()
-            };
-            let manifest = reg.manifest(&display_id);
-            let display_name = manifest.map(|m| m.name.clone());
-            let display_icon = manifest.and_then(|m| m.icon.clone());
-            (needs_search, plugin_id, handler, display_name, display_icon)
-        };
-        let mut params = params;
-        if let Some(name) = display_name {
-            params.insert("__flick.plugin_name".into(), name);
-        }
-        if let Some(icon) = display_icon {
-            params.insert("__flick.plugin_icon".into(), icon);
-        }
-        let session = SurfaceSession {
-            id: session_id,
-            plugin_id: plugin_id.clone(),
-            surface_id: surface_id.clone(),
-            params: params.clone(),
-        };
-        if let Some(h) = &handler {
-            h.on_open(&session).await;
-        }
-        {
-            let mut sessions = self.surface_sessions.write().await;
-            sessions.insert(session_id, SurfaceSessionState { session });
-        }
-        ActionOutcome::OpenSurface {
-            surface_id,
-            content,
-            session_id: Some(session_id),
-            needs_search,
-            plugin_id: declared_plugin.or(Some(plugin_id)),
-            params,
-        }
     }
 }
 
@@ -1610,6 +1565,14 @@ mod concurrency_tests {
         }
     }
 
+    /// 断言结果为 `Completed` 并取出内部 `ActionOutcome`。
+    fn completed(outcome: flick_domain::InvokeOutcome) -> ActionOutcome {
+        match outcome {
+            flick_domain::InvokeOutcome::Completed(outcome) => outcome,
+            other => panic!("expected Completed, got {other:?}"),
+        }
+    }
+
     /// 轮询等待首个调用真正进入 `active` 表，避免依赖固定睡眠时长。
     ///
     /// 固定 `sleep` 在慢机器上会让「首个调用还没开始」被误判成「门禁没生效」，
@@ -1649,16 +1612,18 @@ mod concurrency_tests {
 
         wait_until_active(&runtime).await;
 
-        let second = runtime
-            .invoke(request("flick.test.exclusive.v1.run", ActionSource::Ui))
-            .await;
+        let second = completed(
+            runtime
+                .invoke(request("flick.test.exclusive.v1.run", ActionSource::Ui))
+                .await,
+        );
 
         assert!(
             matches!(second, ActionOutcome::Error(ActionError::Busy { .. })),
             "第二个调用应被拒绝，实际: {second:?}"
         );
 
-        let first = first.await.unwrap();
+        let first = completed(first.await.unwrap());
         assert!(
             matches!(first, ActionOutcome::Text(ref text) if text == "slow"),
             "首个调用应正常完成，实际: {first:?}"
@@ -1690,9 +1655,11 @@ mod concurrency_tests {
 
         wait_until_active(&runtime).await;
 
-        let second = runtime
-            .invoke(request("flick.test.parallel.v1.run", ActionSource::Ui))
-            .await;
+        let second = completed(
+            runtime
+                .invoke(request("flick.test.parallel.v1.run", ActionSource::Ui))
+                .await,
+        );
 
         assert!(
             !matches!(second, ActionOutcome::Error(ActionError::Busy { .. })),
@@ -1718,9 +1685,11 @@ mod concurrency_tests {
             .unwrap();
 
         for _ in 0..2 {
-            let outcome = runtime
-                .invoke(request("flick.test.sequential.v1.run", ActionSource::Ui))
-                .await;
+            let outcome = completed(
+                runtime
+                    .invoke(request("flick.test.sequential.v1.run", ActionSource::Ui))
+                    .await,
+            );
             assert!(
                 !matches!(outcome, ActionOutcome::Error(ActionError::Busy { .. })),
                 "顺序调用不应被拒绝，实际: {outcome:?}"
@@ -1755,12 +1724,14 @@ mod concurrency_tests {
 
         wait_until_active(&runtime).await;
 
-        let search = runtime
-            .invoke(request(
-                "flick.test.searchgate.v1.run",
-                ActionSource::SearchRoute,
-            ))
-            .await;
+        let search = completed(
+            runtime
+                .invoke(request(
+                    "flick.test.searchgate.v1.run",
+                    ActionSource::SearchRoute,
+                ))
+                .await,
+        );
 
         assert!(
             !matches!(search, ActionOutcome::Error(ActionError::Busy { .. })),
@@ -1795,9 +1766,11 @@ mod concurrency_tests {
 
         wait_until_active(&runtime).await;
 
-        let second = runtime
-            .invoke(request("flick.test.noleak.v1.run", ActionSource::Ui))
-            .await;
+        let second = completed(
+            runtime
+                .invoke(request("flick.test.noleak.v1.run", ActionSource::Ui))
+                .await,
+        );
         assert!(
             matches!(second, ActionOutcome::Error(ActionError::Busy { .. })),
             "第二个调用应被拒绝，实际: {second:?}"

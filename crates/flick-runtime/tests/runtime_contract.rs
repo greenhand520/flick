@@ -98,7 +98,7 @@ async fn runtime_routes_echo_for_plain_text_and_executes_for_ui_and_cli() {
 
     // ── 从 UI 调用方调用 ──
     let ui_req = echo_request("echo hello from ui");
-    let outcome = rt.invoke(ui_req).await;
+    let outcome = completed(rt.invoke(ui_req).await);
     match outcome {
         ActionOutcome::Data(val) => {
             assert_eq!(val["echo"], "hello from ui");
@@ -108,7 +108,7 @@ async fn runtime_routes_echo_for_plain_text_and_executes_for_ui_and_cli() {
 
     // ── 从 CLI 调用方调用 ──
     let cli_req = echo_request("echo hello from cli");
-    let outcome = rt.invoke(cli_req).await;
+    let outcome = completed(rt.invoke(cli_req).await);
     match outcome {
         ActionOutcome::Data(val) => {
             assert_eq!(val["echo"], "hello from cli");
@@ -138,7 +138,7 @@ async fn echo_keyword_routes_and_action_receives_full_query() {
 
     // 运行时传完整 query；测试 handler 自行剥离前缀
     let req = echo_request("echo hello");
-    let outcome = rt.invoke(req).await;
+    let outcome = completed(rt.invoke(req).await);
     match outcome {
         ActionOutcome::Data(val) => {
             assert_eq!(val["echo"], "hello");
@@ -198,7 +198,7 @@ async fn cancelling_an_invocation_returns_cancelled_outcome_or_stops_work() {
         "cancel() should return true for a running invocation"
     );
 
-    let outcome = invoke_handle.await.expect("invoke task should not panic");
+    let outcome = completed(invoke_handle.await.expect("invoke task should not panic"));
     assert!(
         matches!(outcome, ActionOutcome::Error(ActionError::Cancelled)),
         "expected Cancelled outcome, got {outcome:?}"
@@ -219,7 +219,7 @@ async fn unknown_action_is_structured_not_a_panic() {
         deadline: Deadline::from_secs(5),
     };
 
-    let outcome = rt.invoke(req).await;
+    let outcome = completed(rt.invoke(req).await);
     match outcome {
         ActionOutcome::Error(ActionError::UnknownAction { action_id }) => {
             assert_eq!(action_id, "does.not.exist");
@@ -230,5 +230,13 @@ async fn unknown_action_is_structured_not_a_panic() {
             assert_eq!(err.code(), "UNKNOWN_ACTION");
         }
         other => panic!("expected UnknownAction error, got {other:?}"),
+    }
+}
+
+/// 断言结果为 `Completed` 并取出内部 `ActionOutcome`。
+fn completed(outcome: flick_domain::InvokeOutcome) -> ActionOutcome {
+    match outcome {
+        flick_domain::InvokeOutcome::Completed(outcome) => outcome,
+        other => panic!("expected Completed, got {other:?}"),
     }
 }

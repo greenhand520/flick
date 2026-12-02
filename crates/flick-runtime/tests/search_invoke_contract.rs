@@ -117,14 +117,7 @@ impl ActionHandler for SurfaceSearchHandler {
         _: PluginContext,
     ) -> Result<ActionOutcome, ActionError> {
         assert_eq!(request.source, ActionSource::SearchRoute);
-        Ok(ActionOutcome::open_surface(
-            "test.surface.view",
-            SurfaceContent {
-                schema_version: SURFACE_SCHEMA_VERSION,
-                title: None,
-                body: vec![],
-            },
-        ))
+        Ok(ActionOutcome::open_surface("test.surface.view"))
     }
 }
 
