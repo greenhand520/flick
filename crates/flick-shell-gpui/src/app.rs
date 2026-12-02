@@ -416,10 +416,29 @@ pub fn surface_display(panel: &PanelState) -> Option<(String, Option<String>)> {
     Some((name, icon))
 }
 
+/// 判断一段字节是否是可交给 SVGRenderer 的 UTF-8 SVG 文本。
+///
+/// 图标渲染路径只支持 SVG；应用/插件图标也可能指向 PNG 等二进制文件，
+/// 若直接传给 GPUI 的 SVG 渲染器会反复打印
+/// `provided data has not an UTF-8 encoding`。这里提前过滤掉非 SVG 字节。
+fn is_svg_bytes(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let text = text.trim_start_matches('\u{feff}').trim_start();
+    text.starts_with("<svg") || (text.starts_with("<?xml") && text.contains("<svg"))
+}
+
 /// 读取插件图标字节：内联 `<svg>` 直接取字节，否则按相对可执行文件的路径读文件。
+///
+/// 只返回 SVG 文本；读取到的非 SVG 文件（例如 PNG）返回 `None`，避免 SVG
+/// 渲染器报错。
 pub fn plugin_icon_bytes(icon: &str) -> Option<Arc<[u8]>> {
     let trimmed = icon.trim_start();
-    if trimmed.starts_with("<svg") {
+    if trimmed.starts_with('<') {
+        if !is_svg_bytes(trimmed.as_bytes()) {
+            return None;
+        }
         return Some(Arc::from(trimmed.as_bytes()));
     }
     let candidate = std::path::Path::new(icon);
@@ -429,6 +448,9 @@ pub fn plugin_icon_bytes(icon: &str) -> Option<Arc<[u8]>> {
         std::env::current_exe().ok()?.parent()?.join(candidate)
     };
     let bytes = std::fs::read(path).ok()?;
+    if !is_svg_bytes(&bytes) {
+        return None;
+    }
     Some(Arc::from(bytes))
 }
 
@@ -613,6 +635,14 @@ mod tests {
     #[test]
     fn plugin_icon_bytes_rejects_missing_file() {
         assert!(plugin_icon_bytes("does/not/exist.svg").is_none());
+    }
+
+    #[test]
+    fn plugin_icon_bytes_rejects_non_svg_bytes() {
+        // 图标路径只支持 SVG；PNG 等二进制数据必须被过滤，避免 SVG 渲染器报错。
+        assert!(!is_svg_bytes(b"\x89PNG\r\n\x1a\n"));
+        assert!(is_svg_bytes(b"<svg xmlns=\"x\"></svg>"));
+        assert!(is_svg_bytes(b"\xef\xbb\xbf<svg></svg>"));
     }
 
     #[test]
