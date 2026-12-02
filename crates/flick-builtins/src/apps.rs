@@ -1,4 +1,4 @@
-//! 应用插件：启动时扫描 `.desktop`，搜索阶段返回应用 Execution 项。
+//! 应用插件：启动时扫描 `.desktop`，通过 SearchProvider 返回应用 Execution 项。
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -164,8 +164,109 @@ fn strip_field_codes(exec: &str) -> String {
 /// 应用搜索动作的稳定标识符。
 pub const APP_SEARCH_ACTION_ID: &str = "flick.builtin.apps.search";
 
+/// 应用动态搜索来源的稳定标识符；UI 用它在结果区单独渲染「应用」小节。
+pub const APP_PROVIDER_ID: &str = "flick.builtin.apps.provider";
+
 /// 单次搜索返回的最大条目数，避免结果过多压垮 UI。
 const MAX_RESULTS: usize = 20;
+
+/// 返回与查询匹配的应用（字面量/关键词忽略大小写，另支持拼音全拼与简拼）。
+///
+/// 结果顺序沿用索引顺序（启动时已按名称排序），并截断到 [`MAX_RESULTS`]。
+fn matching_apps<'a>(apps: &'a [DesktopApp], query: &str) -> Vec<&'a DesktopApp> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let matcher = PinyinMatcher::builder(query.as_str())
+        .pinyin_notations(PinyinNotation::Ascii | PinyinNotation::AsciiFirstLetter)
+        .build();
+    apps.iter()
+        .filter(|app| {
+            app.name.to_lowercase().contains(&query)
+                || matcher.is_match(app.name.as_str())
+                || app
+                    .keywords
+                    .iter()
+                    .any(|keyword| keyword.to_lowercase().contains(&query))
+        })
+        .take(MAX_RESULTS)
+        .collect()
+}
+
+/// 应用动态搜索来源。
+///
+/// Provider 只读取生命周期阶段建立的内存索引，不做磁盘 I/O；每条结果都带
+/// [`ExecutionItem`]，激活时交回 `APP_SEARCH_ACTION_ID` 对应的动作处理器。
+pub struct AppsProvider {
+    /// 与插件生命周期共享的应用索引。
+    state: Arc<RwLock<Vec<DesktopApp>>>,
+    /// Provider 静态描述。
+    descriptor: SearchProviderDescriptor,
+}
+
+impl AppsProvider {
+    /// 基于共享索引构造 Provider。
+    fn new(state: Arc<RwLock<Vec<DesktopApp>>>) -> Self {
+        Self {
+            state,
+            descriptor: SearchProviderDescriptor {
+                id: APP_PROVIDER_ID.to_string(),
+                title: "应用".to_string(),
+                trigger: None,
+                debounce_ms: 0,
+                max_results: MAX_RESULTS,
+                result_view: SearchResultView::Grid,
+            },
+        }
+    }
+}
+
+#[async_trait]
+impl SearchProvider for AppsProvider {
+    fn descriptor(&self) -> &SearchProviderDescriptor {
+        &self.descriptor
+    }
+
+    async fn search(&self, context: &InputContext) -> Vec<SearchResult> {
+        let apps = self.state.read().unwrap();
+        matching_apps(&apps, &context.raw_text)
+            .into_iter()
+            .map(|app| {
+                // 每个候选携带一次父 Action 调用的标识，供 UI 回执关联使用。
+                let invocation_id = InvocationId::new();
+                SearchResult {
+                    id: app.id.clone(),
+                    title: app.name.clone(),
+                    subtitle: Some(app.exec.clone()),
+                    icon: app.icon.as_ref().map(|icon| {
+                        if icon.trim_start().starts_with("<svg") {
+                            IconRef::Svg(icon.clone())
+                        } else {
+                            IconRef::Path(icon.clone())
+                        }
+                    }),
+                    score: 0.0,
+                    target: InvocationTarget::action(ActionId::from_static(APP_SEARCH_ACTION_ID)),
+                    group: None,
+                    highlight: None,
+                    execution: Some(ExecutionItem {
+                        item_id: app.id.clone(),
+                        parent_action_id: ActionId::from_static(APP_SEARCH_ACTION_ID),
+                        invocation_id,
+                        title: app.name.clone(),
+                        subtitle: Some(app.exec.clone()),
+                        icon: app.icon.clone(),
+                        badge: None,
+                        output: serde_json::json!({ "id": app.id }),
+                    }),
+                    facet: None,
+                    source: None,
+                }
+            })
+            .collect()
+    }
+}
 
 /// 应用插件：持有激活时构建的 `.desktop` 索引，供搜索阶段只读查询。
 pub struct AppsPlugin {
@@ -210,11 +311,10 @@ impl Plugin for AppsPlugin {
             supported_os: vec![],
             supported_architectures: vec![],
             needs_search: false,
-        
+
             capabilities: vec![],
             capability_dependencies: vec![],
         }
-
     }
 
     fn actions(&self) -> Vec<ActionSpec> {
@@ -227,7 +327,9 @@ impl Plugin for AppsPlugin {
         descriptor.version = "1.0.0".into();
         descriptor.supported_inputs = vec![InputType::PlainText];
         descriptor.output_types = vec![OutputType::Data];
-        descriptor.search_invocable = true;
+        // 应用列表改由动态 Provider 提供；该 Action 只保留 `execution_event`
+        // 作为激活入口，避免同一应用同时以 Action 执行项与 Provider 结果出现。
+        descriptor.search_invocable = false;
         descriptor.visibility = ActionVisibility::Public;
         vec![ActionSpec {
             descriptor,
@@ -237,6 +339,10 @@ impl Plugin for AppsPlugin {
 
     fn lifecycle(&self) -> Option<Arc<dyn PluginLifecycle>> {
         Some(self.lifecycle.clone())
+    }
+
+    fn search_providers(&self) -> Vec<Arc<dyn SearchProvider>> {
+        vec![Arc::new(AppsProvider::new(self.state.clone()))]
     }
 }
 
@@ -284,26 +390,9 @@ impl ActionHandler for AppsSearchHandler {
         request: ActionRequest,
         _: PluginContext,
     ) -> Result<ActionOutcome, ActionError> {
-        let query = request.input.text.trim().to_lowercase();
-        if query.is_empty() {
-            return Ok(ActionOutcome::Data(serde_json::json!([])));
-        }
         let apps = self.state.read().unwrap();
-        // 同时匹配全拼与简拼（首字母）。该库仅接受 `&str`，故用 `as_str()`。
-        let matcher = PinyinMatcher::builder(query.as_str())
-            .pinyin_notations(PinyinNotation::Ascii | PinyinNotation::AsciiFirstLetter)
-            .build();
-        let results: Vec<serde_json::Value> = apps
-            .iter()
-            .filter(|app| {
-                app.name.to_lowercase().contains(&query)
-                    || matcher.is_match(app.name.as_str())
-                    || app
-                        .keywords
-                        .iter()
-                        .any(|k| k.to_lowercase().contains(&query))
-            })
-            .take(MAX_RESULTS)
+        let results: Vec<serde_json::Value> = matching_apps(&apps, &request.input.text)
+            .into_iter()
             .map(|app| {
                 serde_json::json!({
                     "id": app.id,
@@ -340,11 +429,10 @@ impl ActionHandler for AppsSearchHandler {
         let Some(exec) = exec else { return Ok(None) };
         let Some(mut command) = activation_command(&exec, input) else {
             return Ok(None);
-        };        command
-            .spawn()
-            .map_err(|error| ActionError::Unavailable {
-                reason: error.to_string(),
-            })?;
+        };
+        command.spawn().map_err(|error| ActionError::Unavailable {
+            reason: error.to_string(),
+        })?;
         Ok(Some(ActionOutcome::Notice {
             message: format!("已启动 {item_id}"),
         }))
