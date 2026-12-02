@@ -270,4 +270,8 @@ fn plugin_context_has_no_secret_reader_by_default() {
     assert_eq!(ctx.settings().revision(), 5);
     // 没有 secret 读取器时安全返回 None。
     assert_eq!(ctx.secret("api_token"), None);
+    // 默认主题为深色，可链式覆盖。
+    assert_eq!(ctx.theme(), flick_domain::ThemeMode::Dark);
+    let ctx = ctx.with_theme(flick_domain::ThemeMode::Light);
+    assert_eq!(ctx.theme(), flick_domain::ThemeMode::Light);
 }
