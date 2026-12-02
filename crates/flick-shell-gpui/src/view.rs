@@ -973,13 +973,17 @@ impl Render for AppView {
             let has_results =
                 !self.state.panel.routes.is_empty() || self.state.panel.last_outcome.is_some();
             if has_results {
+                let results_max = (crate::search_layout::search_max_height(
+                    self.search_viewport_height,
+                ) - self.metrics.input_height)
+                    .max(0.0);
                 let mut results = div()
                     .id("flick-results")
                     .flex()
                     .flex_col()
-                    .gap(px(self.metrics.row_gap))
+                    .gap(px(crate::search_layout::SECTION_GAP))
                     .w_full()
-                    .max_h(px(self.metrics.results_max_height))
+                    .max_h(px(results_max))
                     .overflow_y_scroll()
                     .pt(px(self.metrics.content_gap))
                     .on_mouse_down(
@@ -987,86 +991,28 @@ impl Render for AppView {
                         cx.listener(|_, _, _, cx| cx.stop_propagation()),
                     );
 
-                for (index, item) in self.state.panel.routes.iter().enumerate() {
-                    let selected = index == self.state.panel.selection.index;
-                    let (bg, fg) = if selected {
-                        (ui.selected_bg, ui.selected_fg)
-                    } else {
-                        (ui.surface, ui.text)
+                let sections =
+                    crate::search_layout::build_result_sections(&self.state.panel.routes);
+                let mut start = 0usize;
+                for section in &sections {
+                    let block = match section.view {
+                        flick_domain::SearchResultView::Grid => {
+                            self.render_result_grid(section, start, &ui, cx)
+                        }
+                        flick_domain::SearchResultView::List => {
+                            self.render_result_list(section, start, &ui, cx)
+                        }
                     };
-                    let mut row = div()
-                        .h(px(self.metrics.row_height))
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .px_3()
-                        .rounded(px(self.metrics.radius_row))
-                        .bg(col(bg))
-                        .text_color(col(fg))
-                        // 鼠标移动即「hover 选中」：把选中行切到指针所在行（设计文档 §8.2 / 决策 16）。
-                        .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                            if this.state.panel.selection.index != index {
-                                this.state.panel.selection.index = index
-                                    .clamp(0, this.state.panel.selection.total.saturating_sub(1));
-                                cx.notify();
-                            }
-                        }))
-                        // 鼠标点击等同 Enter：先选中该行，再走统一的提交路径。
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, window, cx| {
-                                this.state.panel.selection.index = index;
-                                this.dispatch(UiEvent::Submitted, window, cx);
-                                cx.stop_propagation();
-                            }),
-                        );
-
-                    // 标题：有 `matched_range` 时把命中片段单独染成高亮块。
-                    if let Some((before, matched, after)) = split_title_by_range(
-                        &item.title,
-                        item.highlight.as_ref().map(|h| (h.start, h.end)),
-                    ) {
-                        // 选中行背景本身即 `selected_bg`，高亮块改用 `surface` 反衬，避免同色。
-                        let chip_bg = if selected { ui.surface } else { ui.selected_bg };
-                        let mut title_row = div().flex().items_center();
-                        if !before.is_empty() {
-                            title_row = title_row.child(Label::new(before));
-                        }
-                        title_row = title_row.child(
-                            div()
-                                .rounded(px(3.0))
-                                .px(px(1.0))
-                                .bg(col(chip_bg))
-                                .text_color(col(ui.selected_fg))
-                                .child(Label::new(matched)),
-                        );
-                        if !after.is_empty() {
-                            title_row = title_row.child(Label::new(after));
-                        }
-                        row = row.child(title_row);
-                    } else {
-                        row = row.child(Label::new(item.title.clone()));
-                    }
-                    if let Some(subtitle) = &item.subtitle {
-                        row = row.child(
-                            div()
-                                .ml(px(8.0))
-                                .text_color(col(ui.text_muted))
-                                .child(Label::new(subtitle.clone())),
-                        );
-                    }
-                    if let Some(badge) = item.execution.as_ref().and_then(|e| e.badge.as_ref()) {
-                        row = row.child(
-                            div()
-                                .ml(px(8.0))
-                                .rounded_full()
-                                .px_2()
-                                .bg(col(ui.selected_bg))
-                                .text_color(col(ui.selected_fg))
-                                .child(Label::new(badge.clone())),
-                        );
-                    }
-                    results = results.child(row);
+                    results = results.child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap(px(crate::search_layout::SECTION_GAP))
+                            .child(self.render_section_header(&section.title, &ui))
+                            .child(block),
+                    );
+                    start += section.items.len();
                 }
 
                 if let Some(outcome) = &self.state.panel.last_outcome {
@@ -1583,6 +1529,255 @@ impl AppView {
         column.into_any_element()
     }
 
+    /// 渲染一个小节的 tag（标题）行。
+    fn render_section_header(&self, title: &str, ui: &theme::UiTheme) -> AnyElement {
+        div()
+            .w_full()
+            .h(px(crate::search_layout::SECTION_HEADER_HEIGHT))
+            .flex()
+            .items_center()
+            .px(px(self.metrics.padding_h))
+            .child(
+                Label::new(title.to_string())
+                    .text_size(px(11.0))
+                    .text_color(col(ui.text_muted)),
+            )
+            .into_any_element()
+    }
+
+    /// 从结果图标声明解析出可渲染的字节；没有图标时返回 `None`。
+    fn result_icon_bytes(&self, item: &flick_domain::SearchResult) -> Option<Arc<[u8]>> {
+        match item.icon.as_ref()? {
+            flick_domain::IconRef::Svg(text) | flick_domain::IconRef::Path(text) => {
+                crate::app::plugin_icon_bytes(text)
+            }
+        }
+    }
+
+    /// 渲染聚合模式（Grid）：56×56 方块，图标在上、名称在下。
+    fn render_result_grid(
+        &self,
+        section: &crate::search_layout::ResultSection,
+        start: usize,
+        ui: &theme::UiTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut grid = div()
+            .id(format!("flick-result-grid-{start}"))
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .gap(px(self.metrics.row_gap))
+            .px(px(self.metrics.padding_h));
+        for (offset, item) in section.items.iter().enumerate() {
+            grid = grid.child(self.render_result_tile(item, start + offset, ui, cx));
+        }
+        grid.into_any_element()
+    }
+
+    /// 渲染单个 56×56 方块。
+    fn render_result_tile(
+        &self,
+        item: &flick_domain::SearchResult,
+        index: usize,
+        ui: &theme::UiTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let selected = index == self.state.panel.selection.index;
+        let (bg, fg) = if selected {
+            (ui.selected_bg, ui.selected_fg)
+        } else {
+            (ui.surface, ui.text)
+        };
+        let bytes = self.result_icon_bytes(item);
+        let mut tile = div()
+            .id(format!("flick-result-tile-{}", item.id))
+            .w(px(crate::search_layout::RESULT_TILE_SIZE))
+            .h(px(crate::search_layout::RESULT_TILE_SIZE))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(4.0))
+            .rounded(px(8.0))
+            .bg(col(bg))
+            .text_color(col(fg))
+            .cursor_pointer()
+            .hover(|style| style.bg(col(ui.hover_bg)))
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if this.state.panel.selection.index != index {
+                    this.state.panel.selection.index = index
+                        .clamp(0, this.state.panel.selection.total.saturating_sub(1));
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    this.state.panel.selection.index = index;
+                    this.dispatch(UiEvent::Submitted, window, cx);
+                    cx.stop_propagation();
+                }),
+            );
+        tile = match bytes {
+            Some(bytes) => tile.child(
+                Icon::new(IconName::Search)
+                    .data(bytes.as_ref())
+                    .with_size(gpui_kit::component::Size::Small)
+                    .text_color(col(ui.text_muted)),
+            ),
+            None => tile.child(
+                Label::new(item.title.chars().next().map(String::from).unwrap_or_default())
+                    .text_size(px(16.0))
+                    .text_color(col(ui.text_muted)),
+            ),
+        };
+        tile.child(
+            Label::new(item.title.clone())
+                .text_size(px(11.0))
+                .text_color(col(ui.text_muted))
+                .truncate(),
+        )
+        .into_any_element()
+    }
+
+    /// 渲染列表模式（List）：图标 + 标题/副标题双行，行高 56。
+    fn render_result_list(
+        &self,
+        section: &crate::search_layout::ResultSection,
+        start: usize,
+        ui: &theme::UiTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut list = div()
+            .id(format!("flick-result-list-{start}"))
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(self.metrics.row_gap));
+        for (offset, item) in section.items.iter().enumerate() {
+            list = list.child(self.render_result_list_row(item, start + offset, ui, cx));
+        }
+        list.into_any_element()
+    }
+
+    /// 渲染列表模式的一条结果行。
+    fn render_result_list_row(
+        &self,
+        item: &flick_domain::SearchResult,
+        index: usize,
+        ui: &theme::UiTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let selected = index == self.state.panel.selection.index;
+        let (bg, fg) = if selected {
+            (ui.selected_bg, ui.selected_fg)
+        } else {
+            (ui.surface, ui.text)
+        };
+        let bytes = self.result_icon_bytes(item);
+        let mut row = div()
+            .id(format!("flick-result-row-{}", item.id))
+            .h(px(self.metrics.row_height))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .px_3()
+            .rounded(px(self.metrics.radius_row))
+            .bg(col(bg))
+            .text_color(col(fg))
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if this.state.panel.selection.index != index {
+                    this.state.panel.selection.index = index
+                        .clamp(0, this.state.panel.selection.total.saturating_sub(1));
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    this.state.panel.selection.index = index;
+                    this.dispatch(UiEvent::Submitted, window, cx);
+                    cx.stop_propagation();
+                }),
+            );
+
+        let icon = match bytes {
+            Some(bytes) => Icon::new(IconName::Search)
+                .data(bytes.as_ref())
+                .with_size(gpui_kit::component::Size::Small)
+                .text_color(col(ui.text_muted))
+                .into_any_element(),
+            None => Label::new(item.title.chars().next().map(String::from).unwrap_or_default())
+                .text_size(px(16.0))
+                .text_color(col(ui.text_muted))
+                .into_any_element(),
+        };
+        row = row.child(
+            div()
+                .w(px(24.0))
+                .h(px(24.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon),
+        );
+
+        // 标题：有 `matched_range` 时把命中片段单独染成高亮块。
+        let mut title_row = div().flex().items_center();
+        if let Some((before, matched, after)) = split_title_by_range(
+            &item.title,
+            item.highlight.as_ref().map(|h| (h.start, h.end)),
+        ) {
+            let chip_bg = if selected { ui.surface } else { ui.selected_bg };
+            if !before.is_empty() {
+                title_row = title_row.child(Label::new(before));
+            }
+            title_row = title_row.child(
+                div()
+                    .rounded(px(3.0))
+                    .px(px(1.0))
+                    .bg(col(chip_bg))
+                    .text_color(col(ui.selected_fg))
+                    .child(Label::new(matched)),
+            );
+            if !after.is_empty() {
+                title_row = title_row.child(Label::new(after));
+            }
+        } else {
+            title_row = title_row.child(Label::new(item.title.clone()).truncate());
+        }
+        let mut text_col = div()
+            .flex()
+            .flex_col()
+            .min_w(px(0.0))
+            .justify_center()
+            .child(title_row);
+        if let Some(subtitle) = &item.subtitle {
+            text_col = text_col.child(
+                Label::new(subtitle.clone())
+                    .text_size(px(11.0))
+                    .text_color(col(ui.text_muted))
+                    .truncate(),
+            );
+        }
+        row = row.child(text_col);
+        if let Some(badge) = item.execution.as_ref().and_then(|e| e.badge.as_ref()) {
+            row = row.child(
+                div()
+                    .rounded_full()
+                    .px_2()
+                    .bg(col(ui.selected_bg))
+                    .text_color(col(ui.selected_fg))
+                    .child(Label::new(badge.clone())),
+            );
+        }
+        row.into_any_element()
+    }
+
     /// 偏好设置：按命名空间分组，逐项渲染控件；改动即时提交。
     /// 渲染「最近使用」一行：按插件去重的方形入口；不可见时返回 `None`。
     ///
@@ -1673,7 +1868,28 @@ impl AppView {
                 ),
             );
         }
-        Some(row.into_any_element())
+        Some(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(crate::search_layout::SECTION_GAP))
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(crate::search_layout::SECTION_HEADER_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .px(px(self.metrics.input_padding_h))
+                        .child(
+                            Label::new(crate::search_layout::RECENT_SECTION_TITLE)
+                                .text_size(px(11.0))
+                                .text_color(col(ui.text_muted)),
+                        ),
+                )
+                .child(row)
+                .into_any_element(),
+        )
     }
 
     fn render_home_preferences(
