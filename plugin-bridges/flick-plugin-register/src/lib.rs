@@ -12,7 +12,7 @@ pub async fn register_all(runtime: &ActionRuntime) -> usize {
     let mut registered = 0usize;
     // BEGIN GENERATED
     for plugin in flick_plugin_bridge_flick_plugin_clipboard::plugins() {
-        match runtime.register_plugin(plugin.as_ref()).await {
+        match runtime.register_external_plugin(plugin.as_ref()).await {
             Ok(()) => registered += 1,
             Err(error) => tracing::warn!(?error, "failed to register external plugin"),
         }

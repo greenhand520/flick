@@ -119,8 +119,16 @@ impl ActionRegistry {
     ///
     /// 静态规则委托给 [`flick_plugin::validate_manifest`]；`ActionId`
     /// 冲突需要注册表状态，在这里单独校验。
-    pub fn register_plugin(&mut self, plugin: &dyn Plugin) -> Result<(), PluginRegistrationError> {
-        let manifest = plugin.manifest();
+    pub fn register_plugin_with_kind(
+        &mut self,
+        plugin: &dyn Plugin,
+        kind: Option<PluginKind>,
+    ) -> Result<(), PluginRegistrationError> {
+        let mut manifest = plugin.manifest();
+        // 外部插件由宿主强制标记为 `ExtRust`；内置插件传 `None` 保留 manifest 原值。
+        if let Some(kind) = kind {
+            manifest.kind = kind;
+        }
         let lifecycle = plugin.lifecycle();
         let actions = plugin.actions();
 
@@ -186,6 +194,11 @@ impl ActionRegistry {
         }
         self.plugins.insert(manifest);
         Ok(())
+    }
+
+    /// 注册内置插件：沿用 manifest 自带的 `kind`。
+    pub fn register_plugin(&mut self, plugin: &dyn Plugin) -> Result<(), PluginRegistrationError> {
+        self.register_plugin_with_kind(plugin, None)
     }
 
     /// 解析所有已注册插件的依赖关系，并把结果应用到注册表。
