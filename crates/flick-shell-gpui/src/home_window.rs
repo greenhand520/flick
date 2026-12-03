@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::input::InputState;
 use gpui_kit::{AppContext, Context, Entity, FocusHandle, IntoElement, Render, Subscription, Task, Window};
 use flick_domain::{ActionId, ActionInput, ActionOutcome, HomeSnapshot, HomeTab, InvocationId, UiToHost};
+use crate::view::CloseHomeWindow;
 
 use crate::home::{HOME_REFRESH_THROTTLE_MS, HomePage};
 
@@ -379,6 +380,14 @@ impl HomeWindowView {
                 }
             });
         }
+    }
+    pub(crate) fn on_close_home(
+        &mut self,
+        _: &CloseHomeWindow,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+        let _ = self.home_close_tx.send(());
     }
 
     /// 主题变化：更新快照与度量，并同步 gpui-kit 组件全局主题。

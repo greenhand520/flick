@@ -973,6 +973,21 @@ mod tests {
         assert_eq!(s.panel.query, "git");
     }
 
+    /// 托盘「主页」「设置」协议保持不变：`UiIntent::ShowHome` 仍带页签。
+    #[test]
+    fn tray_show_home_intent_is_unchanged_protocol() {
+        let intent = flick_domain::UiIntent::ShowHome {
+            tab: flick_domain::HomeTab::Preferences,
+        };
+        assert!(matches!(
+            intent,
+            flick_domain::UiIntent::ShowHome {
+                tab: flick_domain::HomeTab::Preferences
+            }
+        ));
+        assert!(!intent.is_action_invocation());
+    }
+
     /// 「最近使用」可见性只取决于面板状态，与主页视图无关。
     #[test]
     fn recent_section_visible_follows_panel_state_only() {

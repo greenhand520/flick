@@ -44,7 +44,8 @@ actions!(
         SelectPrev,
         ToggleThemeAction,
         DetachSurface,
-        CloseDetached
+        CloseDetached,
+        CloseHomeWindow
     ]
 );
 

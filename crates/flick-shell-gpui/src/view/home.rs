@@ -509,7 +509,8 @@ impl HomeWindowView {
             .flex_col()
             .gap(px(8.0))
             .track_focus(&self.focus_handle)
-            .key_context("FlickHomeWindow");
+            .key_context("FlickHomeWindow")
+            .on_action(cx.listener(Self::on_close_home));
 
         // 快照失败横幅：错误未清除前始终可见。
         if let Some(error) = &self.state.error {
