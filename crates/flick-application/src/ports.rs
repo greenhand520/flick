@@ -115,6 +115,20 @@ pub trait RuntimePort: Send + Sync {
         Err(format!("未注册的 Surface：{plugin_id}:{surface_id}"))
     }
 
+    /// 从指定来源 Surface 打开另一个 Surface。
+    ///
+    /// 默认实现忽略来源并回退到 `open_surface`，便于测试替身逐步迁移；
+    /// 真实实现（`RuntimeAdapter`）会转发给支持来源的运行时方法。
+    async fn open_surface_from(
+        &self,
+        _origin: Option<SurfaceSessionId>,
+        plugin_id: &str,
+        surface_id: &str,
+        params: &std::collections::BTreeMap<String, String>,
+    ) -> Result<flick_domain::SurfaceOpen, String> {
+        self.open_surface(plugin_id, surface_id, params).await
+    }
+
     /// 关闭一个 Surface 会话（幂等）。
     async fn surface_closed(&self, session: SurfaceSessionId);
 
