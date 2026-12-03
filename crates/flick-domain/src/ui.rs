@@ -51,6 +51,84 @@ impl ThemeMode {
     }
 }
 
+/// 独立窗口右上角窗口控制按钮的图标风格。
+///
+/// 取值与设置系统 `core.theme.window_controls` 一致；`Auto` 由外壳按当前
+/// 桌面环境解析，宿主与外壳之间只传该枚举，不传裸字符串。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum WindowControlStyle {
+    /// 按当前桌面环境自动选择。
+    #[default]
+    Auto,
+    /// gpui-kit 内置图标。
+    Gpui,
+    /// Adwaita 风格（GNOME 默认）。
+    Adwaita,
+    /// Breeze 风格（KDE 默认）。
+    Breeze,
+    /// Materia 风格。
+    Materia,
+    /// macOS 红黄绿圆点风格。
+    OsxArc,
+    /// Vimix 风格。
+    Vimix,
+    /// WhiteSur 风格。
+    WhiteSur,
+    /// Windwood 风格（Ubuntu 默认）。
+    Windwood,
+}
+
+impl WindowControlStyle {
+    /// 设置系统中的稳定字符串。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WindowControlStyle::Auto => "auto",
+            WindowControlStyle::Gpui => "gpui",
+            WindowControlStyle::Adwaita => "adwaita",
+            WindowControlStyle::Breeze => "breeze",
+            WindowControlStyle::Materia => "materia",
+            WindowControlStyle::OsxArc => "osx-arc",
+            WindowControlStyle::Vimix => "vimix",
+            WindowControlStyle::WhiteSur => "whitesur",
+            WindowControlStyle::Windwood => "windwood",
+        }
+    }
+
+    /// 从设置字符串解析；非法值返回 `None`。
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "auto" => Some(WindowControlStyle::Auto),
+            "gpui" => Some(WindowControlStyle::Gpui),
+            "adwaita" => Some(WindowControlStyle::Adwaita),
+            "breeze" => Some(WindowControlStyle::Breeze),
+            "materia" => Some(WindowControlStyle::Materia),
+            "osx-arc" => Some(WindowControlStyle::OsxArc),
+            "vimix" => Some(WindowControlStyle::Vimix),
+            "whitesur" => Some(WindowControlStyle::WhiteSur),
+            "windwood" => Some(WindowControlStyle::Windwood),
+            _ => None,
+        }
+    }
+
+    /// 设置页展示的合法枚举值列表。
+    pub fn setting_variants() -> Vec<String> {
+        [
+            WindowControlStyle::Auto,
+            WindowControlStyle::Gpui,
+            WindowControlStyle::Adwaita,
+            WindowControlStyle::Breeze,
+            WindowControlStyle::Materia,
+            WindowControlStyle::OsxArc,
+            WindowControlStyle::Vimix,
+            WindowControlStyle::WhiteSur,
+            WindowControlStyle::Windwood,
+        ]
+        .into_iter()
+        .map(|style| style.as_str().to_string())
+        .collect()
+    }
+}
+
 // ─── UI 意图（来自 Portal / 外部触发器）─────────────────────────────
 
 /// 用于控制 Flick 自身 UI 状态的意图。
@@ -305,6 +383,11 @@ pub enum HostToUi {
         /// 新的主题模式。
         mode: ThemeMode,
     },
+    /// 窗口控制按钮风格发生变化（来自设置系统的变更通知）。
+    WindowControlsChanged {
+        /// 新的按钮风格。
+        style: WindowControlStyle,
+    },
     /// 结果条数上限设置发生变化（`core.search.result_limit`）。
     ResultLimitChanged {
         /// 新的上限（已保证 >= 1）。
@@ -359,4 +442,50 @@ pub enum RuntimeStatus {
     Running,
     Degraded { reason: String },
     Failed { reason: String },
+}
+
+#[cfg(test)]
+mod window_control_style_tests {
+    use super::*;
+
+    #[test]
+    fn window_control_style_round_trips_all_values() {
+        for style in [
+            WindowControlStyle::Auto,
+            WindowControlStyle::Gpui,
+            WindowControlStyle::Adwaita,
+            WindowControlStyle::Breeze,
+            WindowControlStyle::Materia,
+            WindowControlStyle::OsxArc,
+            WindowControlStyle::Vimix,
+            WindowControlStyle::WhiteSur,
+            WindowControlStyle::Windwood,
+        ] {
+            assert_eq!(WindowControlStyle::parse(style.as_str()), Some(style));
+        }
+    }
+
+    #[test]
+    fn window_control_style_rejects_unknown_value() {
+        assert_eq!(WindowControlStyle::parse("nope"), None);
+    }
+
+    #[test]
+    fn window_control_style_default_is_auto() {
+        assert_eq!(WindowControlStyle::default(), WindowControlStyle::Auto);
+        assert_eq!(
+            WindowControlStyle::setting_variants(),
+            vec![
+                "auto".to_string(),
+                "gpui".to_string(),
+                "adwaita".to_string(),
+                "breeze".to_string(),
+                "materia".to_string(),
+                "osx-arc".to_string(),
+                "vimix".to_string(),
+                "whitesur".to_string(),
+                "windwood".to_string(),
+            ]
+        );
+    }
 }

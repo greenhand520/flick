@@ -80,5 +80,5 @@ pub use surface::{
     BadgeTone, ButtonTone, ListItem, SURFACE_SCHEMA_VERSION, SpacerSize, SurfaceContent,
     SurfaceEventKind, SurfaceNode, SurfaceReply,
 };
-pub use ui::{HostToUi, RuntimeStatus, ThemeMode, UiIntent, UiToHost};
+pub use ui::{HostToUi, RuntimeStatus, ThemeMode, UiIntent, UiToHost, WindowControlStyle};
 pub use usage::{UsageRecord, UsageStat, UsageStore, now_secs};
