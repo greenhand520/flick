@@ -61,11 +61,10 @@ fn manifest(id: &str) -> PluginManifest {
         supported_os: vec![],
         supported_architectures: vec![],
         needs_search: false,
-    
+
         capabilities: vec![],
         capability_dependencies: vec![],
     }
-
 }
 
 fn spec(id: &str) -> ActionSpec {
@@ -122,7 +121,7 @@ fn register_external_plugin_overrides_kind_to_ext_rust() {
         m,
         a: vec![spec("demo.external.run")],
     };
-    reg.register_plugin_with_kind(&p, Some(PluginKind::ExtRust))
+    reg.register_plugin_with_kind(&p, PluginKind::ExtRust)
         .unwrap();
     let manifests = reg.plugin_manifests();
     assert_eq!(manifests.len(), 1);
@@ -142,6 +141,36 @@ fn register_plugin_keeps_manifest_kind() {
     };
     reg.register_plugin(&p).unwrap();
     assert_eq!(reg.plugin_manifests()[0].kind, PluginKind::BuiltInRust);
+}
+
+#[test]
+fn register_plugin_rejects_duplicate_plugin_id() {
+    let mut reg = ActionRegistry::default();
+    let first = P {
+        m: manifest("demo.plugin"),
+        a: vec![spec("demo.plugin.one")],
+    };
+    reg.register_plugin(&first).unwrap();
+
+    let duplicate = P {
+        m: manifest("demo.plugin"),
+        a: vec![spec("demo.plugin.two")],
+    };
+    match reg.register_plugin(&duplicate).unwrap_err() {
+        PluginRegistrationError::PluginIdCollision { plugin_id } => {
+            assert_eq!(plugin_id, "demo.plugin");
+        }
+        e => panic!("expected plugin id collision, got {e:?}"),
+    }
+    // 第二次注册不能产生半覆盖：旧动作仍在，新动作没有被登记。
+    assert!(
+        reg.find_by_id(&ActionId::from_static("demo.plugin.one"))
+            .is_some()
+    );
+    assert!(
+        reg.find_by_id(&ActionId::from_static("demo.plugin.two"))
+            .is_none()
+    );
 }
 
 #[test]
@@ -188,17 +217,18 @@ fn register_plugin_rejects_namespace_violation() {
 #[test]
 fn register_plugin_rejects_id_collision() {
     let mut reg = ActionRegistry::default();
-    let a = P {
+    // 先用低层入口占住一个 ActionId，再注册 manifest 合法的插件，
+    // 这样触发的是 ActionId 冲突，而不是插件 id 重复。
+    let existing = spec("demo.plugin.run");
+    reg.register_action("demo.other".into(), existing.descriptor, existing.handler);
+    let p = P {
         m: manifest("demo.plugin"),
         a: vec![spec("demo.plugin.run")],
     };
-    reg.register_plugin(&a).unwrap();
-    let b = P {
-        m: manifest("demo.plugin"),
-        a: vec![spec("demo.plugin.run")],
-    };
-    match reg.register_plugin(&b).unwrap_err() {
-        PluginRegistrationError::IdCollision { .. } => {}
+    match reg.register_plugin(&p).unwrap_err() {
+        PluginRegistrationError::IdCollision { action_id, .. } => {
+            assert_eq!(action_id, "demo.plugin.run");
+        }
         e => panic!("expected id collision, got {e:?}"),
     }
 }

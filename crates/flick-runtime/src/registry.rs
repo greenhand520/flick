@@ -1,16 +1,16 @@
 //! ActionRegistry — 存储与其处理器配对的 ActionDescriptors。
 
-use flick_search::PluginIndex;
-use flick_search::ProviderRegistry;
-use flick_search::rank::{RankCandidate, rank_candidates};
 use flick_domain::{
-    ActionDescriptor, ActionId, DependencyStatus, InputContext, InputType,
-    PluginKind, PluginManifest, PluginProfile, RouteItem, SearchProvider,
+    ActionDescriptor, ActionId, DependencyStatus, InputContext, InputType, PluginKind,
+    PluginManifest, PluginProfile, RouteItem, SearchProvider,
 };
 use flick_plugin::{
     ActionHandler, Plugin, PluginLifecycle, PluginRegistrationError, SurfaceHandler,
     validate_manifest,
 };
+use flick_search::PluginIndex;
+use flick_search::ProviderRegistry;
+use flick_search::rank::{RankCandidate, rank_candidates};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -122,23 +122,29 @@ impl ActionRegistry {
     pub fn register_plugin_with_kind(
         &mut self,
         plugin: &dyn Plugin,
-        kind: Option<PluginKind>,
+        kind: PluginKind,
     ) -> Result<(), PluginRegistrationError> {
         let mut manifest = plugin.manifest();
-        // 外部插件由宿主强制标记为 `ExtRust`；内置插件传 `None` 保留 manifest 原值。
-        if let Some(kind) = kind {
-            manifest.kind = kind;
-        }
+        // 内置插件统一标记为 `BuiltInRust`，外部插件由宿主强制标记为 `ExtRust`。
+        manifest.kind = kind;
         let lifecycle = plugin.lifecycle();
         let actions = plugin.actions();
 
         // 1. 纯静态校验（不依赖其它插件信息）。
         validate_manifest(&manifest, &actions)?;
-        // 2. 唯一需要注册表状态的规则：ActionId 冲突。
+        // 2. 插件 id 必须全局唯一。同名插件静默覆盖会让先前注册的 Action
+        //    继续指向新的 manifest，产生难以解释的半覆盖状态。
+        if self.plugins.get(&manifest.id).is_some() {
+            return Err(PluginRegistrationError::PluginIdCollision {
+                plugin_id: manifest.id.clone(),
+            });
+        }
+        // 3. 需要注册表状态的规则：ActionId 冲突。
         for spec in &actions {
             if self.entries.contains_key(&spec.descriptor.id) {
                 return Err(PluginRegistrationError::IdCollision {
                     action_id: spec.descriptor.id.as_str().to_string(),
+                    plugin_id: None,
                 });
             }
         }
@@ -174,7 +180,11 @@ impl ActionRegistry {
         }
         for (surface_id, handler) in plugin.surface_handlers() {
             // 只登记 manifest 已声明的 Surface，避免隐式多出不可见入口。
-            if manifest.surfaces.iter().any(|surface| surface.id == surface_id) {
+            if manifest
+                .surfaces
+                .iter()
+                .any(|surface| surface.id == surface_id)
+            {
                 self.surface_handlers
                     .insert((manifest.id.clone(), surface_id), handler);
             }
@@ -196,9 +206,9 @@ impl ActionRegistry {
         Ok(())
     }
 
-    /// 注册内置插件：沿用 manifest 自带的 `kind`。
+    /// 注册内置插件：统一标记为 `BuiltInRust`。
     pub fn register_plugin(&mut self, plugin: &dyn Plugin) -> Result<(), PluginRegistrationError> {
-        self.register_plugin_with_kind(plugin, None)
+        self.register_plugin_with_kind(plugin, PluginKind::BuiltInRust)
     }
 
     /// 解析所有已注册插件的依赖关系，并把结果应用到注册表。
@@ -282,7 +292,10 @@ impl ActionRegistry {
     ///
     /// 宿主据此把插件声明的设置项注册进设置系统。
     /// 按查询上下文检索插件本身（插件行候选）。
-    pub fn search_plugins(&self, context: &flick_domain::InputContext) -> Vec<flick_search::PluginMatch> {
+    pub fn search_plugins(
+        &self,
+        context: &flick_domain::InputContext,
+    ) -> Vec<flick_search::PluginMatch> {
         self.plugins.search_plugins(context)
     }
 
@@ -293,9 +306,10 @@ impl ActionRegistry {
 
     /// 生成插件目录快照，供插件页动作读取单个插件的贡献。
     pub fn catalog_snapshot(&self) -> std::sync::Arc<crate::catalog::CatalogSnapshot> {
-        let actions = self.entries.iter().map(|(_, entry)| {
-            (entry.plugin_id.as_str(), &entry.descriptor)
-        });
+        let actions = self
+            .entries
+            .iter()
+            .map(|(_, entry)| (entry.plugin_id.as_str(), &entry.descriptor));
         std::sync::Arc::new(crate::catalog::CatalogSnapshot::build(
             self.plugins.iter().map(|(_, manifest)| manifest),
             actions,
@@ -304,7 +318,10 @@ impl ActionRegistry {
     }
 
     pub fn plugin_manifests(&self) -> Vec<PluginManifest> {
-        self.plugins.iter().map(|(_, manifest)| manifest.clone()).collect()
+        self.plugins
+            .iter()
+            .map(|(_, manifest)| manifest.clone())
+            .collect()
     }
 
     /// 按插件 id 返回 manifest；用于宿主回填展示信息。
@@ -475,11 +492,10 @@ fn minimal_manifest(plugin_id: &str) -> PluginManifest {
         supported_os: Vec::new(),
         supported_architectures: Vec::new(),
         needs_search: false,
-    
+
         capabilities: vec![],
         capability_dependencies: vec![],
     }
-
 }
 
 #[cfg(test)]
@@ -746,11 +762,10 @@ mod tests {
             supported_os: vec![],
             supported_architectures: vec![],
             needs_search: false,
-        
+
             capabilities: vec![],
             capability_dependencies: vec![],
-        }
-;
+        };
         let descriptor = ActionDescriptor::new(
             ActionId::from_static("demo.plugin.v1.run"),
             "Unrelated",
@@ -812,11 +827,10 @@ mod tests {
             supported_os: vec![],
             supported_architectures: vec![],
             needs_search: false,
-        
+
             capabilities: vec![],
             capability_dependencies: vec![],
         }
-
     }
 
     /// 测试用插件替身：manifest + 动作集。

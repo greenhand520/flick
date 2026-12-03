@@ -51,6 +51,14 @@ pub fn validate_manifest(
     let prefix = format!("{}.", manifest.id);
     for spec in actions {
         let action_id = spec.descriptor.id.as_str();
+        // 动作 id 与插件 id 完全相同时必须先报这个更具体的错误：
+        // 它同时也不满足 `plugin_id.` 前缀，若放到命名空间检查之后将永远不可达。
+        if action_id == manifest.id {
+            return Err(PluginRegistrationError::IdCollision {
+                action_id: action_id.to_string(),
+                plugin_id: Some(manifest.id.clone()),
+            });
+        }
         if !action_id.starts_with(&prefix) {
             return Err(PluginRegistrationError::NamespaceViolation {
                 action_id: action_id.to_string(),
@@ -122,11 +130,10 @@ mod tests {
             supported_os: vec![],
             supported_architectures: vec![],
             needs_search: false,
-        
+
             capabilities: vec![],
             capability_dependencies: vec![],
         }
-
     }
 
     /// 构造一个属于给定插件的动作。
@@ -163,6 +170,21 @@ mod tests {
                 assert!(reason.contains("author"), "got {reason}")
             }
             e => panic!("expected invalid manifest, got {e:?}"),
+        }
+    }
+
+    #[test]
+    fn action_id_equal_to_plugin_id_is_rejected_before_namespace_check() {
+        let err = validate_manifest(&manifest("demo.plugin"), &[spec("demo.plugin")]).unwrap_err();
+        match err {
+            PluginRegistrationError::IdCollision {
+                action_id,
+                plugin_id,
+            } => {
+                assert_eq!(action_id, "demo.plugin");
+                assert_eq!(plugin_id.as_deref(), Some("demo.plugin"));
+            }
+            e => panic!("expected id collision, got {e:?}"),
         }
     }
 

@@ -102,7 +102,9 @@ pub trait SurfaceHandler: Send + Sync {
         event: SurfaceEventKind,
         ctx: PluginContext,
     ) -> Result<SurfaceReply, SurfaceError> {
-        self.on_event(session, event, ctx).await.map(SurfaceReply::Content)
+        self.on_event(session, event, ctx)
+            .await
+            .map(SurfaceReply::Content)
     }
 
     /// 直接打开 Surface 时生成首帧内容（`InvocationTarget::Surface` 路径）。
@@ -271,6 +273,13 @@ pub enum PluginRegistrationError {
     NoActions,
     IdCollision {
         action_id: String,
+        /// `Some` 表示动作 id 与插件 id 完全相同（属于更具体的声明错误）。
+        plugin_id: Option<String>,
+    },
+    /// 已有同 id 的插件注册过；注册表拒绝静默覆盖同名插件。
+    PluginIdCollision {
+        /// 发生冲突的插件 id。
+        plugin_id: String,
     },
     NamespaceViolation {
         action_id: String,
@@ -346,7 +355,7 @@ mod origin_tests {
     #[test]
     fn surface_session_exposes_origin_pair() {
         let session = SurfaceSession {
-            id: flick_domain::SurfaceSessionId::new(),
+            id: SurfaceSessionId::new(),
             plugin_id: "demo.plugin".to_string(),
             surface_id: "detail".to_string(),
             params: std::collections::BTreeMap::new(),
@@ -359,7 +368,7 @@ mod origin_tests {
     #[test]
     fn surface_session_without_origin_returns_none() {
         let session = SurfaceSession {
-            id: flick_domain::SurfaceSessionId::new(),
+            id: SurfaceSessionId::new(),
             plugin_id: "demo.plugin".to_string(),
             surface_id: "info".to_string(),
             params: std::collections::BTreeMap::new(),

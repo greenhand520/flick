@@ -15,7 +15,10 @@ pub struct HeadlessRuntime {
 
 impl HeadlessRuntime {
     /// 创建一个新的无头运行时，并注册内置动作。
-    pub async fn new() -> Self {
+    ///
+    /// 内置插件注册失败时返回错误而不是 panic：这样 `--headless` 会把启动
+    /// 错误打印成日志并正常退出，而不是抛出一个只有调用栈的 panic。
+    pub async fn new() -> Result<Self, String> {
         let dirs = flick_data::DataDirectories::discover().ok();
         let paths: Arc<dyn flick_domain::PluginPaths> = match &dirs {
             Some(dirs) => Arc::new(dirs.clone()),
@@ -27,8 +30,8 @@ impl HeadlessRuntime {
         ));
         flick_builtins::register_builtin(&runtime)
             .await
-            .expect("register builtin plugins");
+            .map_err(|error| format!("register builtin plugins: {error:?}"))?;
         runtime.activate_all_plugins().await;
-        Self { runtime, dirs }
+        Ok(Self { runtime, dirs })
     }
 }

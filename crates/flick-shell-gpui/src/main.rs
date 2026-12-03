@@ -15,9 +15,10 @@ async fn fake_host(
         Arc::new(flick_adapters_linux::host_info::collect_host_info()),
         Arc::new(flick_domain::NoopPaths),
     ));
-    flick_builtins::register_builtin(&runtime)
-        .await
-        .expect("register builtin plugins");
+    if let Err(error) = flick_builtins::register_builtin(&runtime).await {
+        eprintln!("[demo] register builtin plugins failed: {error:?}");
+        return;
+    }
     runtime.activate_all_plugins().await;
 
     // 模拟一次全局快捷键唤出面板。
