@@ -287,9 +287,10 @@ pub(crate) struct HomeWindowView {
     pub(crate) theme: flick_domain::theme::ThemeSnapshot,
     /// 发送协议消息给宿主的通道。
     pub(crate) host_tx: tokio::sync::mpsc::UnboundedSender<UiToHost>,
+    /// 把「主页发起的调用 id」上报给应用泵，用于把完成结果路由回主页。
+    pub(crate) home_active_tx: tokio::sync::mpsc::UnboundedSender<InvocationId>,
     /// 请求关闭主页窗口的通道。
     pub(crate) home_close_tx: tokio::sync::mpsc::UnboundedSender<()>,
-    /// 设置页输入框缓存，键为 `key.qualified()`。
     pub(crate) home_inputs: std::collections::HashMap<String, Entity<InputState>>,
     /// 后台刷新任务（节流定时器）；`Task` 弃置即取消，保存以保住定时器。
     pub(crate) _refresh_tasks: Vec<Task<()>>,
@@ -307,6 +308,7 @@ impl HomeWindowView {
     /// 创建视图；按页签重置状态并立即请求一次快照。
     pub(crate) fn new(
         host_tx: tokio::sync::mpsc::UnboundedSender<UiToHost>,
+        home_active_tx: tokio::sync::mpsc::UnboundedSender<InvocationId>,
         home_close_tx: tokio::sync::mpsc::UnboundedSender<()>,
         tab: HomeTab,
         theme: flick_domain::theme::ThemeSnapshot,
@@ -320,6 +322,7 @@ impl HomeWindowView {
             metrics,
             theme,
             host_tx,
+            home_active_tx,
             home_close_tx,
             home_inputs: std::collections::HashMap::new(),
             needs_input: cx.new(|cx| InputState::new(window, cx)),
@@ -342,12 +345,17 @@ impl HomeWindowView {
         cx: &mut Context<Self>,
     ) {
         let effects = self.state.update(event, Instant::now());
-        for effect in effects {
+        for effect in &effects {
             match effect {
                 HomeEffect::Send(message) => {
-                    let _ = self.host_tx.send(message);
+                    // 主页发起的调用 id 上报给泵，让完成结果能路由回本窗口。
+                    if let UiToHost::InvokeAction { invocation_id, .. } = message {
+                        let _ = self.home_active_tx.send(*invocation_id);
+                    }
+                    let _ = self.host_tx.send(message.clone());
                 }
                 HomeEffect::StartRefresh { delay_ms } => {
+                    let delay_ms = *delay_ms;
                     let task = cx.spawn_in(window, async move |this, cx| {
                         cx.background_executor()
                             .timer(Duration::from_millis(delay_ms))

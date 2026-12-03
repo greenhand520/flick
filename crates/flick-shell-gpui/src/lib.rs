@@ -50,6 +50,20 @@ fn dispatch_panel_event(cx: &mut AsyncApp, handle: AnyWindowHandle, ev: HostToUi
         });
     });
 }
+/// 把一条主页事件投递到主页窗口（窗口已关闭或视图类型不符时忽略）。
+pub(crate) fn dispatch_home_event(
+    cx: &mut AsyncApp,
+    handle: AnyWindowHandle,
+    event: crate::home_window::HomeEvent,
+) {
+    let _ = cx.update(|app| {
+        let _ = handle.update(app, |anyview, window, app2| {
+            if let Ok(view) = anyview.downcast::<crate::home_window::HomeWindowView>() {
+                view.update(app2, |v, cx2| v.dispatch_home(event, window, cx2));
+            }
+        });
+    });
+}
 
 /// 打开主页窗口的请求（页签 + 当前主题在泵里取）。
 #[derive(Debug, Clone, PartialEq)]
@@ -97,6 +111,25 @@ pub(crate) fn home_active_result_target(
     home_active == Some(invocation_id)
 }
 
+/// 把主页动作返回的 `SurfaceOpen` 转成独立 Surface 窗口负载。
+///
+/// 主页首开 Surface 没有「来自面板哪个 Surface」的会话栈，
+/// `from_plugin_id` / `from_surface_id` 原样透传给目标插件；
+/// `session_id` 直接挂载，原生实现才能复用同一会话。
+pub(crate) fn detach_payload_from_surface(open: flick_domain::SurfaceOpen) -> DetachPayload {
+    DetachPayload {
+        session_id: Some(open.session_id),
+        content: open.content,
+        needs_search: open.needs_search,
+        search_placeholder: open.search_placeholder,
+        plugin_id: open.plugin_id,
+        surface_id: open.surface_id,
+        params: open.params,
+        from_plugin_id: open.from_plugin_id,
+        from_surface_id: open.from_surface_id,
+    }
+}
+
 /// 打开（或激活并切页）单实例主页窗口。
 ///
 /// 已存在：仅激活 + 页签不同才发 `HomeEvent::Open`。不存在：按显示器
@@ -107,6 +140,7 @@ pub(crate) fn ensure_home_window(
     home: &mut Option<AnyWindowHandle>,
     tab: HomeTab,
     host_tx: mpsc::UnboundedSender<UiToHost>,
+    home_active_tx: mpsc::UnboundedSender<InvocationId>,
     home_close_tx: mpsc::UnboundedSender<()>,
     theme: flick_domain::theme::ThemeSnapshot,
 ) {
@@ -155,10 +189,12 @@ pub(crate) fn ensure_home_window(
     );
     let host_tx1 = host_tx.clone();
     let theme1 = theme;
+    let home_active_tx1 = home_active_tx.clone();
     let result = app.open_window(options, move |window, cx| {
         cx.new(|cx| {
             crate::home_window::HomeWindowView::new(
                 host_tx1,
+                home_active_tx1,
                 home_close_tx,
                 tab,
                 theme1,
@@ -658,6 +694,7 @@ pub fn run_with_config(
             let window_controls_tx_open = window_controls_tx.clone();
             // 主页窗口：面板视图经 home_tx 请求开窗；home_rx 由泵消费。
             let (home_tx, mut home_rx) = mpsc::unbounded_channel::<HomeOpenRequest>();
+            let (home_active_tx, mut home_active_rx) = mpsc::unbounded_channel::<InvocationId>();
             let (home_close_tx, mut home_close_rx) = mpsc::unbounded_channel::<()>();
             let home_tx_open = home_tx.clone();
             let home_close_tx_open = home_close_tx.clone();
@@ -681,6 +718,8 @@ pub fn run_with_config(
                 let mut home_close_rx = home_close_rx;
                 let _home_tx_guard = home_tx.clone();
                 let _home_close_tx_guard = home_close_tx.clone();
+                let mut home_active_rx = home_active_rx;
+                let mut home_active: Option<InvocationId> = None;
 
                 loop {
                     tokio::select! {
@@ -759,6 +798,7 @@ pub fn run_with_config(
                                             &mut home,
                                             tab,
                                             host_tx_open.clone(),
+                                            home_active_tx.clone(),
                                             home_close_tx_open.clone(),
                                             current_config.theme.clone(),
                                         );
@@ -839,7 +879,20 @@ pub fn run_with_config(
                                     cx.update(|app| {
                                         crate::theme::apply_component_theme(&theme, None, app);
                                     });
-                                    let _ = theme_tx_open.send(theme);
+                                    let _ = theme_tx_open.send(theme.clone());
+                                    if let Some(h) = home {
+                                        let _ = cx.update(|app| {
+                                            let _ = h.update(app, |anyview, window, app2| {
+                                                if let Ok(view) = anyview
+                                                    .downcast::<crate::home_window::HomeWindowView>()
+                                                {
+                                                    view.update(app2, |v, cx2| {
+                                                        v.set_theme(theme.clone(), window, cx2)
+                                                    });
+                                                }
+                                            });
+                                        });
+                                    }
                                 }
                                 HostToUi::WindowControlsChanged { style } => {
                                     current_config.window_controls = style;
@@ -889,9 +942,122 @@ pub fn run_with_config(
                                         );
                                     }
                                 }
+                                HostToUi::HomeSnapshot {
+                                    request_id,
+                                    snapshot,
+                                } => {
+                                    if let Some(h) = home {
+                                        dispatch_home_event(
+                                            cx,
+                                            h,
+                                            crate::home_window::HomeEvent::Snapshot {
+                                                request_id,
+                                                snapshot,
+                                            },
+                                        );
+                                    }
+                                }
+                                HostToUi::HomeSnapshotFailed { request_id, message } => {
+                                    if let Some(h) = home {
+                                        dispatch_home_event(
+                                            cx,
+                                            h,
+                                            crate::home_window::HomeEvent::SnapshotFailed {
+                                                request_id,
+                                                message,
+                                            },
+                                        );
+                                    }
+                                }
+                                HostToUi::SettingsChanged { namespace } => {
+                                    if let Some(h) = home {
+                                        dispatch_home_event(
+                                            cx,
+                                            h,
+                                            crate::home_window::HomeEvent::SettingsChanged {
+                                                namespace,
+                                            },
+                                        );
+                                    }
+                                }
+                                HostToUi::InvocationCompleted {
+                                    invocation_id,
+                                    outcome,
+                                } => {
+                                    if home_active_result_target(home_active, invocation_id) {
+                                        home_active = None;
+                                        if let Some(h) = home {
+                                            dispatch_home_event(
+                                                cx,
+                                                h,
+                                                crate::home_window::HomeEvent::InvocationCompleted {
+                                                    invocation_id,
+                                                    outcome,
+                                                },
+                                            );
+                                        }
+                                    } else if let Some(h) = handle {
+                                        dispatch_panel_event(
+                                            cx,
+                                            h,
+                                            HostToUi::InvocationCompleted {
+                                                invocation_id,
+                                                outcome,
+                                            },
+                                        );
+                                    }
+                                }
+                                HostToUi::SurfaceOpened {
+                                    from_session_id,
+                                    surface_id,
+                                    open,
+                                } => {
+                                    if from_session_id.is_none()
+                                        && home_active.is_some()
+                                    {
+                                        // 主页动作首开 Surface：走独立 Surface 窗口，主页不动。
+                                        home_active = None;
+                                        let payload = detach_payload_from_surface(open);
+                                        let session_id = payload.session_id;
+                                        match cx.update(|app| {
+                                            open_detached_window(
+                                                app,
+                                                payload,
+                                                current_config.theme.clone(),
+                                                current_config.window_controls,
+                                                close_tx.clone(),
+                                                host_tx_open.clone(),
+                                                detach_seq,
+                                                std::sync::Arc::clone(&native_surfaces),
+                                            )
+                                        }) {
+                                            Ok(h) => {
+                                                if let Some(session_id) = session_id {
+                                                    detached.push((session_id, h));
+                                                }
+                                                detach_seq += 1;
+                                            }
+                                            Err(err) => {
+                                                eprintln!(
+                                                    "flick: failed to open detached window: {err}"
+                                                );
+                                            }
+                                        }
+                                    } else if let Some(h) = handle {
+                                        dispatch_panel_event(
+                                            cx,
+                                            h,
+                                            HostToUi::SurfaceOpened {
+                                                from_session_id,
+                                                surface_id,
+                                                open,
+                                            },
+                                        );
+                                    }
+                                }
                                 other => {
                                     if let Some(h) = handle {
-                                        dispatch_panel_event(cx, h, other.clone());
+                                        dispatch_panel_event(cx, h, other);
                                     }
                                 }
                             }
@@ -999,12 +1165,18 @@ pub fn run_with_config(
                                         &mut home,
                                         req.tab,
                                         host_tx_open.clone(),
+                                        home_active_tx.clone(),
                                         home_close_tx_open.clone(),
                                         current_config.theme.clone(),
                                     );
                                 });
                                 // 打开主页时隐藏搜索面板；关闭主页不恢复面板。
                                 hide_panel_if_open(cx, &mut handle);
+                            }
+                        }
+                        maybe = home_active_rx.recv() => {
+                            if let Some(id) = maybe {
+                                home_active = Some(id);
                             }
                         }
                         _ = home_close_rx.recv() => {
@@ -1026,8 +1198,30 @@ pub fn run_with_config(
 // `#[test]` 解析到 gpui 宏而递归爆栈（同 detached.rs 测试模块的处理）。
 #[cfg(test)]
 mod tests {
-    use crate::home_active_result_target;
-    use flick_domain::InvocationId;
+    use crate::{detach_payload_from_surface, home_active_result_target};
+    use flick_domain::{InvocationId, SurfaceContent, SurfaceNode, SURFACE_SCHEMA_VERSION};
+
+    /// 构造一个最简 `SurfaceOpen`（与 app.rs 测试的 `surface_open` 同形）。
+    fn sample_surface_open() -> flick_domain::SurfaceOpen {
+        flick_domain::SurfaceOpen {
+            surface_id: "info".into(),
+            session_id: flick_domain::SurfaceSessionId::new(),
+            content: SurfaceContent {
+                schema_version: SURFACE_SCHEMA_VERSION,
+                title: None,
+                body: vec![SurfaceNode::Heading {
+                    id: None,
+                    text: "系统信息".into(),
+                }],
+            },
+            needs_search: false,
+            plugin_id: None,
+            params: std::collections::BTreeMap::new(),
+            from_plugin_id: None,
+            from_surface_id: None,
+            search_placeholder: None,
+        }
+    }
 
     #[test]
     fn home_active_result_target_matches_only_active_invocation() {
@@ -1036,5 +1230,33 @@ mod tests {
         assert!(home_active_result_target(Some(active), active));
         assert!(!home_active_result_target(Some(active), other));
         assert!(!home_active_result_target(None, active));
+    }
+
+    #[test]
+    fn detach_payload_from_surface_keeps_origin_and_placeholder() {
+        let mut open = sample_surface_open();
+        open.plugin_id = Some("clock".into());
+        open.from_plugin_id = Some("clock".into());
+        open.from_surface_id = Some("index".into());
+        open.search_placeholder = Some("输入城市名".into());
+        open.needs_search = true;
+        open.params.insert("city".into(), "上海".into());
+
+        let payload = detach_payload_from_surface(open);
+        assert!(payload.session_id.is_some());
+        assert_eq!(payload.surface_id, "info");
+        assert_eq!(payload.plugin_id.as_deref(), Some("clock"));
+        assert_eq!(payload.from_plugin_id.as_deref(), Some("clock"));
+        assert_eq!(payload.from_surface_id.as_deref(), Some("index"));
+        assert_eq!(payload.search_placeholder.as_deref(), Some("输入城市名"));
+        assert!(payload.needs_search);
+        assert_eq!(payload.params.get("city").map(String::as_str), Some("上海"));
+        assert_eq!(
+            payload.content.body.first().and_then(|n| match n {
+                SurfaceNode::Heading { text, .. } => Some(text.as_str()),
+                _ => None,
+            }),
+            Some("系统信息")
+        );
     }
 }
