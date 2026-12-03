@@ -474,7 +474,10 @@ impl ActionRuntime {
         };
         for error in &errors {
             if let PluginRegistrationError::DependencyMissing { plugin_id } = error {
-                let name = names.get(plugin_id).map(String::as_str).unwrap_or(plugin_id);
+                let name = names
+                    .get(plugin_id)
+                    .map(String::as_str)
+                    .unwrap_or(plugin_id);
                 self.record_registration_failure(plugin_id, name, error);
             }
         }
