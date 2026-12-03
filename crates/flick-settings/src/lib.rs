@@ -6,7 +6,9 @@
 pub mod core_schema;
 pub mod error;
 pub mod service;
+pub mod theme;
 
 pub use core_schema::{core_schema, CORE_SCHEMA_VERSION};
 pub use error::SettingsError;
 pub use service::{RegisterOutcome, SettingsService};
+pub use theme::{DEFAULT_THEME_ID, EXAMPLE_THEME_ID, THEME_EXTENSION, ThemeError, ThemeLibrary};
