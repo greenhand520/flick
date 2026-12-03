@@ -12,9 +12,7 @@ use flick_runtime::ActionRuntime;
 /// 建一个注册好全部内置插件、并记录一份目录快照的运行时。
 async fn runtime() -> ActionRuntime {
     let runtime = ActionRuntime::default();
-    flick_builtins::register_builtin(&runtime)
-        .await
-        .expect("builtin registration succeeds");
+    flick_builtins::register_builtin(&runtime).await;
     runtime
 }
 
