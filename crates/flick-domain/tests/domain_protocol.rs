@@ -225,6 +225,8 @@ fn host_to_ui_round_trips() {
                 needs_search: false,
                 plugin_id: Some("demo.plugin".into()),
                 params: [("id".to_string(), "42".to_string())].into_iter().collect(),
+                from_plugin_id: None,
+                from_surface_id: None,
             },
         },
         HostToUi::SurfaceBackRequested {
