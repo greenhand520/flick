@@ -18,7 +18,7 @@ pub use theme::{Metrics, ThemeMode, UiTheme};
 pub use view::AppView;
 
 use crate::app::DetachPayload;
-use flick_domain::{HostToUi, SurfaceSessionId, UiToHost, WindowControlStyle};
+use flick_domain::{HomeTab, HostToUi, InvocationId, SurfaceSessionId, UiToHost, WindowControlStyle};
 use gpui_kit::layer_shell::{
     Anchor, KeyboardInteractivity, Layer, LayerShellNotSupportedError, LayerShellOptions,
 };
@@ -49,6 +49,142 @@ fn dispatch_panel_event(cx: &mut AsyncApp, handle: AnyWindowHandle, ev: HostToUi
             }
         });
     });
+}
+
+/// 打开主页窗口的请求（页签 + 当前主题在泵里取）。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HomeOpenRequest {
+    /// 目标页签（托盘「主页」「设置」与搜索框左图标共用）。
+    pub(crate) tab: HomeTab,
+}
+
+/// 主页窗口的窗口选项：普通系统标题栏窗口（设计 D1），900×640 起步。
+///
+/// 与面板/独立 Surface 不同，主页是用户可移动、可调整大小的常规窗口，
+/// 背景不透明、装饰交给合成器（`WindowDecorations::Server`）。
+pub(crate) fn home_window_options(bounds: Bounds<Pixels>) -> WindowOptions {
+    WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some("Flick".into()),
+            ..Default::default()
+        }),
+        is_resizable: true,
+        is_movable: true,
+        kind: WindowKind::Normal,
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        // 系统标题栏：交给合成器绘制关闭/最大化按钮。
+        window_decorations: Some(WindowDecorations::Server),
+        // 主页是常规不透明窗口，不需要透明混合。
+        window_background: WindowBackgroundAppearance::Opaque,
+        focus: true,
+        app_id: Some(flick_domain::APP_ID.into()),
+        window_min_size: Some(size(
+            px(crate::home_window::HOME_WINDOW_MIN_WIDTH),
+            px(crate::home_window::HOME_WINDOW_MIN_HEIGHT),
+        )),
+        ..Default::default()
+    }
+}
+
+/// 仅当事件属于「当前主页发起的动作」时返回 true。
+///
+/// 泵用它决定 `InvocationCompleted` / 自发的 `SurfaceOpened` 应路由到
+/// 主页窗口还是搜索面板；`home_active` 为 `None` 时永远不命中。
+pub(crate) fn home_active_result_target(
+    home_active: Option<InvocationId>,
+    invocation_id: InvocationId,
+) -> bool {
+    home_active == Some(invocation_id)
+}
+
+/// 打开（或激活并切页）单实例主页窗口。
+///
+/// 已存在：仅激活 + 页签不同才发 `HomeEvent::Open`。不存在：按显示器
+/// 边界计算 900×640 的窗口并创建 [`HomeWindowView`]。打开主页会隐藏
+/// 搜索面板（不销毁独立 Surface 窗口）；关闭主页**不会**自动恢复面板。
+pub(crate) fn ensure_home_window(
+    app: &mut App,
+    home: &mut Option<AnyWindowHandle>,
+    tab: HomeTab,
+    host_tx: mpsc::UnboundedSender<UiToHost>,
+    home_close_tx: mpsc::UnboundedSender<()>,
+    theme: flick_domain::theme::ThemeSnapshot,
+) {
+    if let Some(h) = *home {
+        let alive = h.update(app, |_, window, _| {
+            window.activate_window();
+        })
+        .is_ok();
+        if !alive {
+            *home = None;
+        } else {
+            let _ = h.update(app, |anyview, _window, _app2| {
+                if let Ok(view) = anyview.downcast::<crate::home_window::HomeWindowView>() {
+                    view.update(_app2, |_v, cx| {
+                        // 页签相同：HomeWindowState::update 对 Open 同页是 no-op。
+                        let _ = cx;
+                        _v.dispatch_home(crate::home_window::HomeEvent::Open(tab), _window, cx);
+                    });
+                }
+            });
+            return;
+        }
+    }
+    let display = app
+        .primary_display()
+        .or_else(|| app.displays().into_iter().next());
+    let bounds = match display {
+        Some(display) => display.bounds(),
+        None => Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(800.0))),
+    };
+    let (x, y, w, hgt) = crate::home_window::home_window_bounds((
+        f32::from(bounds.origin.x),
+        f32::from(bounds.origin.y),
+        f32::from(bounds.size.width),
+        f32::from(bounds.size.height),
+    ));
+    let window_bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(hgt)));
+    let options = home_window_options(window_bounds);
+    tracing::debug!(
+        x,
+        y,
+        width = w,
+        height = hgt,
+        tab = ?tab,
+        "打开主页窗口"
+    );
+    let host_tx1 = host_tx.clone();
+    let theme1 = theme;
+    let result = app.open_window(options, move |window, cx| {
+        cx.new(|cx| {
+            crate::home_window::HomeWindowView::new(
+                host_tx1,
+                home_close_tx,
+                tab,
+                theme1,
+                window,
+                cx,
+            )
+        })
+    });
+    match result {
+        Ok(h) => {
+            *home = Some(h.into());
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to open home window");
+        }
+    }
+}
+
+/// 打开主页窗口时隐藏搜索面板（不销毁独立 Surface 窗口）。
+pub(crate) fn hide_panel_if_open(
+    cx: &mut AsyncApp,
+    handle: &mut Option<AnyWindowHandle>,
+) {
+    if let Some(h) = handle.take() {
+        close_window(cx, h);
+    }
 }
 
 /// 空态（仅搜索行）高度，与 `theme::Metrics.input_height` 一致。
@@ -175,6 +311,7 @@ fn open_panel_window(
     hide_tx: mpsc::UnboundedSender<()>,
     detach_tx: mpsc::UnboundedSender<(DetachPayload, flick_domain::theme::ThemeSnapshot)>,
     theme_tx: mpsc::UnboundedSender<flick_domain::theme::ThemeSnapshot>,
+    home_tx: mpsc::UnboundedSender<HomeOpenRequest>,
     clipboard_watch: clipboard_watch::ClipboardWatch,
     config: ShellConfig,
     native_surfaces: std::sync::Arc<flick_ui::native::NativeSurfaceRegistry>,
@@ -225,6 +362,7 @@ fn open_panel_window(
     let hide_tx1 = hide_tx.clone();
     let detach_tx1 = detach_tx.clone();
     let theme_tx1 = theme_tx.clone();
+    let home_tx1 = home_tx.clone();
     let clipboard_watch1 = clipboard_watch.clone();
     let native_surfaces1 = native_surfaces.clone();
     let native_surfaces2 = native_surfaces.clone();
@@ -236,6 +374,7 @@ fn open_panel_window(
                 hide_tx1,
                 detach_tx1,
                 theme_tx1,
+                home_tx1,
                 clipboard_watch1,
                 config1,
                 native_surfaces1,
@@ -283,6 +422,7 @@ fn open_panel_window(
                         hide_tx,
                         detach_tx,
                         theme_tx,
+                        home_tx,
                         clipboard_watch,
                         config,
                         native_surfaces2,
@@ -516,6 +656,11 @@ pub fn run_with_config(
             let (window_controls_tx, mut window_controls_rx) =
                 mpsc::unbounded_channel::<WindowControlStyle>();
             let window_controls_tx_open = window_controls_tx.clone();
+            // 主页窗口：面板视图经 home_tx 请求开窗；home_rx 由泵消费。
+            let (home_tx, mut home_rx) = mpsc::unbounded_channel::<HomeOpenRequest>();
+            let (home_close_tx, mut home_close_rx) = mpsc::unbounded_channel::<()>();
+            let home_tx_open = home_tx.clone();
+            let home_close_tx_open = home_close_tx.clone();
 
             // 应用级宿主事件泵（与窗口解耦）：窗口销毁后它仍存活，可再创建新窗口。
             cx.spawn(async move |cx: &mut AsyncApp| {
@@ -530,6 +675,12 @@ pub fn run_with_config(
                 let _close_tx_guard = close_tx_open.clone();
                 let _theme_tx_guard = theme_tx_open.clone();
                 let _window_controls_tx_guard = window_controls_tx_open.clone();
+                // 主页窗口句柄（单实例）与请求通道。
+                let mut home: Option<AnyWindowHandle> = None;
+                let mut home_rx = home_rx;
+                let mut home_close_rx = home_close_rx;
+                let _home_tx_guard = home_tx.clone();
+                let _home_close_tx_guard = home_close_tx.clone();
 
                 loop {
                     tokio::select! {
@@ -543,13 +694,7 @@ pub fn run_with_config(
                                     cx.update(|app| app.quit());
                                     break;
                                 }
-                                ev @ (HostToUi::ShowSearchPanel { .. }
-                                | HostToUi::ShowHome { .. }) => {
-                                    // 两个入口共用同一套「确保窗口存在 → 激活 → 转发」：
-                                    // 区别只在转发的事件内容，以及是否把焦点交给搜索框
-                                    // （主页视图不画搜索框，聚焦它没有意义）。
-                                    let focus_search =
-                                        matches!(ev, HostToUi::ShowSearchPanel { .. });
+                                HostToUi::ShowSearchPanel { activation_token } => {
                                     let alive = cx.update(|app| {
                                         handle.map_or(false, |h| h.update(app, |_, _, _| {}).is_ok())
                                     });
@@ -561,6 +706,7 @@ pub fn run_with_config(
                                                 hide_tx_open.clone(),
                                                 detach_tx_open.clone(),
                                                 theme_tx_open.clone(),
+                                                home_tx_open.clone(),
                                                 clipboard_watch.clone(),
                                                 current_config.clone(),
                                                 native_surfaces.clone(),
@@ -590,15 +736,34 @@ pub fn run_with_config(
                                                 window.activate_window();
                                                 if let Ok(view) = anyview.downcast::<AppView>() {
                                                     view.update(app2, |v, cx2| {
-                                                        v.on_host(ev, window, cx2);
-                                                        if focus_search {
-                                                            v.focus_input(window, cx2);
-                                                        }
+                                                        v.on_host(
+                                                            HostToUi::ShowSearchPanel {
+                                                                activation_token,
+                                                            },
+                                                            window,
+                                                            cx2,
+                                                        );
+                                                        v.focus_input(window, cx2);
                                                     });
                                                 }
                                             });
                                         });
                                     }
+                                }
+                                HostToUi::ShowHome { tab } => {
+                                    // 主页独立窗口：先建/激活，再隐藏搜索面板。
+                                    // 关闭主页不会自动恢复面板（设计 D5）。
+                                    cx.update(|app| {
+                                        ensure_home_window(
+                                            app,
+                                            &mut home,
+                                            tab,
+                                            host_tx_open.clone(),
+                                            home_close_tx_open.clone(),
+                                            current_config.theme.clone(),
+                                        );
+                                    });
+                                    hide_panel_if_open(cx, &mut handle);
                                 }
 
                                 HostToUi::HideSearchPanel => {
@@ -826,6 +991,27 @@ pub fn run_with_config(
                                 close_window(cx, h);
                             }
                         }
+                        maybe = home_rx.recv() => {
+                            if let Some(req) = maybe {
+                                cx.update(|app| {
+                                    ensure_home_window(
+                                        app,
+                                        &mut home,
+                                        req.tab,
+                                        host_tx_open.clone(),
+                                        home_close_tx_open.clone(),
+                                        current_config.theme.clone(),
+                                    );
+                                });
+                                // 打开主页时隐藏搜索面板；关闭主页不恢复面板。
+                                hide_panel_if_open(cx, &mut handle);
+                            }
+                        }
+                        _ = home_close_rx.recv() => {
+                            if let Some(h) = home.take() {
+                                close_window(cx, h);
+                            }
+                        }
                     }
                 }
 
@@ -834,4 +1020,21 @@ pub fn run_with_config(
             })
             .detach();
         });
+}
+
+// 注意：不要 `use super::*`——会把 gpui 的 `test` 宏带进作用域，令内置
+// `#[test]` 解析到 gpui 宏而递归爆栈（同 detached.rs 测试模块的处理）。
+#[cfg(test)]
+mod tests {
+    use crate::home_active_result_target;
+    use flick_domain::InvocationId;
+
+    #[test]
+    fn home_active_result_target_matches_only_active_invocation() {
+        let active = InvocationId::new();
+        let other = InvocationId::new();
+        assert!(home_active_result_target(Some(active), active));
+        assert!(!home_active_result_target(Some(active), other));
+        assert!(!home_active_result_target(None, active));
+    }
 }

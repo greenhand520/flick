@@ -75,6 +75,8 @@ pub struct AppView {
     _widget_subs: Vec<Subscription>,
     /// 偏好设置页按 `SettingKey::qualified()` 缓存的文本输入控件，切页不重建。
     home_inputs: HashMap<String, Entity<InputState>>,
+    /// 请求应用级泵打开/激活独立主页窗口。
+    home_tx: mpsc::UnboundedSender<crate::HomeOpenRequest>,
     _debounce: Option<Task<()>>,
     /// 开框后延迟重试读取剪贴板的任务（部分 Wayland compositor 要等窗口获得焦点后才能读）。
     _clipboard_import: Option<Task<()>>,
@@ -133,6 +135,7 @@ impl AppView {
         hide_tx: mpsc::UnboundedSender<()>,
         detach_tx: mpsc::UnboundedSender<(DetachPayload, flick_domain::theme::ThemeSnapshot)>,
         theme_tx: mpsc::UnboundedSender<flick_domain::theme::ThemeSnapshot>,
+        home_tx: mpsc::UnboundedSender<crate::HomeOpenRequest>,
         clipboard_watch: ClipboardWatch,
         config: crate::ShellConfig,
         native_surfaces: Arc<NativeSurfaceRegistry>,
@@ -195,6 +198,7 @@ impl AppView {
             hide_tx,
             detach_tx,
             theme_tx,
+            home_tx,
             _subscriptions: vec![input_sub],
             widgets: HashMap::new(),
             _widget_subs: Vec::new(),
@@ -518,9 +522,10 @@ impl AppView {
                 Effect::Detach(payload) => {
                     let _ = self.detach_tx.send((payload, self.state.theme.clone()));
                 }
-                // Task 3：OpenHome 在应用泵接线（Task 5）前先忽略；
-                // 面板视图本身不再拥有主页。
-                Effect::OpenHome(_) => {}
+                // Task 5：OpenHome 由应用泵创建/激活独立主页窗口。
+                Effect::OpenHome(tab) => {
+                    let _ = self.home_tx.send(crate::HomeOpenRequest { tab });
+                }
             }
         }
         // 「隐藏即销毁窗口」模型：但销毁动作不能在本窗口的更新帧里同步执行——失焦等场景下
