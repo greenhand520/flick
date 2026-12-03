@@ -250,7 +250,6 @@ impl DetachedSurfaceView {
                     params: &params,
                     from_plugin_id: from_plugin_id.as_deref(),
                     from_surface_id: from_surface_id.as_deref(),
-                    theme: theme.mode,
                     theme_snapshot: &theme,
                     style: &style,
                     catalog: None,
@@ -425,7 +424,7 @@ impl Render for DetachedSurfaceView {
                         Input::new(&input)
                             .appearance(false)
                             .cleanable(true)
-                            .with_size(gpui_kit::component::Size::Large)
+                            .with_size(component::Size::Large)
                             .w_full(),
                     )
             })
@@ -441,7 +440,7 @@ impl Render for DetachedSurfaceView {
         });
 
         // 主体：原生 Surface 与声明式内容统一放进同一面板，保证顶栏常驻。
-        let body: gpui::AnyElement = if let Some(native) = self.native.as_ref() {
+        let body: AnyElement = if let Some(native) = self.native.as_ref() {
             native.view.clone().into_any_element()
         } else {
             // Surface 交互节点的事件回送（session_id 固定为本窗口会话）。
@@ -469,14 +468,14 @@ impl Render for DetachedSurfaceView {
         };
 
         // 常驻顶栏。
-        let titlebar_h = if self.needs_search {
+        let title_bar_h = if self.needs_search {
             crate::PANEL_INPUT_HEIGHT
         } else {
             DETACHED_TITLEBAR_HEIGHT
         };
         let mut titlebar = div()
             .id("flick-detached-titlebar")
-            .h(px(titlebar_h))
+            .h(px(title_bar_h))
             .w_full()
             .flex()
             .items_center()

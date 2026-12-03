@@ -19,8 +19,6 @@ pub struct NativeSurfaceInit<'a> {
     pub surface_id: &'a str,
     /// 打开 Surface 时携带的参数（与 `SurfaceSession.params` 一致）。
     pub params: &'a BTreeMap<String, String>,
-    /// 宿主当前主题，插件首次绘制时使用。
-    pub theme: flick_domain::ThemeMode,
     /// 宿主当前主题快照；新插件应优先使用它。
     pub theme_snapshot: &'a flick_domain::theme::ThemeSnapshot,
     /// 宿主主题（只读快照）。

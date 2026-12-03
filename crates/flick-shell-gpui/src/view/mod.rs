@@ -973,7 +973,6 @@ impl Render for AppView {
                             params: &params,
                             from_plugin_id: from_plugin_id.as_deref(),
                             from_surface_id: from_surface_id.as_deref(),
-                            theme: self.state.theme.mode,
                             theme_snapshot: &theme_snapshot,
                             style: &surface_style,
                             catalog: None,
