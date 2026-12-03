@@ -814,8 +814,9 @@ impl Render for AppView {
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .child(leading_button)
-                .child(div().flex_1().child(input));
+                .child(leading_button);
+            // 关闭按钮放在左侧搜索/插件按钮与输入框之间：放在输入框右侧
+            // 容易和输入框内置的清空「×」混淆。
             if self.state.panel.opened_surface().is_some() {
                 row = row.child(
                     div()
@@ -843,6 +844,7 @@ impl Render for AppView {
                         ),
                 );
             }
+            row = row.child(div().flex_1().child(input));
             panel = panel.child(
                 div()
                     .w_full()
