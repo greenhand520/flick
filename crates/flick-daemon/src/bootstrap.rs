@@ -768,6 +768,7 @@ pub fn spawn_settings_forwarder(
     // 变更会被广播丢弃（没有接收者）。
     let mut rx = service.subscribe();
     let mut last_theme = theme_mode(&service);
+    let mut last_window_controls = window_controls(&service);
     let mut last_limit = result_limit(&service);
     let mut last_show_recent = show_recent(&service);
     let mut last_autopaste = autopaste_window(&service);
@@ -793,6 +794,13 @@ pub fn spawn_settings_forwarder(
                                 runtime.set_theme(mode.into());
                                 let _ = host_tx.send(HostToUi::ThemeChanged { mode: mode.into() });
                             }
+                        }
+                        let controls = window_controls(&service);
+                        if controls != last_window_controls {
+                            last_window_controls = controls;
+                            let _ = host_tx.send(HostToUi::WindowControlsChanged {
+                                style: controls,
+                            });
                         }
                         let limit = result_limit(&service);
                         if limit != last_limit {
@@ -1154,6 +1162,9 @@ pub fn spawn_headless_event_worker(
                     }
                     Some(HostToUi::ResultLimitChanged { limit }) => {
                         info!("UI: result limit changed to {limit}")
+                    }
+                    Some(HostToUi::WindowControlsChanged { style }) => {
+                        debug!(?style, "ignoring window controls change in headless mode");
                     }
                     // 主页消息在 headless 下没有消费者：显式忽略，保持 match 穷尽。
                     Some(HostToUi::HomeSnapshot { .. }) => {
@@ -1526,6 +1537,17 @@ pub fn result_limit(service: &SettingsService) -> usize {
     }
 }
 
+/// 从设置系统读取独立窗窗口控制按钮风格；未设置或取值非法时返回 `Auto`。
+pub fn window_controls(service: &SettingsService) -> flick_domain::WindowControlStyle {
+    let key = SettingKey::new(SettingNamespace::Core, "theme.window_controls");
+    match service.resolved(&key) {
+        Ok(SettingValue::Enum(value)) => {
+            flick_domain::WindowControlStyle::parse(&value).unwrap_or_default()
+        }
+        _ => flick_domain::WindowControlStyle::Auto,
+    }
+}
+
 /// 从设置系统读取主题模式；未设置或取值非法时返回 `None`。
 pub fn theme_mode(service: &SettingsService) -> Option<flick_shell_gpui::ThemeMode> {
     let key = SettingKey::new(SettingNamespace::Core, "theme.mode");
@@ -1819,6 +1841,112 @@ mod init_settings_tests {
         }
         // 插件命名空间不应产生主题/上限事件。
         assert!(rx.try_recv().is_err());
+
+        cancel.cancel();
+        let _ = worker.await;
+    }
+
+    fn window_controls_service() -> Arc<SettingsService> {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dirs = flick_data::DataDirectories::with_roots(
+            root.join("config"),
+            root.join("data"),
+            root.join("cache"),
+            root.join("runtime"),
+        );
+        let keys: flick_data::SharedKeySource =
+            Arc::new(flick_data::FixedMasterKeySource(flick_data::MasterKey {
+                key_id: "test".into(),
+                bytes: [11u8; 32],
+            }));
+        let service = Arc::new(SettingsService::new(Arc::new(
+            StorageManager::open(dirs, keys).unwrap(),
+        )));
+        let version = env!("CARGO_PKG_VERSION");
+        service
+            .register_schema(core_schema(), version, version)
+            .unwrap();
+        service
+    }
+
+    #[test]
+    fn window_controls_defaults_to_auto() {
+        let service = window_controls_service();
+        assert_eq!(
+            window_controls(&service),
+            flick_domain::WindowControlStyle::Auto
+        );
+    }
+
+    #[test]
+    fn window_controls_parses_known_values() {
+        let service = window_controls_service();
+        let key = SettingKey::new(SettingNamespace::Core, "theme.window_controls");
+        for (value, expected) in [
+            ("gpui", flick_domain::WindowControlStyle::Gpui),
+            ("breeze", flick_domain::WindowControlStyle::Breeze),
+            ("osx-arc", flick_domain::WindowControlStyle::OsxArc),
+            ("windwood", flick_domain::WindowControlStyle::Windwood),
+        ] {
+            service
+                .set(&key, SettingValue::Enum(value.to_string()))
+                .unwrap();
+            assert_eq!(window_controls(&service), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn settings_forwarder_emits_window_controls_changed() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dirs = flick_data::DataDirectories::with_roots(
+            root.join("config"),
+            root.join("data"),
+            root.join("cache"),
+            root.join("runtime"),
+        );
+        let keys: flick_data::SharedKeySource =
+            Arc::new(flick_data::FixedMasterKeySource(flick_data::MasterKey {
+                key_id: "test".into(),
+                bytes: [12u8; 32],
+            }));
+        let service = Arc::new(SettingsService::new(Arc::new(
+            StorageManager::open(dirs, keys).unwrap(),
+        )));
+        let version = env!("CARGO_PKG_VERSION");
+        service
+            .register_schema(core_schema(), version, version)
+            .unwrap();
+
+        let (tx, mut rx) = mpsc::unbounded_channel::<HostToUi>();
+        let cancel = CancellationToken::new();
+        let worker = spawn_settings_forwarder(
+            Arc::clone(&service),
+            Arc::new(ActionRuntime::default()),
+            tx,
+            cancel.clone(),
+            Arc::new(tokio::sync::Notify::new()),
+        );
+
+        let key = SettingKey::new(SettingNamespace::Core, "theme.window_controls");
+        service
+            .set(
+                &key,
+                SettingValue::Enum(flick_domain::WindowControlStyle::Breeze.as_str().into()),
+            )
+            .unwrap();
+        match rx.recv().await {
+            Some(HostToUi::SettingsChanged { namespace }) => assert_eq!(namespace, "core"),
+            other => panic!("Expected SettingsChanged, actually {other:?}"),
+        }
+        match rx.recv().await {
+            Some(HostToUi::WindowControlsChanged { style }) => {
+                assert_eq!(style, flick_domain::WindowControlStyle::Breeze)
+            }
+            other => panic!("Expected WindowControlsChanged, actually {other:?}"),
+        }
+        assert!(rx.try_recv().is_err(), "change must be emitted once");
 
         cancel.cancel();
         let _ = worker.await;
