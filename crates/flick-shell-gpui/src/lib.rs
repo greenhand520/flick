@@ -17,7 +17,7 @@ pub use theme::{Metrics, ThemeMode, UiTheme};
 pub use view::AppView;
 
 use crate::app::DetachPayload;
-use flick_domain::{HostToUi, SurfaceSessionId, UiToHost};
+use flick_domain::{HostToUi, SurfaceSessionId, UiToHost, WindowControlStyle};
 use gpui_kit::layer_shell::{
     Anchor, KeyboardInteractivity, Layer, LayerShellNotSupportedError, LayerShellOptions,
 };
@@ -329,6 +329,7 @@ fn open_detached_window(
     app: &mut App,
     payload: DetachPayload,
     theme: ThemeMode,
+    window_controls: WindowControlStyle,
     close_tx: mpsc::UnboundedSender<AnyWindowHandle>,
     host_tx: mpsc::UnboundedSender<UiToHost>,
     index: usize,
@@ -396,6 +397,7 @@ fn open_detached_window(
                     session_id,
                     needs_search,
                     search_placeholder,
+                    window_controls,
                     theme,
                     native_surfaces,
                     plugin_id,
@@ -450,6 +452,8 @@ pub struct ShellConfig {
     pub autopaste: Duration,
     /// 自动清空窗口（`core.search.autoclear_minutes`）；`ZERO` 表示永不自动清空。
     pub autoclear: Duration,
+    /// 窗口控制按钮风格（`core.theme.window_controls`）。
+    pub window_controls: WindowControlStyle,
 }
 
 impl Default for ShellConfig {
@@ -460,6 +464,7 @@ impl Default for ShellConfig {
             show_recent: true,
             autopaste: Duration::from_secs(6),
             autoclear: Duration::from_secs(60),
+            window_controls: WindowControlStyle::Auto,
         }
     }
 }
@@ -521,6 +526,9 @@ pub fn run_with_config(
             let close_tx_open = close_tx.clone();
             let (theme_tx, mut theme_rx) = mpsc::unbounded_channel::<ThemeMode>();
             let theme_tx_open = theme_tx.clone();
+            let (window_controls_tx, mut window_controls_rx) =
+                mpsc::unbounded_channel::<WindowControlStyle>();
+            let window_controls_tx_open = window_controls_tx.clone();
 
             // 应用级宿主事件泵（与窗口解耦）：窗口销毁后它仍存活，可再创建新窗口。
             cx.spawn(async move |cx: &mut AsyncApp| {
@@ -534,6 +542,7 @@ pub fn run_with_config(
                 let _detach_tx_guard = detach_tx_open.clone();
                 let _close_tx_guard = close_tx_open.clone();
                 let _theme_tx_guard = theme_tx_open.clone();
+                let _window_controls_tx_guard = window_controls_tx_open.clone();
 
                 loop {
                     tokio::select! {
@@ -676,6 +685,10 @@ pub fn run_with_config(
                                 HostToUi::ThemeChanged { mode } => {
                                     let _ = theme_tx_open.send(mode.into());
                                 }
+                                HostToUi::WindowControlsChanged { style } => {
+                                    current_config.window_controls = style;
+                                    let _ = window_controls_tx_open.send(style);
+                                }
                                 HostToUi::ResultLimitChanged { limit } => {
                                     current_config.result_limit = limit;
                                     if let Some(h) = handle {
@@ -735,6 +748,7 @@ pub fn run_with_config(
                                         app,
                                         payload,
                                         theme,
+                                        current_config.window_controls,
                                         close_tx.clone(),
                                         host_tx_open.clone(),
                                         detach_seq,
@@ -781,6 +795,29 @@ pub fn run_with_config(
                                                 anyview.downcast::<DetachedSurfaceView>()
                                             {
                                                 view.update(app2, |v, cx2| v.set_theme(mode, cx2));
+                                            }
+                                        })
+                                        .is_ok()
+                                    });
+                                    if ok {
+                                        live.push((sid, h));
+                                    }
+                                }
+                                detached = live;
+                            }
+                        }
+                        maybe = window_controls_rx.recv() => {
+                            if let Some(style) = maybe {
+                                let mut live = Vec::with_capacity(detached.len());
+                                for (sid, h) in detached.drain(..) {
+                                    let ok = cx.update(|app| {
+                                        h.update(app, |anyview, _, app2| {
+                                            if let Ok(view) =
+                                                anyview.downcast::<DetachedSurfaceView>()
+                                            {
+                                                view.update(app2, |v, cx2| {
+                                                    v.set_window_controls(style, cx2)
+                                                });
                                             }
                                         })
                                         .is_ok()
