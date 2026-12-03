@@ -255,6 +255,8 @@ impl DetachedSurfaceView {
                     }),
                 };
                 let style = surface_style(theme);
+                let theme_snapshot =
+                    flick_domain::theme::ThemeSnapshot::builtin(surface_theme);
                 let init = NativeSurfaceInit {
                     plugin_id,
                     surface_id: &surface_id,
@@ -262,6 +264,7 @@ impl DetachedSurfaceView {
                     from_plugin_id: from_plugin_id.as_deref(),
                     from_surface_id: from_surface_id.as_deref(),
                     theme: surface_theme,
+                    theme_snapshot: &theme_snapshot,
                     style: &style,
                     catalog: None,
                     host,
