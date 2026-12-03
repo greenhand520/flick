@@ -11,7 +11,7 @@ use flick_runtime::{ActionHandler, ActionSpec, Plugin};
 use flick_search::SearchProvider;
 
 /// 网页搜索动作的稳定标识符。
-pub const WEB_SEARCH_ACTION_ID: &str = "flick.builtin.web_search.v1.open";
+pub const WEB_SEARCH_OPEN_ACTION_ID: &str = "flick.builtin.web_search.open";
 /// Provider 标识。
 pub const WEB_SEARCH_PROVIDER_ID: &str = "web.duckduckgo";
 
@@ -82,7 +82,7 @@ fn open_url(url: &str) -> Result<(), ActionError> {
 /// 动作描述符。
 pub fn web_search_descriptor() -> ActionDescriptor {
     ActionDescriptor::new(
-        ActionId::from_static(WEB_SEARCH_ACTION_ID),
+        ActionId::from_static(WEB_SEARCH_OPEN_ACTION_ID),
         "在 DuckDuckGo 搜索",
         vec!["web".into(), "search".into(), "duck".into(), "网页".into()],
         ConcurrencyPolicy::Parallel,
@@ -169,7 +169,7 @@ impl SearchProvider for WebSearchProvider {
             icon: None,
             score: 0.9,
             target: flick_domain::InvocationTarget::action_with_input(
-                ActionId::from_static(WEB_SEARCH_ACTION_ID),
+                ActionId::from_static(WEB_SEARCH_OPEN_ACTION_ID),
                 flick_domain::ActionInput::plain_text(query),
             ),
             group: Some("网页搜索".into()),

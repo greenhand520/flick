@@ -15,7 +15,7 @@ use flick_runtime::{ActionRuntime, Plugin, PluginRegistrationError};
 use crate::ocr::OcrPlugin;
 use crate::plugin_page::PluginPagePlugin;
 use crate::symbol::SymbolPlugin;
-pub use web_search::{WEB_SEARCH_ACTION_ID, WebSearchPlugin, WebSearchProvider};
+pub use web_search::{WEB_SEARCH_OPEN_ACTION_ID, WebSearchPlugin, WebSearchProvider};
 
 /// 将所有内置插件注册到给定的运行时。
 ///
