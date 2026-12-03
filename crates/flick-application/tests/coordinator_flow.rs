@@ -42,6 +42,8 @@ struct FakeRuntime {
     surface_events: Arc<Mutex<Vec<(SurfaceSessionId, SurfaceEventKind)>>>,
     /// 记录每一次 `surface_closed` 调用。
     surface_closed: Arc<Mutex<Vec<SurfaceSessionId>>>,
+    /// 记录每一次 `open_surface_from` 的来源参数。
+    open_surface_origins: Arc<Mutex<Vec<Option<SurfaceSessionId>>>>,
     /// 插件行检索结果（原样并入 Routes）。
     plugin_results: Mutex<Vec<SearchResult>>,
 }
@@ -72,9 +74,12 @@ impl FakeRuntime {
                 needs_search: false,
                 plugin_id: None,
                 params: BTreeMap::new(),
+                from_plugin_id: None,
+                from_surface_id: None,
             })),
             surface_events: Arc::new(Mutex::new(Vec::new())),
             surface_closed: Arc::new(Mutex::new(Vec::new())),
+            open_surface_origins: Arc::new(Mutex::new(Vec::new())),
             plugin_results: Mutex::new(Vec::new()),
         }
     }
@@ -147,6 +152,17 @@ impl RuntimePort for FakeRuntime {
         _params: &BTreeMap<String, String>,
     ) -> Result<SurfaceOpen, String> {
         self.open_surface_result.lock().unwrap().clone()
+    }
+
+    async fn open_surface_from(
+        &self,
+        origin: Option<SurfaceSessionId>,
+        plugin_id: &str,
+        surface_id: &str,
+        params: &BTreeMap<String, String>,
+    ) -> Result<SurfaceOpen, String> {
+        self.open_surface_origins.lock().unwrap().push(origin);
+        self.open_surface(plugin_id, surface_id, params).await
     }
 
     async fn surface_closed(&self, session: SurfaceSessionId) {
@@ -493,6 +509,8 @@ async fn invoke_action_opening_surface_emits_surface_opened() {
         needs_search: true,
         plugin_id: Some("demo".into()),
         params: BTreeMap::new(),
+        from_plugin_id: None,
+        from_surface_id: None,
     });
     let (sink, events) = FakeSink::new();
     let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
@@ -816,9 +834,10 @@ async fn surface_event_navigate_opens_target_and_returns_surface_opened() {
             params: [("id".into(), "42".into())].into_iter().collect(),
         },
     );
+    let source = SurfaceSessionId::new();
     coordinator
         .handle_ui(UiToHost::SurfaceEvent {
-            session_id: SurfaceSessionId::new(),
+            session_id: source,
             kind: SurfaceEventKind::Click {
                 node_id: "open".into(),
             },
@@ -832,13 +851,18 @@ async fn surface_event_navigate_opens_target_and_returns_surface_opened() {
             surface_id,
             open,
         } => {
-            assert!(from_session_id.is_some());
+            assert_eq!(*from_session_id, Some(source));
             assert_eq!(surface_id, "detail");
             assert!(!open.needs_search);
         }
         other => panic!("expected SurfaceOpened, got {other:?}"),
     }
     assert_eq!(runtime.surface_events.lock().unwrap().len(), 1);
+    assert_eq!(
+        *runtime.open_surface_origins.lock().unwrap(),
+        vec![Some(source)],
+        "导航必须把来源会话传给 open_surface_from"
+    );
 }
 
 #[tokio::test]

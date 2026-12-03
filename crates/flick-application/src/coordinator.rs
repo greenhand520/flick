@@ -367,7 +367,7 @@ impl ApplicationCoordinator {
                     }) => {
                         match self
                             .runtime
-                            .open_surface(plugin_id.as_str(), &surface_id, &params)
+                            .open_surface_from(Some(session_id), plugin_id.as_str(), &surface_id, &params)
                             .await
                         {
                             Ok(open) => self.sink.send(HostToUi::SurfaceOpened {
@@ -396,7 +396,7 @@ impl ApplicationCoordinator {
                 params,
             } => match self
                 .runtime
-                .open_surface(plugin_id.as_str(), &surface_id, &params)
+                .open_surface_from(Some(from_session_id), plugin_id.as_str(), &surface_id, &params)
                 .await
             {
                 Ok(open) => self.sink.send(HostToUi::SurfaceOpened {
