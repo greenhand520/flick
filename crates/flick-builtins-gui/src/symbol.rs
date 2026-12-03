@@ -246,9 +246,10 @@ fn card(p: &Palette) -> Div {
 
 /// 从宿主面板背景亮度推断初始主题。
 fn inferred_dark(init: &NativeSurfaceInit<'_>) -> bool {
-    let (r0, g0, b0, _) = init.style.panel_bg;
-    let lum = (0.299 * r0 as f32 + 0.587 * g0 as f32 + 0.114 * b0 as f32) / 255.0;
-    lum < 0.5
+    matches!(
+        init.theme_snapshot.mode,
+        flick_domain::ThemeMode::Dark
+    )
 }
 
 /// 生成某一 Emoji 条目的全部变体（名称, 字符）。
