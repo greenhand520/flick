@@ -258,6 +258,9 @@ fn host_to_ui_round_trips() {
         HostToUi::AutoClearChanged {
             window: std::time::Duration::from_secs(60),
         },
+        HostToUi::WindowControlsChanged {
+            style: flick_domain::WindowControlStyle::Adwaita,
+        },
         HostToUi::RecentUsed {
             items: vec![flick_domain::RecentEntry {
                 action_id: flick_domain::ActionId::from_static("demo.a"),
