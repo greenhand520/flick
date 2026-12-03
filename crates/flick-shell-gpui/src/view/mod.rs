@@ -718,7 +718,8 @@ impl Render for AppView {
             panel = panel
                 .border_1()
                 .border_color(col(ui.search_box_border))
-                .pt(px(self.metrics.padding_h))
+                // 顶部与结果到下边框使用同一 token，避免输入区离上边缘过远。
+                .pt(px(self.metrics.padding_bottom))
                 .pb(px(self.metrics.padding_h));
         }
         if has_body && self.state.view != PanelView::Search {
@@ -730,15 +731,17 @@ impl Render for AppView {
         if self.state.view == PanelView::Search {
             let search_disabled = crate::app::search_disabled(&self.state);
             let surface_identity = crate::app::surface_display(&self.state.panel);
+            // 搜索图标与输入框等高：按钮尺寸与 SVG 尺寸都取 `input_height`。
+            let search_icon_size = self.metrics.input_height;
             let icon_button = div()
                 .id("flick-search-icon")
-                .w(px(28.0))
-                .h(px(28.0))
+                .w(px(search_icon_size))
+                .h(px(search_icon_size))
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.0))
+                .rounded(px(self.metrics.radius_input))
                 .cursor_pointer()
                 .hover(|style| style.bg(col(ui.hover_bg)))
                 .on_mouse_down(
@@ -748,7 +751,7 @@ impl Render for AppView {
                         cx.stop_propagation();
                     }),
                 )
-                .child(render_svg_image(SEARCH_ICON, 20.0));
+                .child(render_svg_image(SEARCH_ICON, search_icon_size));
 
             let leading_button = match surface_identity {
                 Some((name, icon)) => {
@@ -868,7 +871,7 @@ impl Render for AppView {
             let leading_width = if self.state.panel.opened_surface().is_some() {
                 62.0
             } else {
-                28.0
+                search_icon_size
             };
             row = row.child(div().w(px(leading_width)).h(px(1.0)).flex_none());
             panel = panel.child(

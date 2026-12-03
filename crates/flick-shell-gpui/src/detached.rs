@@ -485,10 +485,12 @@ impl Render for DetachedSurfaceView {
             .w_full()
             .flex()
             .items_center()
-            // 文字、搜索框与右侧窗口按钮之间统一 8px 间距。
-            .gap(px(8.0))
-            // 与插件卡片内部留白对齐：面板左右 16px + 标题栏额外 6px。
-            .pl(px(6.0))
+            // 标题块与按钮统一 4px 间距；中间占位自动吸收剩余宽度。
+            .gap(px(4.0))
+            // 与插件卡片内部留白对齐：面板左右 16px + 标题块左外边距 12px，
+            // 让文字贴近组件左缘的同时不过分靠近窗口边框，并自然靠近右侧叉。
+            .pl(px(12.0))
+            // 卡片空白处拖动整个窗口；子控件各自 stop_propagation。
             .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move());
 
         let plugin_name = self.params.get("__flick.plugin_name").cloned();
@@ -510,6 +512,10 @@ impl Render for DetachedSurfaceView {
         } else {
             div()
                 .id("flick-detached-plugin-name")
+                // 文字块占满标题栏高度并垂直居中，避免随标题栏高度变化而上浮。
+                .h(px(title_bar_h))
+                .flex()
+                .items_center()
                 .max_w(px(160.0))
                 .flex_none()
                 .truncate()
@@ -533,12 +539,16 @@ impl Render for DetachedSurfaceView {
                 let kind: WindowControlKind = $kind;
                 let fallback: IconName = $fallback;
                 let hovered = hovered_kind == Some(kind);
+                // 关闭图标按文字字号 16px 设置；其余按钮沿用 20px。
+                let icon_size = if kind == WindowControlKind::Close { 16.0 } else { 20.0 };
                 let icon = match icon_set {
                     Some(set) => img(set.image(kind, hovered))
-                        .w(px(20.0))
-                        .h(px(20.0))
+                        .w(px(icon_size))
+                        .h(px(icon_size))
                         .into_any_element(),
-                    None => Icon::new(fallback).into_any_element(),
+                    None => Icon::new(fallback)
+                        .with_size(gpui_kit::component::Size::Size(px(icon_size)))
+                        .into_any_element(),
                 };
                 let base = div()
                     .id($id)
