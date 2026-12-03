@@ -74,8 +74,6 @@ pub struct AppView {
     widgets: HashMap<String, Entity<InputState>>,
     /// 各控件订阅的句柄，随视图存活。
     _widget_subs: Vec<Subscription>,
-    /// 偏好设置页按 `SettingKey::qualified()` 缓存的文本输入控件，切页不重建。
-    home_inputs: HashMap<String, Entity<InputState>>,
     /// 请求应用级泵打开/激活独立主页窗口。
     home_tx: mpsc::UnboundedSender<crate::HomeOpenRequest>,
     _debounce: Option<Task<()>>,
@@ -104,8 +102,6 @@ pub struct AppView {
     native: Option<(flick_domain::SurfaceSessionId, NativeSurface)>,
     /// 上一次推送给原生 Surface 的搜索文本。
     native_search: String,
-    /// 正在捕获快捷键的设置项（`SettingKey`）；`None` 表示不在捕获态。
-    capturing_accelerator: Option<flick_domain::SettingKey>,
 }
 
 /// 搜索框附带的非文本内容。
@@ -203,7 +199,7 @@ impl AppView {
             _subscriptions: vec![input_sub],
             widgets: HashMap::new(),
             _widget_subs: Vec::new(),
-            home_inputs: HashMap::new(),
+            native_search: String::new(),
             _debounce: None,
             _clipboard_import: None,
             was_visible: false,
@@ -216,8 +212,6 @@ impl AppView {
             paste_text_pending,
             native_surfaces,
             native: None,
-            native_search: String::new(),
-            capturing_accelerator: None,
         };
         // 打开即聚焦输入框，用户可直接输入。
         window.focus(&input_focus, cx);
@@ -310,33 +304,6 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // 快捷键捕获态优先：吞掉所有按键，Esc 退出不写入。
-        if let Some(key) = self.capturing_accelerator.clone() {
-            let keystroke = &event.keystroke;
-            if keystroke.key == "escape" {
-                self.capturing_accelerator = None;
-                let _ = self
-                    .host_tx
-                    .send(UiToHost::SuspendShortcuts { suspended: false });
-                cx.notify();
-                cx.stop_propagation();
-                return;
-            }
-            if let Some(normalized) = accelerator_from_keystroke(keystroke) {
-                let _ = self.host_tx.send(UiToHost::SetSetting {
-                    key,
-                    value: flick_domain::SettingValue::Accelerator(normalized),
-                });
-                self.capturing_accelerator = None;
-                // SetSetting 与恢复绑定同走 ui_cmd 队列，顺序保证「先写库、再重绑」。
-                let _ = self
-                    .host_tx
-                    .send(UiToHost::SuspendShortcuts { suspended: false });
-                cx.notify();
-            }
-            cx.stop_propagation();
-            return;
-        }
         // 统一搜索框：不可搜索的 Surface 下不接受附件操作。
         if crate::app::search_disabled(&self.state) {
             return;
