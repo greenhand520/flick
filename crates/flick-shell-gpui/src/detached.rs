@@ -502,6 +502,7 @@ mod tests {
                 body: Vec::new(),
             },
             needs_search: false,
+            search_placeholder: None,
             plugin_id: Some("demo".into()),
             surface_id: "page".into(),
             params: Default::default(),
