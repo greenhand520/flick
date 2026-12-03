@@ -63,7 +63,14 @@ impl HomeService {
     /// 目录体积统计是阻塞 IO，统一丢进 `spawn_blocking`，避免卡住 UI 工作线程。
     pub async fn snapshot(&self) -> Result<HomeSnapshot, String> {
         let catalog = self.runtime.catalog_snapshot();
-        let plugin_ids = catalog.plugin_ids();
+        let unavailable: std::collections::HashSet<String> =
+            self.runtime.unavailable_plugin_ids().await.into_iter().collect();
+        // 依赖失败的插件只出现在失败区，不参与体积统计、动作列表与条形图。
+        let plugin_ids: Vec<String> = catalog
+            .plugin_ids()
+            .into_iter()
+            .filter(|id| !unavailable.contains(id))
+            .collect();
 
         // 先把插件 id 与目录三元组收集出来，再一次性丢给阻塞线程池。
         let mut targets: Vec<(String, std::path::PathBuf, std::path::PathBuf, std::path::PathBuf)> =
@@ -167,8 +174,7 @@ impl HomeService {
                     self.dirs.runtime_root().display().to_string(),
                 ),
             ],
-            // 先给空值保证树可编译；Task 4 会改为读取运行时记录。
-            plugin_failures: Vec::new(),
+            plugin_failures: self.runtime.registration_failures(),
         })
     }
 

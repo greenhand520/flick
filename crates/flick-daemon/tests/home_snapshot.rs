@@ -676,3 +676,61 @@ async fn recent_entries_limit_is_ten() {
     assert_eq!(entries[0].action_id.as_str(), "limit.plugin.a12");
     assert!(entries.iter().all(|entry| entry.plugin_id == "limit.plugin"));
 }
+
+/// 必需依赖缺失的插件只出现在失败区，不出现在正常插件列表。
+#[tokio::test]
+async fn dependency_failed_plugin_is_only_in_failure_section() {
+    let runtime = ActionRuntime::default();
+    let manifest = PluginManifest {
+        id: "demo.dependent".into(),
+        name: "Dependent".into(),
+        author: "Flick".into(),
+        version: "1.0.0".into(),
+        kind: PluginKind::BuiltInRust,
+        keywords: vec![],
+        icon: None,
+        profile: PluginProfile::default(),
+        permissions: vec![],
+        plugin_dependencies: vec![PluginDependency {
+            plugin_id: "missing.plugin".into(),
+            requirement: DependencyRequirement::Required,
+        }],
+        settings: vec![],
+        surfaces: vec![],
+        supported_os: vec![],
+        supported_architectures: vec![],
+        needs_search: false,
+        capabilities: vec![],
+        capability_dependencies: vec![],
+    };
+    let plugin = TestPlugin {
+        manifest,
+        actions: vec![ActionDescriptor::new(
+            ActionId::new("demo.dependent.run").unwrap(),
+            "Run",
+            vec![],
+            ConcurrencyPolicy::Parallel,
+        )],
+    };
+    runtime.register_plugin(&plugin).await.unwrap();
+    runtime.resolve_dependencies().await;
+    let runtime = Arc::new(runtime);
+
+    let (_root, dirs) = temp_dirs();
+    let service = home::HomeService::new(
+        Arc::clone(&runtime),
+        InvocationService::new(Arc::new(StubPort(runtime))),
+        None,
+        dirs,
+        Arc::new(flick_data::HotkeyStore::with_path(
+            tempfile::tempdir().unwrap().path().join("hotkeys.json"),
+        )),
+        Arc::new(InMemoryUsageStore::new()),
+    );
+    let snapshot = service.snapshot().await.unwrap();
+    assert!(snapshot.plugins.is_empty());
+    assert_eq!(snapshot.plugin_failures.len(), 1);
+    assert_eq!(snapshot.plugin_failures[0].plugin_id, "demo.dependent");
+    assert_eq!(snapshot.plugin_failures[0].name, "Dependent");
+    assert!(snapshot.plugin_failures[0].summary.contains("缺少必需依赖"));
+}
