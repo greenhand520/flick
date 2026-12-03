@@ -116,6 +116,9 @@ pub struct AppState {
     pub autopaste: Duration,
     /// 最近使用列表（由 `HostToUi::RecentUsed` 覆盖）。
     pub recent: Vec<flick_domain::RecentEntry>,
+    /// 是否抑制宿主推送的最近使用列表。
+    /// 进入主页时置位，避免返回搜索页后被迟到的 `RecentUsed` 事件重新填满。
+    recent_suppressed: bool,
     /// 插件图标字节缓存，键为 manifest.icon 的原始字符串。
     pub icon_cache: HashMap<String, Option<Arc<[u8]>>>,
     /// Surface 导航返回栈；栈顶是当前 Surface 的上一帧。
@@ -133,6 +136,7 @@ impl AppState {
             show_recent: true,
             autopaste: Duration::from_secs(6),
             recent: Vec::new(),
+            recent_suppressed: false,
             icon_cache: HashMap::new(),
             surface_stack: Vec::new(),
         }
@@ -190,6 +194,7 @@ impl AppState {
             UiEvent::BackToSearch => {
                 self.view = PanelView::Search;
                 // 从主页返回搜索时不再展示「最近使用」，保持刚进入搜索的空态。
+                // 抑制标志保持置位，直到新的输入面板重新打开。
                 self.recent.clear();
                 return Vec::new();
             }
@@ -222,7 +227,7 @@ impl AppState {
             // Esc 在主页先回搜索页，再按一次才按原逻辑隐藏。
             UiEvent::EscapePressed if self.view == PanelView::Home => {
                 self.view = PanelView::Search;
-                // 与返回箭头一致：退出主页后不显示最近使用。
+                // 与返回箭头一致：退出主页后不显示最近使用，抑制标志继续保持。
                 self.recent.clear();
                 return Vec::new();
             }
@@ -238,6 +243,8 @@ impl AppState {
                 let panel_event = match host {
                     HostToUi::ShowSearchPanel { activation_token } => {
                         self.surface_error = None;
+                        // 面板重新打开视为新会话，允许再次显示最近使用。
+                        self.recent_suppressed = false;
                         PanelEvent::Show { activation_token }
                     }
                     HostToUi::ShowHome { tab } => {
@@ -405,6 +412,10 @@ impl AppState {
                         return Vec::new();
                     }
                     HostToUi::RecentUsed { items } => {
+                        // 从主页返回后的迟到推送必须丢弃，否则清空的列表会被重新填满。
+                        if self.recent_suppressed {
+                            return Vec::new();
+                        }
                         for item in &items {
                             if let Some(icon) = &item.plugin_icon {
                                 self.icon_cache
@@ -421,10 +432,13 @@ impl AppState {
             }
             UiEvent::InputChanged(text) => {
                 self.surface_error = None;
+                // 用户重新开始输入，解除主页返回后的最近使用抑制。
+                self.recent_suppressed = false;
                 self.apply_panel_event(PanelEvent::InputChanged(text))
             }
             UiEvent::InputCaptured(snapshot) => {
                 self.surface_error = None;
+                self.recent_suppressed = false;
                 self.apply_panel_event(PanelEvent::InputCaptured(snapshot))
             }
             UiEvent::Submitted => self.apply_panel_event(PanelEvent::Submitted),
@@ -508,6 +522,7 @@ impl AppState {
             self.home.page = page;
             self.home.scroll = 0.0;
             self.home.error = None;
+            self.recent_suppressed = true;
             return Vec::new();
         }
         if self.view == PanelView::Home && self.home.page == page {
@@ -522,6 +537,7 @@ impl AppState {
         self.home.page = page;
         self.home.scroll = 0.0;
         self.home.error = None;
+        self.recent_suppressed = true;
         let request_id = self.home.next_request_id();
         vec![Effect::Send(UiToHost::HomeRequest { request_id })]
     }
@@ -701,6 +717,18 @@ mod tests {
             schema_version: flick_domain::SURFACE_SCHEMA_VERSION,
             title: Some(title.into()),
             body: Vec::new(),
+        }
+    }
+
+    /// 构造一条「最近使用」记录用于抑制逻辑测试。
+    fn test_recent_entry() -> flick_domain::RecentEntry {
+        flick_domain::RecentEntry {
+            action_id: ActionId::from_static("demo.action"),
+            title: "Demo".into(),
+            plugin_id: "demo".into(),
+            plugin_name: "Demo".into(),
+            plugin_icon: None,
+            used_at_secs: 1,
         }
     }
 
@@ -1149,6 +1177,47 @@ mod tests {
             effects.as_slice(),
             [Effect::Send(UiToHost::HomeRequest { request_id: 1 })]
         ));
+    }
+
+    /// 从主页返回后，迟到的 `RecentUsed` 事件不得重新填满最近使用。
+    #[test]
+    fn recent_used_after_home_is_suppressed() {
+        let mut s = state();
+        s.panel.visible = true;
+        s.update(UiEvent::OpenHome);
+        s.update(UiEvent::BackToSearch);
+        s.update(UiEvent::Host(HostToUi::RecentUsed {
+            items: vec![test_recent_entry()],
+        }));
+        assert!(s.recent.is_empty());
+    }
+
+    /// 用户重新开始输入后，最近使用抑制解除。
+    #[test]
+    fn input_clears_recent_suppression() {
+        let mut s = state();
+        s.panel.visible = true;
+        s.update(UiEvent::OpenHome);
+        s.update(UiEvent::InputChanged("git".into()));
+        s.update(UiEvent::Host(HostToUi::RecentUsed {
+            items: vec![test_recent_entry()],
+        }));
+        assert_eq!(s.recent.len(), 1);
+    }
+
+    /// 面板重新打开后，最近使用抑制解除。
+    #[test]
+    fn show_panel_clears_recent_suppression() {
+        let mut s = state();
+        s.panel.visible = true;
+        s.update(UiEvent::OpenHome);
+        s.update(UiEvent::Host(HostToUi::ShowSearchPanel {
+            activation_token: None,
+        }));
+        s.update(UiEvent::Host(HostToUi::RecentUsed {
+            items: vec![test_recent_entry()],
+        }));
+        assert_eq!(s.recent.len(), 1);
     }
 
     /// 主页条目执行后必须登记 `active_invocation`，否则完成结果会被

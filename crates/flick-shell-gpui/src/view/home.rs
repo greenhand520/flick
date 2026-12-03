@@ -11,6 +11,9 @@ impl AppView {
             .id("flick-home")
             .w_full()
             .flex_1()
+            // flex 子项默认 min-height:auto 会被内容撑高，导致主页高度超过面板
+            // 且内部滚动区拿不到确定高度；归零后由面板固定高度约束滚动链。
+            .min_h(px(0.0))
             .flex()
             .flex_row()
             .gap(px(12.0))
@@ -152,6 +155,7 @@ impl AppView {
             .id("flick-home-content")
             .flex_1()
             .min_w(px(0.0))
+            .min_h(px(0.0))
             .h_full()
             .flex()
             .flex_col()
