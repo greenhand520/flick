@@ -32,9 +32,9 @@ impl AppView {
         for (index, page) in HomePage::all().into_iter().enumerate() {
             let selected = self.state.home.page == page;
             let (bg, fg) = if selected {
-                (ui.selected_bg, ui.selected_fg)
+                (ui.nav_selected, ui.text)
             } else {
-                ((0, 0, 0, 0), ui.text)
+                (ui.panel_bg, ui.text)
             };
             let mut row = div()
                 .id(("flick-home-nav-row", index))
@@ -44,7 +44,7 @@ impl AppView {
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .rounded(px(BUTTON_RADIUS))
+                .rounded(px(self.metrics.radius_card))
                 .cursor_pointer()
                 .bg(col(bg))
                 .text_color(col(fg))
