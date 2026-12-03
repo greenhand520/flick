@@ -85,10 +85,12 @@ async fn action_id_equal_to_plugin_id_is_recorded_and_skipped() {
         a: vec![spec("demo.plugin")],
     };
     assert!(runtime.register_plugin(&plugin).await.is_err());
-    assert!(!runtime
-        .registered_plugin_ids()
-        .await
-        .contains(&"demo.plugin".to_string()));
+    assert!(
+        !runtime
+            .registered_plugin_ids()
+            .await
+            .contains(&"demo.plugin".to_string())
+    );
     let failures = runtime.registration_failures();
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[0].plugin_id, "demo.plugin");
@@ -110,13 +112,17 @@ async fn duplicate_plugin_id_is_recorded() {
         a: vec![spec("demo.plugin.other")],
     };
     assert!(runtime.register_plugin(&second).await.is_err());
-    assert!(runtime.registration_failures()[0]
-        .summary
-        .contains("插件 id 已被占用"));
-    assert!(runtime
-        .registered_plugin_ids()
-        .await
-        .contains(&"demo.plugin".to_string()));
+    assert!(
+        runtime.registration_failures()[0]
+            .summary
+            .contains("插件 id 已被占用")
+    );
+    assert!(
+        runtime
+            .registered_plugin_ids()
+            .await
+            .contains(&"demo.plugin".to_string())
+    );
 }
 
 #[tokio::test]
