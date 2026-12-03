@@ -85,7 +85,9 @@ impl RuntimePort for RuntimeAdapter {
         surface_id: &str,
         params: &std::collections::BTreeMap<String, String>,
     ) -> Result<SurfaceOpen, String> {
-        self.runtime.open_surface(plugin_id, surface_id, params).await
+        self.runtime
+            .open_surface(plugin_id, surface_id, params)
+            .await
     }
     async fn open_surface_from(
         &self,
@@ -381,10 +383,9 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                 // 设置系统不可用时跳过，仅本次生效。
                 if let Some(service) = &self.settings {
                     let key = toggle_search_setting_key();
-                    if let Err(error) = service.set(
-                        &key,
-                        SettingValue::Accelerator(preferred_trigger.clone()),
-                    ) {
+                    if let Err(error) =
+                        service.set(&key, SettingValue::Accelerator(preferred_trigger.clone()))
+                    {
                         warn!(%error, "failed to persist toggle-search shortcut");
                         return IpcResult::Error {
                             code: IpcErrorCode::InvalidInput,
@@ -429,14 +430,8 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                 }
             }
             IpcCommand::Search { query } => {
-                let snapshot = SearchInputSnapshot::text(
-                    query,
-                    InputSource::Manual,
-                );
-                let context = InputContext::from_snapshot(
-                    QueryGeneration::INITIAL,
-                    &snapshot,
-                );
+                let snapshot = SearchInputSnapshot::text(query, InputSource::Manual);
+                let context = InputContext::from_snapshot(QueryGeneration::INITIAL, &snapshot);
                 let mut results = self.runtime.search_plugins(&context).await;
                 let routes = self.runtime.route_input(&context).await;
                 results.extend(routes.iter().map(flick_search::project_route_item));
@@ -972,7 +967,9 @@ fn portal_snapshot_value(snapshot: &PortalSnapshot) -> serde_json::Value {
 fn action_outcome_to_ipc(outcome: ActionOutcome) -> IpcResult {
     match outcome {
         ActionOutcome::Data(val) => IpcResult::Ok(val),
-        ActionOutcome::Notice { message } => IpcResult::Ok(serde_json::json!({ "notice": message })),
+        ActionOutcome::Notice { message } => {
+            IpcResult::Ok(serde_json::json!({ "notice": message }))
+        }
         ActionOutcome::Error(err) => {
             let code = match &err {
                 ActionError::UnknownAction { .. } => IpcErrorCode::ActionNotFound,
@@ -1194,7 +1191,7 @@ pub async fn run_headless(socket_path: PathBuf) -> Result<(), String> {
     info!("Starting in headless mode");
 
     let lifecycle = DaemonLifecycle::new();
-    let headless = HeadlessRuntime::new().await;
+    let headless = HeadlessRuntime::new().await?;
     let runtime = headless.runtime;
 
     let (host_event_tx, host_event_rx) = mpsc::unbounded_channel::<HostToUi>();
@@ -1427,7 +1424,9 @@ pub fn autopaste_window(service: &SettingsService) -> Duration {
 pub fn autoclear_window(service: &SettingsService) -> Duration {
     let key = SettingKey::new(SettingNamespace::Core, "search.autoclear_minutes");
     match service.resolved(&key) {
-        Ok(SettingValue::Integer(minutes)) if minutes >= 0 => Duration::from_secs(minutes as u64 * 60),
+        Ok(SettingValue::Integer(minutes)) if minutes >= 0 => {
+            Duration::from_secs(minutes as u64 * 60)
+        }
         _ => Duration::from_secs(60),
     }
 }
@@ -1484,7 +1483,9 @@ pub(crate) async fn apply_toggle_shortcut(
             return;
         }
     }
-    let bindings = hotkeys.map(|service| service.bindings()).unwrap_or_default();
+    let bindings = hotkeys
+        .map(|service| service.bindings())
+        .unwrap_or_default();
     let specs = shortcut_specs(&bindings, &desired);
     match portal.bind_all(specs).await {
         Ok(bound) => {
@@ -1615,9 +1616,7 @@ mod init_settings_tests {
 
         // 最近使用开关 → SettingsChanged(core) 之后跟 ShowRecentChanged。
         let recent_key = SettingKey::new(SettingNamespace::Core, "search.show_recent");
-        service
-            .set(&recent_key, SettingValue::Bool(false))
-            .unwrap();
+        service.set(&recent_key, SettingValue::Bool(false)).unwrap();
         match rx.recv().await {
             Some(HostToUi::SettingsChanged { namespace }) => assert_eq!(namespace, "core"),
             other => panic!("Expected SettingsChanged, actually {other:?}"),

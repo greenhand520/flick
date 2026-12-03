@@ -16,7 +16,7 @@ use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
 /// 把 tokio 的取消令牌适配为领域层的取消句柄。
-struct TokioCancellation(tokio_util::sync::CancellationToken);
+struct TokioCancellation(CancellationToken);
 
 #[async_trait::async_trait]
 impl flick_domain::Cancellation for TokioCancellation {
@@ -184,8 +184,7 @@ pub struct ActionRuntime {
     /// 宿主当前主题；新建插件上下文时复制。
     theme: std::sync::RwLock<flick_domain::ThemeMode>,
     /// 可选插件数据存储；注入后每个上下文都会携带。
-    plugin_data:
-        std::sync::RwLock<Option<std::sync::Arc<dyn flick_domain::plugin_data::PluginDataStore>>>,
+    plugin_data: std::sync::RwLock<Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>>,
 }
 
 /// 一次动作调用所需的最小运行时上下文。
@@ -211,7 +210,7 @@ struct InvocationCore {
     /// 宿主当前主题快照。
     theme: flick_domain::ThemeMode,
     /// 插件数据存储快照。
-    plugin_data: Option<std::sync::Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
+    plugin_data: Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
 }
 
 impl ActionRuntime {
@@ -269,7 +268,7 @@ impl ActionRuntime {
     /// 注入插件数据存储；随后新建的插件上下文都会携带它。
     pub fn set_plugin_data_store(
         &self,
-        store: std::sync::Arc<dyn flick_domain::plugin_data::PluginDataStore>,
+        store: Arc<dyn flick_domain::plugin_data::PluginDataStore>,
     ) {
         if let Ok(mut slot) = self.plugin_data.write() {
             *slot = Some(store);
@@ -277,9 +276,7 @@ impl ActionRuntime {
     }
 
     /// 读取当前插件数据存储。
-    pub fn plugin_data_store(
-        &self,
-    ) -> Option<std::sync::Arc<dyn flick_domain::plugin_data::PluginDataStore>> {
+    pub fn plugin_data_store(&self) -> Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>> {
         self.plugin_data.read().ok().and_then(|slot| slot.clone())
     }
 
@@ -394,7 +391,7 @@ impl ActionRuntime {
         plugin: &dyn Plugin,
     ) -> Result<(), PluginRegistrationError> {
         let mut registry = self.registry.write().await;
-        let result = registry.register_plugin_with_kind(plugin, Some(flick_domain::PluginKind::ExtRust));
+        let result = registry.register_plugin_with_kind(plugin, flick_domain::PluginKind::ExtRust);
         self.refresh_catalog(&registry);
         result
     }
@@ -613,7 +610,7 @@ impl ActionRuntime {
             };
             let Some(plugin_id) = plugin_id else {
                 return flick_domain::InvokeOutcome::Completed(ActionOutcome::Error(
-                    flick_domain::ActionError::UnknownSurface {
+                    ActionError::UnknownSurface {
                         plugin_id: String::new(),
                         surface_id,
                     },
@@ -622,7 +619,7 @@ impl ActionRuntime {
             return match self.open_surface(&plugin_id, &surface_id, &params).await {
                 Ok(open) => flick_domain::InvokeOutcome::SurfaceOpened(open),
                 Err(_) => flick_domain::InvokeOutcome::Completed(ActionOutcome::Error(
-                    flick_domain::ActionError::UnknownSurface {
+                    ActionError::UnknownSurface {
                         plugin_id,
                         surface_id,
                     },
@@ -650,8 +647,7 @@ impl ActionRuntime {
                 .ok_or_else(|| CapabilityError::UnknownCapability {
                     id: request.capability.to_string(),
                 })?;
-            let declared = registry
-                .capability_dependency(caller_plugin_id, &request.capability);
+            let declared = registry.capability_dependency(caller_plugin_id, &request.capability);
             if declared.is_none() {
                 return Err(CapabilityError::NotDeclared {
                     caller: caller_plugin_id.to_string(),
@@ -712,7 +708,7 @@ impl ActionRuntime {
     /// `origin` 是来源会话 id；来源已不存在时按顶层打开处理（来源字段为 `None`）。
     pub async fn open_surface_from(
         &self,
-        origin: Option<flick_domain::SurfaceSessionId>,
+        origin: Option<SurfaceSessionId>,
         plugin_id: &str,
         surface_id: &str,
         params: &std::collections::BTreeMap<String, String>,
@@ -755,7 +751,7 @@ impl ActionRuntime {
             let display_icon = manifest.and_then(|m| m.icon.clone());
             (plugin_id, handler, needs_search, display_name, display_icon)
         };
-        let session_id = flick_domain::SurfaceSessionId::new();
+        let session_id = SurfaceSessionId::new();
         let mut effective_params = params.clone();
         if let Some(name) = display_name {
             effective_params.insert("__flick.plugin_name".into(), name);
@@ -1022,10 +1018,7 @@ impl ActionRuntime {
     ///
     /// 两行都是普通 Action 目标（输入为插件 id），复用已有的
     /// Action → `OpenSurface` 通路，不需要额外的 Surface 打开接口。
-    pub async fn search_plugins(
-        &self,
-        context: &flick_domain::InputContext,
-    ) -> Vec<flick_domain::SearchResult> {
+    pub async fn search_plugins(&self, context: &InputContext) -> Vec<flick_domain::SearchResult> {
         let matches = self.registry.read().await.search_plugins(context);
         let mut plugin_results: Vec<flick_domain::SearchResult> = matches
             .into_iter()
@@ -1038,13 +1031,14 @@ impl ActionRuntime {
                         flick_domain::IconRef::Path(value.to_string())
                     }
                 });
-                let highlight = plugin.matched_range.map(|(start, end)| {
-                    flick_domain::SearchHighlight {
-                        field: plugin.matched_field,
-                        start,
-                        end,
-                    }
-                });
+                let highlight =
+                    plugin
+                        .matched_range
+                        .map(|(start, end)| flick_domain::SearchHighlight {
+                            field: plugin.matched_field,
+                            start,
+                            end,
+                        });
                 [
                     flick_domain::SearchResult {
                         id: format!("plugin:{plugin_id}:open"),
@@ -1104,8 +1098,14 @@ impl ActionRuntime {
         providers.sort_by(|a, b| {
             let a = a.descriptor();
             let b = b.descriptor();
-            let rank_a = u8::from(!matches!(a.result_view, flick_domain::SearchResultView::Grid));
-            let rank_b = u8::from(!matches!(b.result_view, flick_domain::SearchResultView::Grid));
+            let rank_a = u8::from(!matches!(
+                a.result_view,
+                flick_domain::SearchResultView::Grid
+            ));
+            let rank_b = u8::from(!matches!(
+                b.result_view,
+                flick_domain::SearchResultView::Grid
+            ));
             rank_a.cmp(&rank_b).then_with(|| a.id.cmp(&b.id))
         });
         if !providers.is_empty() {
@@ -1156,7 +1156,6 @@ impl ActionRuntime {
         }
         plugin_results
     }
-
 }
 
 impl Default for ActionRuntime {
@@ -1299,11 +1298,10 @@ mod active_guard_tests {
                 supported_os: vec![],
                 supported_architectures: vec![],
                 needs_search: true,
-            
+
                 capabilities: vec![],
                 capability_dependencies: vec![],
             }
-
         }
 
         fn actions(&self) -> Vec<ActionSpec> {
@@ -1400,11 +1398,10 @@ mod path_input_tests {
                 supported_os: vec![],
                 supported_architectures: vec![],
                 needs_search: false,
-            
+
                 capabilities: vec![],
                 capability_dependencies: vec![],
             }
-
         }
 
         fn actions(&self) -> Vec<ActionSpec> {
@@ -1615,9 +1612,9 @@ mod concurrency_tests {
     }
 
     /// 断言结果为 `Completed` 并取出内部 `ActionOutcome`。
-    fn completed(outcome: flick_domain::InvokeOutcome) -> ActionOutcome {
+    fn completed(outcome: InvokeOutcome) -> ActionOutcome {
         match outcome {
-            flick_domain::InvokeOutcome::Completed(outcome) => outcome,
+            InvokeOutcome::Completed(outcome) => outcome,
             other => panic!("expected Completed, got {other:?}"),
         }
     }
@@ -1841,7 +1838,6 @@ mod concurrency_tests {
     }
 }
 
-
 #[cfg(test)]
 mod plugin_data_store_tests {
     use super::*;
@@ -1882,7 +1878,11 @@ mod plugin_data_store_tests {
                 .is_some())
         }
 
-        fn list(&self, plugin_id: &str, prefix: &str) -> Result<Vec<(String, Value)>, PluginDataError> {
+        fn list(
+            &self,
+            plugin_id: &str,
+            prefix: &str,
+        ) -> Result<Vec<(String, Value)>, PluginDataError> {
             Ok(self
                 .values
                 .lock()

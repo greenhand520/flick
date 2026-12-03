@@ -143,8 +143,9 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                             flick_adapters_linux::session::toggle_search_preferred_trigger()
                                 .to_string()
                         }),
-                    None => flick_adapters_linux::session::toggle_search_preferred_trigger()
-                        .to_string(),
+                    None => {
+                        flick_adapters_linux::session::toggle_search_preferred_trigger().to_string()
+                    }
                 },
             };
             crate::bootstrap::apply_toggle_shortcut(
@@ -206,9 +207,16 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                     Arc::new(flick_adapters_linux::host_info::collect_host_info()),
                     paths,
                 ));
-                flick_builtins::register_builtin(&runtime)
-                    .await
-                    .expect("register builtin plugins");
+                if let Err(error) = flick_builtins::register_builtin(&runtime).await {
+                    let message = format!("register builtin plugins: {error:?}");
+                    tracing::error!(?error, "failed to register builtin plugins; refusing to start");
+                    *background_error_for_thread
+                        .lock()
+                        .expect("background error mutex poisoned") = Some(message);
+                    lifecycle.request_shutdown(ShutdownReason::StartupFailed);
+                    let _ = host_event_tx.send(HostToUi::Shutdown);
+                    return;
+                }
                 // 外部插件（cargo xtask plugins sync 生成的桥接 crate）。
                 let external = flick_plugin_register::register_all(&runtime).await;
                 if external > 0 {
