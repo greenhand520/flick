@@ -48,6 +48,21 @@ impl AppView {
         }
     }
 
+    /// 结果小节标题行（11px 弱化文字）。
+    pub(crate) fn render_section_header(&self, title: &str, ui: &theme::UiTheme) -> AnyElement {
+        div()
+            .w_full()
+            .h(px(crate::search_layout::SECTION_HEADER_HEIGHT))
+            .flex()
+            .items_center()
+            .child(
+                Label::new(title.to_string())
+                    .text_size(px(11.0))
+                    .text_color(col(ui.text_muted)),
+            )
+            .into_any_element()
+    }
+
     pub(crate) fn render_result_grid(
         &self,
         section: &crate::search_layout::ResultSection,
@@ -270,7 +285,11 @@ impl AppView {
         ui: &theme::UiTheme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !crate::app::recent_section_visible(&self.state) {
+        if !crate::app::recent_section_visible(
+            &self.state.panel,
+            self.state.show_recent,
+            &self.state.recent,
+        ) {
             return None;
         }
         let size = crate::search_layout::recent_tile_size(&self.metrics);

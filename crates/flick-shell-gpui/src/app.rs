@@ -1,7 +1,6 @@
 //! 纯逻辑更新层：把 UI/宿主事件归约为面板事件，并计算窗口尺寸。
 //! 不依赖任何 UI 框架，可直接单测。
 
-use crate::home::{HomePage, HomeState, PanelView, home_height};
 use crate::theme::Metrics;
 use flick_application::presenter::{PanelAction, PanelEvent, PanelState};
 use flick_domain::{
@@ -36,16 +35,8 @@ pub enum UiEvent {
     WindowClosed,
     ToggleTheme,
     DetachRequested,
-    /// 点搜索框左图标进入主页（仅在查询为空时生效）。
+    /// 点搜索框左图标：请求打开独立主页窗口。
     OpenHome,
-    /// 主页返回箭头：回到搜索视图，不关闭面板。
-    BackToSearch,
-    /// 切换主页左侧导航的页面。
-    SelectHomePage(HomePage),
-    /// 节流窗口到期后重拉主页快照。
-    RefreshHome,
-    /// 从主页条目直接执行动作（不走候选身份校验）。
-    InvokeHomeAction(flick_domain::ActionId),
 }
 
 /// 把一个自带会话的 Surface 分离为独立窗口所需的负载。
@@ -78,10 +69,8 @@ pub enum Effect {
     },
     Quit,
     Detach(DetachPayload),
-    /// 延迟 `delay_ms` 后重拉主页快照（设置变更的 200ms 节流）。
-    HomeRefresh {
-        delay_ms: u64,
-    },
+    /// 请求打开（或激活）独立主页窗口并切到指定页签。
+    OpenHome(flick_domain::HomeTab),
 }
 
 /// 一层 Surface 历史帧；返回时恢复该帧已打开的 Surface 与查询文本。
@@ -106,19 +95,12 @@ pub struct AppState {
     pub theme: flick_domain::theme::ThemeSnapshot,
     /// 最近一次 Surface 交互失败的错误消息（面板会话内展示）。
     pub surface_error: Option<String>,
-    /// 当前面板视图（搜索 / 主页）。
-    pub view: PanelView,
-    /// 主页视图状态。
-    pub home: HomeState,
     /// 是否显示「最近使用」一行（`core.search.show_recent`）。
     pub show_recent: bool,
     /// 自动粘贴窗口（`core.search.autopaste_secs`）；`Duration::ZERO` 表示关闭。
     pub autopaste: Duration,
     /// 最近使用列表（由 `HostToUi::RecentUsed` 覆盖）。
     pub recent: Vec<flick_domain::RecentEntry>,
-    /// 是否抑制宿主推送的最近使用列表。
-    /// 进入主页时置位，避免返回搜索页后被迟到的 `RecentUsed` 事件重新填满。
-    recent_suppressed: bool,
     /// 插件图标字节缓存，键为 manifest.icon 的原始字符串。
     pub icon_cache: HashMap<String, Option<Arc<[u8]>>>,
     /// Surface 导航返回栈；栈顶是当前 Surface 的上一帧。
@@ -131,12 +113,9 @@ impl AppState {
             panel: PanelState::new(),
             theme,
             surface_error: None,
-            view: PanelView::Search,
-            home: HomeState::new(),
             show_recent: true,
             autopaste: Duration::from_secs(6),
             recent: Vec::new(),
-            recent_suppressed: false,
             icon_cache: HashMap::new(),
             surface_stack: Vec::new(),
         }
@@ -188,52 +167,9 @@ impl AppState {
 
     /// 应用一条事件，返回视图层需执行的效果。
     pub fn update(&mut self, event: UiEvent) -> Vec<Effect> {
-        // 主页相关事件只在面板可见时生效；未命中的事件继续走原有归约。
-        let event = match event {
-            UiEvent::OpenHome => return self.open_home(),
-            UiEvent::BackToSearch => {
-                self.view = PanelView::Search;
-                // 从主页返回搜索时不再展示「最近使用」，保持刚进入搜索的空态。
-                // 抑制标志保持置位，直到新的输入面板重新打开。
-                self.recent.clear();
-                return Vec::new();
-            }
-            UiEvent::SelectHomePage(page) => {
-                self.home.page = page;
-                self.home.scroll = 0.0;
-                return Vec::new();
-            }
-            UiEvent::RefreshHome => {
-                if self.view != PanelView::Home {
-                    return Vec::new();
-                }
-                // 节流窗口到期才真正重拉，并立刻记下时间戳，
-                // 避免连续的 `SettingsChanged` 每次都发请求。
-                self.home.last_refresh = Some(Instant::now());
-                let request_id = self.home.next_request_id();
-                return vec![Effect::Send(UiToHost::HomeRequest { request_id })];
-            }
-            // 主页条目直接执行：主页没有查询代次，因此走独立消息而不是 `Invoke`。
-            // 仍要登记 `active_invocation`，否则 presenter 会把完成结果当成过期调用丢弃。
-            UiEvent::InvokeHomeAction(action_id) => {
-                let invocation_id = flick_domain::InvocationId::new();
-                self.panel.active_invocation = Some(invocation_id);
-                return vec![Effect::Send(UiToHost::InvokeAction {
-                    invocation_id,
-                    action_id,
-                    input: flick_domain::ActionInput::none(),
-                })];
-            }
-            // Esc 在主页先回搜索页，再按一次才按原逻辑隐藏。
-            UiEvent::EscapePressed if self.view == PanelView::Home => {
-                self.view = PanelView::Search;
-                // 与返回箭头一致：退出主页后不显示最近使用，抑制标志继续保持。
-                self.recent.clear();
-                return Vec::new();
-            }
-            other => other,
-        };
         match event {
+            // 主页入口只负责发「打开主页窗口」效果，真正的窗口由应用泵创建。
+            UiEvent::OpenHome => return vec![Effect::OpenHome(flick_domain::HomeTab::Overview)],
             UiEvent::ToggleTheme => {
                 self.theme = self.theme.toggled();
                 Vec::new()
@@ -243,21 +179,10 @@ impl AppState {
                 let panel_event = match host {
                     HostToUi::ShowSearchPanel { activation_token } => {
                         self.surface_error = None;
-                        // 面板重新打开视为新会话，允许再次显示最近使用。
-                        self.recent_suppressed = false;
                         PanelEvent::Show { activation_token }
                     }
-                    HostToUi::ShowHome { tab } => {
-                        // 托盘「主页」「设置」：先让面板可见，再切到目标页。
-                        // 顺序不能反 —— `enter_home` 只有在可见状态下才会发快照
-                        // 请求；窗口尚未创建时也靠这一步一次到位。
-                        self.surface_error = None;
-                        let mut effects = self.apply_panel_event(PanelEvent::Show {
-                            activation_token: None,
-                        });
-                        effects.extend(self.enter_home(tab.into()));
-                        return effects;
-                    }
+                    // 托盘「主页」「设置」：由应用泵创建独立主页窗口，面板层忽略。
+                    HostToUi::ShowHome { .. } => return Vec::new(),
                     HostToUi::HideSearchPanel => PanelEvent::Hide,
                     HostToUi::Routes { generation, items } => {
                         PanelEvent::Routes { generation, items }
@@ -277,18 +202,6 @@ impl AppState {
                                     .or_insert_with(|| plugin_icon_bytes(icon));
                             }
                         }
-                        // 主页执行的动作若产生了要展示的结果（Surface / 缺参），
-                        // 必须切回搜索视图，否则结果落在主页背后看不见。
-                        if self.view == PanelView::Home
-                            && matches!(
-                                outcome,
-                                ActionOutcome::OpenSurface { .. }
-                                    | ActionOutcome::NeedsInput { .. }
-                            )
-                        {
-                            self.view = PanelView::Search;
-                            self.home.scroll = 0.0;
-                        }
                         PanelEvent::InvocationCompleted {
                             invocation_id,
                             outcome,
@@ -302,10 +215,8 @@ impl AppState {
                         if let Some(from) = from_session_id {
                             self.push_surface_frame(from, open);
                         } else {
-                            // 搜索面板/主页直接打开：清空旧栈并统一走 restore_surface。
+                            // 搜索面板直接打开：清空旧栈并统一走 restore_surface。
                             self.surface_stack.clear();
-                            self.view = PanelView::Search;
-                            self.home.scroll = 0.0;
                             let needs_search = open.needs_search;
                             self.panel.restore_surface(
                                 open,
@@ -361,43 +272,13 @@ impl AppState {
                     HostToUi::ThemeImportResult { .. } => return Vec::new(),
                     // 窗口控制按钮风格由 lib.rs 的事件泵直接广播到独立窗。
                     HostToUi::WindowControlsChanged { .. } => return Vec::new(),
+                    // 主页窗口事件（快照/设置）：由应用泵路由到独立主页窗口。
+                    HostToUi::HomeSnapshot { .. }
+                    | HostToUi::HomeSnapshotFailed { .. }
+                    | HostToUi::SettingsChanged { .. } => return Vec::new(),
                     HostToUi::ResultLimitChanged { limit } => {
                         self.panel.set_result_limit(limit);
                         return Vec::new();
-                    }
-                    // 主页消息：快照与失败按请求序号过滤，设置变更走节流重拉。
-                    HostToUi::HomeSnapshot {
-                        request_id,
-                        snapshot,
-                    } => {
-                        // 只接受不早于当前序号的响应，避免慢请求覆盖新结果。
-                        if request_id < self.home.request_id {
-                            return Vec::new();
-                        }
-                        self.home.snapshot = Some(snapshot);
-                        self.home.error = None;
-                        return Vec::new();
-                    }
-                    HostToUi::HomeSnapshotFailed {
-                        request_id,
-                        message,
-                    } => {
-                        if request_id < self.home.request_id {
-                            return Vec::new();
-                        }
-                        self.home.error = Some(message);
-                        return Vec::new();
-                    }
-                    HostToUi::SettingsChanged { .. } => {
-                        if self.view != PanelView::Home {
-                            return Vec::new();
-                        }
-                        let now = Instant::now();
-                        let delay_ms = self.home.refresh_delay_ms(now);
-                        if delay_ms == 0 {
-                            self.home.last_refresh = Some(now);
-                        }
-                        return vec![Effect::HomeRefresh { delay_ms }];
                     }
                     HostToUi::ShowRecentChanged { enabled } => {
                         self.show_recent = enabled;
@@ -412,10 +293,6 @@ impl AppState {
                         return Vec::new();
                     }
                     HostToUi::RecentUsed { items } => {
-                        // 从主页返回后的迟到推送必须丢弃，否则清空的列表会被重新填满。
-                        if self.recent_suppressed {
-                            return Vec::new();
-                        }
                         for item in &items {
                             if let Some(icon) = &item.plugin_icon {
                                 self.icon_cache
@@ -432,13 +309,10 @@ impl AppState {
             }
             UiEvent::InputChanged(text) => {
                 self.surface_error = None;
-                // 用户重新开始输入，解除主页返回后的最近使用抑制。
-                self.recent_suppressed = false;
                 self.apply_panel_event(PanelEvent::InputChanged(text))
             }
             UiEvent::InputCaptured(snapshot) => {
                 self.surface_error = None;
-                self.recent_suppressed = false;
                 self.apply_panel_event(PanelEvent::InputCaptured(snapshot))
             }
             UiEvent::Submitted => self.apply_panel_event(PanelEvent::Submitted),
@@ -494,52 +368,7 @@ impl AppState {
                 }
                 Vec::new()
             }
-            // 主页事件已在函数开头的预匹配里处理完毕。
-            UiEvent::OpenHome
-            | UiEvent::BackToSearch
-            | UiEvent::SelectHomePage(_)
-            | UiEvent::RefreshHome
-            | UiEvent::InvokeHomeAction(_) => Vec::new(),
         }
-    }
-
-    /// 进入主页的概览页；同时发一次快照请求。
-    ///
-    /// 输入框里有文字时也允许进入：主页与搜索是并列视图，不是「空查询才可用」
-    /// 的附属页面。进入前清空查询与附件，回到搜索视图时是干净的初始态。
-    pub fn open_home(&mut self) -> Vec<Effect> {
-        self.enter_home(HomePage::Overview)
-    }
-
-    /// 进入主页并切到指定页。
-    ///
-    /// 面板不可见时也照常切视图：托盘菜单可能在窗口尚未创建时就要求「打开主页」，
-    /// 窗口随后的首次渲染会直接落在目标页上。
-    pub fn enter_home(&mut self, page: HomePage) -> Vec<Effect> {
-        if !self.panel.visible {
-            // 不可见时仍先切视图，等 `Show` 事件到达后按此视图渲染。
-            self.view = PanelView::Home;
-            self.home.page = page;
-            self.home.scroll = 0.0;
-            self.home.error = None;
-            self.recent_suppressed = true;
-            return Vec::new();
-        }
-        if self.view == PanelView::Home && self.home.page == page {
-            return Vec::new();
-        }
-        // 清空查询与附件：主页不显示搜索框，残留的输入会污染返回搜索后的状态。
-        self.panel.query.clear();
-        self.panel.pending_query.clear();
-        self.panel.input =
-            SearchInputSnapshot::text(String::new(), flick_domain::InputSource::Manual);
-        self.view = PanelView::Home;
-        self.home.page = page;
-        self.home.scroll = 0.0;
-        self.home.error = None;
-        self.recent_suppressed = true;
-        let request_id = self.home.next_request_id();
-        vec![Effect::Send(UiToHost::HomeRequest { request_id })]
     }
 
     fn apply_panel_event(&mut self, event: PanelEvent) -> Vec<Effect> {
@@ -636,18 +465,21 @@ pub(crate) fn attachment_height(panel: &PanelState) -> f32 {
 /// 当前是否应渲染「最近使用」小节。
 ///
 /// 查询为空、开关打开、列表非空且当前没有结果/Surface 时显示。
-pub fn recent_section_visible(state: &AppState) -> bool {
-    state.view == PanelView::Search
-        && state.show_recent
-        && !state.recent.is_empty()
-        && active_surface(&state.panel).is_none()
-        && state.panel.routes.is_empty()
-        && state.panel.last_outcome.is_none()
+pub fn recent_section_visible(
+    panel: &PanelState,
+    show_recent: bool,
+    recent: &[flick_domain::RecentEntry],
+) -> bool {
+    show_recent
+        && !recent.is_empty()
+        && active_surface(panel).is_none()
+        && panel.routes.is_empty()
+        && panel.last_outcome.is_none()
 }
 
 /// 由内容计算逻辑窗口尺寸（宽, 高）。
 ///
-/// 用 `None` 的视口上限时退回 `panel_max_height`，供旧测试与 Surface/主页路径使用。
+/// 用 `None` 的视口上限时退回 `panel_max_height`，供旧测试与 Surface 路径使用。
 pub fn desired_size(state: &AppState, m: &Metrics) -> (f32, f32) {
     desired_size_with_limit(state, m, None)
 }
@@ -658,9 +490,6 @@ pub fn desired_size_with_limit(
     m: &Metrics,
     search_max: Option<f32>,
 ) -> (f32, f32) {
-    if state.view == PanelView::Home {
-        return (m.width, home_height(m));
-    }
     let panel = &state.panel;
     let attachments_h = attachment_height(panel);
     // 搜索视图四周统一使用 `padding_h`；Surface 与结果区都从输入行下方开始。
@@ -686,7 +515,7 @@ pub fn desired_size_with_limit(
         0.0
     };
     // 有结果时隐藏「最近使用」；空查询才显示该小节。
-    let recent_h = if recent_section_visible(state) {
+    let recent_h = if recent_section_visible(&state.panel, state.show_recent, &state.recent) {
         crate::search_layout::recent_section_height(state.recent.len(), m)
     } else {
         0.0
@@ -1009,40 +838,6 @@ mod tests {
         );
     }
 
-    /// 托盘「设置」：面板出现并直接落在偏好设置页，且请求一次快照。
-    #[test]
-    fn host_show_home_opens_requested_page() {
-        let mut s = state();
-        let effects = s.update(UiEvent::Host(HostToUi::ShowHome {
-            tab: flick_domain::HomeTab::Preferences,
-        }));
-        assert_eq!(s.view, PanelView::Home);
-        assert_eq!(s.home.page, HomePage::Preferences);
-        assert!(s.panel.visible);
-        assert!(
-            effects
-                .iter()
-                .any(|e| matches!(e, Effect::Send(UiToHost::HomeRequest { .. })))
-        );
-    }
-
-    /// 已在同一页时重复打开不再重复请求快照。
-    #[test]
-    fn host_show_home_is_idempotent_for_same_page() {
-        let mut s = state();
-        s.update(UiEvent::Host(HostToUi::ShowHome {
-            tab: flick_domain::HomeTab::Overview,
-        }));
-        let effects = s.update(UiEvent::Host(HostToUi::ShowHome {
-            tab: flick_domain::HomeTab::Overview,
-        }));
-        assert!(
-            !effects
-                .iter()
-                .any(|e| matches!(e, Effect::Send(UiToHost::HomeRequest { .. })))
-        );
-    }
-
     #[test]
     fn obsolete_debounce_does_not_send_query() {
         let mut s = state();
@@ -1152,182 +947,6 @@ mod tests {
         );
     }
 
-    /// 主页视图不画搜索框，高度固定为面板最大高度。
-    #[test]
-    fn home_view_uses_home_height() {
-        let mut s = state();
-        s.panel.visible = true;
-        s.view = PanelView::Home;
-        let metrics = Metrics::default();
-        let (width, height) = desired_size(&s, &metrics);
-        assert_eq!(width, metrics.width);
-        assert_eq!(height, metrics.panel_max_height);
-    }
-
-    /// 点搜索图标进入主页并发一次请求；查询非空时也进入（先清空输入）。
-    #[test]
-    fn open_home_clears_query_and_requests_snapshot() {
-        let mut s = state();
-        s.panel.visible = true;
-        s.panel.query = "git".into();
-        let effects = s.update(UiEvent::OpenHome);
-        assert_eq!(s.view, PanelView::Home);
-        assert_eq!(s.panel.query, "");
-        assert!(matches!(
-            effects.as_slice(),
-            [Effect::Send(UiToHost::HomeRequest { request_id: 1 })]
-        ));
-    }
-
-    /// 从主页返回后，迟到的 `RecentUsed` 事件不得重新填满最近使用。
-    #[test]
-    fn recent_used_after_home_is_suppressed() {
-        let mut s = state();
-        s.panel.visible = true;
-        s.update(UiEvent::OpenHome);
-        s.update(UiEvent::BackToSearch);
-        s.update(UiEvent::Host(HostToUi::RecentUsed {
-            items: vec![test_recent_entry()],
-        }));
-        assert!(s.recent.is_empty());
-    }
-
-    /// 用户重新开始输入后，最近使用抑制解除。
-    #[test]
-    fn input_clears_recent_suppression() {
-        let mut s = state();
-        s.panel.visible = true;
-        s.update(UiEvent::OpenHome);
-        s.update(UiEvent::InputChanged("git".into()));
-        s.update(UiEvent::Host(HostToUi::RecentUsed {
-            items: vec![test_recent_entry()],
-        }));
-        assert_eq!(s.recent.len(), 1);
-    }
-
-    /// 面板重新打开后，最近使用抑制解除。
-    #[test]
-    fn show_panel_clears_recent_suppression() {
-        let mut s = state();
-        s.panel.visible = true;
-        s.update(UiEvent::OpenHome);
-        s.update(UiEvent::Host(HostToUi::ShowSearchPanel {
-            activation_token: None,
-        }));
-        s.update(UiEvent::Host(HostToUi::RecentUsed {
-            items: vec![test_recent_entry()],
-        }));
-        assert_eq!(s.recent.len(), 1);
-    }
-
-    /// 主页条目执行后必须登记 `active_invocation`，否则完成结果会被
-    /// presenter 的「过期调用」守卫丢弃（主页没有查询代次，只能靠这里登记）。
-    #[test]
-    fn home_action_records_active_invocation() {
-        let mut s = state();
-        s.panel.visible = true;
-        s.view = PanelView::Home;
-        let effects = s.update(UiEvent::InvokeHomeAction(ActionId::from_static(
-            "demo.action",
-        )));
-        let [
-            Effect::Send(UiToHost::InvokeAction {
-                invocation_id,
-                action_id,
-                ..
-            }),
-        ] = effects.as_slice()
-        else {
-            panic!("expected InvokeAction, got {effects:?}");
-        };
-        assert_eq!(action_id.as_str(), "demo.action");
-        assert_eq!(s.panel.active_invocation, Some(*invocation_id));
-    }
-
-    /// 主页执行动作后，完成结果要回到搜索视图，Surface 才能被看见。
-    #[test]
-    fn home_action_completion_returns_to_search() {
-        let mut s = state();
-        s.panel.visible = true;
-        s.view = PanelView::Home;
-        let effects = s.update(UiEvent::InvokeHomeAction(ActionId::from_static(
-            "demo.action",
-        )));
-        let [Effect::Send(UiToHost::InvokeAction { .. })] = effects.as_slice() else {
-            panic!("expected InvokeAction");
-        };
-        s.update(UiEvent::Host(HostToUi::SurfaceOpened {
-            from_session_id: None,
-            surface_id: "info".into(),
-            open: surface_open(true),
-        }));
-        assert_eq!(s.view, PanelView::Search);
-        assert!(active_surface(&s.panel).is_some());
-    }
-
-    /// 主页里按 Enter 不能执行搜索页残留的结果（否则会看不见地触发动作）。
-    #[test]
-    fn home_view_ignores_submit() {
-        let mut s = state();
-        s.panel.visible = true;
-        s.panel.routes = vec![flick_search::project_route_item(&RouteItem::action(
-            ActionId::new("demo.action").unwrap(),
-            "Demo",
-            1.0,
-        ))];
-        s.panel.selection.set_total(1);
-        s.view = PanelView::Home;
-        assert!(s.update(UiEvent::Submitted).is_empty());
-        assert!(s.panel.active_invocation.is_none());
-    }
-
-    /// Esc 在主页先回搜索页，再按一次才隐藏面板。
-    #[test]
-    fn escape_returns_from_home_before_hiding() {
-        let mut s = state();
-        s.panel.visible = true;
-        s.view = PanelView::Home;
-        assert!(s.update(UiEvent::EscapePressed).is_empty());
-        assert_eq!(s.view, PanelView::Search);
-
-        let effects = s.update(UiEvent::EscapePressed);
-        assert!(matches!(
-            effects.as_slice(),
-            [Effect::Send(UiToHost::SearchPanelClosed)]
-        ));
-        assert!(!s.panel.visible);
-    }
-
-    /// 过期 request_id 的快照被丢弃。
-    #[test]
-    fn stale_home_snapshot_is_dropped() {
-        let mut s = state();
-        s.home.request_id = 5;
-        let effects = s.update(UiEvent::Host(HostToUi::HomeSnapshot {
-            request_id: 4,
-            snapshot: Default::default(),
-        }));
-        assert!(effects.is_empty());
-        assert!(s.home.snapshot.is_none());
-
-        s.update(UiEvent::Host(HostToUi::HomeSnapshot {
-            request_id: 5,
-            snapshot: Default::default(),
-        }));
-        assert!(s.home.snapshot.is_some());
-    }
-
-    /// 设置变更触发带节流的重拉。
-    #[test]
-    fn settings_changed_schedules_throttled_refresh() {
-        let mut s = state();
-        s.view = PanelView::Home;
-        let effects = s.update(UiEvent::Host(HostToUi::SettingsChanged {
-            namespace: "core".into(),
-        }));
-        assert!(matches!(effects.as_slice(), [Effect::HomeRefresh { .. }]));
-    }
-
     /// 不可搜索的 Surface 判定。
     #[test]
     fn search_disabled_only_for_non_searchable_surface() {
@@ -1337,6 +956,31 @@ mod tests {
         assert!(search_disabled(&s));
         open_surface(&mut s, true);
         assert!(!search_disabled(&s));
+    }
+
+    /// 点搜索框左图标只发「打开主页窗口」效果，不再改面板状态。
+    #[test]
+    fn home_icon_emits_open_home_effect() {
+        let mut s = state();
+        s.panel.visible = true;
+        s.panel.query = "git".into();
+        let effects = s.update(UiEvent::OpenHome);
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::OpenHome(flick_domain::HomeTab::Overview)]
+        ));
+        // 查询不被清空：主页是独立窗口，不碰搜索面板状态。
+        assert_eq!(s.panel.query, "git");
+    }
+
+    /// 「最近使用」可见性只取决于面板状态，与主页视图无关。
+    #[test]
+    fn recent_section_visible_follows_panel_state_only() {
+        let panel = PanelState::new();
+        assert!(!recent_section_visible(&panel, true, &[]));
+        let entries = vec![test_recent_entry()];
+        assert!(recent_section_visible(&panel, true, &entries));
+        assert!(!recent_section_visible(&panel, false, &entries));
     }
 
     #[test]

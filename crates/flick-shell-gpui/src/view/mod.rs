@@ -34,12 +34,6 @@ use tokio::sync::mpsc;
 
 use crate::app::{AppState, DEBOUNCE_MILLIS, DetachPayload, Effect, UiEvent};
 use crate::clipboard_watch::ClipboardWatch;
-use crate::home::{
-    HOME_ABOUT_ROW_HEIGHT, HOME_ACTION_ROW_HEIGHT, HOME_BAR_ROW_HEIGHT, HOME_CHART_HEIGHT,
-    HOME_NAV_ROW_HEIGHT, HOME_NAV_WIDTH, HOME_PADDING, HOME_ROW_HEIGHT, HOME_SETTING_ROW_HEIGHT,
-    HomePage, PanelView, bar_segments, enum_index, format_size, overview_counters,
-    parse_json_value, relative_time, secret_hint,
-};
 use crate::theme::{self, BUTTON_RADIUS, CARD_RADIUS, Metrics};
 
 actions!(
@@ -422,11 +416,6 @@ impl AppView {
             self.search_placeholder = desired;
         }
         self.apply(effects, window, cx);
-        // 主页视图不渲染搜索框，但受控 `Input` 仍留着旧文本；面板状态里的查询
-        // 已被清空，这里同步清掉控件，回到搜索视图时才是干净的初始态。
-        if self.state.view == PanelView::Home && !self.input.read(cx).value().is_empty() {
-            self.set_input_text(String::new(), window, cx);
-        }
         // 面板已隐藏时窗口即将被应用级泵销毁，不再为它 resize/调度下一帧，
         // 避免对「已删除窗口」调度帧引发 "window not found"。
         if self.state.panel.visible {
@@ -529,15 +518,9 @@ impl AppView {
                 Effect::Detach(payload) => {
                     let _ = self.detach_tx.send((payload, self.state.theme.clone()));
                 }
-                Effect::HomeRefresh { delay_ms } => {
-                    let delay = Duration::from_millis(delay_ms);
-                    self._debounce = Some(cx.spawn_in(window, async move |this, cx| {
-                        cx.background_executor().timer(delay).await;
-                        let _ = this.update_in(cx, |this, window, cx| {
-                            this.dispatch(UiEvent::RefreshHome, window, cx);
-                        });
-                    }));
-                }
+                // Task 3：OpenHome 在应用泵接线（Task 5）前先忽略；
+                // 面板视图本身不再拥有主页。
+                Effect::OpenHome(_) => {}
             }
         }
         // 「隐藏即销毁窗口」模型：但销毁动作不能在本窗口的更新帧里同步执行——失焦等场景下
@@ -627,7 +610,7 @@ impl AppView {
 }
 
 impl Render for AppView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 隐藏态：不渲染任何东西（此时窗口通常已被 remove_window 销毁）。
         if !self.state.panel.visible {
             return div().id("flick-root").size_full().into_any_element();
@@ -668,11 +651,6 @@ impl Render for AppView {
             crate::app::desired_size_with_limit(&self.state, &self.metrics, Some(search_max));
         // 窗口与面板等大（不再留 1px 透明边），避免出现一圈「透明边框」。
         let panel_h = target_h;
-        let has_body = crate::app::active_surface(&self.state.panel).is_some()
-            || !self.state.panel.routes.is_empty()
-            || self.state.panel.last_outcome.is_some()
-            || !self.attachments.is_empty()
-            || crate::app::recent_section_visible(&self.state);
 
         let mut panel = div()
             .id("flick-panel")
@@ -703,32 +681,21 @@ impl Render for AppView {
                     cx.stop_propagation();
                 }),
             )
-            // 搜索视图使用独立「搜索框」背景；主页与独立 Surface 仍用面板背景。
-            .bg(col(if self.state.view == PanelView::Search {
-                ui.search_box_bg
-            } else {
-                ui.panel_bg
-            }))
+            // 搜索视图使用独立「搜索框」背景。
+            .bg(col(ui.search_box_bg))
             .text_color(col(ui.text))
             .rounded(px(self.metrics.radius_panel))
             // 搜索视图的上下左右内边距统一为 `padding_h`，让输入区、结果区
             // 与面板四条边的距离完全一致。
-            .px(px(self.metrics.padding_h));
-        if self.state.view == PanelView::Search {
-            panel = panel
-                .border_1()
-                .border_color(col(ui.search_box_border))
-                // 顶部与结果到下边框使用同一 token，避免输入区离上边缘过远。
-                .pt(px(self.metrics.padding_bottom))
-                .pb(px(self.metrics.padding_h));
-        }
-        if has_body && self.state.view != PanelView::Search {
-            panel = panel.pb(px(self.metrics.padding_bottom));
-        }
+            .px(px(self.metrics.padding_h))
+            .border_1()
+            .border_color(col(ui.search_box_border))
+            // 顶部与结果到下边框使用同一 token，避免输入区离上边缘过远。
+            .pt(px(self.metrics.padding_bottom))
+            .pb(px(self.metrics.padding_h));
 
-        // 统一搜索框（设计文档 §4.2）：搜索视图下按 `search_disabled` 分四态渲染。
-        // 主页视图整条不画，搜索框的进入/返回由主页自身的导航承担。
-        if self.state.view == PanelView::Search {
+        // 统一搜索框（设计文档 §4.2）：按 `search_disabled` 分四态渲染。
+        // 主页已拆分为独立窗口，这里始终渲染搜索框。
             let search_disabled = crate::app::search_disabled(&self.state);
             let surface_identity = crate::app::surface_display(&self.state.panel);
             // 搜索图标与输入框等高：按钮尺寸与 SVG 尺寸都取 `input_height`。
@@ -884,16 +851,17 @@ impl Render for AppView {
                     )
                     .child(row),
             );
+
+        if let Some(chips) = render_attachment_chips(&self.attachments, &ui, &self.metrics) {
+            panel = panel.child(chips);
         }
 
-        if self.state.view == PanelView::Search {
-            if let Some(chips) = render_attachment_chips(&self.attachments, &ui, &self.metrics) {
-                panel = panel.child(chips);
-            }
-        }
-
-        // 「最近使用」一节：搜索视图、无活动 Surface、且当前没有搜索结果时才渲染。
-        if crate::app::recent_section_visible(&self.state) {
+        // 「最近使用」一节：无活动 Surface、且当前没有搜索结果时才渲染。
+        if crate::app::recent_section_visible(
+            &self.state.panel,
+            self.state.show_recent,
+            &self.state.recent,
+        ) {
             if let Some(row) = self.render_recent_row(&ui, cx) {
                 panel = panel.child(row);
             }
@@ -916,10 +884,7 @@ impl Render for AppView {
 
         // 结果区 + 结果/通知行：整体限制在 results_max_height 内并可纵向滚动，
         // 避免行数超过 ~7 时溢出/裁切。若存在活动 Surface，则内联渲染该 Surface 取代结果列表。
-        // 主页视图占据同一块主体区域，但渲染的是六页之一。
-        if self.state.view == PanelView::Home {
-            panel = panel.child(self.render_home(window, &ui, cx));
-        } else if let Some(surface) = crate::app::active_surface(&self.state.panel).cloned() {
+        if let Some(surface) = crate::app::active_surface(&self.state.panel).cloned() {
             // 交互失败的错误提示（红色）显示在 Surface 顶部。
             if let Some(err) = self.state.surface_error().map(str::to_owned) {
                 panel = panel.child(

@@ -3,9 +3,10 @@
 //! 设计文档《主页拆窗设计》§5：主页从搜索面板中拆出后，页面、快照、请求序号、
 //! 错误/提示、滚动位置与进行中的调用都由本模块的 [`HomeWindowState`] 持有，
 //! 不再放进搜索面板的 `AppState`。本模块只做状态与规则，不引入渲染。
-
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::input::InputState;
+use gpui_kit::{Context, Entity, FocusHandle, Subscription, Task, Window};
 use flick_domain::{ActionId, ActionInput, ActionOutcome, HomeSnapshot, HomeTab, InvocationId, UiToHost};
 
 use crate::home::{HOME_REFRESH_THROTTLE_MS, HomePage};
@@ -271,6 +272,103 @@ pub(crate) enum HomeEffect {
         /// 延迟毫秒数。
         delay_ms: u64,
     },
+}
+
+/// 主页窗口视图：持有纯状态、主题与对宿主的通道。
+///
+/// 渲染逻辑分布在 `view/home.rs` 与 `view/settings.rs` 的
+/// `impl HomeWindowView` 块中；本文件只提供骨架与事件入口。
+pub(crate) struct HomeWindowView {
+    /// 纯状态（页面、快照、调用追踪等）。
+    pub(crate) state: HomeWindowState,
+    /// 主题度量。
+    pub(crate) metrics: crate::theme::Metrics,
+    /// 当前主题快照。
+    pub(crate) theme: flick_domain::theme::ThemeSnapshot,
+    /// 发送协议消息给宿主的通道。
+    pub(crate) host_tx: tokio::sync::mpsc::UnboundedSender<UiToHost>,
+    /// 请求关闭主页窗口的通道。
+    pub(crate) home_close_tx: tokio::sync::mpsc::UnboundedSender<()>,
+    /// 设置页输入框缓存，键为 `key.qualified()`。
+    pub(crate) home_inputs: std::collections::HashMap<String, Entity<InputState>>,
+    /// 后台刷新任务（节流定时器）；`Task` 弃置即取消，保存以保住定时器。
+    pub(crate) _refresh_tasks: Vec<Task<()>>,
+    /// 设置页控件订阅。
+    pub(crate) _subscriptions: Vec<Subscription>,
+    /// 正在采集快捷键的设置键。
+    pub(crate) capturing_accelerator: Option<flick_domain::SettingKey>,
+    /// 窗口焦点句柄。
+    pub(crate) focus_handle: FocusHandle,
+}
+
+impl HomeWindowView {
+    /// 创建视图；按页签重置状态并立即请求一次快照。
+    pub(crate) fn new(
+        host_tx: tokio::sync::mpsc::UnboundedSender<UiToHost>,
+        home_close_tx: tokio::sync::mpsc::UnboundedSender<()>,
+        tab: HomeTab,
+        theme: flick_domain::theme::ThemeSnapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus_handle = cx.focus_handle();
+        let metrics = crate::theme::resolve(&theme).1;
+        let mut this = Self {
+            state: HomeWindowState::new(tab),
+            metrics,
+            theme,
+            host_tx,
+            home_close_tx,
+            home_inputs: std::collections::HashMap::new(),
+            _refresh_tasks: Vec::new(),
+            _subscriptions: Vec::new(),
+            capturing_accelerator: None,
+            focus_handle,
+        };
+        this.dispatch_home(HomeEvent::Open(tab), cx);
+        // 窗口创建即聚焦，保证键盘输入直达主页。
+        window.focus(&this.focus_handle, cx);
+        this
+    }
+
+    /// 处理一条主页事件：先更新纯状态，再执行产出的效果。
+    pub(crate) fn dispatch_home(&mut self, event: HomeEvent, cx: &mut Context<Self>) {
+        let effects = self.state.update(event, Instant::now());
+        for effect in effects {
+            match effect {
+                HomeEffect::Send(message) => {
+                    let _ = self.host_tx.send(message);
+                }
+                HomeEffect::StartRefresh { delay_ms } => {
+                    let task = cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(delay_ms))
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.dispatch_home(HomeEvent::Refresh, cx);
+                        });
+                    });
+                    // Task 弃置即取消，保存以保住定时器。
+                    self._refresh_tasks.push(task);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// 主题变化：更新快照与度量，并同步 gpui-kit 组件全局主题。
+    pub(crate) fn set_theme(
+        &mut self,
+        theme: flick_domain::theme::ThemeSnapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.theme = theme;
+        let (_, metrics) = crate::theme::resolve(&self.theme);
+        self.metrics = metrics;
+        crate::theme::apply_component_theme(&self.theme, Some(window), cx);
+        cx.notify();
+    }
 }
 
 /// 把动作结果转成主页上的一行提示；无需提示的结果返回 `None`。
