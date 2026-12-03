@@ -6,11 +6,24 @@ use flick_domain::settings::{
 
 /// `core` schema 当前版本。v2 增加快捷键、最近使用、自动粘贴、自动清空；
 /// v3 将 `shortcut.show_search` 改名为 `shortcut.toggle_search`（保留值迁移）；
-/// v4 增加 `theme.window_controls`（独立窗口控制按钮风格）。
-pub const CORE_SCHEMA_VERSION: u32 = 4;
+/// v4 增加 `theme.window_controls`（独立窗口控制按钮风格）；
+/// v5 增加 `theme.name`（主题包选择）。
+pub const CORE_SCHEMA_VERSION: u32 = 5;
 
-/// 构造宿主默认 schema。
+/// 构造宿主默认 schema（只带内置 gnome）。
 pub fn core_schema() -> SettingSchema {
+    core_schema_with_themes(&[flick_domain::theme::ThemeOption {
+        id: "gnome".to_string(),
+        name: "GNOME".to_string(),
+    }])
+}
+
+/// 构造宿主默认 schema，`theme.name` 的 variants 来自当前可用主题。
+pub fn core_schema_with_themes(themes: &[flick_domain::theme::ThemeOption]) -> SettingSchema {
+    let mut theme_ids: Vec<String> = themes.iter().map(|theme| theme.id.clone()).collect();
+    if theme_ids.is_empty() {
+        theme_ids.push("gnome".to_string());
+    }
     SettingSchema {
         namespace: SettingNamespace::Core,
         declarations: vec![
@@ -23,6 +36,16 @@ pub fn core_schema() -> SettingSchema {
                     variants: vec!["dark".to_string(), "light".to_string()],
                 },
                 default: Some(SettingValue::Enum("dark".to_string())),
+                secret: false,
+                unit: None,
+            },
+            SettingDecl {
+                key: "theme.name".to_string(),
+                renamed_from: None,
+                label: "主题".to_string(),
+                description: "gnome 为代码内置默认主题；其余可选主题从 ~/.config/flick/theme 读取。".to_string(),
+                kind: SettingKind::Enum { variants: theme_ids },
+                default: Some(SettingValue::Enum("gnome".to_string())),
                 secret: false,
                 unit: None,
             },
@@ -112,7 +135,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn core_schema_declares_seven_keys() {
+    fn core_schema_declares_eight_keys() {
         let schema = core_schema();
         let keys: Vec<&str> = schema
             .declarations
@@ -123,6 +146,7 @@ mod tests {
             keys,
             vec![
                 "theme.mode",
+                "theme.name",
                 "theme.window_controls",
                 "search.result_limit",
                 "shortcut.toggle_search",
@@ -131,13 +155,41 @@ mod tests {
                 "search.autoclear_minutes",
             ]
         );
-        assert_eq!(schema.schema_version, 4);
+        assert_eq!(schema.schema_version, 5);
         let shortcut = schema
             .declarations
             .iter()
             .find(|decl| decl.key == "shortcut.toggle_search")
             .expect("toggle_search declaration");
         assert_eq!(shortcut.renamed_from.as_deref(), Some("shortcut.show_search"));
+    }
+
+
+    #[test]
+    fn core_schema_with_themes_uses_dynamic_variants() {
+        let options = vec![
+            flick_domain::theme::ThemeOption {
+                id: "gnome".into(),
+                name: "GNOME".into(),
+            },
+            flick_domain::theme::ThemeOption {
+                id: "example".into(),
+                name: "Example".into(),
+            },
+        ];
+        let schema = core_schema_with_themes(&options);
+        let decl = schema
+            .declarations
+            .iter()
+            .find(|decl| decl.key == "theme.name")
+            .unwrap();
+        assert_eq!(
+            decl.kind,
+            SettingKind::Enum {
+                variants: vec!["gnome".into(), "example".into()]
+            }
+        );
+        assert_eq!(decl.default, Some(SettingValue::Enum("gnome".into())));
     }
 
     #[test]
