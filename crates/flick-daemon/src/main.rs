@@ -4,6 +4,7 @@ mod bootstrap;
 mod headless;
 mod home;
 mod lifecycle;
+mod theme;
 
 use clap::Parser;
 use flick_domain::HomeTab;
