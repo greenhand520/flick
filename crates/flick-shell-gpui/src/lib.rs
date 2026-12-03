@@ -670,6 +670,9 @@ pub fn run_with_config(
                                 // 面板与所有独立窗口）；结果上限直接应用到面板视图。
                                 HostToUi::ThemeChanged { theme } => {
                                     current_config.theme = theme.clone();
+                                    cx.update(|app| {
+                                        crate::theme::apply_component_theme(&theme, None, app);
+                                    });
                                     let _ = theme_tx_open.send(theme);
                                 }
                                 HostToUi::WindowControlsChanged { style } => {
