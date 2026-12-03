@@ -304,6 +304,11 @@ pub enum UiToHost {
         /// 目标设置项。
         key: SettingKey,
     },
+    /// 用户选择一个 `.flick_theme` 文件导入主题。
+    ImportTheme {
+        /// 用户选择的 `.flick_theme` 文件绝对路径。
+        path: String,
+    },
     /// 偏好设置页进入/退出快捷键捕获时，请求宿主暂停/恢复全局快捷键。
     ///
     /// 捕获期间必须释放 Portal 会话，否则已注册的全局快捷键会抢走按键，
@@ -380,8 +385,17 @@ pub enum HostToUi {
     },
     /// 主题设置发生变化（来自设置系统的变更通知），UI 应立即切换。
     ThemeChanged {
-        /// 新的主题模式。
-        mode: ThemeMode,
+        /// 当前主题完整快照。
+        theme: crate::theme::ThemeSnapshot,
+    },
+    /// 主题导入完成。
+    ThemeImportResult {
+        /// 是否导入成功。
+        ok: bool,
+        /// 给用户看的说明。
+        message: String,
+        /// 成功时新主题 id。
+        theme_id: Option<String>,
     },
     /// 窗口控制按钮风格发生变化（来自设置系统的变更通知）。
     WindowControlsChanged {
