@@ -693,7 +693,7 @@ impl ActionRuntime {
         }
     }
 
-    /// 直接打开一个 Surface。
+    /// 直接打开一个 Surface（顶层打开，不记录来源）。
     ///
     /// 必须携带目标 Surface 所属插件 id，宿主按 `(plugin_id, surface_id)` 精确解析；
     /// 不再支持按全局唯一 `surface_id` 模糊扫描。
@@ -703,6 +703,33 @@ impl ActionRuntime {
         surface_id: &str,
         params: &std::collections::BTreeMap<String, String>,
     ) -> Result<flick_domain::SurfaceOpen, String> {
+        self.open_surface_from(None, plugin_id, surface_id, params)
+            .await
+    }
+
+    /// 从指定来源 Surface 打开另一个 Surface，并把来源写入会话与返回值。
+    ///
+    /// `origin` 是来源会话 id；来源已不存在时按顶层打开处理（来源字段为 `None`）。
+    pub async fn open_surface_from(
+        &self,
+        origin: Option<flick_domain::SurfaceSessionId>,
+        plugin_id: &str,
+        surface_id: &str,
+        params: &std::collections::BTreeMap<String, String>,
+    ) -> Result<flick_domain::SurfaceOpen, String> {
+        let (from_plugin_id, from_surface_id) = match origin {
+            Some(origin_session) => {
+                let sessions = self.surface_sessions.read().await;
+                match sessions.get(&origin_session) {
+                    Some(state) => (
+                        Some(state.session.plugin_id.clone()),
+                        Some(state.session.surface_id.clone()),
+                    ),
+                    None => (None, None),
+                }
+            }
+            None => (None, None),
+        };
         let (plugin_id, handler, needs_search, display_name, display_icon) = {
             let reg = self.registry.read().await;
             let handler = reg
@@ -741,6 +768,8 @@ impl ActionRuntime {
             plugin_id: plugin_id.clone(),
             surface_id: surface_id.to_string(),
             params: effective_params.clone(),
+            from_plugin_id: from_plugin_id.clone(),
+            from_surface_id: from_surface_id.clone(),
         };
         let ctx = self.context_with(CancellationToken::new(), &plugin_id);
         let content = handler
@@ -760,6 +789,8 @@ impl ActionRuntime {
             needs_search,
             plugin_id: Some(plugin_id),
             params: effective_params,
+            from_plugin_id,
+            from_surface_id,
         })
     }
 

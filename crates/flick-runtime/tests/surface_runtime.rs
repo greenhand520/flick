@@ -270,3 +270,26 @@ async fn invoke_open_surface_without_handler_returns_unknown_surface() {
         other => panic!("expected UnknownSurface error, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn open_surface_from_records_origin() {
+    let rt = setup(false).await;
+    let first = rt
+        .open_surface("demo.surface", "info", &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(first.from_plugin_id, None);
+    assert_eq!(first.from_surface_id, None);
+
+    let second = rt
+        .open_surface_from(
+            Some(first.session_id),
+            "demo.surface",
+            "info",
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(second.from_plugin_id.as_deref(), Some("demo.surface"));
+    assert_eq!(second.from_surface_id.as_deref(), Some("info"));
+}
