@@ -425,6 +425,7 @@ impl ApplicationCoordinator {
             | UiToHost::InvokeAction { .. }
             | UiToHost::SetSetting { .. }
             | UiToHost::ResetSetting { .. }
+            | UiToHost::ImportTheme { .. }
             | UiToHost::SuspendShortcuts { .. } => {}
         }
     }

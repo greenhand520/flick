@@ -342,10 +342,11 @@ impl AppState {
                     }
                     // 主题/上限变更由 lib.rs 的窗口泵统一应用；这里仅同步本地状态，
                     // 保证单独驱动 `AppState::update` 时行为一致。
-                    HostToUi::ThemeChanged { mode } => {
-                        self.theme = mode.into();
+                    HostToUi::ThemeChanged { theme } => {
+                        self.theme = theme.mode.into();
                         return Vec::new();
                     }
+                    HostToUi::ThemeImportResult { .. } => return Vec::new(),
                     // 窗口控制按钮风格由 lib.rs 的事件泵直接广播到独立窗。
                     HostToUi::WindowControlsChanged { .. } => return Vec::new(),
                     HostToUi::ResultLimitChanged { limit } => {
