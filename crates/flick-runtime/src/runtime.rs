@@ -5,7 +5,8 @@ use flick_domain::settings::{ConfigSnapshot, SettingSecretReader};
 use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionInput, ActionOutcome, ActionRequest,
     ConcurrencyPolicy, DependencyStatus, InputContext, InputType, InvocationId, PluginContext,
-    PluginPaths, QueryGeneration, RouteItem, SurfaceEventKind, SurfaceSessionId,
+    PluginPaths, PluginRegistrationFailure, QueryGeneration, RouteItem, SurfaceEventKind,
+    SurfaceSessionId,
 };
 use flick_plugin::{
     ActionHandler, Plugin, PluginRegistrationError, SettingsProvider, SurfaceError, SurfaceSession,
@@ -185,6 +186,10 @@ pub struct ActionRuntime {
     theme: std::sync::RwLock<flick_domain::ThemeMode>,
     /// 可选插件数据存储；注入后每个上下文都会携带。
     plugin_data: std::sync::RwLock<Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>>,
+    /// 本次进程内的插件注册失败记录。
+    ///
+    /// 使用同步 `Mutex`：写入只发生在注册路径，临界区不 `.await`。
+    registration_failures: std::sync::Mutex<Vec<PluginRegistrationFailure>>,
 }
 
 /// 一次动作调用所需的最小运行时上下文。
@@ -232,6 +237,7 @@ impl ActionRuntime {
             ))),
             theme: std::sync::RwLock::new(flick_domain::ThemeMode::Dark),
             plugin_data: std::sync::RwLock::new(None),
+            registration_failures: std::sync::Mutex::new(Vec::new()),
         }
     }
 
@@ -377,9 +383,19 @@ impl ActionRuntime {
         &self,
         plugin: &dyn Plugin,
     ) -> Result<(), PluginRegistrationError> {
-        let mut registry = self.registry.write().await;
-        let result = registry.register_plugin(plugin);
-        self.refresh_catalog(&registry);
+        let manifest = plugin.manifest();
+        let result = {
+            let mut registry = self.registry.write().await;
+            let result = registry.register_plugin(plugin);
+            self.refresh_catalog(&registry);
+            result
+        };
+        match &result {
+            Ok(()) => self.clear_registration_failures(&manifest.id),
+            Err(error) => {
+                self.record_registration_failure(&manifest.id, &manifest.name, error);
+            }
+        }
         result
     }
 
@@ -390,9 +406,20 @@ impl ActionRuntime {
         &self,
         plugin: &dyn Plugin,
     ) -> Result<(), PluginRegistrationError> {
-        let mut registry = self.registry.write().await;
-        let result = registry.register_plugin_with_kind(plugin, flick_domain::PluginKind::ExtRust);
-        self.refresh_catalog(&registry);
+        let manifest = plugin.manifest();
+        let result = {
+            let mut registry = self.registry.write().await;
+            let result =
+                registry.register_plugin_with_kind(plugin, flick_domain::PluginKind::ExtRust);
+            self.refresh_catalog(&registry);
+            result
+        };
+        match &result {
+            Ok(()) => self.clear_registration_failures(&manifest.id),
+            Err(error) => {
+                self.record_registration_failure(&manifest.id, &manifest.name, error);
+            }
+        }
         result
     }
 
@@ -434,9 +461,23 @@ impl ActionRuntime {
     /// （不可搜索、不可调用）；manifest 保留以便诊断。返回全部
     /// `DependencyMissing` 错误，不短路。
     pub async fn resolve_dependencies(&self) -> Vec<PluginRegistrationError> {
-        let mut registry = self.registry.write().await;
-        let errors = registry.resolve_dependencies();
-        self.refresh_catalog(&registry);
+        let (errors, names) = {
+            let mut registry = self.registry.write().await;
+            let errors = registry.resolve_dependencies();
+            let names: std::collections::HashMap<String, String> = registry
+                .plugin_manifests()
+                .into_iter()
+                .map(|manifest| (manifest.id, manifest.name))
+                .collect();
+            self.refresh_catalog(&registry);
+            (errors, names)
+        };
+        for error in &errors {
+            if let PluginRegistrationError::DependencyMissing { plugin_id } = error {
+                let name = names.get(plugin_id).map(String::as_str).unwrap_or(plugin_id);
+                self.record_registration_failure(plugin_id, name, error);
+            }
+        }
         errors
     }
 
@@ -455,6 +496,115 @@ impl ActionRuntime {
     pub async fn registered_plugin_ids(&self) -> Vec<String> {
         let registry = self.registry.read().await;
         registry.plugin_ids()
+    }
+
+    /// 读取本次进程的全部注册失败记录。
+    pub fn registration_failures(&self) -> Vec<PluginRegistrationFailure> {
+        self.registration_failures
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// 返回因依赖缺失被判定不可用的插件 id（升序）。
+    pub async fn unavailable_plugin_ids(&self) -> Vec<String> {
+        let registry = self.registry.read().await;
+        registry
+            .plugin_ids()
+            .into_iter()
+            .filter(|id| registry.is_unavailable(id))
+            .collect()
+    }
+
+    /// 记录一次注册失败；同一插件同一摘要只保留一条。
+    fn record_registration_failure(
+        &self,
+        plugin_id: &str,
+        name: &str,
+        error: &PluginRegistrationError,
+    ) {
+        let plugin_id = if plugin_id.trim().is_empty() {
+            "unknown".to_string()
+        } else {
+            plugin_id.to_string()
+        };
+        let name = if name.trim().is_empty() {
+            plugin_id.clone()
+        } else {
+            name.to_string()
+        };
+        let summary = Self::registration_failure_summary(error);
+        let mut records = self
+            .registration_failures
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if records
+            .iter()
+            .any(|record| record.plugin_id == plugin_id && record.summary == summary)
+        {
+            return;
+        }
+        records.push(PluginRegistrationFailure {
+            plugin_id,
+            name,
+            summary,
+        });
+    }
+
+    /// 清除某插件的失败记录（重新注册成功后调用）。
+    fn clear_registration_failures(&self, plugin_id: &str) {
+        let mut records = self
+            .registration_failures
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        records.retain(|record| record.plugin_id != plugin_id);
+    }
+
+    /// 把契约层错误翻译成给用户看的中文摘要。
+    fn registration_failure_summary(error: &PluginRegistrationError) -> String {
+        match error {
+            PluginRegistrationError::InvalidManifest { reason }
+                if reason.contains("empty plugin id") =>
+            {
+                "插件 id 不能为空".to_string()
+            }
+            PluginRegistrationError::InvalidManifest { reason } if reason.contains("author") => {
+                "插件 author 不能为空".to_string()
+            }
+            PluginRegistrationError::InvalidManifest { reason } if reason.contains("itself") => {
+                "插件不能依赖自身".to_string()
+            }
+            PluginRegistrationError::InvalidManifest { reason }
+                if reason.contains("duplicate dependency") =>
+            {
+                "依赖声明重复".to_string()
+            }
+            PluginRegistrationError::InvalidManifest { reason } => {
+                format!("插件声明无效：{reason}")
+            }
+            PluginRegistrationError::NoActions => "插件未声明任何动作".to_string(),
+            PluginRegistrationError::IdCollision {
+                plugin_id: Some(_), ..
+            } => "动作 id 不能与插件 id 相同".to_string(),
+            PluginRegistrationError::IdCollision { action_id, .. } => {
+                format!("动作 id 已被占用：{action_id}")
+            }
+            PluginRegistrationError::PluginIdCollision { plugin_id } => {
+                format!("插件 id 已被占用：{plugin_id}")
+            }
+            PluginRegistrationError::NamespaceViolation { action_id, .. } => {
+                format!("动作不属于该插件命名空间：{action_id}")
+            }
+            PluginRegistrationError::DuplicateSettingKey { key } => {
+                format!("设置键重复：{key}")
+            }
+            PluginRegistrationError::SurfaceIdCollision { surface_id } => {
+                format!("Surface id 重复：{surface_id}")
+            }
+            PluginRegistrationError::DependencyMissing { plugin_id } => {
+                format!("缺少必需依赖，插件已停用：{plugin_id}")
+            }
+        }
     }
 
     /// 为搜索查询返回匹配的 [`RouteItem`]s。
