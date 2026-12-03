@@ -1,6 +1,10 @@
 use super::*;
+use crate::home::{
+    HOME_ABOUT_ROW_HEIGHT, HOME_SETTING_ROW_HEIGHT, enum_index, overview_counters, secret_hint,
+};
+use crate::home_window::HomeWindowView;
 
-impl AppView {
+impl HomeWindowView {
     pub(crate) fn render_home_preferences(
         &mut self,
         window: &mut Window,
@@ -8,8 +12,8 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // 先克隆出设置分组：下面要调 `&mut self` 的 `render_setting_row`，
-        // 直接借用 `self.state.home.snapshot` 会和可变借用冲突。
-        let entries = match &self.state.home.snapshot {
+        // 直接借用 `self.state.snapshot` 会和可变借用冲突。
+        let entries = match &self.state.snapshot {
             Some(snapshot) => snapshot.settings.clone(),
             None => return div().into_any_element(),
         };
@@ -318,8 +322,8 @@ impl AppView {
                                 let _ = this
                                     .host_tx
                                     .send(UiToHost::SuspendShortcuts { suspended: true });
-                                // 捕获期间把焦点留在面板上，确保按键仍走 capture 链。
-                                window.focus(&this.focus, cx);
+                                // 捕获期间把焦点留在主页窗口上，确保按键仍走 capture 链。
+                                window.focus(&this.focus_handle, cx);
                                 cx.notify();
                                 cx.stop_propagation();
                             }),
@@ -430,13 +434,13 @@ impl AppView {
                 }
             }
         });
-        self._widget_subs.push(sub);
+        self._subscriptions.push(sub);
         self.home_inputs.insert(cache_key, input.clone());
         input
     }
 
     pub(crate) fn render_home_about(&self, ui: &theme::UiTheme) -> AnyElement {
-        let Some(snapshot) = &self.state.home.snapshot else {
+        let Some(snapshot) = &self.state.snapshot else {
             return div().into_any_element();
         };
         let (plugins, actions, _) = overview_counters(snapshot);

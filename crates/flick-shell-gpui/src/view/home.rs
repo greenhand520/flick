@@ -1,6 +1,12 @@
 use super::*;
+use crate::home::{
+    HOME_ACTION_ROW_HEIGHT, HOME_BAR_ROW_HEIGHT, HOME_CHART_HEIGHT, HOME_NAV_ROW_HEIGHT,
+    HOME_NAV_WIDTH, HOME_PADDING, HOME_ROW_HEIGHT, HomePage, bar_segments, format_size,
+    overview_counters, relative_time,
+};
+use crate::home_window::{HomeEvent, HomeWindowView};
 
-impl AppView {
+impl HomeWindowView {
     pub(crate) fn render_home(
         &mut self,
         window: &mut Window,
@@ -37,7 +43,7 @@ impl AppView {
             .flex_col()
             .gap(px(2.0));
         for (index, page) in HomePage::all().into_iter().enumerate() {
-            let selected = self.state.home.page == page;
+            let selected = self.state.page == page;
             let (bg, fg) = if selected {
                 (ui.nav_selected, ui.text)
             } else {
@@ -59,8 +65,8 @@ impl AppView {
                 .child(Label::new(page.title()))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
-                        this.dispatch(UiEvent::SelectHomePage(page), window, cx);
+                    cx.listener(move |this, _, _window, cx| {
+                        this.dispatch_home(HomeEvent::SelectPage(page), cx);
                         cx.stop_propagation();
                     }),
                 );
@@ -85,49 +91,24 @@ impl AppView {
             .gap(px(8.0))
             .pb(px(8.0))
             .child(
-                div()
-                    .id("flick-home-back")
-                    .w(px(24.0))
-                    .h(px(24.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(BUTTON_RADIUS))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(col(ui.hover_bg)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            this.dispatch(UiEvent::BackToSearch, window, cx);
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .child(
-                        Icon::new(IconName::ArrowLeft)
-                            .with_size(gpui_kit::component::Size::Small)
-                            .text_color(col(ui.text_muted)),
-                    ),
-            )
-            .child(
-                Label::new(self.state.home.page.title())
+                Label::new(self.state.page.title())
                     .text_size(px(16.0))
                     .text_color(col(ui.text)),
             );
 
-        let body: AnyElement = if let Some(error) = &self.state.home.error {
+        let body: AnyElement = if let Some(error) = &self.state.error {
             div()
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
                 .child(Label::new(error.clone()).text_color(col(ui.text_muted)))
                 .into_any_element()
-        } else if self.state.home.snapshot.is_none() {
+        } else if self.state.snapshot.is_none() {
             div()
                 .child(Label::new("正在加载…").text_color(col(ui.text_muted)))
                 .into_any_element()
         } else {
-            match self.state.home.page {
+            match self.state.page {
                 HomePage::Overview => self.render_home_overview(ui, cx),
                 HomePage::Plugins => self.render_home_plugins(ui),
                 HomePage::Shortcuts => self.render_home_shortcuts(ui),
@@ -140,7 +121,7 @@ impl AppView {
         // 概览页已经由多张卡片组成；其余页面统一放进一张内容卡片，
         // 与参考设计的卡片底色、边框和 13px 圆角保持一致。
         let body = if matches!(
-            self.state.home.page,
+            self.state.page,
             HomePage::Overview | HomePage::Preferences
         ) {
             // 概览页与偏好设置自己就是多卡片布局，不再套外层卡片。
@@ -179,7 +160,7 @@ impl AppView {
         ui: &theme::UiTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(snapshot) = &self.state.home.snapshot else {
+        let Some(snapshot) = &self.state.snapshot else {
             return div().into_any_element();
         };
         let mut column = div().flex().flex_col().gap(px(12.0)).w_full();
@@ -219,12 +200,13 @@ impl AppView {
                         .hover(|style| style.bg(col(ui.hover_bg)))
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |this, _, window, cx| {
-                                // 主页条目直接执行：走独立的 `InvokeHomeAction` 通道
+                            cx.listener(move |this, _, _window, cx| {
+                                // 主页条目直接执行：独立的 `InvokeAction` 通道
                                 // （不参与候选身份校验，因为主页条目没有查询代次）。
-                                this.dispatch(
-                                    UiEvent::InvokeHomeAction(action_id.clone()),
-                                    window,
+                                this.dispatch_home(
+                                    HomeEvent::InvokeAction {
+                                        action_id: action_id.clone(),
+                                    },
                                     cx,
                                 );
                             }),
@@ -259,7 +241,7 @@ impl AppView {
                         .rounded(px(BUTTON_RADIUS))
                         .label("备份")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.state.home.notice = Some("备份功能即将支持".to_string());
+                            this.state.notice = Some("备份功能即将支持".to_string());
                             cx.notify();
                         })),
                 )
@@ -269,13 +251,13 @@ impl AppView {
                         .rounded(px(BUTTON_RADIUS))
                         .label("恢复")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.state.home.notice = Some("恢复功能即将支持".to_string());
+                            this.state.notice = Some("恢复功能即将支持".to_string());
                             cx.notify();
                         })),
                 ),
         );
 
-        if let Some(notice) = &self.state.home.notice {
+        if let Some(notice) = &self.state.notice {
             column = column.child(
                 Label::new(notice.clone())
                     .text_size(px(12.0))
@@ -287,7 +269,7 @@ impl AppView {
     }
 
     pub(crate) fn render_home_chart(&self, ui: &theme::UiTheme) -> AnyElement {
-        let Some(snapshot) = &self.state.home.snapshot else {
+        let Some(snapshot) = &self.state.snapshot else {
             return div().into_any_element();
         };
         let max_total = snapshot
@@ -368,7 +350,7 @@ impl AppView {
     }
 
     pub(crate) fn render_home_plugins(&self, ui: &theme::UiTheme) -> AnyElement {
-        let Some(snapshot) = &self.state.home.snapshot else {
+        let Some(snapshot) = &self.state.snapshot else {
             return div().into_any_element();
         };
         if snapshot.plugins.is_empty() && snapshot.plugin_failures.is_empty() {
@@ -448,7 +430,7 @@ impl AppView {
     }
 
     pub(crate) fn render_home_shortcuts(&self, ui: &theme::UiTheme) -> AnyElement {
-        let Some(snapshot) = &self.state.home.snapshot else {
+        let Some(snapshot) = &self.state.snapshot else {
             return div().into_any_element();
         };
         if snapshot.shortcuts.is_empty() {
@@ -478,7 +460,7 @@ impl AppView {
     }
 
     pub(crate) fn render_home_actions(&self, ui: &theme::UiTheme) -> AnyElement {
-        let Some(snapshot) = &self.state.home.snapshot else {
+        let Some(snapshot) = &self.state.snapshot else {
             return div().into_any_element();
         };
         if snapshot.actions.is_empty() {
@@ -505,19 +487,5 @@ impl AppView {
             );
         }
         column.into_any_element()
-    }
-
-    pub(crate) fn render_section_header(&self, title: &str, ui: &theme::UiTheme) -> AnyElement {
-        div()
-            .w_full()
-            .h(px(crate::search_layout::SECTION_HEADER_HEIGHT))
-            .flex()
-            .items_center()
-            .child(
-                Label::new(title.to_string())
-                    .text_size(px(11.0))
-                    .text_color(col(ui.text_muted)),
-            )
-            .into_any_element()
     }
 }
