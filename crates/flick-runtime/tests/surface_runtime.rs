@@ -147,6 +147,49 @@ async fn invoke_open(rt: &ActionRuntime) -> SurfaceOpen {
     }
 }
 
+async fn runtime_with_two_surfaces() -> ActionRuntime {
+    let rt = ActionRuntime::default();
+    let mut m = manifest(false);
+    m.surfaces = vec![
+        UiSurfaceDecl {
+            id: "with-search".into(),
+            title: "With".into(),
+            kind: SurfaceKind::Panel,
+            default_placement: SurfacePlacement::BelowSearchBox,
+            needs_search: true,
+            search_placeholder: Some("搜索应用…".into()),
+        },
+        UiSurfaceDecl {
+            id: "no-search".into(),
+            title: "No".into(),
+            kind: SurfaceKind::Panel,
+            default_placement: SurfacePlacement::BelowSearchBox,
+            needs_search: false,
+            search_placeholder: None,
+        },
+    ];
+    rt.register_plugin(&SurfacePlugin { m }).await.unwrap();
+    rt
+}
+
+#[tokio::test]
+async fn open_surface_uses_per_surface_search_declaration() {
+    let rt = runtime_with_two_surfaces().await;
+    let open = rt
+        .open_surface("demo.surface", "with-search", &std::collections::BTreeMap::new())
+        .await
+        .unwrap();
+    assert!(open.needs_search);
+    assert_eq!(open.search_placeholder.as_deref(), Some("搜索应用…"));
+
+    let open2 = rt
+        .open_surface("demo.surface", "no-search", &std::collections::BTreeMap::new())
+        .await
+        .unwrap();
+    assert!(!open2.needs_search);
+    assert_eq!(open2.search_placeholder, None);
+}
+
 #[tokio::test]
 async fn invoke_open_surface_creates_session_with_needs_search() {
     let rt = setup(true).await;

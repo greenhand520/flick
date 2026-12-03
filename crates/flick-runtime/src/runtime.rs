@@ -879,7 +879,7 @@ impl ActionRuntime {
             }
             None => (None, None),
         };
-        let (plugin_id, handler, needs_search, display_name, display_icon) = {
+        let (plugin_id, handler, needs_search, search_placeholder, display_name, display_icon) = {
             let reg = self.registry.read().await;
             let handler = reg
                 .surface_handler_for(plugin_id, surface_id)
@@ -896,13 +896,24 @@ impl ActionRuntime {
                 plugin_id.clone()
             };
             let manifest = reg.manifest(&display_id);
-            let needs_search = reg
-                .manifest(&plugin_id)
-                .map(|m| m.needs_search)
-                .unwrap_or(false);
+            // 搜索框配置按所属插件的 Surface 声明计算；插件级 needs_search
+            // 仅作为兼容默认值保留，两者取 OR。
+            let owner_manifest = reg.manifest(&plugin_id);
+            let surface_decl = owner_manifest
+                .and_then(|m| m.surfaces.iter().find(|s| s.id == surface_id));
+            let needs_search = surface_decl.map(|s| s.needs_search).unwrap_or(false)
+                || owner_manifest.map(|m| m.needs_search).unwrap_or(false);
+            let search_placeholder = surface_decl.and_then(|s| s.search_placeholder.clone());
             let display_name = manifest.map(|m| m.name.clone());
             let display_icon = manifest.and_then(|m| m.icon.clone());
-            (plugin_id, handler, needs_search, display_name, display_icon)
+            (
+                plugin_id,
+                handler,
+                needs_search,
+                search_placeholder,
+                display_name,
+                display_icon,
+            )
         };
         let session_id = SurfaceSessionId::new();
         let mut effective_params = params.clone();
@@ -940,7 +951,7 @@ impl ActionRuntime {
             params: effective_params,
             from_plugin_id,
             from_surface_id,
-            search_placeholder: None,
+            search_placeholder,
         })
     }
 
