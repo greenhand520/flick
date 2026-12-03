@@ -21,6 +21,8 @@ pub struct NativeSurfaceInit<'a> {
     pub params: &'a BTreeMap<String, String>,
     /// 宿主当前主题，插件首次绘制时使用。
     pub theme: flick_domain::ThemeMode,
+    /// 宿主当前主题快照；新插件应优先使用它。
+    pub theme_snapshot: &'a flick_domain::theme::ThemeSnapshot,
     /// 宿主主题（只读快照）。
     pub style: &'a SurfaceStyle,
     /// 只读的插件贡献目录（同一插件内的贡献可由 `params` 携带，此字段为可选补充）。
@@ -55,6 +57,9 @@ pub struct NativeSurface {
     pub push_search: Option<Box<dyn Fn(&mut App, &str)>>,
     /// 可选的主题切换回调；插件自行决定如何重绘。
     pub apply_theme: Option<Box<dyn Fn(&mut App, flick_domain::ThemeMode, &SurfaceStyle)>>,
+    /// 新主题回调；存在时优先于 `apply_theme`。
+    pub apply_theme_snapshot:
+        Option<Box<dyn Fn(&mut App, &flick_domain::theme::ThemeSnapshot, &SurfaceStyle)>>,
 }
 
 impl NativeSurface {
@@ -67,6 +72,7 @@ impl NativeSurface {
             view,
             push_search,
             apply_theme: None,
+            apply_theme_snapshot: None,
         }
     }
 }

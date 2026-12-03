@@ -969,6 +969,8 @@ impl Render for AppView {
                                 }
                             }),
                         };
+                        let theme_snapshot =
+                            flick_domain::theme::ThemeSnapshot::builtin(self.state.theme.into());
                         let init = flick_ui::native::NativeSurfaceInit {
                             plugin_id: &plugin_id,
                             surface_id: &surface_id,
@@ -976,6 +978,7 @@ impl Render for AppView {
                             from_plugin_id: from_plugin_id.as_deref(),
                             from_surface_id: from_surface_id.as_deref(),
                             theme: self.state.theme.into(),
+                            theme_snapshot: &theme_snapshot,
                             style: &surface_style,
                             catalog: None,
                             host,
