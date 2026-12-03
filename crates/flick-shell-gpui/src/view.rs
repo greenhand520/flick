@@ -40,7 +40,7 @@ use crate::home::{
     HomePage, PanelView, bar_segments, enum_index, format_size, overview_counters,
     parse_json_value, relative_time, secret_hint,
 };
-use crate::theme::{self, Metrics, ThemeMode};
+use crate::theme::{self, BUTTON_RADIUS, CARD_RADIUS, Metrics, ThemeMode};
 
 actions!(
     flick_shell,
@@ -1002,14 +1002,24 @@ impl Render for AppView {
                     div()
                         .id("flick-native-surface")
                         .w_full()
-                        .max_h(px(self.metrics.results_max_height()))
-                        .overflow_y_scroll()
-                        .pt(px(self.metrics.content_gap))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                        )
-                        .child(native),
+                        // 插件自绘区域与搜索框共用圆角，并统一底色，
+                        // 避免插件内部不透明背景在圆角处露出直角。
+                        .rounded(px(CARD_RADIUS))
+                        .overflow_hidden()
+                        .bg(col(ui.panel_bg))
+                        .child(
+                            div()
+                                .id("flick-native-surface-scroll")
+                                .w_full()
+                                .max_h(px(self.metrics.results_max_height()))
+                                .overflow_y_scroll()
+                                .pt(px(self.metrics.content_gap))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                                )
+                                .child(native),
+                        ),
                 );
             } else {
                 let session = self.state.panel.surface_session();
@@ -1037,14 +1047,24 @@ impl Render for AppView {
                     div()
                         .id("flick-surface")
                         .w_full()
-                        .max_h(px(self.metrics.results_max_height()))
-                        .overflow_y_scroll()
-                        .pt(px(self.metrics.content_gap))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                        )
-                        .child(rendered),
+                        // 与搜索框共用 13px 圆角与不透明底色，插件自绘内容
+                        // 不会再以直角贴住面板边缘。
+                        .rounded(px(CARD_RADIUS))
+                        .overflow_hidden()
+                        .bg(col(ui.panel_bg))
+                        .child(
+                            div()
+                                .id("flick-surface-scroll")
+                                .w_full()
+                                .max_h(px(self.metrics.results_max_height()))
+                                .overflow_y_scroll()
+                                .pt(px(self.metrics.content_gap))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                                )
+                                .child(rendered),
+                        ),
                 );
             }
         } else {
@@ -1211,7 +1231,7 @@ impl AppView {
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .rounded(px(8.0))
+                .rounded(px(BUTTON_RADIUS))
                 .cursor_pointer()
                 .bg(col(bg))
                 .text_color(col(fg))
@@ -1254,7 +1274,7 @@ impl AppView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(6.0))
+                    .rounded(px(BUTTON_RADIUS))
                     .cursor_pointer()
                     .hover(|style| style.bg(col(ui.hover_bg)))
                     .on_mouse_down(
@@ -1296,6 +1316,14 @@ impl AppView {
                 HomePage::Preferences => self.render_home_preferences(window, ui, cx),
                 HomePage::About => self.render_home_about(ui),
             }
+        };
+
+        // 概览页已经由多张卡片组成；其余页面统一放进一张内容卡片，
+        // 与参考设计的卡片底色、边框和 13px 圆角保持一致。
+        let body = if self.state.home.page == HomePage::Overview {
+            body
+        } else {
+            home_card(ui).child(body).into_any_element()
         };
 
         // `min_w(0)` 是关键：flex item 的 min-width 默认是 auto，内容固有宽度
@@ -1356,7 +1384,7 @@ impl AppView {
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .rounded(px(8.0))
+                        .rounded(px(BUTTON_RADIUS))
                         .cursor_pointer()
                         .hover(|style| style.bg(col(ui.hover_bg)))
                         .on_mouse_down(
@@ -1385,10 +1413,10 @@ impl AppView {
                 );
             }
         }
-        column = column.child(recent);
+        column = column.child(home_card(ui).child(recent));
 
         // 磁盘条形图
-        column = column.child(self.render_home_chart(ui));
+        column = column.child(home_card(ui).child(self.render_home_chart(ui)));
 
         // 备份/恢复入口
         column = column.child(
@@ -1398,6 +1426,7 @@ impl AppView {
                 .child(
                     Button::new("flick-home-backup")
                         .outline()
+                        .rounded(px(BUTTON_RADIUS))
                         .label("备份")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.state.home.notice = Some("备份功能即将支持".to_string());
@@ -1407,6 +1436,7 @@ impl AppView {
                 .child(
                     Button::new("flick-home-restore")
                         .outline()
+                        .rounded(px(BUTTON_RADIUS))
                         .label("恢复")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.state.home.notice = Some("恢复功能即将支持".to_string());
@@ -2156,6 +2186,7 @@ impl AppView {
                     ))
                     .small()
                     .outline()
+                    .rounded(px(BUTTON_RADIUS))
                     .label(trigger_label)
                     .dropdown_caret(true)
                     .dropdown_menu(move |mut menu, _window, _cx| {
@@ -2212,7 +2243,7 @@ impl AppView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(4.0))
+                        .rounded(px(BUTTON_RADIUS))
                         .child(Label::new("−").text_size(px(12.0)).text_color(col(ui.text)));
                     dec_button = match dec {
                         Some(next) => dec_button
@@ -2238,7 +2269,7 @@ impl AppView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(4.0))
+                        .rounded(px(BUTTON_RADIUS))
                         .child(Label::new("+").text_size(px(12.0)).text_color(col(ui.text)));
                     inc_button = match inc {
                         Some(next) => inc_button
@@ -2314,7 +2345,7 @@ impl AppView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(6.0))
+                        .rounded(px(BUTTON_RADIUS))
                         .cursor_pointer()
                         .bg(col(ui.surface))
                         .text_color(col(if capturing { ui.selected_fg } else { ui.text }))
@@ -2396,7 +2427,7 @@ impl AppView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(6.0))
+                    .rounded(px(BUTTON_RADIUS))
                     .cursor_pointer()
                     .hover(|style| style.bg(col(ui.hover_bg)))
                     .child(
@@ -2571,13 +2602,26 @@ pub(crate) fn setting_value_from_text(
     }
 }
 
+/// 主页通用卡片容器：统一 13px 圆角、卡片底色与边框。
+fn home_card(ui: &theme::UiTheme) -> Div {
+    div()
+        .w_full()
+        .rounded(px(CARD_RADIUS))
+        .bg(col(ui.surface))
+        .border_1()
+        .border_color(col(ui.border))
+        .p(px(12.0))
+}
+
 /// 概览页统计卡片。
 fn stat_card(label: &'static str, value: usize, ui: &theme::UiTheme) -> AnyElement {
     div()
         .flex_1()
         .h(px(64.0))
-        .rounded(px(10.0))
+        .rounded(px(CARD_RADIUS))
         .bg(col(ui.surface))
+        .border_1()
+        .border_color(col(ui.border))
         .flex()
         .flex_col()
         .items_center()

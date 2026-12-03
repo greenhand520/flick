@@ -616,7 +616,11 @@ impl Render for DetachedSurfaceView {
             .rounded(px(metrics.radius_panel))
             .bg(col(ui.panel_bg))
             .text_color(col(ui.text))
-            .p(px(DETACHED_PAD_V))
+            // 上边距为 0：标题栏内容自身的上下留白相等，使文字/控制按钮
+            // 到窗口上边缘的距离，与到插件绘制区域的距离一致。
+            .px(px(DETACHED_PAD_V))
+            .pt(px(0.0))
+            .pb(px(DETACHED_PAD_V))
             // 卡片空白处拖动整个窗口。
             .on_mouse_down(MouseButton::Left, |_ev, window, _cx| {
                 window.start_window_move()
@@ -630,13 +634,24 @@ impl Render for DetachedSurfaceView {
                 .id("flick-detached-surface")
                 .w_full()
                 .flex_1()
-                .overflow_y_scroll()
-                // 内容区吞掉鼠标按下，避免在文字上拖动窗口。
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                )
-                .child(body),
+                .min_h(px(0.0))
+                // 插件绘制区与搜索框共用 13px 圆角和不透明底色。
+                .rounded(px(theme::CARD_RADIUS))
+                .overflow_hidden()
+                .bg(col(ui.panel_bg))
+                .child(
+                    div()
+                        .id("flick-detached-surface-scroll")
+                        .w_full()
+                        .h_full()
+                        .overflow_y_scroll()
+                        // 内容区吞掉鼠标按下，避免在文字上拖动窗口。
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                        )
+                        .child(body),
+                ),
         );
 
         div()
