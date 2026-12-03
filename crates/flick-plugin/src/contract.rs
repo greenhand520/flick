@@ -153,12 +153,26 @@ pub struct SurfaceSession {
     pub surface_id: String,
     /// 打开时由调用方传入的参数（如插件页的 `plugin_id`）。
     pub params: std::collections::BTreeMap<String, String>,
+    /// 来源 Surface 所属插件 id；顶层打开时为 `None`。
+    pub from_plugin_id: Option<String>,
+    /// 来源 Surface id；顶层打开时为 `None`。
+    pub from_surface_id: Option<String>,
 }
 
 impl SurfaceSession {
     /// 读取一个打开参数。
     pub fn param(&self, key: &str) -> Option<&str> {
         self.params.get(key).map(String::as_str)
+    }
+
+    /// 返回来源 Surface 的 `(插件 id, surface id)`。
+    ///
+    /// 只有两个字段都存在时才返回 `Some`，避免插件拿到半截来源信息。
+    pub fn from_surface(&self) -> Option<(&str, &str)> {
+        match (&self.from_plugin_id, &self.from_surface_id) {
+            (Some(plugin_id), Some(surface_id)) => Some((plugin_id, surface_id)),
+            _ => None,
+        }
     }
 }
 
@@ -322,5 +336,36 @@ mod settings_provider_tests {
         });
         assert_eq!(provider.snapshot("flick.demo").revision(), 3);
         provider.subscribe("flick.demo", Arc::new(|_| {}));
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+
+    #[test]
+    fn surface_session_exposes_origin_pair() {
+        let session = SurfaceSession {
+            id: flick_domain::SurfaceSessionId::new(),
+            plugin_id: "demo.plugin".to_string(),
+            surface_id: "detail".to_string(),
+            params: std::collections::BTreeMap::new(),
+            from_plugin_id: Some("demo.plugin".to_string()),
+            from_surface_id: Some("info".to_string()),
+        };
+        assert_eq!(session.from_surface(), Some(("demo.plugin", "info")));
+    }
+
+    #[test]
+    fn surface_session_without_origin_returns_none() {
+        let session = SurfaceSession {
+            id: flick_domain::SurfaceSessionId::new(),
+            plugin_id: "demo.plugin".to_string(),
+            surface_id: "info".to_string(),
+            params: std::collections::BTreeMap::new(),
+            from_plugin_id: None,
+            from_surface_id: None,
+        };
+        assert_eq!(session.from_surface(), None);
     }
 }
