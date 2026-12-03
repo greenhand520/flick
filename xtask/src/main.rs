@@ -480,7 +480,7 @@ fn rewrite_aggregator(workspace: &Path, packages: &[(String, bool)]) -> Result<(
     for (package, native) in packages {
         let ident = package.replace('-', "_");
         body.push_str(&format!(
-            "    for plugin in {ident}::plugins() {{\n        match runtime.register_external_plugin(plugin.as_ref()).await {{\n            Ok(()) => registered += 1,\n            Err(error) => tracing::warn!(?error, \"failed to register external plugin\"),\n        }}\n    }}\n"
+            "    for plugin in {ident}::plugins() {{\n        let plugin_id = plugin.manifest().id;\n        match runtime.register_external_plugin(plugin.as_ref()).await {{\n            Ok(()) => registered += 1,\n            Err(error) => tracing::warn!(%plugin_id, ?error, \"failed to register external plugin\"),\n        }}\n    }}\n"
         ));
         if *native {
             native_body.push_str(&format!(

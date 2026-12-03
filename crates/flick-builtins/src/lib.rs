@@ -10,7 +10,7 @@ pub mod symbol;
 pub mod web_search;
 
 use crate::apps::AppsPlugin;
-use flick_runtime::ActionRuntime;
+use flick_runtime::{ActionRuntime, Plugin, PluginRegistrationError};
 
 use crate::ocr::OcrPlugin;
 use crate::plugin_page::PluginPagePlugin;
@@ -33,18 +33,29 @@ pub use web_search::{WEB_SEARCH_ACTION_ID, WebSearchPlugin, WebSearchProvider};
 /// 宿主不再手动注册。
 pub async fn register_builtin(runtime: &ActionRuntime) {
     // 单个内置插件注册失败只记录并跳过，不影响其余插件与宿主启动。
-    let results = [
-        runtime.register_plugin(&AppsPlugin::default()).await,
-        runtime.register_plugin(&SymbolPlugin).await,
-        runtime.register_plugin(&PluginPagePlugin).await,
-        runtime.register_plugin(&WebSearchPlugin).await,
-        runtime.register_plugin(&OcrPlugin).await,
+    // 注意：`Result<(), E>` 的 `IntoIterator` 会把 `Ok(())` 当元素、
+    // 把 `Err(..)` 直接丢弃，所以这里必须显式 `match`，否则只会打印
+    // 成功插件的 `()`，反而吃掉真正的错误。
+    let apps = AppsPlugin::default();
+    let plugins: [&dyn Plugin; 5] = [
+        &apps,
+        &SymbolPlugin,
+        &PluginPagePlugin,
+        &WebSearchPlugin,
+        &OcrPlugin,
     ];
-    for error in results.into_iter().flatten() {
-        tracing::warn!(?error, "skip builtin plugin after registration failure");
+    for plugin in plugins {
+        let plugin_id = plugin.manifest().id;
+        if let Err(error) = runtime.register_plugin(plugin).await {
+            tracing::warn!(%plugin_id, ?error, "skip builtin plugin after registration failure");
+        }
     }
     // 全部注册完成后再解析，使结果与注册顺序无关。
     for error in runtime.resolve_dependencies().await {
-        tracing::warn!(?error, "plugin dependency unresolved");
+        let plugin_id = match &error {
+            PluginRegistrationError::DependencyMissing { plugin_id } => plugin_id.as_str(),
+            _ => "unknown",
+        };
+        tracing::warn!(%plugin_id, ?error, "plugin dependency unresolved");
     }
 }
