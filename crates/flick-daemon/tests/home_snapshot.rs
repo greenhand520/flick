@@ -734,3 +734,30 @@ async fn dependency_failed_plugin_is_only_in_failure_section() {
     assert_eq!(snapshot.plugin_failures[0].name, "Dependent");
     assert!(snapshot.plugin_failures[0].summary.contains("缺少必需依赖"));
 }
+
+/// 主页快照必须列出内置 gnome 与首次启动写出的 example 主题。
+#[tokio::test]
+async fn snapshot_includes_gnome_and_example_themes() {
+    let runtime = runtime_with_plugin().await;
+    let (_root, dirs) = temp_dirs();
+    let library = flick_settings::theme::ThemeLibrary::new(dirs.config_root().join("theme"));
+    library.ensure_example().unwrap();
+    let settings = settings_service(&dirs);
+    let service = home::HomeService::new(
+        Arc::clone(&runtime),
+        InvocationService::new(Arc::new(StubPort(runtime))),
+        Some(settings),
+        dirs,
+        Arc::new(flick_data::HotkeyStore::with_path(
+            tempfile::tempdir().unwrap().path().join("hotkeys.json"),
+        )),
+        Arc::new(InMemoryUsageStore::new()),
+    );
+    let snapshot = service.snapshot().await.unwrap();
+    let ids: Vec<&str> = snapshot
+        .themes
+        .iter()
+        .map(|theme| theme.id.as_str())
+        .collect();
+    assert_eq!(ids, vec!["gnome", "example"]);
+}

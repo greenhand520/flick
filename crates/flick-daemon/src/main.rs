@@ -269,7 +269,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                     Arc::clone(&runtime),
                     flick_application::invocation::InvocationService::new(Arc::clone(&runtime_port)),
                     settings.clone(),
-                    home_dirs,
+                    home_dirs.clone(),
                     Arc::clone(&hotkey_store),
                     Arc::clone(&usage),
                 ));
@@ -299,6 +299,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                     bootstrap::spawn_retention_worker(Arc::clone(service), lifecycle.token());
                     bootstrap::spawn_settings_forwarder(
                         Arc::clone(service),
+                        home_dirs.clone(),
                         Arc::clone(&runtime),
                         host_event_tx.clone(),
                         lifecycle.token(),
@@ -392,6 +393,30 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                                 namespace: key.namespace.as_str().to_string(),
                                             });
                                         }
+                                    });
+                                }
+                                // 主题文件导入：读取校验、复制到用户主题目录并刷新
+                                // `theme.name` 的可选值；完成后通知外壳重拉主页快照。
+                                Some(UiToHost::ImportTheme { path }) => {
+                                    let service = Arc::clone(&ui_home);
+                                    let tx = ui_host_tx.clone();
+                                    tokio::spawn(async move {
+                                        let event = match service.import_theme(path).await {
+                                            Ok(theme) => HostToUi::ThemeImportResult {
+                                                ok: true,
+                                                message: format!("imported {}", theme.id),
+                                                theme_id: Some(theme.id),
+                                            },
+                                            Err(message) => HostToUi::ThemeImportResult {
+                                                ok: false,
+                                                message,
+                                                theme_id: None,
+                                            },
+                                        };
+                                        let _ = tx.send(event);
+                                        let _ = tx.send(HostToUi::SettingsChanged {
+                                            namespace: "core".to_string(),
+                                        });
                                     });
                                 }
                                 // 捕获快捷键：暂停时释放 Portal 会话（解绑全部全局键），

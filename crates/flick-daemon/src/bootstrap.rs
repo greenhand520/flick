@@ -17,7 +17,9 @@ use flick_ipc::message::*;
 use flick_ipc::server::IpcServer;
 use flick_ipc::unix::{TransportError, UnixSocketServer};
 use flick_runtime::ActionRuntime;
-use flick_settings::core_schema::{core_schema, core_schema_with_themes};
+use flick_settings::core_schema::core_schema_with_themes;
+#[cfg(test)]
+use flick_settings::core_schema::core_schema;
 use flick_settings::theme::ThemeLibrary;
 use flick_settings::SettingsService;
 use std::path::{Path, PathBuf};
@@ -760,6 +762,7 @@ impl SettingSecretReader for SettingsAdapter {
 /// 任务在 `cancel` 触发或广播通道关闭时退出。
 pub fn spawn_settings_forwarder(
     service: Arc<SettingsService>,
+    dirs: flick_data::DataDirectories,
     runtime: Arc<ActionRuntime>,
     host_tx: mpsc::UnboundedSender<HostToUi>,
     cancel: CancellationToken,
@@ -769,7 +772,7 @@ pub fn spawn_settings_forwarder(
     // 同步订阅：若在任务体内订阅，调用方在 spawn 之后立刻写设置可能先于订阅发布，
     // 变更会被广播丢弃（没有接收者）。
     let mut rx = service.subscribe();
-    let mut last_theme = theme_mode(&service);
+    let mut last_theme = Some(crate::theme::snapshot(&dirs, &service));
     let mut last_window_controls = window_controls(&service);
     let mut last_limit = result_limit(&service);
     let mut last_show_recent = show_recent(&service);
@@ -789,15 +792,13 @@ pub fn spawn_settings_forwarder(
                         if change.namespace != SettingNamespace::Core {
                             continue;
                         }
-                        let theme = theme_mode(&service);
-                        if theme != last_theme {
-                            last_theme = theme;
-                            if let Some(mode) = theme {
-                                runtime.set_theme(mode.into());
-                                let _ = host_tx.send(HostToUi::ThemeChanged {
-                                    theme: flick_domain::ThemeSnapshot::builtin(mode.into()),
-                                });
-                            }
+                        let snapshot = crate::theme::snapshot(&dirs, &service);
+                        if last_theme.as_ref() != Some(&snapshot) {
+                            runtime.set_theme(snapshot.mode);
+                            let _ = host_tx.send(HostToUi::ThemeChanged {
+                                theme: snapshot.clone(),
+                            });
+                            last_theme = Some(snapshot);
                         }
                         let controls = window_controls(&service);
                         if controls != last_window_controls {
@@ -1622,6 +1623,7 @@ mod init_settings_tests {
         let runtime = Arc::new(ActionRuntime::default());
         let worker = spawn_settings_forwarder(
             Arc::clone(&service),
+            dirs.clone(),
             Arc::clone(&runtime),
             tx,
             cancel.clone(),
@@ -1851,6 +1853,7 @@ mod init_settings_tests {
         let cancel = CancellationToken::new();
         let worker = spawn_settings_forwarder(
             Arc::clone(&service),
+            dirs.clone(),
             Arc::new(ActionRuntime::default()),
             tx,
             cancel.clone(),
@@ -1936,7 +1939,7 @@ mod init_settings_tests {
                 bytes: [12u8; 32],
             }));
         let service = Arc::new(SettingsService::new(Arc::new(
-            StorageManager::open(dirs, keys).unwrap(),
+            StorageManager::open(dirs.clone(), keys).unwrap(),
         )));
         let version = env!("CARGO_PKG_VERSION");
         service
@@ -1947,6 +1950,7 @@ mod init_settings_tests {
         let cancel = CancellationToken::new();
         let worker = spawn_settings_forwarder(
             Arc::clone(&service),
+            dirs.clone(),
             Arc::new(ActionRuntime::default()),
             tx,
             cancel.clone(),
@@ -2234,6 +2238,50 @@ mod init_settings_tests {
             service.resolved(&key).unwrap(),
             SettingValue::Enum("gnome".into())
         );
+    }
+
+    /// 主题名变化时转发器必须广播完整主题快照。
+    #[tokio::test]
+    async fn settings_forwarder_emits_theme_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dirs = flick_data::DataDirectories::with_roots(
+            root.join("config"),
+            root.join("data"),
+            root.join("cache"),
+            root.join("runtime"),
+        );
+        let keys: flick_data::SharedKeySource =
+            Arc::new(flick_data::FixedMasterKeySource(flick_data::MasterKey {
+                key_id: "test".into(),
+                bytes: [13u8; 32],
+            }));
+        let service = build_settings_at(Vec::new(), dirs.clone(), keys).expect("settings");
+        let (tx, mut rx) = mpsc::unbounded_channel::<HostToUi>();
+        let worker = spawn_settings_forwarder(
+            Arc::clone(&service),
+            dirs.clone(),
+            Arc::new(ActionRuntime::default()),
+            tx,
+            CancellationToken::new(),
+            Arc::new(tokio::sync::Notify::new()),
+        );
+        let key = SettingKey::new(SettingNamespace::Core, "theme.name");
+        service
+            .set(&key, SettingValue::Enum("example".into()))
+            .unwrap();
+        match rx.recv().await {
+            Some(HostToUi::SettingsChanged { namespace }) => assert_eq!(namespace, "core"),
+            other => panic!("Expected SettingsChanged, actually {other:?}"),
+        }
+        match rx.recv().await {
+            Some(HostToUi::ThemeChanged { theme }) => {
+                assert_eq!(theme.pack.id, "example");
+                assert_eq!(theme.pack.name, "Example");
+            }
+            other => panic!("Expected ThemeChanged, actually {other:?}"),
+        }
+        worker.abort();
     }
 }
 
