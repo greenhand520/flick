@@ -155,6 +155,12 @@ pub struct SurfaceOpen {
     pub plugin_id: Option<String>,
     /// 打开 Surface 时携带的参数。
     pub params: BTreeMap<String, String>,
+    /// 来源 Surface 所属插件 id；仅当本 Surface 由另一个 Surface 内导航打开时存在。
+    #[serde(default)]
+    pub from_plugin_id: Option<String>,
+    /// 来源 Surface id（在来源插件内唯一）；顶层打开时为 `None`。
+    #[serde(default)]
+    pub from_surface_id: Option<String>,
 }
 
 /// 一次动作调用的结果：普通完成，或打开了一个 Surface。
@@ -199,6 +205,29 @@ pub enum InvocationResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::surface::{SurfaceContent, SURFACE_SCHEMA_VERSION};
+
+    #[test]
+    fn surface_open_carries_origin_surface() {
+        let open = SurfaceOpen {
+            surface_id: "detail".to_string(),
+            session_id: SurfaceSessionId::new(),
+            content: SurfaceContent {
+                schema_version: SURFACE_SCHEMA_VERSION,
+                title: None,
+                body: Vec::new(),
+            },
+            needs_search: false,
+            plugin_id: Some("demo.plugin".to_string()),
+            params: BTreeMap::new(),
+            from_plugin_id: Some("demo.plugin".to_string()),
+            from_surface_id: Some("info".to_string()),
+        };
+        let json = serde_json::to_string(&open).expect("serialize");
+        let back: SurfaceOpen = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back.from_plugin_id.as_deref(), Some("demo.plugin"));
+        assert_eq!(back.from_surface_id.as_deref(), Some("info"));
+    }
 
     #[test]
     fn action_target_carries_id_and_input() {
