@@ -675,6 +675,7 @@ pub fn run_with_config(
                 KeyBinding::new("ctrl-shift-l", view::ToggleThemeAction, Some("FlickPanel")),
                 KeyBinding::new("ctrl-d", view::DetachSurface, Some("FlickPanel")),
                 KeyBinding::new("escape", view::CloseDetached, Some("FlickDetached")),
+                KeyBinding::new("escape", view::CloseHomeWindow, Some("FlickHomeWindow")),
             ]);
 
             let host_tx_open = host_tx.clone();
