@@ -40,7 +40,7 @@ use crate::home::{
     HomePage, PanelView, bar_segments, enum_index, format_size, overview_counters,
     parse_json_value, relative_time, secret_hint,
 };
-use crate::theme::{self, BUTTON_RADIUS, CARD_RADIUS, Metrics, ThemeMode};
+use crate::theme::{self, BUTTON_RADIUS, CARD_RADIUS, Metrics};
 
 actions!(
     flick_shell,
@@ -71,9 +71,9 @@ pub struct AppView {
     /// `remove_window`，否则会触发 "scheduling follow-up frame ... window not found"）。
     hide_tx: mpsc::UnboundedSender<()>,
     /// 请求应用级泵把 Surface 分离成独立窗口：携带内容快照、会话与当前主题。
-    detach_tx: mpsc::UnboundedSender<(DetachPayload, ThemeMode)>,
+    detach_tx: mpsc::UnboundedSender<(DetachPayload, flick_domain::theme::ThemeSnapshot)>,
     /// 主题变更广播：通知应用级泵同步所有独立窗口。
-    theme_tx: mpsc::UnboundedSender<ThemeMode>,
+    theme_tx: mpsc::UnboundedSender<flick_domain::theme::ThemeSnapshot>,
     _subscriptions: Vec<Subscription>,
     /// Surface 内可编辑 Input/TextArea 的控件缓存，按节点 id 复用。
     widgets: HashMap<String, Entity<InputState>>,
@@ -137,8 +137,8 @@ impl AppView {
     pub(crate) fn new(
         host_tx: mpsc::UnboundedSender<UiToHost>,
         hide_tx: mpsc::UnboundedSender<()>,
-        detach_tx: mpsc::UnboundedSender<(DetachPayload, ThemeMode)>,
-        theme_tx: mpsc::UnboundedSender<ThemeMode>,
+        detach_tx: mpsc::UnboundedSender<(DetachPayload, flick_domain::theme::ThemeSnapshot)>,
+        theme_tx: mpsc::UnboundedSender<flick_domain::theme::ThemeSnapshot>,
         clipboard_watch: ClipboardWatch,
         config: crate::ShellConfig,
         native_surfaces: Arc<NativeSurfaceRegistry>,
@@ -237,12 +237,18 @@ impl AppView {
     }
 
     /// 主题广播入口：更新本地主题并重绘（由应用级泵调用）。
-    pub fn set_theme(&mut self, theme: ThemeMode, cx: &mut Context<Self>) {
+    pub fn set_theme(
+        &mut self,
+        theme: flick_domain::theme::ThemeSnapshot,
+        cx: &mut Context<Self>,
+    ) {
         self.state.theme = theme;
         if let Some((_, native)) = self.native.as_ref() {
-            if let Some(apply) = native.apply_theme.as_ref() {
-                let style = crate::detached::surface_style(theme);
-                apply(cx, theme.into(), &style);
+            let style = crate::detached::surface_style(&self.state.theme);
+            if let Some(apply) = native.apply_theme_snapshot.as_ref() {
+                apply(cx, &self.state.theme, &style);
+            } else if let Some(apply) = native.apply_theme.as_ref() {
+                apply(cx, self.state.theme.mode, &style);
             }
         }
         cx.notify();
@@ -525,7 +531,7 @@ impl AppView {
                     cx.quit();
                 }
                 Effect::Detach(payload) => {
-                    let _ = self.detach_tx.send((payload, self.state.theme));
+                    let _ = self.detach_tx.send((payload, self.state.theme.clone()));
                 }
                 Effect::HomeRefresh { delay_ms } => {
                     let delay = Duration::from_millis(delay_ms);
@@ -615,24 +621,11 @@ impl AppView {
     ) {
         self.dispatch(UiEvent::ToggleTheme, window, cx);
         // 同步切换 gpui-kit 组件的官方主题（Input 等颜色全取自该主题）。
-        let kit_mode = match self.state.theme {
-            ThemeMode::Dark => gpui_kit::component::ThemeMode::Dark,
-            ThemeMode::Light => gpui_kit::component::ThemeMode::Light,
-        };
-        gpui_kit::component::Theme::change(kit_mode, Some(window), cx);
-        // Theme::change 会重置 window_radius/window_border；恢复窗口级圆角 26（卡片用一半 13，
-        // 见 theme::Metrics::radius_panel）并隐藏 1px 窗口边框。
-        gpui_kit::component::Theme::update(cx, |theme| {
-            theme.window_radius = px(26.0);
-            theme.colors.window_border.a = 0.0;
-            // Theme::change 后同样恢复真实字体族（避免回退到不存在的 `.SystemUIFont`）。
-            theme.font_family = crate::ui_font_family().into();
-            theme.mono_font_family = crate::ui_mono_font_family().into();
-        });
-        let _ = self.theme_tx.send(self.state.theme);
+        theme::apply_component_theme(&self.state.theme, Some(window), cx);
+        let _ = self.theme_tx.send(self.state.theme.clone());
         // 持久化到设置系统：宿主写库成功后会广播 `ThemeChanged` 给所有窗口。
         let _ = self.host_tx.send(UiToHost::SetTheme {
-            mode: self.state.theme.into(),
+            mode: self.state.theme.mode.into(),
         });
     }
 }
@@ -673,7 +666,7 @@ impl Render for AppView {
                 }
             });
 
-        let (ui, _metrics) = theme::resolve(self.state.theme);
+        let (ui, _metrics) = theme::resolve(&self.state.theme);
         let search_max = crate::search_layout::search_max_height(self.search_viewport_height);
         let (_, target_h) =
             crate::app::desired_size_with_limit(&self.state, &self.metrics, Some(search_max));
@@ -970,14 +963,14 @@ impl Render for AppView {
                             }),
                         };
                         let theme_snapshot =
-                            flick_domain::theme::ThemeSnapshot::builtin(self.state.theme.into());
+                            flick_domain::theme::ThemeSnapshot::builtin(self.state.theme.mode);
                         let init = flick_ui::native::NativeSurfaceInit {
                             plugin_id: &plugin_id,
                             surface_id: &surface_id,
                             params: &params,
                             from_plugin_id: from_plugin_id.as_deref(),
                             from_surface_id: from_surface_id.as_deref(),
-                            theme: self.state.theme.into(),
+                            theme: self.state.theme.mode,
                             theme_snapshot: &theme_snapshot,
                             style: &surface_style,
                             catalog: None,

@@ -2,7 +2,7 @@
 //! 不依赖任何 UI 框架，可直接单测。
 
 use crate::home::{HomePage, HomeState, PanelView, home_height};
-use crate::theme::{Metrics, ThemeMode};
+use crate::theme::Metrics;
 use flick_application::presenter::{PanelAction, PanelEvent, PanelState};
 use flick_domain::{
     ActionOutcome, HostToUi, SearchInputSnapshot, SurfaceContent, SurfaceSessionId, UiToHost,
@@ -102,7 +102,8 @@ pub struct SurfaceFrameInfo {
 /// 面板状态 + 主题 + 当前视图。
 pub struct AppState {
     pub panel: PanelState,
-    pub theme: ThemeMode,
+    /// 当前完整主题快照。
+    pub theme: flick_domain::theme::ThemeSnapshot,
     /// 最近一次 Surface 交互失败的错误消息（面板会话内展示）。
     pub surface_error: Option<String>,
     /// 当前面板视图（搜索 / 主页）。
@@ -122,7 +123,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(theme: ThemeMode) -> Self {
+    pub fn new(theme: flick_domain::theme::ThemeSnapshot) -> Self {
         Self {
             panel: PanelState::new(),
             theme,
@@ -343,7 +344,7 @@ impl AppState {
                     // 主题/上限变更由 lib.rs 的窗口泵统一应用；这里仅同步本地状态，
                     // 保证单独驱动 `AppState::update` 时行为一致。
                     HostToUi::ThemeChanged { theme } => {
-                        self.theme = theme.mode.into();
+                        self.theme = theme;
                         return Vec::new();
                     }
                     HostToUi::ThemeImportResult { .. } => return Vec::new(),
@@ -689,7 +690,7 @@ mod tests {
     use flick_domain::{SURFACE_SCHEMA_VERSION, SurfaceContent, SurfaceNode};
 
     fn state() -> AppState {
-        AppState::new(ThemeMode::Dark)
+        AppState::new(flick_domain::theme::ThemeSnapshot::builtin(flick_domain::ThemeMode::Dark))
     }
 
     fn test_surface(title: &str) -> flick_domain::SurfaceContent {
@@ -872,9 +873,9 @@ mod tests {
     fn theme_and_result_limit_events_update_state() {
         let mut s = state();
         s.update(UiEvent::Host(HostToUi::ThemeChanged {
-            mode: flick_domain::ThemeMode::Light,
+            theme: flick_domain::theme::ThemeSnapshot::builtin(flick_domain::ThemeMode::Light),
         }));
-        assert_eq!(s.theme, ThemeMode::Light);
+        assert_eq!(s.theme.mode, flick_domain::ThemeMode::Light);
         s.update(UiEvent::Host(HostToUi::ResultLimitChanged { limit: 3 }));
         assert_eq!(s.panel.result_limit(), 3);
     }
@@ -946,9 +947,9 @@ mod tests {
     fn toggle_theme_flips() {
         let mut s = state();
         s.update(UiEvent::ToggleTheme);
-        assert_eq!(s.theme, ThemeMode::Light);
+        assert_eq!(s.theme.mode, flick_domain::ThemeMode::Light);
         s.update(UiEvent::ToggleTheme);
-        assert_eq!(s.theme, ThemeMode::Dark);
+        assert_eq!(s.theme.mode, flick_domain::ThemeMode::Dark);
     }
 
     #[test]

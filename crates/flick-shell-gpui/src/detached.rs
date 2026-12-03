@@ -21,7 +21,7 @@ use gpui_kit::component::{Icon, IconName};
 use gpui_kit::*;
 use tokio::sync::mpsc;
 
-use crate::theme::{self, ThemeMode};
+use crate::theme;
 use crate::view::{CloseDetached, collect_inputs};
 use crate::window_controls::{self, WindowControlKind};
 
@@ -45,19 +45,8 @@ pub const DETACHED_TITLEBAR_HEIGHT: f32 = 44.0;
 /// 独立窗口的**尺寸估算**与**渲染**共用这一个构造入口，使两者的布局字段
 /// （pad/row_gap/line_height/section_gap 等）不可能漂移——这也是 `detached_size`
 /// 接收 `&SurfaceStyle` 的原因（见 Minor #4）。
-pub(crate) fn surface_style(theme: ThemeMode) -> SurfaceStyle {
-    let (ui, metrics) = theme::resolve(theme);
-    SurfaceStyle {
-        panel_bg: ui.panel_bg,
-        surface: ui.surface,
-        text: ui.text,
-        text_muted: ui.text_muted,
-        border: ui.border,
-        primary: ui.selected_bg,
-        primary_fg: ui.selected_fg,
-        radius_row: metrics.radius_row,
-        ..SurfaceStyle::default()
-    }
+pub(crate) fn surface_style(theme: &flick_domain::theme::ThemeSnapshot) -> SurfaceStyle {
+    SurfaceStyle::from_theme(theme)
 }
 
 /// 由 Surface 内容与样式计算独立窗口尺寸（宽, 高）。
@@ -88,7 +77,7 @@ pub fn detached_size(
 /// `(ox+40, oy+120)` 再夹一次。纯函数，便于单测。
 pub fn detached_bounds(
     content: &SurfaceContent,
-    theme: ThemeMode,
+    theme: &flick_domain::theme::ThemeSnapshot,
     display: (f32, f32, f32, f32),
     index: usize,
     needs_search: bool,
@@ -147,7 +136,7 @@ pub struct DetachedSurfaceView {
     search_placeholder: Option<String>,
     /// 打开 Surface 的参数，顶栏用于读取 `__flick.plugin_name` / `__flick.plugin_icon`。
     params: BTreeMap<String, String>,
-    theme: ThemeMode,
+    theme: flick_domain::theme::ThemeSnapshot,
     /// 窗口控制按钮风格；`Auto` 由 `window_controls::icon_set` 解析。
     window_controls: WindowControlStyle,
     /// 当前鼠标悬停的按钮；用于切换 hover SVG。
@@ -179,7 +168,7 @@ impl DetachedSurfaceView {
         needs_search: bool,
         search_placeholder: Option<String>,
         window_controls: WindowControlStyle,
-        theme: ThemeMode,
+        theme: flick_domain::theme::ThemeSnapshot,
         native_surfaces: Arc<NativeSurfaceRegistry>,
         plugin_id: Option<String>,
         surface_id: String,
@@ -192,7 +181,7 @@ impl DetachedSurfaceView {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
-        let surface_theme = theme.into();
+        let surface_theme = theme.mode;
         let mut widget_subs: Vec<Subscription> = Vec::new();
         let search_input = if needs_search {
             let placeholder = search_placeholder
@@ -254,17 +243,15 @@ impl DetachedSurfaceView {
                         }
                     }),
                 };
-                let style = surface_style(theme);
-                let theme_snapshot =
-                    flick_domain::theme::ThemeSnapshot::builtin(surface_theme);
+                let style = surface_style(&theme);
                 let init = NativeSurfaceInit {
                     plugin_id,
                     surface_id: &surface_id,
                     params: &params,
                     from_plugin_id: from_plugin_id.as_deref(),
                     from_surface_id: from_surface_id.as_deref(),
-                    theme: surface_theme,
-                    theme_snapshot: &theme_snapshot,
+                    theme: theme.mode,
+                    theme_snapshot: &theme,
                     style: &style,
                     catalog: None,
                     host,
@@ -372,13 +359,19 @@ impl DetachedSurfaceView {
     }
 
     /// 主题广播：更新配色并请求重绘。
-    pub fn set_theme(&mut self, theme: ThemeMode, cx: &mut Context<Self>) {
+    pub fn set_theme(
+        &mut self,
+        theme: flick_domain::theme::ThemeSnapshot,
+        cx: &mut Context<Self>,
+    ) {
         self.theme = theme;
-        self.surface_theme = theme.into();
+        self.surface_theme = self.theme.mode;
         if let Some(native) = self.native.as_ref() {
-            if let Some(apply) = native.apply_theme.as_ref() {
-                let style = surface_style(theme);
-                apply(cx, self.surface_theme, &style);
+            let style = surface_style(&self.theme);
+            if let Some(apply) = native.apply_theme_snapshot.as_ref() {
+                apply(cx, &self.theme, &style);
+            } else if let Some(apply) = native.apply_theme.as_ref() {
+                apply(cx, self.theme.mode, &style);
             }
         }
         cx.notify();
@@ -416,8 +409,8 @@ impl DetachedSurfaceView {
 
 impl Render for DetachedSurfaceView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (ui, metrics) = theme::resolve(self.theme);
-        let style = surface_style(self.theme);
+        let (ui, metrics) = theme::resolve(&self.theme);
+        let style = surface_style(&self.theme);
 
         // 搜索行（仅插件声明 needs_search 时）。
         let search_row = if self.needs_search {
@@ -521,7 +514,7 @@ impl Render for DetachedSurfaceView {
         } else {
             titlebar = titlebar.child(div().flex_1());
         }
-        let icon_set = window_controls::icon_set(self.window_controls, self.theme);
+        let icon_set = window_controls::icon_set(self.window_controls, self.theme.mode.into());
         let hovered_kind = self.control_hover;
         macro_rules! button {
             ($id:literal, $kind:expr, $fallback:expr) => {{
@@ -681,6 +674,10 @@ mod tests {
         DETACHED_WIDTH, cascade_offset, detached_bounds, detached_size, surface_style,
     };
     use crate::theme::ThemeMode;
+
+    fn theme(mode: ThemeMode) -> flick_domain::theme::ThemeSnapshot {
+        flick_domain::theme::ThemeSnapshot::builtin(mode.into())
+    }
     use flick_domain::{SURFACE_SCHEMA_VERSION, SurfaceContent, SurfaceNode};
     use flick_ui::style::SurfaceStyle;
     use flick_ui::style::estimate_height;
@@ -718,7 +715,7 @@ mod tests {
 
     #[test]
     fn detached_size_always_includes_titlebar() {
-        let style = surface_style(ThemeMode::Dark);
+        let style = surface_style(&theme(ThemeMode::Dark));
         let content = SurfaceContent {
             schema_version: SURFACE_SCHEMA_VERSION,
             title: None,
@@ -791,7 +788,7 @@ mod tests {
             text: "系统信息".into(),
         }];
         let (x, y, w, h) =
-            detached_bounds(&content(one), ThemeMode::Dark, DISPLAY_1366X768, 0, false);
+            detached_bounds(&content(one), &theme(ThemeMode::Dark), DISPLAY_1366X768, 0, false);
         assert_eq!(w, DETACHED_WIDTH);
         assert_eq!(h, DETACHED_MIN_HEIGHT); // 小内容被夹到最小高度
         // 水平居中：(1366 - 666) / 2 = 350。
@@ -814,7 +811,7 @@ mod tests {
             })
             .collect();
         let (x, y, w, h) =
-            detached_bounds(&content(many), ThemeMode::Dark, DISPLAY_1366X768, 0, false);
+            detached_bounds(&content(many), &theme(ThemeMode::Dark), DISPLAY_1366X768, 0, false);
         assert_eq!(w, DETACHED_WIDTH);
         assert!(h <= DETACHED_MAX_HEIGHT);
         assert!(h <= 768.0);
@@ -828,7 +825,7 @@ mod tests {
     fn detached_bounds_cascade_near_right_edge_clamps_x() {
         // 800 宽：居中基准 x=(800-666)/2=67，index 7 级联 +168 => 越右缘。
         let display = (0.0f32, 0.0f32, 800.0f32, 600.0f32);
-        let (x, y, w, h) = detached_bounds(&content(vec![]), ThemeMode::Dark, display, 7, false);
+        let (x, y, w, h) = detached_bounds(&content(vec![]), &theme(ThemeMode::Dark), display, 7, false);
         assert_eq!(w, DETACHED_WIDTH);
         assert!(x >= 0.0, "x {x} < left edge");
         assert!(x + w <= 800.0, "window right {} exceeds 800", x + w);
@@ -846,14 +843,14 @@ mod tests {
     fn detached_bounds_search_row_replaces_titlebar_height() {
         let without = detached_bounds(
             &medium_content(),
-            ThemeMode::Dark,
+            &theme(ThemeMode::Dark),
             DISPLAY_1366X768,
             0,
             false,
         );
         let with = detached_bounds(
             &medium_content(),
-            ThemeMode::Dark,
+            &theme(ThemeMode::Dark),
             DISPLAY_1366X768,
             0,
             true,

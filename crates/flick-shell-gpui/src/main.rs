@@ -152,6 +152,7 @@ async fn fake_host(
             | UiToHost::InvokeAction { .. }
             | UiToHost::SetSetting { .. }
             | UiToHost::ResetSetting { .. }
+            | UiToHost::ImportTheme { .. }
             | UiToHost::SuspendShortcuts { .. } => {}
         }
     }
