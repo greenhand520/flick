@@ -526,8 +526,11 @@ impl Render for DetachedSurfaceView {
                 let fallback: IconName = $fallback;
                 let hovered = hovered_kind == Some(kind);
                 let icon = match icon_set {
-                    Some(set) => Icon::new(fallback).data(set.icon(kind, hovered)),
-                    None => Icon::new(fallback),
+                    Some(set) => img(set.image(kind, hovered))
+                        .w(px(20.0))
+                        .h(px(20.0))
+                        .into_any_element(),
+                    None => Icon::new(fallback).into_any_element(),
                 };
                 let base = div()
                     .id($id)
