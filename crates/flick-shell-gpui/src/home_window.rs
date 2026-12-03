@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::InputState;
-use gpui_kit::{Context, Entity, FocusHandle, Subscription, Task, Window};
+use gpui_kit::{AppContext, Context, Entity, FocusHandle, IntoElement, Render, Subscription, Task, Window};
 use flick_domain::{ActionId, ActionInput, ActionOutcome, HomeSnapshot, HomeTab, InvocationId, UiToHost};
 
 use crate::home::{HOME_REFRESH_THROTTLE_MS, HomePage};
@@ -295,6 +295,8 @@ pub(crate) struct HomeWindowView {
     pub(crate) _refresh_tasks: Vec<Task<()>>,
     /// 设置页控件订阅。
     pub(crate) _subscriptions: Vec<Subscription>,
+    /// 补参输入框；`pending_input` 出现时挂在补参卡上。
+    pub(crate) needs_input: Entity<InputState>,
     /// 正在采集快捷键的设置键。
     pub(crate) capturing_accelerator: Option<flick_domain::SettingKey>,
     /// 窗口焦点句柄。
@@ -320,19 +322,25 @@ impl HomeWindowView {
             host_tx,
             home_close_tx,
             home_inputs: std::collections::HashMap::new(),
+            needs_input: cx.new(|cx| InputState::new(window, cx)),
             _refresh_tasks: Vec::new(),
             _subscriptions: Vec::new(),
             capturing_accelerator: None,
             focus_handle,
         };
-        this.dispatch_home(HomeEvent::Open(tab), cx);
+        this.dispatch_home(HomeEvent::Open(tab), window, cx);
         // 窗口创建即聚焦，保证键盘输入直达主页。
         window.focus(&this.focus_handle, cx);
         this
     }
 
     /// 处理一条主页事件：先更新纯状态，再执行产出的效果。
-    pub(crate) fn dispatch_home(&mut self, event: HomeEvent, cx: &mut Context<Self>) {
+    pub(crate) fn dispatch_home(
+        &mut self,
+        event: HomeEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let effects = self.state.update(event, Instant::now());
         for effect in effects {
             match effect {
@@ -340,12 +348,12 @@ impl HomeWindowView {
                     let _ = self.host_tx.send(message);
                 }
                 HomeEffect::StartRefresh { delay_ms } => {
-                    let task = cx.spawn(async move |this, cx| {
+                    let task = cx.spawn_in(window, async move |this, cx| {
                         cx.background_executor()
                             .timer(Duration::from_millis(delay_ms))
                             .await;
-                        let _ = this.update(cx, |this, cx| {
-                            this.dispatch_home(HomeEvent::Refresh, cx);
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            this.dispatch_home(HomeEvent::Refresh, window, cx);
                         });
                     });
                     // Task 弃置即取消，保存以保住定时器。
@@ -354,6 +362,15 @@ impl HomeWindowView {
             }
         }
         cx.notify();
+        // 补参提示刚出现时写入预填文本；已聚焦或已有内容时不覆盖。
+        if let Some(prompt) = self.state.pending_input.clone() {
+            self.needs_input.update(cx, |input, cx| {
+                let current = input.value().to_string();
+                if current.is_empty() || current == prompt.prefill {
+                    input.set_value(prompt.prefill.clone(), window, cx);
+                }
+            });
+        }
     }
 
     /// 主题变化：更新快照与度量，并同步 gpui-kit 组件全局主题。
@@ -368,6 +385,13 @@ impl HomeWindowView {
         self.metrics = metrics;
         crate::theme::apply_component_theme(&self.theme, Some(window), cx);
         cx.notify();
+    }
+}
+
+impl Render for HomeWindowView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (ui, _) = crate::theme::resolve(&self.theme);
+        self.render_home_window_root(window, &ui, cx)
     }
 }
 
@@ -535,6 +559,45 @@ mod tests {
         assert!(
             matches!(effects.as_slice(), [HomeEffect::Send(UiToHost::InvokeAction { action_id: id, input, .. })] if id == &action_id && input.text == "next")
         );
+    }
+
+    #[test]
+    fn needs_input_prompt_renders_label_and_submit_action() {
+        let mut state = HomeWindowState::new(HomeTab::Actions);
+        let action_id = ActionId::from_static("demo.action");
+        let _ = state.update(
+            HomeEvent::InvokeAction {
+                action_id: action_id.clone(),
+            },
+            Instant::now(),
+        );
+        let invocation_id = match &state.active_invocation {
+            Some(id) => *id,
+            None => panic!("expected active invocation"),
+        };
+        let _ = state.update(
+            HomeEvent::InvocationCompleted {
+                invocation_id,
+                outcome: ActionOutcome::NeedsInput {
+                    field: "q".into(),
+                    label: "关键词".into(),
+                    placeholder: "输入关键词".into(),
+                    prefill: "pre".into(),
+                },
+            },
+            Instant::now(),
+        );
+        let prompt = state.pending_input.as_ref().expect("pending input set");
+        assert_eq!(prompt.label, "关键词");
+        assert_eq!(prompt.placeholder, "输入关键词");
+        assert_eq!(prompt.prefill, "pre");
+        assert_eq!(prompt.action_id, action_id);
+        // 提交后补参提示被消费，不允许残留。
+        let _ = state.update(
+            HomeEvent::SubmitNeedsInput { text: "x".into() },
+            Instant::now(),
+        );
+        assert!(state.pending_input.is_none());
     }
 
     #[test]
