@@ -51,31 +51,19 @@ impl WindowControlIconSet {
 macro_rules! icon_set {
     ($name:ident, $dir:literal) => {
         static $name: WindowControlIconSet = WindowControlIconSet {
-            minimize: include_bytes!(concat!(
-                "../assets/window-controls/",
-                $dir,
-                "/minimize.svg"
-            )),
+            minimize: include_bytes!(concat!("../assets/window-controls/", $dir, "/minimize.svg")),
             minimize_hover: include_bytes!(concat!(
                 "../assets/window-controls/",
                 $dir,
                 "/minimize-hover.svg"
             )),
-            maximize: include_bytes!(concat!(
-                "../assets/window-controls/",
-                $dir,
-                "/maximize.svg"
-            )),
+            maximize: include_bytes!(concat!("../assets/window-controls/", $dir, "/maximize.svg")),
             maximize_hover: include_bytes!(concat!(
                 "../assets/window-controls/",
                 $dir,
                 "/maximize-hover.svg"
             )),
-            close: include_bytes!(concat!(
-                "../assets/window-controls/",
-                $dir,
-                "/close.svg"
-            )),
+            close: include_bytes!(concat!("../assets/window-controls/", $dir, "/close.svg")),
             close_hover: include_bytes!(concat!(
                 "../assets/window-controls/",
                 $dir,
@@ -248,7 +236,10 @@ mod tests {
             WindowControlStyle::WhiteSur,
             WindowControlStyle::Windwood,
         ] {
-            for theme in [crate::theme::ThemeMode::Dark, crate::theme::ThemeMode::Light] {
+            for theme in [
+                crate::theme::ThemeMode::Dark,
+                crate::theme::ThemeMode::Light,
+            ] {
                 let set = icon_set(style, theme).unwrap_or_else(|| panic!("missing {style:?}"));
                 assert!(!set.icon(WindowControlKind::Minimize, false).is_empty());
                 assert!(!set.icon(WindowControlKind::Maximize, false).is_empty());
