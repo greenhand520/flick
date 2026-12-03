@@ -174,6 +174,9 @@ fn ui_to_host_round_trips() {
         },
         UiToHost::SuspendShortcuts { suspended: true },
         UiToHost::SuspendShortcuts { suspended: false },
+        UiToHost::ImportTheme {
+            path: "/tmp/x.flick_theme".into(),
+        },
     ];
     for msg in messages {
         let json = serde_json::to_string(&msg).unwrap();
@@ -257,6 +260,14 @@ fn host_to_ui_round_trips() {
         },
         HostToUi::AutoClearChanged {
             window: std::time::Duration::from_secs(60),
+        },
+        HostToUi::ThemeChanged {
+            theme: flick_domain::ThemeSnapshot::builtin(flick_domain::ThemeMode::Light),
+        },
+        HostToUi::ThemeImportResult {
+            ok: true,
+            message: "imported".into(),
+            theme_id: Some("x".into()),
         },
         HostToUi::WindowControlsChanged {
             style: flick_domain::WindowControlStyle::Adwaita,

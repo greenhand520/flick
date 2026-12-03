@@ -137,6 +137,8 @@ pub struct HomeSnapshot {
     pub paths: Vec<(String, String)>,
     /// 注册失败 / 依赖失败记录，按发生顺序排列。
     pub plugin_failures: Vec<PluginRegistrationFailure>,
+    /// 设置页可选主题列表；内置 `gnome` 固定第一。
+    pub themes: Vec<crate::theme::ThemeOption>,
 }
 
 #[cfg(test)]
