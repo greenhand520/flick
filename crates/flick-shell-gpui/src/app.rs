@@ -189,6 +189,8 @@ impl AppState {
             UiEvent::OpenHome => return self.open_home(),
             UiEvent::BackToSearch => {
                 self.view = PanelView::Search;
+                // 从主页返回搜索时不再展示「最近使用」，保持刚进入搜索的空态。
+                self.recent.clear();
                 return Vec::new();
             }
             UiEvent::SelectHomePage(page) => {
@@ -220,6 +222,8 @@ impl AppState {
             // Esc 在主页先回搜索页，再按一次才按原逻辑隐藏。
             UiEvent::EscapePressed if self.view == PanelView::Home => {
                 self.view = PanelView::Search;
+                // 与返回箭头一致：退出主页后不显示最近使用。
+                self.recent.clear();
                 return Vec::new();
             }
             other => other,
@@ -643,13 +647,15 @@ pub fn desired_size_with_limit(
     }
     let panel = &state.panel;
     let attachments_h = attachment_height(panel);
+    // 搜索视图四周统一使用 `padding_h`；Surface 与结果区都从输入行下方开始。
+    let search_vpad = m.padding_h * 2.0;
     // Surface 优先：内容即当前动作的输出视图，替换结果列表。
     if let Some(surface) = active_surface(panel) {
         let content_h = estimate_height(surface, &SurfaceStyle::default());
         let input_h = m.input_height;
-        let height = (input_h + m.content_gap + content_h + m.padding_bottom + attachments_h)
+        let height = (input_h + m.content_gap + content_h + attachments_h + search_vpad)
             .min(m.panel_max_height);
-        return (m.width, height.max(input_h + attachments_h));
+        return (m.width, height.max(input_h + attachments_h + search_vpad));
     }
 
     let has_results = !(panel.routes.is_empty() && panel.last_outcome.is_none());
@@ -670,15 +676,10 @@ pub fn desired_size_with_limit(
         0.0
     };
     let gap = if results_h > 0.0 { m.content_gap } else { 0.0 };
-    // 只有最近使用时也要保留与左右一致的底部内边距，否则方块会贴住卡片下边缘。
-    let bottom = if results_h > 0.0 || attachments_h > 0.0 || recent_h > 0.0 {
-        m.padding_bottom
-    } else {
-        0.0
-    };
     let max_h = search_max.unwrap_or(m.panel_max_height);
-    let height = (m.input_height + recent_h + gap + results_h + bottom + attachments_h).min(max_h);
-    let minimum = (m.input_height + recent_h + attachments_h).min(max_h);
+    let height =
+        (m.input_height + recent_h + gap + results_h + attachments_h + search_vpad).min(max_h);
+    let minimum = (m.input_height + recent_h + attachments_h + search_vpad).min(max_h);
     (m.width, height.max(minimum))
 }
 
@@ -690,7 +691,9 @@ mod tests {
     use flick_domain::{SURFACE_SCHEMA_VERSION, SurfaceContent, SurfaceNode};
 
     fn state() -> AppState {
-        AppState::new(flick_domain::theme::ThemeSnapshot::builtin(flick_domain::ThemeMode::Dark))
+        AppState::new(flick_domain::theme::ThemeSnapshot::builtin(
+            flick_domain::ThemeMode::Dark,
+        ))
     }
 
     fn test_surface(title: &str) -> flick_domain::SurfaceContent {
@@ -756,7 +759,11 @@ mod tests {
         // 输入 64 + 「最近使用」tag(24) + 间距(8) + 方块行(86.5) + 底部内边距(12)
         assert_eq!(
             h,
-            64.0 + 24.0 + 8.0 + crate::search_layout::recent_tile_size(&m) + m.padding_bottom
+            64.0 + 24.0
+                + 8.0
+                + crate::search_layout::recent_tile_size(&m)
+                + m.padding_bottom
+                + m.padding_h
         );
     }
 
@@ -775,7 +782,10 @@ mod tests {
         let (_, h) = desired_size(&s, &m);
         assert_eq!(
             h,
-            m.input_height + crate::search_layout::recent_section_height(1, &m) + m.padding_bottom
+            m.input_height
+                + crate::search_layout::recent_section_height(1, &m)
+                + m.padding_bottom
+                + m.padding_h
         );
     }
 
@@ -796,7 +806,8 @@ mod tests {
         // 23 条按最多 8 列排成 3 行；方块边长按 800 宽与 12px 列间距反算为 86.5。
         let columns = crate::search_layout::MAX_GRID_COLUMNS;
         let tile = crate::search_layout::grid_tile_size(&metrics, columns);
-        let expected = 64.0 + 8.0 + 32.0 + (3.0 * tile + 2.0 * metrics.row_gap) + 12.0;
+        let expected =
+            64.0 + 8.0 + 32.0 + (3.0 * tile + 2.0 * metrics.row_gap) + 12.0 + metrics.padding_h;
         assert!((h - expected).abs() < 0.001);
     }
 
@@ -885,7 +896,7 @@ mod tests {
         let s = state();
         let (w, h) = desired_size(&s, &Metrics::default());
         assert_eq!(w, PANEL_WIDTH);
-        assert_eq!(h, 64.0);
+        assert_eq!(h, 64.0 + Metrics::default().padding_h * 2.0);
     }
 
     #[test]
@@ -904,7 +915,9 @@ mod tests {
         let (_, h) = desired_size(&s, &Metrics::default());
         assert_eq!(
             h,
-            64.0 + ATTACHMENT_ROW_HEIGHT + Metrics::default().padding_bottom
+            64.0 + ATTACHMENT_ROW_HEIGHT
+                + Metrics::default().padding_bottom
+                + Metrics::default().padding_h
         );
     }
 
@@ -923,7 +936,9 @@ mod tests {
         let (_, h) = desired_size(&s, &Metrics::default());
         assert_eq!(
             h,
-            64.0 + ATTACHMENT_IMAGE_HEIGHT + Metrics::default().padding_bottom
+            64.0 + ATTACHMENT_IMAGE_HEIGHT
+                + Metrics::default().padding_bottom
+                + Metrics::default().padding_h
         );
     }
 
@@ -1086,8 +1101,12 @@ mod tests {
 
     /// 直接进入 Surface 会话（`restore_surface` 会记录 `surface_search`）。
     fn open_surface(s: &mut AppState, needs_search: bool) {
-        s.panel
-            .restore_surface(surface_open(needs_search), String::new(), needs_search, Instant::now());
+        s.panel.restore_surface(
+            surface_open(needs_search),
+            String::new(),
+            needs_search,
+            Instant::now(),
+        );
     }
 
     /// 统一搜索框之后：`needs_search=false` 的 Surface 仍然占一行输入高度。
@@ -1568,12 +1587,9 @@ mod tests {
     #[test]
     fn close_surface_closes_every_session_and_returns_to_search() {
         let mut state = state();
-        state.panel.restore_surface(
-            surface_open(false),
-            String::new(),
-            false,
-            Instant::now(),
-        );
+        state
+            .panel
+            .restore_surface(surface_open(false), String::new(), false, Instant::now());
         let first = state.panel.surface_session().expect("initial session");
         state.push_surface_frame(first, surface_open(false));
         let second = state.panel.surface_session().expect("second session");
@@ -1592,5 +1608,4 @@ mod tests {
         assert!(state.surface_stack.is_empty());
         assert_eq!(state.panel.surface_session(), None);
     }
-
 }

@@ -105,7 +105,11 @@ impl Metrics {
     /// 不会被面板（`overflow_hidden`）裁掉。不再作为独立字段维护，避免两处
     /// 数值不同步。
     pub fn results_max_height(&self) -> f32 {
-        (self.panel_max_height - self.input_height - self.content_gap - self.padding_bottom)
+        (self.panel_max_height
+            - self.input_height
+            - self.content_gap
+            - self.padding_bottom
+            - self.padding_h)
             .max(0.0)
     }
 }
@@ -141,6 +145,18 @@ pub struct UiTheme {
     pub panel_bg: (u8, u8, u8, u8),
     /// 结果行 / Surface 块的次要表面色。
     pub surface: (u8, u8, u8, u8),
+    /// 搜索框（面板外壳）背景。
+    pub search_box_bg: (u8, u8, u8, u8),
+    /// 搜索框（面板外壳）边框。
+    pub search_box_border: (u8, u8, u8, u8),
+    /// 搜索输入框背景。
+    pub input_bg: (u8, u8, u8, u8),
+    /// 搜索输入框边框。
+    pub input_border: (u8, u8, u8, u8),
+    /// 搜索结果矩形背景。
+    pub result_bg: (u8, u8, u8, u8),
+    /// 搜索结果矩形边框。
+    pub result_border: (u8, u8, u8, u8),
     /// 主要文字颜色（搜索词、结果标题）。
     pub text: (u8, u8, u8, u8),
     /// 次要文字颜色（占位、辅助信息）。
@@ -191,6 +207,12 @@ pub fn resolve(snapshot: &flick_domain::theme::ThemeSnapshot) -> (UiTheme, Metri
     let theme = UiTheme {
         panel_bg: color(palette.panel_bg),
         surface: color(palette.surface),
+        search_box_bg: color(palette.search_box_bg),
+        search_box_border: color(palette.search_box_border),
+        input_bg: color(palette.input_bg),
+        input_border: color(palette.input_border),
+        result_bg: color(palette.result_bg),
+        result_border: color(palette.result_border),
         text: color(palette.text),
         text_muted: color(palette.text_muted),
         selected_bg: color(palette.selected_bg),
@@ -241,6 +263,8 @@ pub(crate) fn apply_component_theme(
         theme.colors.window_border.a = 0.0;
         theme.colors.popover = color_to_hsla(ui.panel_bg);
         theme.colors.popover_foreground = color_to_hsla(ui.text);
+        theme.colors.accent = color_to_hsla(ui.accent);
+        theme.colors.accent_foreground = color_to_hsla(ui.accent_fg);
         theme.radius = gpui_kit::px(snapshot.pack.radii.button);
         theme.font_family = crate::ui_font_family().into();
         theme.mono_font_family = crate::ui_mono_font_family().into();
@@ -270,6 +294,12 @@ mod tests {
         let (light_ui, _) = resolve(&light);
         assert_eq!(dark_ui.panel_bg, (28, 28, 31, 255));
         assert_eq!(dark_ui.surface, (46, 46, 50, 255));
+        assert_eq!(dark_ui.search_box_bg, (28, 28, 31, 255));
+        assert_eq!(dark_ui.search_box_border, (46, 46, 50, 255));
+        assert_eq!(dark_ui.input_bg, (46, 46, 50, 255));
+        assert_eq!(dark_ui.input_border, (46, 46, 50, 255));
+        assert_eq!(dark_ui.result_bg, (46, 46, 50, 255));
+        assert_eq!(dark_ui.result_border, (46, 46, 50, 255));
         assert_eq!(dark_ui.border, (46, 46, 50, 255));
         assert_eq!(dark_ui.nav_selected, (46, 46, 50, 255));
         assert_eq!(light_ui.panel_bg, (250, 250, 252, 255));

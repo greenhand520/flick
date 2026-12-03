@@ -94,7 +94,7 @@ impl AppView {
         let (bg, fg) = if selected {
             (ui.selected_bg, ui.selected_fg)
         } else {
-            (ui.surface, ui.text)
+            (ui.result_bg, ui.text)
         };
         let icon = self.render_result_icon(item, tile_icon_size(size), ui);
         let (first_line, second_line) = split_tile_title(&item.title, size);
@@ -114,7 +114,7 @@ impl AppView {
             .pb(px(TILE_INNER_PADDING))
             .rounded(px(self.metrics.radius_result))
             .border_1()
-            .border_color(col(ui.border))
+            .border_color(col(ui.result_border))
             .bg(col(bg))
             .text_color(col(fg))
             .cursor_pointer()
@@ -170,7 +170,7 @@ impl AppView {
         let (bg, fg) = if selected {
             (ui.selected_bg, ui.selected_fg)
         } else {
-            (ui.surface, ui.text)
+            (ui.result_bg, ui.text)
         };
         let icon = self.render_result_icon(item, 20.0, ui);
         let mut row = div()
@@ -183,7 +183,7 @@ impl AppView {
             .px_3()
             .rounded(px(self.metrics.radius_row))
             .border_1()
-            .border_color(col(ui.border))
+            .border_color(col(ui.result_border))
             .bg(col(bg))
             .text_color(col(fg))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
@@ -265,7 +265,11 @@ impl AppView {
         row.into_any_element()
     }
 
-    pub(crate) fn render_recent_row(&self, ui: &theme::UiTheme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_recent_row(
+        &self,
+        ui: &theme::UiTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !crate::app::recent_section_visible(&self.state) {
             return None;
         }
@@ -327,9 +331,9 @@ impl AppView {
                 .pt(px(TILE_INNER_PADDING))
                 .pb(px(TILE_INNER_PADDING))
                 .rounded(px(self.metrics.radius_result))
-            .border_1()
-            .border_color(col(ui.border))
-                .bg(col(ui.surface))
+                .border_1()
+                .border_color(col(ui.result_border))
+                .bg(col(ui.result_bg))
                 .cursor_pointer()
                 .text_color(col(ui.text))
                 .hover(|style| style.bg(col(ui.hover_bg)));

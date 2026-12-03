@@ -18,18 +18,49 @@ impl AppView {
                 .text_color(col(ui.text_muted))
                 .into_any_element();
         }
+        let core_entries: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.namespace == flick_domain::SettingNamespace::Core)
+            .cloned()
+            .collect();
+        let plugin_entries: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.namespace != flick_domain::SettingNamespace::Core)
+            .cloned()
+            .collect();
         let mut column = div().flex().flex_col().gap(px(12.0)).w_full();
-        for entry in &entries {
-            let mut group = div().flex().flex_col().gap(px(4.0)).w_full();
-            group = group.child(
-                Label::new(entry.label.clone())
-                    .text_size(px(13.0))
-                    .text_color(col(ui.text_muted)),
-            );
-            for declaration in &entry.declarations {
-                group = group.child(self.render_setting_row(entry, declaration, window, ui, cx));
+        // 偏好设置固定拆成两张卡片：Flick 通用设置与插件设置。
+        for (title, group_entries) in [("Flick 设置", core_entries), ("插件设置", plugin_entries)]
+        {
+            if group_entries.is_empty() {
+                continue;
             }
-            column = column.child(group);
+            let mut card = home_card(ui)
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .w_full()
+                .child(
+                    Label::new(title)
+                        .text_size(px(14.0))
+                        .text_color(col(ui.text)),
+                );
+            for entry in &group_entries {
+                let mut group = div().flex().flex_col().gap(px(4.0)).w_full();
+                if entry.namespace != flick_domain::SettingNamespace::Core {
+                    group = group.child(
+                        Label::new(entry.label.clone())
+                            .text_size(px(13.0))
+                            .text_color(col(ui.text_muted)),
+                    );
+                }
+                for declaration in &entry.declarations {
+                    group =
+                        group.child(self.render_setting_row(entry, declaration, window, ui, cx));
+                }
+                card = card.child(group);
+            }
+            column = column.child(card);
         }
         column.into_any_element()
     }
@@ -81,6 +112,8 @@ impl AppView {
                                 value: SettingValue::Bool(*value),
                             });
                         }))
+                        // 开关型配置使用主题强调色。
+                        .color(crate::theme::color_to_hsla(ui.accent))
                         .into_any_element()
                 }
                 SettingKind::Enum { variants } => {
@@ -94,44 +127,42 @@ impl AppView {
                         .to_string();
                     let weak_self = cx.entity().downgrade();
                     let key_for_menu = key.clone();
-                    Button::new(format!(
-                        "flick-setting-dropdown-{}",
-                        declaration.key
-                    ))
-                    .small()
-                    .outline()
-                    .rounded(px(self.metrics.radius_button))
-                    .bg(col(ui.accent))
-                    .text_color(col(ui.accent_fg))
-                    .label(trigger_label)
-                    .dropdown_caret(true)
-                    .dropdown_menu(move |mut menu, _window, _cx| {
-                        for (index, variant) in variants.iter().enumerate() {
-                            let variant = variant.clone();
-                            let weak_self = weak_self.clone();
-                            let key = key_for_menu.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(setting_variant_label(&variant))
-                                    .checked(index == selected)
-                                    .on_click(move |_, _, app| {
-                                        if let Some(this) = weak_self.upgrade() {
-                                            let _ = this.update(app, |this, _| {
-                                                let _ = this.host_tx.send(
-                                                    UiToHost::SetSetting {
-                                                        key: key.clone(),
-                                                        value: SettingValue::Enum(
-                                                            variant.clone(),
-                                                        ),
-                                                    },
-                                                );
-                                            });
-                                        }
-                                    }),
-                            );
-                        }
-                        menu
-                    })
-                    .into_any_element()
+                    Button::new(format!("flick-setting-dropdown-{}", declaration.key))
+                        .small()
+                        .outline()
+                        .rounded(px(self.metrics.radius_button))
+                        .border_1()
+                        .border_color(col(ui.border))
+                        .bg(col(ui.input_bg))
+                        .text_color(col(ui.text))
+                        .label(trigger_label)
+                        .dropdown_caret(true)
+                        .dropdown_menu(move |mut menu, _window, _cx| {
+                            for (index, variant) in variants.iter().enumerate() {
+                                let variant = variant.clone();
+                                let weak_self = weak_self.clone();
+                                let key = key_for_menu.clone();
+                                menu = menu.item(
+                                    PopupMenuItem::new(setting_variant_label(&variant))
+                                        .checked(index == selected)
+                                        .on_click(move |_, _, app| {
+                                            if let Some(this) = weak_self.upgrade() {
+                                                let _ = this.update(app, |this, _| {
+                                                    let _ =
+                                                        this.host_tx.send(UiToHost::SetSetting {
+                                                            key: key.clone(),
+                                                            value: SettingValue::Enum(
+                                                                variant.clone(),
+                                                            ),
+                                                        });
+                                                });
+                                            }
+                                        }),
+                                );
+                            }
+                            menu
+                        })
+                        .into_any_element()
                 }
                 SettingKind::Integer {
                     min,
@@ -204,11 +235,16 @@ impl AppView {
                         None => inc_button.opacity(0.4),
                     };
                     div()
-                        .w(px(160.0))
+                        .h(px(28.0))
+                        .px(px(8.0))
                         .flex_none()
                         .flex()
                         .items_center()
                         .gap(px(4.0))
+                        .rounded(px(self.metrics.radius_button))
+                        .border_1()
+                        .border_color(col(ui.border))
+                        .bg(col(ui.input_bg))
                         .child(dec_button)
                         .child(
                             Label::new(format!("{value}{unit}"))
@@ -234,6 +270,11 @@ impl AppView {
                         .child(
                             Input::new(&input)
                                 .appearance(false)
+                                .rounded(px(self.metrics.radius_button))
+                                .border_1()
+                                .border_color(col(ui.border))
+                                .bg(col(ui.input_bg))
+                                .px(px(8.0))
                                 .with_size(gpui_kit::component::Size::Small),
                         )
                         .into_any_element()
@@ -262,8 +303,10 @@ impl AppView {
                         .items_center()
                         .justify_center()
                         .rounded(px(BUTTON_RADIUS))
+                        .border_1()
+                        .border_color(col(ui.border))
                         .cursor_pointer()
-                        .bg(col(ui.surface))
+                        .bg(col(ui.input_bg))
                         .text_color(col(if capturing { ui.selected_fg } else { ui.text }))
                         .hover(|style| style.bg(col(ui.hover_bg)))
                         .child(Label::new(text).text_size(px(12.0)).truncate())
@@ -298,6 +341,11 @@ impl AppView {
                         .child(
                             Input::new(&input)
                                 .appearance(false)
+                                .rounded(px(self.metrics.radius_button))
+                                .border_1()
+                                .border_color(col(ui.border))
+                                .bg(col(ui.input_bg))
+                                .px(px(8.0))
                                 .with_size(gpui_kit::component::Size::Small),
                         )
                         .into_any_element()
@@ -305,7 +353,6 @@ impl AppView {
             }
         };
 
-        let key_for_reset = key;
         div()
             .h(px(HOME_SETTING_ROW_HEIGHT))
             .w_full()
@@ -333,34 +380,14 @@ impl AppView {
                             .text_color(col(ui.text_muted)),
                     ),
             )
-            .child(div().flex_none().child(control))
+            // 所有控件放固定宽度容器并右对齐，保证设置值列在视觉上对齐。
             .child(
                 div()
-                    .id(format!("flick-setting-reset-{}", declaration.key))
-                    .w(px(24.0))
-                    .h(px(24.0))
+                    .w(px(200.0))
                     .flex_none()
                     .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(self.metrics.radius_button))
-                    .bg(col(ui.accent))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(col(ui.hover_bg)))
-                    .child(
-                        Icon::new(IconName::Undo)
-                            .with_size(gpui_kit::component::Size::XSmall)
-                            .text_color(col(ui.accent_fg)),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _window, cx| {
-                            let _ = this.host_tx.send(UiToHost::ResetSetting {
-                                key: key_for_reset.clone(),
-                            });
-                            cx.stop_propagation();
-                        }),
-                    ),
+                    .justify_end()
+                    .child(control),
             )
             .into_any_element()
     }

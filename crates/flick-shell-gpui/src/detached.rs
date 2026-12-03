@@ -11,7 +11,9 @@ use std::sync::Arc;
 use flick_domain::{
     SurfaceContent, SurfaceEventKind, SurfaceSessionId, UiToHost, WindowControlStyle,
 };
-use flick_ui::native::{NativeSurface, NativeSurfaceHost, NativeSurfaceInit, NativeSurfaceRegistry};
+use flick_ui::native::{
+    NativeSurface, NativeSurfaceHost, NativeSurfaceInit, NativeSurfaceRegistry,
+};
 use flick_ui::render::{InputWidgetSpec, col, render_surface_with_inputs};
 use flick_ui::style::{SurfaceStyle, estimate_height};
 use gpui_kit::component::Sizable;
@@ -214,49 +216,51 @@ impl DetachedSurfaceView {
         };
 
         let native = plugin_id.as_deref().and_then(|plugin_id| {
-            native_surfaces.lookup(plugin_id, &surface_id).map(|factory| {
-                let host_session = Some(session_id);
-                let surface_tx_close = surface_tx.clone();
-                let surface_tx_nav = surface_tx.clone();
-                let surface_tx_back = surface_tx.clone();
-                let host = NativeSurfaceHost {
-                    close: Rc::new(move |_cx| {
-                        if let Some(session_id) = host_session {
-                            let _ =
-                                surface_tx_close.send(UiToHost::SurfaceClosed { session_id });
-                        }
-                    }),
-                    navigate: Rc::new(move |_cx, plugin_id, target, params| {
-                        if let Some(from_session_id) = host_session {
-                            let _ = surface_tx_nav.send(UiToHost::SurfaceNavigate {
-                                from_session_id,
-                                plugin_id: plugin_id.to_string(),
-                                surface_id: target.to_string(),
-                                params,
-                            });
-                        }
-                    }),
-                    back: Rc::new(move |_cx| {
-                        if let Some(from_session_id) = host_session {
-                            let _ = surface_tx_back
-                                .send(UiToHost::SurfaceBack { from_session_id });
-                        }
-                    }),
-                };
-                let style = surface_style(&theme);
-                let init = NativeSurfaceInit {
-                    plugin_id,
-                    surface_id: &surface_id,
-                    params: &params,
-                    from_plugin_id: from_plugin_id.as_deref(),
-                    from_surface_id: from_surface_id.as_deref(),
-                    theme_snapshot: &theme,
-                    style: &style,
-                    catalog: None,
-                    host,
-                };
-                factory.create(init, cx)
-            })
+            native_surfaces
+                .lookup(plugin_id, &surface_id)
+                .map(|factory| {
+                    let host_session = Some(session_id);
+                    let surface_tx_close = surface_tx.clone();
+                    let surface_tx_nav = surface_tx.clone();
+                    let surface_tx_back = surface_tx.clone();
+                    let host = NativeSurfaceHost {
+                        close: Rc::new(move |_cx| {
+                            if let Some(session_id) = host_session {
+                                let _ =
+                                    surface_tx_close.send(UiToHost::SurfaceClosed { session_id });
+                            }
+                        }),
+                        navigate: Rc::new(move |_cx, plugin_id, target, params| {
+                            if let Some(from_session_id) = host_session {
+                                let _ = surface_tx_nav.send(UiToHost::SurfaceNavigate {
+                                    from_session_id,
+                                    plugin_id: plugin_id.to_string(),
+                                    surface_id: target.to_string(),
+                                    params,
+                                });
+                            }
+                        }),
+                        back: Rc::new(move |_cx| {
+                            if let Some(from_session_id) = host_session {
+                                let _ =
+                                    surface_tx_back.send(UiToHost::SurfaceBack { from_session_id });
+                            }
+                        }),
+                    };
+                    let style = surface_style(&theme);
+                    let init = NativeSurfaceInit {
+                        plugin_id,
+                        surface_id: &surface_id,
+                        params: &params,
+                        from_plugin_id: from_plugin_id.as_deref(),
+                        from_surface_id: from_surface_id.as_deref(),
+                        theme_snapshot: &theme,
+                        style: &style,
+                        catalog: None,
+                        host,
+                    };
+                    factory.create(init, cx)
+                })
         });
 
         let mut view = Self {
@@ -358,11 +362,7 @@ impl DetachedSurfaceView {
     }
 
     /// 主题广播：更新配色并请求重绘。
-    pub fn set_theme(
-        &mut self,
-        theme: flick_domain::theme::ThemeSnapshot,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_theme(&mut self, theme: flick_domain::theme::ThemeSnapshot, cx: &mut Context<Self>) {
         self.theme = theme;
         self.surface_theme = self.theme.mode;
         if let Some(native) = self.native.as_ref() {
@@ -423,9 +423,15 @@ impl Render for DetachedSurfaceView {
                     .child(
                         Input::new(&input)
                             .appearance(false)
+                            .rounded(px(metrics.radius_input))
+                            .border_1()
+                            .border_color(col(ui.input_border))
+                            .bg(col(ui.input_bg))
+                            .text_color(col(ui.text))
                             .cleanable(true)
                             .with_size(component::Size::Large)
-                            .w_full(),
+                            .w_full()
+                            .px(px(metrics.padding_h)),
                     )
             })
         } else {
@@ -479,7 +485,10 @@ impl Render for DetachedSurfaceView {
             .w_full()
             .flex()
             .items_center()
-            .gap(px(6.0))
+            // 文字、搜索框与右侧窗口按钮之间统一 8px 间距。
+            .gap(px(8.0))
+            // 与插件卡片内部留白对齐：面板左右 16px + 标题栏额外 6px。
+            .pl(px(6.0))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move());
 
         let plugin_name = self.params.get("__flick.plugin_name").cloned();
@@ -501,10 +510,14 @@ impl Render for DetachedSurfaceView {
         } else {
             div()
                 .id("flick-detached-plugin-name")
-                .max_w(px(120.0))
+                .max_w(px(160.0))
                 .flex_none()
                 .truncate()
-                .child(Label::new(plugin_name.clone().unwrap_or_default()))
+                .child(
+                    Label::new(plugin_name.clone().unwrap_or_default())
+                        // 与搜索输入框的 Large 字号保持一致。
+                        .text_size(px(16.0)),
+                )
                 .into_any_element()
         };
         titlebar = titlebar.child(leading);
@@ -786,8 +799,13 @@ mod tests {
             id: None,
             text: "系统信息".into(),
         }];
-        let (x, y, w, h) =
-            detached_bounds(&content(one), &theme(ThemeMode::Dark), DISPLAY_1366X768, 0, false);
+        let (x, y, w, h) = detached_bounds(
+            &content(one),
+            &theme(ThemeMode::Dark),
+            DISPLAY_1366X768,
+            0,
+            false,
+        );
         assert_eq!(w, DETACHED_WIDTH);
         assert_eq!(h, DETACHED_MIN_HEIGHT); // 小内容被夹到最小高度
         // 水平居中：(1366 - 666) / 2 = 350。
@@ -809,8 +827,13 @@ mod tests {
                 muted: false,
             })
             .collect();
-        let (x, y, w, h) =
-            detached_bounds(&content(many), &theme(ThemeMode::Dark), DISPLAY_1366X768, 0, false);
+        let (x, y, w, h) = detached_bounds(
+            &content(many),
+            &theme(ThemeMode::Dark),
+            DISPLAY_1366X768,
+            0,
+            false,
+        );
         assert_eq!(w, DETACHED_WIDTH);
         assert!(h <= DETACHED_MAX_HEIGHT);
         assert!(h <= 768.0);
@@ -824,7 +847,8 @@ mod tests {
     fn detached_bounds_cascade_near_right_edge_clamps_x() {
         // 800 宽：居中基准 x=(800-666)/2=67，index 7 级联 +168 => 越右缘。
         let display = (0.0f32, 0.0f32, 800.0f32, 600.0f32);
-        let (x, y, w, h) = detached_bounds(&content(vec![]), &theme(ThemeMode::Dark), display, 7, false);
+        let (x, y, w, h) =
+            detached_bounds(&content(vec![]), &theme(ThemeMode::Dark), display, 7, false);
         assert_eq!(w, DETACHED_WIDTH);
         assert!(x >= 0.0, "x {x} < left edge");
         assert!(x + w <= 800.0, "window right {} exceeds 800", x + w);

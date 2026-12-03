@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use flick_builtins::symbol::emoji_data::{EmojiDef, VarKind, EMOJI_GROUPS};
+use flick_builtins::symbol::emoji_data::{EMOJI_GROUPS, EmojiDef, VarKind};
 use flick_builtins::symbol::symbol_data::SYMBOL_GROUPS;
 use flick_builtins::symbol::{EMOJI_SURFACE_ID, PLUGIN_ID, SYMBOL_SURFACE_ID};
 use flick_ui::native::{
@@ -39,29 +39,18 @@ struct Palette {
 }
 
 impl Palette {
-    /// 暗色主题。
-    fn dark() -> Self {
+    /// 从宿主完整主题快照生成语义色板，插件不再维护自己的颜色常量。
+    fn from_snapshot(snapshot: &flick_domain::theme::ThemeSnapshot) -> Self {
+        let palette = snapshot.palette();
+        let color = |value: flick_domain::theme::ThemeColor| (value.r, value.g, value.b, value.a);
         Self {
-            bg: (15, 17, 21, 255),
-            card: (26, 29, 36, 255),
-            text: (231, 234, 240, 255),
-            muted: (154, 163, 178, 255),
-            border: (42, 47, 58, 255),
-            accent: (53, 132, 228, 255),
-            track: (40, 46, 56, 255),
-        }
-    }
-
-    /// 亮色主题。
-    fn light() -> Self {
-        Self {
-            bg: (244, 246, 250, 255),
-            card: (255, 255, 255, 255),
-            text: (30, 35, 48, 255),
-            muted: (107, 114, 128, 255),
-            border: (226, 231, 239, 255),
-            accent: (59, 130, 246, 255),
-            track: (232, 237, 245, 255),
+            bg: color(palette.panel_bg),
+            card: color(palette.surface),
+            text: color(palette.text),
+            muted: color(palette.text_muted),
+            border: color(palette.border),
+            accent: color(palette.accent),
+            track: color(palette.border),
         }
     }
 }
@@ -244,14 +233,6 @@ fn card(p: &Palette) -> Div {
         .border_color(col(p.border))
 }
 
-/// 从宿主面板背景亮度推断初始主题。
-fn inferred_dark(init: &NativeSurfaceInit<'_>) -> bool {
-    matches!(
-        init.theme_snapshot.mode,
-        flick_domain::ThemeMode::Dark
-    )
-}
-
 /// 生成某一 Emoji 条目的全部变体（名称, 字符）。
 fn variants_for(item: &EmojiDef) -> Vec<(String, String)> {
     match item.var {
@@ -314,8 +295,8 @@ fn variants_for(item: &EmojiDef) -> Vec<(String, String)> {
 
 /// Emoji 原生视图。
 struct EmojiView {
-    /// 当前是否为暗色主题。
-    dark: bool,
+    /// 当前主题色板（来自宿主 ThemeSnapshot）。
+    palette: Palette,
     /// 当前分类下标。
     group: usize,
     /// 当前分类每个条目的变体选择下标。
@@ -330,11 +311,11 @@ struct EmojiView {
 
 impl EmojiView {
     /// 创建视图。
-    fn new(dark: bool) -> Self {
+    fn new(palette: Palette) -> Self {
         let group = 0;
         let selected = vec![0; EMOJI_GROUPS[group].1.len()];
         Self {
-            dark,
+            palette,
             group,
             selected,
             variant_open: None,
@@ -356,11 +337,7 @@ impl EmojiView {
 
 impl Render for EmojiView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = if self.dark {
-            Palette::dark()
-        } else {
-            Palette::light()
-        };
+        let p = self.palette;
         if self.group >= EMOJI_GROUPS.len() {
             self.group = 0;
         }
@@ -645,8 +622,8 @@ impl Render for EmojiView {
 
 /// 特殊符号原生视图。
 struct SymbolView {
-    /// 当前是否为暗色主题。
-    dark: bool,
+    /// 当前主题色板（来自宿主 ThemeSnapshot）。
+    palette: Palette,
     /// 当前分类下标。
     group: usize,
     /// 最近一次复制的符号。
@@ -657,9 +634,9 @@ struct SymbolView {
 
 impl SymbolView {
     /// 创建视图。
-    fn new(dark: bool) -> Self {
+    fn new(palette: Palette) -> Self {
         Self {
-            dark,
+            palette,
             group: 0,
             copied: None,
             page: 0,
@@ -669,11 +646,7 @@ impl SymbolView {
 
 impl Render for SymbolView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = if self.dark {
-            Palette::dark()
-        } else {
-            Palette::light()
-        };
+        let p = self.palette;
         if self.group >= SYMBOL_GROUPS.len() {
             self.group = 0;
         }
@@ -871,9 +844,18 @@ impl NativeSurfaceFactory for EmojiFactory {
     fn create(&self, init: NativeSurfaceInit<'_>, cx: &mut App) -> NativeSurface {
         // 在创建视图前注入修补后的 Noto Color Emoji，保证首帧就能彩色渲染。
         ensure_color_emoji_font(cx);
-        let dark = inferred_dark(&init);
-        let entity = cx.new(|_cx| EmojiView::new(dark));
-        NativeSurface::new(entity.into(), None)
+        let palette = Palette::from_snapshot(init.theme_snapshot);
+        let entity = cx.new(|_cx| EmojiView::new(palette));
+        let weak = entity.downgrade();
+        let mut surface = NativeSurface::new(entity.into(), None);
+        surface.apply_theme_snapshot = Some(Box::new(move |cx, theme, _style| {
+            let palette = Palette::from_snapshot(theme);
+            let _ = weak.update(cx, |this, cx| {
+                this.palette = palette;
+                cx.notify();
+            });
+        }));
+        surface
     }
 }
 
@@ -882,9 +864,18 @@ pub struct SymbolFactory;
 
 impl NativeSurfaceFactory for SymbolFactory {
     fn create(&self, init: NativeSurfaceInit<'_>, cx: &mut App) -> NativeSurface {
-        let dark = inferred_dark(&init);
-        let entity = cx.new(|_cx| SymbolView::new(dark));
-        NativeSurface::new(entity.into(), None)
+        let palette = Palette::from_snapshot(init.theme_snapshot);
+        let entity = cx.new(|_cx| SymbolView::new(palette));
+        let weak = entity.downgrade();
+        let mut surface = NativeSurface::new(entity.into(), None);
+        surface.apply_theme_snapshot = Some(Box::new(move |cx, theme, _style| {
+            let palette = Palette::from_snapshot(theme);
+            let _ = weak.update(cx, |this, cx| {
+                this.palette = palette;
+                cx.notify();
+            });
+        }));
+        surface
     }
 }
 

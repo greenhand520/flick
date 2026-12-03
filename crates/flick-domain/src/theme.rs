@@ -69,8 +69,7 @@ impl ThemeColor {
                 ((value + 0.055) / 1.055).powf(2.4)
             }
         }
-        let luminance =
-            0.2126 * linear(self.r) + 0.7152 * linear(self.g) + 0.0722 * linear(self.b);
+        let luminance = 0.2126 * linear(self.r) + 0.7152 * linear(self.g) + 0.0722 * linear(self.b);
         if luminance > 0.5 {
             Self::rgb(0, 0, 0)
         } else {
@@ -100,6 +99,24 @@ pub struct ThemePalette {
     pub panel_bg: ThemeColor,
     /// 卡片与插件绘制区背景。
     pub surface: ThemeColor,
+    /// 搜索框（面板外壳）背景。
+    #[serde(default = "default_search_box_bg")]
+    pub search_box_bg: ThemeColor,
+    /// 搜索框（面板外壳）边框。
+    #[serde(default = "default_search_box_border")]
+    pub search_box_border: ThemeColor,
+    /// 搜索输入框背景。
+    #[serde(default = "default_input_bg")]
+    pub input_bg: ThemeColor,
+    /// 搜索输入框边框。
+    #[serde(default = "default_input_border")]
+    pub input_border: ThemeColor,
+    /// 搜索结果矩形背景。
+    #[serde(default = "default_result_bg")]
+    pub result_bg: ThemeColor,
+    /// 搜索结果矩形边框。
+    #[serde(default = "default_result_border")]
+    pub result_border: ThemeColor,
     /// 主文字。
     pub text: ThemeColor,
     /// 次要文字。
@@ -134,6 +151,36 @@ pub struct ThemePalette {
     pub chart_tmp: ThemeColor,
     /// 图表插件本体段。
     pub chart_body: ThemeColor,
+}
+
+/// 旧主题文件缺少搜索框字段时的默认背景。
+fn default_search_box_bg() -> ThemeColor {
+    ThemeColor::rgb(28, 28, 31)
+}
+
+/// 旧主题文件缺少搜索框字段时的默认边框。
+fn default_search_box_border() -> ThemeColor {
+    ThemeColor::rgb(46, 46, 50)
+}
+
+/// 旧主题文件缺少输入框字段时的默认背景。
+fn default_input_bg() -> ThemeColor {
+    ThemeColor::rgb(46, 46, 50)
+}
+
+/// 旧主题文件缺少输入框字段时的默认边框。
+fn default_input_border() -> ThemeColor {
+    ThemeColor::rgb(46, 46, 50)
+}
+
+/// 旧主题文件缺少结果字段时的默认背景。
+fn default_result_bg() -> ThemeColor {
+    ThemeColor::rgb(46, 46, 50)
+}
+
+/// 旧主题文件缺少结果字段时的默认边框。
+fn default_result_border() -> ThemeColor {
+    ThemeColor::rgb(46, 46, 50)
 }
 
 /// 主题圆角 token。
@@ -188,6 +235,12 @@ impl ThemePack {
             dark: ThemePalette {
                 panel_bg: ThemeColor::rgb(28, 28, 31),
                 surface: ThemeColor::rgb(46, 46, 50),
+                search_box_bg: ThemeColor::rgb(28, 28, 31),
+                search_box_border: ThemeColor::rgb(46, 46, 50),
+                input_bg: ThemeColor::rgb(46, 46, 50),
+                input_border: ThemeColor::rgb(46, 46, 50),
+                result_bg: ThemeColor::rgb(46, 46, 50),
+                result_border: ThemeColor::rgb(46, 46, 50),
                 text: ThemeColor::rgb(231, 234, 240),
                 text_muted: ThemeColor::rgb(154, 163, 178),
                 selected_bg: ThemeColor::rgba(208, 188, 255, 71),
@@ -209,6 +262,12 @@ impl ThemePack {
             light: ThemePalette {
                 panel_bg: ThemeColor::rgb(250, 250, 252),
                 surface: ThemeColor::rgb(255, 255, 255),
+                search_box_bg: ThemeColor::rgb(250, 250, 252),
+                search_box_border: ThemeColor::rgb(226, 231, 239),
+                input_bg: ThemeColor::rgb(255, 255, 255),
+                input_border: ThemeColor::rgb(226, 231, 239),
+                result_bg: ThemeColor::rgb(255, 255, 255),
+                result_border: ThemeColor::rgb(226, 231, 239),
                 text: ThemeColor::rgb(30, 35, 48),
                 text_muted: ThemeColor::rgb(107, 114, 128),
                 selected_bg: ThemeColor::rgba(103, 80, 164, 41),
@@ -305,8 +364,14 @@ mod tests {
 
     #[test]
     fn theme_color_roundtrips_hex() {
-        assert_eq!(ThemeColor::parse("#1C1C1F").unwrap(), ThemeColor::rgb(28, 28, 31));
-        assert_eq!(ThemeColor::parse("#D0BCFF47").unwrap(), ThemeColor::rgba(208, 188, 255, 71));
+        assert_eq!(
+            ThemeColor::parse("#1C1C1F").unwrap(),
+            ThemeColor::rgb(28, 28, 31)
+        );
+        assert_eq!(
+            ThemeColor::parse("#D0BCFF47").unwrap(),
+            ThemeColor::rgba(208, 188, 255, 71)
+        );
         assert_eq!(ThemeColor::rgb(28, 28, 31).to_hex(), "#1C1C1F");
         assert_eq!(ThemeColor::rgba(208, 188, 255, 71).to_hex(), "#D0BCFF47");
         assert!(ThemeColor::parse("#XYZXYZ").is_err());
