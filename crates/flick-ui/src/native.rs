@@ -27,6 +27,10 @@ pub struct NativeSurfaceInit<'a> {
     pub catalog: Option<&'a dyn PluginCatalog>,
     /// 回到宿主的出口。
     pub host: NativeSurfaceHost,
+    /// 来源 Surface 所属插件 id；顶层打开时为 `None`。
+    pub from_plugin_id: Option<&'a str>,
+    /// 来源 Surface id；顶层打开时为 `None`。
+    pub from_surface_id: Option<&'a str>,
 }
 
 /// 原生 Surface 访问宿主的最小出口。

@@ -340,6 +340,8 @@ fn open_detached_window(
         plugin_id,
         surface_id,
         params,
+        from_plugin_id,
+        from_surface_id,
     } = payload;
     let Some(session_id) = session_id else {
         return Err("detached surface requires a session".to_string());
@@ -396,6 +398,8 @@ fn open_detached_window(
                     plugin_id,
                     surface_id,
                     params,
+                    from_plugin_id,
+                    from_surface_id,
                     close_tx,
                     host_tx,
                     window,

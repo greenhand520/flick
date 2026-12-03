@@ -25,6 +25,8 @@ pub enum UiEvent {
     EscapePressed,
     /// 退出当前 Surface 回到搜索框（面板保持可见）。
     SurfaceBack,
+    /// 关闭整个插件 Surface（清空返回栈并关闭所有会话）。
+    CloseSurface,
     SelectionUp,
     SelectionDown,
     DebounceElapsed {
@@ -59,6 +61,10 @@ pub struct DetachPayload {
     pub surface_id: String,
     /// 原生 Surface 参数。
     pub params: std::collections::BTreeMap<String, String>,
+    /// 来源 Surface 所属插件 id。
+    pub from_plugin_id: Option<String>,
+    /// 来源 Surface id。
+    pub from_surface_id: Option<String>,
 }
 
 /// app 层要求视图层执行的效果。
@@ -426,6 +432,16 @@ impl AppState {
                     Vec::new()
                 }
             }
+            UiEvent::CloseSurface => {
+                let mut effects = Vec::new();
+                for frame in self.surface_stack.drain(..) {
+                    effects.push(Effect::Send(UiToHost::SurfaceClosed {
+                        session_id: frame.session_id,
+                    }));
+                }
+                effects.extend(self.apply_panel_event(PanelEvent::SurfaceBack));
+                effects
+            }
             UiEvent::SelectionUp => self.apply_panel_event(PanelEvent::SelectionUp),
             UiEvent::SelectionDown => self.apply_panel_event(PanelEvent::SelectionDown),
             UiEvent::DebounceElapsed { revision } => {
@@ -445,6 +461,8 @@ impl AppState {
                                 plugin_id: open.plugin_id.clone(),
                                 surface_id: open.surface_id.clone(),
                                 params: open.params.clone(),
+                                from_plugin_id: open.from_plugin_id.clone(),
+                                from_surface_id: open.from_surface_id.clone(),
                             })];
                         }
                     }
@@ -688,6 +706,8 @@ mod tests {
                 needs_search: false,
                 plugin_id: Some("demo".into()),
                 params: Default::default(),
+                from_plugin_id: None,
+                from_surface_id: None,
             },
             String::new(),
             false,
@@ -702,6 +722,8 @@ mod tests {
                 needs_search: false,
                 plugin_id: Some("demo".into()),
                 params: Default::default(),
+                from_plugin_id: None,
+                from_surface_id: None,
             },
         );
         assert_eq!(state.surface_stack.len(), 1);
@@ -803,6 +825,8 @@ mod tests {
                 needs_search: true,
                 plugin_id: Some("demo".into()),
                 params,
+                from_plugin_id: None,
+                from_surface_id: None,
             },
             String::new(),
             true,
@@ -1014,6 +1038,8 @@ mod tests {
                 needs_search: false,
                 plugin_id: None,
                 params: std::collections::BTreeMap::new(),
+                from_plugin_id: None,
+                from_surface_id: None,
             },
             String::new(),
             false,
@@ -1041,6 +1067,8 @@ mod tests {
             needs_search,
             plugin_id: None,
             params: std::collections::BTreeMap::new(),
+            from_plugin_id: None,
+            from_surface_id: None,
         }
     }
 
@@ -1226,6 +1254,8 @@ mod tests {
                 needs_search: false,
                 plugin_id: None,
                 params: std::collections::BTreeMap::new(),
+                from_plugin_id: None,
+                from_surface_id: None,
             },
             String::new(),
             false,
@@ -1260,6 +1290,8 @@ mod tests {
                 needs_search: true,
                 plugin_id: None,
                 params: std::collections::BTreeMap::new(),
+                from_plugin_id: None,
+                from_surface_id: None,
             },
             String::new(),
             true,
@@ -1291,6 +1323,8 @@ mod tests {
             plugin_id: Some("demo".into()),
             surface_id: "page".into(),
             params: Default::default(),
+            from_plugin_id: None,
+            from_surface_id: None,
         };
         assert_eq!(payload.surface_id, "page");
         assert_eq!(payload.plugin_id.as_deref(), Some("demo"));
@@ -1311,6 +1345,8 @@ mod tests {
                 needs_search: false,
                 plugin_id: None,
                 params: std::collections::BTreeMap::new(),
+                from_plugin_id: None,
+                from_surface_id: None,
             },
             String::new(),
             false,
@@ -1360,6 +1396,8 @@ mod tests {
                 needs_search,
                 plugin_id: None,
                 params: std::collections::BTreeMap::new(),
+                from_plugin_id: None,
+                from_surface_id: None,
             },
             String::new(),
             needs_search,
@@ -1509,4 +1547,32 @@ mod tests {
         }));
         assert_eq!(s.panel.autoclear(), Duration::from_secs(30));
     }
+    #[test]
+    fn close_surface_closes_every_session_and_returns_to_search() {
+        let mut state = state();
+        state.panel.restore_surface(
+            surface_open(false),
+            String::new(),
+            false,
+            Instant::now(),
+        );
+        let first = state.panel.surface_session().expect("initial session");
+        state.push_surface_frame(first, surface_open(false));
+        let second = state.panel.surface_session().expect("second session");
+        state.push_surface_frame(second, surface_open(false));
+        assert_eq!(state.surface_stack.len(), 2);
+
+        let effects = state.update(UiEvent::CloseSurface);
+        let closed: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Send(UiToHost::SurfaceClosed { session_id }) => Some(*session_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed.len(), 3, "两个返回栈帧 + 当前 Surface");
+        assert!(state.surface_stack.is_empty());
+        assert_eq!(state.panel.surface_session(), None);
+    }
+
 }
