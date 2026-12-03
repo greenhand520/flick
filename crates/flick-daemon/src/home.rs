@@ -167,6 +167,8 @@ impl HomeService {
                     self.dirs.runtime_root().display().to_string(),
                 ),
             ],
+            // 先给空值保证树可编译；Task 4 会改为读取运行时记录。
+            plugin_failures: Vec::new(),
         })
     }
 

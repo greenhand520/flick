@@ -28,9 +28,8 @@ impl HeadlessRuntime {
             Arc::new(flick_adapters_linux::host_info::collect_host_info()),
             paths,
         ));
-        flick_builtins::register_builtin(&runtime)
-            .await
-            .map_err(|error| format!("register builtin plugins: {error:?}"))?;
+        // 内置插件注册失败只记录并跳过，不阻断 headless 启动。
+        flick_builtins::register_builtin(&runtime).await;
         runtime.activate_all_plugins().await;
         Ok(Self { runtime, dirs })
     }

@@ -5,9 +5,7 @@ use flick_domain::{InputContext, InputSource, QueryGeneration, SearchInputSnapsh
 #[tokio::test]
 async fn duck_trigger_produces_web_search_row() {
     let runtime = flick_runtime::ActionRuntime::default();
-    flick_builtins::register_builtin(&runtime)
-        .await
-        .expect("内置插件注册成功");
+    flick_builtins::register_builtin(&runtime).await;
 
     let snapshot = SearchInputSnapshot::text("duck rust", InputSource::Manual);
     let context = InputContext::from_snapshot(QueryGeneration::INITIAL, &snapshot);
@@ -22,9 +20,7 @@ async fn duck_trigger_produces_web_search_row() {
 #[tokio::test]
 async fn non_trigger_query_has_no_provider_row() {
     let runtime = flick_runtime::ActionRuntime::default();
-    flick_builtins::register_builtin(&runtime)
-        .await
-        .expect("内置插件注册成功");
+    flick_builtins::register_builtin(&runtime).await;
 
     let snapshot = SearchInputSnapshot::text("rust", InputSource::Manual);
     let context = InputContext::from_snapshot(QueryGeneration::INITIAL, &snapshot);
@@ -38,9 +34,7 @@ async fn web_search_provider_is_registered_through_plugin() {
     use flick_domain::PluginCatalog;
 
     let runtime = flick_runtime::ActionRuntime::default();
-    flick_builtins::register_builtin(&runtime)
-        .await
-        .expect("内置插件注册成功");
+    flick_builtins::register_builtin(&runtime).await;
 
     let snapshot = runtime.catalog_snapshot();
     let contributions = snapshot

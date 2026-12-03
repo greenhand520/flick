@@ -217,9 +217,7 @@ async fn build_test_stack() -> (
     mpsc::UnboundedReceiver<HostToUi>,
 ) {
     let runtime = Arc::new(ActionRuntime::default());
-    flick_builtins::register_builtin(&runtime)
-        .await
-        .expect("register builtin plugins");
+    flick_builtins::register_builtin(&runtime).await;
     runtime.activate_all_plugins().await;
 
     let (event_tx, event_rx) = mpsc::unbounded_channel();

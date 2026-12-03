@@ -1542,9 +1542,7 @@ mod init_settings_tests {
 
     async fn runtime_with_builtins() -> Arc<ActionRuntime> {
         let runtime = Arc::new(ActionRuntime::default());
-        flick_builtins::register_builtin(&runtime)
-            .await
-            .expect("register builtin plugins");
+        flick_builtins::register_builtin(&runtime).await;
         runtime.activate_all_plugins().await;
         runtime
     }
