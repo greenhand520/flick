@@ -8,6 +8,7 @@ pub(crate) mod input_capture;
 pub mod search_layout;
 pub mod theme;
 pub mod view;
+pub(crate) mod window_controls;
 
 pub use app::{AppState, Effect, UiEvent, desired_size};
 pub use detached::DetachedSurfaceView;
