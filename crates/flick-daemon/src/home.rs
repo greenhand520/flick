@@ -160,6 +160,7 @@ impl HomeService {
             actions,
             settings,
             recent,
+            themes: Vec::new(),
             paths: vec![
                 (
                     "config".to_string(),

@@ -792,7 +792,9 @@ pub fn spawn_settings_forwarder(
                             last_theme = theme;
                             if let Some(mode) = theme {
                                 runtime.set_theme(mode.into());
-                                let _ = host_tx.send(HostToUi::ThemeChanged { mode: mode.into() });
+                                let _ = host_tx.send(HostToUi::ThemeChanged {
+                                    theme: flick_domain::ThemeSnapshot::builtin(mode.into()),
+                                });
                             }
                         }
                         let controls = window_controls(&service);
@@ -1157,8 +1159,11 @@ pub fn spawn_headless_event_worker(
                     Some(HostToUi::SurfaceBackRequested { from_session_id }) => {
                         info!("UI: Surface back requested from {from_session_id}")
                     }
-                    Some(HostToUi::ThemeChanged { mode }) => {
-                        info!("UI: theme changed to {mode:?}")
+                    Some(HostToUi::ThemeChanged { theme }) => {
+                        info!("UI: theme changed to {:?}", theme.mode)
+                    }
+                    Some(HostToUi::ThemeImportResult { ok, theme_id, .. }) => {
+                        info!("UI: theme import ok={ok} id={theme_id:?}")
                     }
                     Some(HostToUi::ResultLimitChanged { limit }) => {
                         info!("UI: result limit changed to {limit}")
@@ -1615,8 +1620,8 @@ mod init_settings_tests {
             other => panic!("Expected SettingsChanged, actually {other:?}"),
         }
         match rx.recv().await {
-            Some(HostToUi::ThemeChanged { mode }) => {
-                assert_eq!(mode, ThemeMode::Light)
+            Some(HostToUi::ThemeChanged { theme }) => {
+                assert_eq!(theme.mode, ThemeMode::Light)
             }
             other => panic!("Expected ThemeChanged, actually {other:?}"),
         }

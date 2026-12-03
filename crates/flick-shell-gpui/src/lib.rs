@@ -682,8 +682,9 @@ pub fn run_with_config(
                                 }
                                 // 设置热更新：主题走既有的 theme 通道（同步 gpui-kit 主题、
                                 // 面板与所有独立窗口）；结果上限直接应用到面板视图。
-                                HostToUi::ThemeChanged { mode } => {
-                                    let _ = theme_tx_open.send(mode.into());
+                                HostToUi::ThemeChanged { theme } => {
+                                    current_config.theme = theme.mode.into();
+                                    let _ = theme_tx_open.send(theme.mode.into());
                                 }
                                 HostToUi::WindowControlsChanged { style } => {
                                     current_config.window_controls = style;
