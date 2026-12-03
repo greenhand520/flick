@@ -808,7 +808,7 @@ impl Render for AppView {
                     }
                 });
 
-            let row = div()
+            let mut row = div()
                 .h(px(self.metrics.input_height))
                 .w_full()
                 .flex()
@@ -816,6 +816,33 @@ impl Render for AppView {
                 .gap(px(6.0))
                 .child(leading_button)
                 .child(div().flex_1().child(input));
+            if self.state.panel.opened_surface().is_some() {
+                row = row.child(
+                    div()
+                        .id("flick-surface-close")
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(col(ui.hover_bg)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.dispatch(UiEvent::CloseSurface, window, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .child(
+                            Icon::new(IconName::Close)
+                                .with_size(gpui_kit::component::Size::Small)
+                                .text_color(col(ui.text_muted)),
+                        ),
+                );
+            }
             panel = panel.child(
                 div()
                     .w_full()
@@ -890,6 +917,17 @@ impl Render for AppView {
                     if let Some(open) = self.state.panel.opened_surface() {
                         params = open.params.clone();
                     }
+                    let (from_plugin_id, from_surface_id) = self
+                        .state
+                        .panel
+                        .opened_surface()
+                        .map(|open| {
+                            (
+                                open.from_plugin_id.clone(),
+                                open.from_surface_id.clone(),
+                            )
+                        })
+                        .unwrap_or_default();
                     if needs_create {
                         let host_session = session;
                         let host_tx_close = self.host_tx.clone();
@@ -921,6 +959,8 @@ impl Render for AppView {
                             plugin_id: &plugin_id,
                             surface_id: &surface_id,
                             params: &params,
+                            from_plugin_id: from_plugin_id.as_deref(),
+                            from_surface_id: from_surface_id.as_deref(),
                             theme: self.state.theme.into(),
                             style: &surface_style,
                             catalog: None,

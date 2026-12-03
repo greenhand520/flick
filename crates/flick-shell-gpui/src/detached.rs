@@ -165,6 +165,8 @@ impl DetachedSurfaceView {
         plugin_id: Option<String>,
         surface_id: String,
         params: BTreeMap<String, String>,
+        from_plugin_id: Option<String>,
+        from_surface_id: Option<String>,
         close_tx: mpsc::UnboundedSender<AnyWindowHandle>,
         surface_tx: mpsc::UnboundedSender<UiToHost>,
         window: &mut Window,
@@ -235,6 +237,8 @@ impl DetachedSurfaceView {
                     plugin_id,
                     surface_id: &surface_id,
                     params: &params,
+                    from_plugin_id: from_plugin_id.as_deref(),
+                    from_surface_id: from_surface_id.as_deref(),
                     theme: surface_theme,
                     style: &style,
                     catalog: None,
@@ -501,6 +505,8 @@ mod tests {
             plugin_id: Some("demo".into()),
             surface_id: "page".into(),
             params: Default::default(),
+            from_plugin_id: None,
+            from_surface_id: None,
         };
         assert_eq!(payload.surface_id, "page");
     }
