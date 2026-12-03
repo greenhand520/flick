@@ -15,6 +15,8 @@ use flick_domain::{
     SettingNamespace, SettingSchema, SettingSnapshot, SettingValue, SettingsPageEntry, UsageStore,
 };
 use flick_runtime::ActionRuntime;
+use flick_settings::core_schema::core_schema_with_themes;
+use flick_settings::theme::ThemeLibrary;
 use flick_settings::SettingsService;
 
 use flick_data::dir_size;
@@ -153,6 +155,7 @@ impl HomeService {
 
         let settings = self.collect_settings(&catalog);
         let recent = self.collect_recent(&catalog);
+        let themes = ThemeLibrary::new(self.dirs.config_root().join("theme")).options();
 
         Ok(HomeSnapshot {
             plugins,
@@ -160,7 +163,7 @@ impl HomeService {
             actions,
             settings,
             recent,
-            themes: Vec::new(),
+            themes,
             paths: vec![
                 (
                     "config".to_string(),
@@ -251,6 +254,30 @@ impl HomeService {
             .reset_key(key)
             .map(|_| ())
             .map_err(|error| error.to_string())
+    }
+
+    /// 导入一个 `.flick_theme` 文件，并刷新 core schema 中 `theme.name` 的可选值。
+    pub async fn import_theme(
+        &self,
+        path: String,
+    ) -> Result<flick_domain::theme::ThemeOption, String> {
+        let dirs = self.dirs.clone();
+        let settings = self.settings.clone();
+        tokio::task::spawn_blocking(move || {
+            let library = ThemeLibrary::new(dirs.config_root().join("theme"));
+            let option = library
+                .import(std::path::Path::new(&path))
+                .map_err(|error| error.to_string())?;
+            if let Some(service) = settings {
+                let version = env!("CARGO_PKG_VERSION");
+                service
+                    .register_schema(core_schema_with_themes(&library.options()), version, version)
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(option)
+        })
+        .await
+        .map_err(|error| error.to_string())?
     }
 
     /// 组装设置分组：`core` 在前，插件按 id 升序；secret 值一律剔除。

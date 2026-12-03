@@ -36,6 +36,9 @@ mod headless;
 mod home;
 
 #[allow(dead_code)]
+#[path = "../src/theme.rs"]
+mod theme;
+
 #[path = "../src/bootstrap.rs"]
 mod bootstrap;
 #[allow(dead_code)]
