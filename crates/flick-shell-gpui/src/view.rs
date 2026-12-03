@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use flick_domain::{
     ActionOutcome, FileInput, HostToUi, ImageData, InputSource, SearchInputSnapshot,
-    SurfaceEventKind, SurfaceNode, UiInputKind, UiToHost,
+    SurfaceEventKind, SurfaceNode, SurfaceOpen, UiInputKind, UiToHost,
 };
 use flick_ui::native::{NativeSurface, NativeSurfaceRegistry};
 use flick_ui::render::{InputWidgetSpec, col, render_surface_with_inputs};
@@ -60,6 +60,8 @@ pub struct AppView {
     /// 创建窗口时的显示器逻辑高度；用于把搜索结果视图限制在屏幕内。
     search_viewport_height: f32,
     input: Entity<InputState>,
+    /// 当前搜索框占位文字；用于避免每帧重复 set_placeholder。
+    search_placeholder: String,
     focus: FocusHandle,
     /// 输入框自身的焦点句柄（打开即聚焦 / 失焦隐藏 / 重新显示时再聚焦）。
     input_focus: FocusHandle,
@@ -191,6 +193,7 @@ impl AppView {
             metrics: Metrics::default(),
             search_viewport_height,
             input,
+            search_placeholder: "搜索".to_string(),
             focus,
             input_focus: input_focus.clone(),
             host_tx,
@@ -407,6 +410,14 @@ impl AppView {
             _ => {}
         }
         let effects = self.state.update(event);
+        // 搜索框占位文字跟随已打开的 Surface 声明；只在变化时写入控件。
+        let desired = desired_placeholder(self.state.panel.opened_surface());
+        if desired != self.search_placeholder {
+            self.input.update(cx, |state, cx| {
+                state.set_placeholder(desired.clone(), window, cx);
+            });
+            self.search_placeholder = desired;
+        }
         self.apply(effects, window, cx);
         // 主页视图不渲染搜索框，但受控 `Input` 仍留着旧文本；面板状态里的查询
         // 已被清空，这里同步清掉控件，回到搜索视图时才是干净的初始态。
@@ -2966,18 +2977,45 @@ fn should_show_running_row(active: Option<flick_domain::InvocationId>) -> bool {
     active.is_some()
 }
 
+/// 面板搜索框当前期望的灰色占位文字：优先取已打开 Surface 的声明。
+fn desired_placeholder(open: Option<&SurfaceOpen>) -> String {
+    open.and_then(|o| o.search_placeholder.clone())
+        .unwrap_or_else(|| "搜索".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        accelerator_from_keystroke, estimated_label_width, is_raster_image_path,
-        recent_tile_title, setting_value_from_text, should_show_running_row, split_tile_title,
-        split_title_by_range, stepped_value, tile_icon_size, visible_file_count,
-        RESULT_TILE_RADIUS,
+        accelerator_from_keystroke, desired_placeholder, estimated_label_width,
+        is_raster_image_path, recent_tile_title, setting_value_from_text,
+        should_show_running_row, split_tile_title, split_title_by_range, stepped_value,
+        tile_icon_size, visible_file_count, RESULT_TILE_RADIUS,
     };
-    use flick_domain::{FileInput, SettingKind, SettingValue};
+    use flick_domain::{FileInput, SettingKind, SettingValue, SurfaceOpen};
     use std::path::Path;
     // `gpui_kit` 把 gpui 自身重导出为 `gpui`，测试模块里要单独引入。
     use gpui_kit::gpui;
+
+    #[test]
+    fn desired_placeholder_uses_opened_surface_or_default() {
+        assert_eq!(desired_placeholder(None::<&SurfaceOpen>), "搜索");
+        let open = SurfaceOpen {
+            surface_id: "s".into(),
+            session_id: flick_domain::SurfaceSessionId::new(),
+            content: flick_domain::SurfaceContent {
+                schema_version: flick_domain::SURFACE_SCHEMA_VERSION,
+                title: None,
+                body: Vec::new(),
+            },
+            needs_search: true,
+            plugin_id: None,
+            params: std::collections::BTreeMap::new(),
+            from_plugin_id: None,
+            from_surface_id: None,
+            search_placeholder: Some("找文件…".into()),
+        };
+        assert_eq!(desired_placeholder(Some(&open)), "找文件…");
+    }
 
     /// 整数设置项只在范围内才提交，越界与非法文本都丢弃。
     #[test]
