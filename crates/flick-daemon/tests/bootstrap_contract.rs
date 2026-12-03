@@ -39,6 +39,7 @@ mod home;
 #[path = "../src/theme.rs"]
 mod theme;
 
+#[allow(dead_code)]
 #[path = "../src/bootstrap.rs"]
 mod bootstrap;
 #[allow(dead_code)]
