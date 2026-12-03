@@ -12,15 +12,17 @@ pub async fn register_all(runtime: &ActionRuntime) -> usize {
     let mut registered = 0usize;
     // BEGIN GENERATED
     for plugin in flick_plugin_bridge_flick_plugin_clipboard::plugins() {
+        let plugin_id = plugin.manifest().id;
         match runtime.register_external_plugin(plugin.as_ref()).await {
             Ok(()) => registered += 1,
-            Err(error) => tracing::warn!(?error, "failed to register external plugin"),
+            Err(error) => tracing::warn!(%plugin_id, ?error, "failed to register external plugin"),
         }
     }
     for plugin in flick_plugin_bridge_flick_plugin_host_info::plugins() {
+        let plugin_id = plugin.manifest().id;
         match runtime.register_external_plugin(plugin.as_ref()).await {
             Ok(()) => registered += 1,
-            Err(error) => tracing::warn!(?error, "failed to register external plugin"),
+            Err(error) => tracing::warn!(%plugin_id, ?error, "failed to register external plugin"),
         }
     }
 // END GENERATED
