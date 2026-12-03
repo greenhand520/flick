@@ -17,7 +17,9 @@ use flick_ipc::message::*;
 use flick_ipc::server::IpcServer;
 use flick_ipc::unix::{TransportError, UnixSocketServer};
 use flick_runtime::ActionRuntime;
-use flick_settings::{SettingsService, core_schema};
+use flick_settings::core_schema::{core_schema, core_schema_with_themes};
+use flick_settings::theme::ThemeLibrary;
+use flick_settings::SettingsService;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -1319,6 +1321,12 @@ pub fn build_settings_at(
     dirs: flick_data::DataDirectories,
     keys: flick_data::SharedKeySource,
 ) -> Option<Arc<SettingsService>> {
+    let theme_library = ThemeLibrary::new(dirs.config_root().join("theme"));
+    if let Err(error) = theme_library.ensure_example() {
+        warn!(%error, "failed to write example theme file");
+    }
+    let theme_options = theme_library.options();
+
     let storage = match StorageManager::open(dirs, keys) {
         Ok(storage) => Arc::new(storage),
         Err(error) => {
@@ -1330,7 +1338,9 @@ pub fn build_settings_at(
     let service = Arc::new(SettingsService::new(storage));
 
     let version = env!("CARGO_PKG_VERSION");
-    if let Err(error) = service.register_schema(core_schema(), version, version) {
+    if let Err(error) =
+        service.register_schema(core_schema_with_themes(&theme_options), version, version)
+    {
         warn!(%error, "Flick core schema registration failed.");
     }
 
@@ -1396,6 +1406,12 @@ pub fn shell_config_at(
         theme: flick_shell_gpui::detect_initial_theme(),
         ..flick_shell_gpui::ShellConfig::default()
     };
+    let theme_library = ThemeLibrary::new(dirs.config_root().join("theme"));
+    if let Err(error) = theme_library.ensure_example() {
+        warn!(%error, "failed to write example theme file");
+    }
+    let theme_options = theme_library.options();
+
     let storage = match StorageManager::open(dirs.clone(), keys) {
         Ok(storage) => Arc::new(storage),
         Err(error) => {
@@ -1405,7 +1421,9 @@ pub fn shell_config_at(
     };
     let service = SettingsService::new(storage);
     let version = env!("CARGO_PKG_VERSION");
-    if let Err(error) = service.register_schema(core_schema(), version, version) {
+    if let Err(error) =
+        service.register_schema(core_schema_with_themes(&theme_options), version, version)
+    {
         warn!(%error, "Failed to read shell configuration: core schema registration failed.");
         return fallback;
     }
@@ -2186,6 +2204,36 @@ mod init_settings_tests {
                 .any(|ns| ns == "core")
         );
         assert!(service.schema("flick.builtin.apps").is_some());
+    }
+
+    /// 启动设置时应写出示例主题文件，并注册动态 `theme.name` 设置。
+    #[test]
+    fn build_settings_registers_theme_name_and_creates_example() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dirs = flick_data::DataDirectories::with_roots(
+            root.join("config"),
+            root.join("data"),
+            root.join("cache"),
+            root.join("runtime"),
+        );
+        let keys: flick_data::SharedKeySource =
+            Arc::new(flick_data::FixedMasterKeySource(flick_data::MasterKey {
+                key_id: "test".into(),
+                bytes: [7u8; 32],
+            }));
+        let service = build_settings_at(Vec::new(), dirs.clone(), keys).expect("settings");
+        assert!(
+            dirs.config_root()
+                .join("theme")
+                .join("example.flick_theme")
+                .exists()
+        );
+        let key = SettingKey::new(SettingNamespace::Core, "theme.name");
+        assert_eq!(
+            service.resolved(&key).unwrap(),
+            SettingValue::Enum("gnome".into())
+        );
     }
 }
 
