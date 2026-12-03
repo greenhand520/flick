@@ -694,11 +694,16 @@ pub fn run_with_config(
                 mpsc::unbounded_channel::<WindowControlStyle>();
             let window_controls_tx_open = window_controls_tx.clone();
             // 主页窗口：面板视图经 home_tx 请求开窗；home_rx 由泵消费。
-            let (home_tx, mut home_rx) = mpsc::unbounded_channel::<HomeOpenRequest>();
-            let (home_active_tx, mut home_active_rx) = mpsc::unbounded_channel::<InvocationId>();
-            let (home_close_tx, mut home_close_rx) = mpsc::unbounded_channel::<()>();
+            let (home_tx, home_rx) = mpsc::unbounded_channel::<HomeOpenRequest>();
+            let (home_active_tx, home_active_rx) = mpsc::unbounded_channel::<InvocationId>();
+            let (home_close_tx, home_close_rx) = mpsc::unbounded_channel::<()>();
             let home_tx_open = home_tx.clone();
             let home_close_tx_open = home_close_tx.clone();
+            // 用户点系统标题栏关闭主页时清掉单实例句柄（否则下次开窗误判仍活着）。
+            let (home_closed_tx, home_closed_rx) = mpsc::unbounded_channel::<()>();
+            let _home_closed_sub = cx.on_window_closed(move |_app, _window_id| {
+                let _ = home_closed_tx.send(());
+            });
 
             // 应用级宿主事件泵（与窗口解耦）：窗口销毁后它仍存活，可再创建新窗口。
             cx.spawn(async move |cx: &mut AsyncApp| {
@@ -717,6 +722,7 @@ pub fn run_with_config(
                 let mut home: Option<AnyWindowHandle> = None;
                 let mut home_rx = home_rx;
                 let mut home_close_rx = home_close_rx;
+                let mut home_closed_rx = home_closed_rx;
                 let _home_tx_guard = home_tx.clone();
                 let _home_close_tx_guard = home_close_tx.clone();
                 let mut home_active_rx = home_active_rx;
@@ -1184,6 +1190,10 @@ pub fn run_with_config(
                             if let Some(h) = home.take() {
                                 close_window(cx, h);
                             }
+                        }
+                        _ = home_closed_rx.recv() => {
+                            // 系统标题栏关闭：清句柄即可；不回开搜索面板。
+                            home = None;
                         }
                     }
                 }

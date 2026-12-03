@@ -117,6 +117,7 @@ pub(crate) fn stepped_value(
 ///
 /// `Keystroke` 自带的 `Display` 是 `ctrl-alt-space` 这种小写连字符格式，
 /// 不能直接喂给 `normalize_shortcut`——必须自己拼 `Ctrl+Alt+Space`。
+#[allow(dead_code)] // 仅单测使用；设置页加速键采集已随主页拆窗迁移。
 pub(crate) fn accelerator_from_keystroke(keystroke: &gpui::Keystroke) -> Option<String> {
     let modifiers = &keystroke.modifiers;
     // `Fn` 不在 `normalize_shortcut` 的修饰键表里，直接拒绝。

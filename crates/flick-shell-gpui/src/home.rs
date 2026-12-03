@@ -1,24 +1,13 @@
 //! 主页视图的纯状态与纯计算。
 //!
-//! 设计文档《主页与统一搜索框设计》§4/§6：面板在「搜索」与「主页」两个视图间
-//! 切换，主页六页共用一个与搜索面板等宽的面板；本模块只放可单测的状态与计算，
-//! 不引入任何 GPUI 元素（渲染在 `view.rs`）。
+//! 主页已拆为独立窗口；本模块只放可单测的状态与计算（六页导航、快照请求
+//! 序号、体积/时间格式化），不引入任何 GPUI 元素。渲染在 `home_window.rs`
+//! 与 `view/home.rs`、`view/settings.rs`。
 
-use std::time::Instant;
 
 use flick_domain::{HomeSnapshot, HomeTab, PluginSize};
 
-use crate::theme::Metrics;
 
-/// 面板当前视图。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum PanelView {
-    /// 搜索视图（默认）：搜索框 + 结果列表 / Surface。
-    #[default]
-    Search,
-    /// 主页视图：左侧导航 + 右侧内容，不绘制搜索框。
-    Home,
-}
 
 /// 主页左侧导航的六个页面。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -110,8 +99,6 @@ impl From<HomePage> for HomeTab {
 pub const HOME_NAV_WIDTH: f32 = 160.0;
 /// 单个导航项高度。
 pub const HOME_NAV_ROW_HEIGHT: f32 = 40.0;
-/// 主页最小高度。
-pub const HOME_MIN_HEIGHT: f32 = 280.0;
 /// 概览页条形图容器高度。
 pub const HOME_CHART_HEIGHT: f32 = 240.0;
 /// 条形图单行高度。
@@ -129,61 +116,7 @@ pub const HOME_PADDING: f32 = 16.0;
 /// 设置变更后的重拉节流窗口（毫秒）。
 pub const HOME_REFRESH_THROTTLE_MS: u64 = 200;
 
-/// 主页视图状态。
-#[derive(Debug, Default)]
-pub struct HomeState {
-    /// 当前页面。
-    pub page: HomePage,
-    /// 最近一次成功拉取的快照。
-    pub snapshot: Option<HomeSnapshot>,
-    /// 最近一次请求序号；响应小于它即视为过期。
-    pub request_id: u64,
-    /// 快照失败原因。
-    pub error: Option<String>,
-    /// 一次性提示（如「备份功能即将支持」）。
-    pub notice: Option<String>,
-    /// 内容区滚动位置。
-    pub scroll: f32,
-    /// 上次重拉时间，用于设置变更的 200ms 节流。
-    pub last_refresh: Option<Instant>,
-}
 
-impl HomeState {
-    /// 空状态。
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// 递增并返回新的请求序号。
-    pub fn next_request_id(&mut self) -> u64 {
-        self.request_id = self.request_id.saturating_add(1);
-        self.request_id
-    }
-
-    /// 距离上次重拉还需要等待多少毫秒；0 表示可以立刻重拉。
-    ///
-    /// 调用方在返回 0 时应同时把 `last_refresh` 置为 `now`。
-    pub fn refresh_delay_ms(&self, now: Instant) -> u64 {
-        match self.last_refresh {
-            None => 0,
-            Some(last) => {
-                let elapsed = now.saturating_duration_since(last).as_millis() as u64;
-                HOME_REFRESH_THROTTLE_MS.saturating_sub(elapsed)
-            }
-        }
-    }
-}
-
-/// 主页整体高度。
-///
-/// 主页高度固定为面板最大高度，不随左侧导航切换或内容多少变化：导航页之间
-/// 来回切换时窗口尺寸保持稳定，内容超出部分交给内容区自己滚动。
-///
-/// `Metrics` 的字段是公开的，调用方可能传入小于 `HOME_MIN_HEIGHT` 的
-/// `panel_max_height`，因此这里取两者的较大值，避免出现高度塌陷。
-pub fn home_height(m: &Metrics) -> f32 {
-    m.panel_max_height.max(HOME_MIN_HEIGHT)
-}
 
 /// 人类可读的体积字符串。
 pub fn format_size(bytes: u64) -> String {
@@ -283,27 +216,6 @@ mod tests {
         );
     }
 
-    /// 主页高度固定为面板最大高度，与内容多少无关。
-    #[test]
-    fn home_height_is_fixed_to_panel_max_height() {
-        let metrics = Metrics::default();
-        assert_eq!(home_height(&metrics), metrics.panel_max_height);
-    }
-
-    /// 高度只跟面板上限走：上限变大时高度跟着变大，不受内容影响。
-    #[test]
-    fn home_height_follows_panel_max_height() {
-        let short = Metrics {
-            panel_max_height: 360.0,
-            ..Metrics::default()
-        };
-        let tall = Metrics {
-            panel_max_height: 720.0,
-            ..Metrics::default()
-        };
-        assert_eq!(home_height(&short), 360.0);
-        assert_eq!(home_height(&tall), 720.0);
-    }
 
     /// 条形图分段跳过 0 值，并按最大总量归一化。
     #[test]
@@ -339,19 +251,6 @@ mod tests {
         assert_eq!(relative_time(100, 100 + 3 * 86_400), "3 天前");
     }
 
-    /// `request_id` 单调递增，且节流窗口内返回的等待时间为正。
-    #[test]
-    fn request_ids_are_monotonic_and_throttled() {
-        let mut state = HomeState::new();
-        let first = state.next_request_id();
-        let second = state.next_request_id();
-        assert!(second > first);
-
-        let now = Instant::now();
-        assert_eq!(state.refresh_delay_ms(now), 0);
-        state.last_refresh = Some(now);
-        assert_eq!(state.refresh_delay_ms(now), HOME_REFRESH_THROTTLE_MS);
-    }
 
     /// 概览页统计卡片的三个数字来自快照。
     #[test]
@@ -411,13 +310,4 @@ mod tests {
         assert!(parse_json_value("{oops").is_none());
     }
 
-    /// 面板最大高度小于主页下限时仍返回下限，不 panic。
-    #[test]
-    fn home_height_survives_max_below_min() {
-        let metrics = Metrics {
-            panel_max_height: 100.0,
-            ..Metrics::default()
-        };
-        assert_eq!(home_height(&metrics), HOME_MIN_HEIGHT);
-    }
 }

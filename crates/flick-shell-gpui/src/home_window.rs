@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::InputState;
-use gpui_kit::{AppContext, Context, Entity, FocusHandle, IntoElement, Render, Subscription, Task, Window};
+use gpui_kit::{AppContext, Context, Entity, FocusHandle, IntoElement, Render, Subscription, Window};
 use flick_domain::{ActionId, ActionInput, ActionOutcome, HomeSnapshot, HomeTab, InvocationId, UiToHost};
 use crate::view::CloseHomeWindow;
 
@@ -109,10 +109,6 @@ impl HomeWindowState {
                 self.notice = None;
                 Vec::new()
             }
-            HomeEvent::Refresh => {
-                let request_id = self.next_request_id();
-                vec![HomeEffect::Send(UiToHost::HomeRequest { request_id })]
-            }
             HomeEvent::Snapshot {
                 request_id,
                 snapshot,
@@ -207,7 +203,6 @@ impl HomeWindowState {
                 self.notice = None;
                 Vec::new()
             }
-            HomeEvent::WindowClosed => Vec::new(),
         }
     }
 }
@@ -219,8 +214,6 @@ pub(crate) enum HomeEvent {
     Open(HomeTab),
     /// 左侧导航切换页面。
     SelectPage(HomePage),
-    /// 手动刷新快照。
-    Refresh,
     /// 宿主返回快照。
     Snapshot {
         /// 对应请求序号。
@@ -259,8 +252,6 @@ pub(crate) enum HomeEvent {
     },
     /// 关闭一次性提示。
     DismissNotice,
-    /// 窗口已关闭。
-    WindowClosed,
 }
 
 /// 主页窗口需要执行的效果。
@@ -268,11 +259,6 @@ pub(crate) enum HomeEvent {
 pub(crate) enum HomeEffect {
     /// 向宿主发送一条协议消息。
     Send(UiToHost),
-    /// 延迟若干毫秒后重拉快照（节流用）。
-    StartRefresh {
-        /// 延迟毫秒数。
-        delay_ms: u64,
-    },
 }
 
 /// 主页窗口视图：持有纯状态、主题与对宿主的通道。
@@ -293,8 +279,6 @@ pub(crate) struct HomeWindowView {
     /// 请求关闭主页窗口的通道。
     pub(crate) home_close_tx: tokio::sync::mpsc::UnboundedSender<()>,
     pub(crate) home_inputs: std::collections::HashMap<String, Entity<InputState>>,
-    /// 后台刷新任务（节流定时器）；`Task` 弃置即取消，保存以保住定时器。
-    pub(crate) _refresh_tasks: Vec<Task<()>>,
     /// 设置页控件订阅。
     pub(crate) _subscriptions: Vec<Subscription>,
     /// 补参输入框；`pending_input` 出现时挂在补参卡上。
@@ -327,7 +311,6 @@ impl HomeWindowView {
             home_close_tx,
             home_inputs: std::collections::HashMap::new(),
             needs_input: cx.new(|cx| InputState::new(window, cx)),
-            _refresh_tasks: Vec::new(),
             _subscriptions: Vec::new(),
             capturing_accelerator: None,
             focus_handle,
@@ -354,19 +337,6 @@ impl HomeWindowView {
                         let _ = self.home_active_tx.send(*invocation_id);
                     }
                     let _ = self.host_tx.send(message.clone());
-                }
-                HomeEffect::StartRefresh { delay_ms } => {
-                    let delay_ms = *delay_ms;
-                    let task = cx.spawn_in(window, async move |this, cx| {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(delay_ms))
-                            .await;
-                        let _ = this.update_in(cx, |this, window, cx| {
-                            this.dispatch_home(HomeEvent::Refresh, window, cx);
-                        });
-                    });
-                    // Task 弃置即取消，保存以保住定时器。
-                    self._refresh_tasks.push(task);
                 }
             }
         }
