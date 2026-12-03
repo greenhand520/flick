@@ -95,6 +95,20 @@ pub struct DependencyStatus {
     pub available: bool,
 }
 
+/// 一次插件注册失败的展示记录。
+///
+/// 只保留 UI 需要的稳定字段：契约层的 `PluginRegistrationError` 是
+/// Rust 枚举，不适合跨 IPC；这里保存宿主已经生成好的中文摘要。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginRegistrationFailure {
+    /// 发生失败的插件 id；manifest 为空时回退为 `"unknown"`。
+    pub plugin_id: String,
+    /// 展示名；`PluginManifest::name` 为空时回退 `plugin_id`。
+    pub name: String,
+    /// 已生成好的中文摘要，不包含时间与原始 Debug。
+    pub summary: String,
+}
+
 // 设置相关的声明类型已在 `crate::settings` 定义；此处重新导出以保持
 // `flick_domain::plugin::SettingDecl` 等旧路径可用（见设计文档 C2）。
 pub use crate::capability::{CapabilityDependency, CapabilityDescriptor};
