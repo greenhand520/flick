@@ -3,8 +3,8 @@
         is_raster_image_path, recent_tile_title, setting_value_from_text,
         setting_variant_label, should_show_running_row, split_tile_title,
         split_title_by_range, stepped_value, tile_icon_size, visible_file_count,
-        RESULT_TILE_RADIUS,
     };
+    use crate::theme;
     use flick_domain::{FileInput, SettingKind, SettingValue, SurfaceOpen};
     use std::path::Path;
     // `gpui_kit` 把 gpui 自身重导出为 `gpui`，测试模块里要单独引入。
@@ -202,11 +202,6 @@
     }
 
     #[test]
-    fn result_tile_radius_matches_search_box() {
-        assert_eq!(RESULT_TILE_RADIUS, 13.0);
-    }
-
-    #[test]
     fn raster_image_path_recognizes_common_bitmap_extensions() {
         assert!(is_raster_image_path(Path::new("/tmp/firefox.PNG")));
         assert!(is_raster_image_path(Path::new("/tmp/icon.jpeg")));
@@ -253,3 +248,14 @@
         assert_eq!(setting_variant_label("gpui"), "default");
         assert_eq!(setting_variant_label("adwaita"), "adwaita");
     }
+
+
+#[test]
+fn theme_tokens_expose_nav_and_accent() {
+    let snapshot = flick_domain::theme::ThemeSnapshot::builtin(flick_domain::ThemeMode::Dark);
+    let (ui, metrics) = theme::resolve(&snapshot);
+    assert_eq!(ui.nav_selected, ui.surface);
+    assert_eq!(ui.accent, (76, 141, 255, 255));
+    assert_eq!(metrics.radius_input, 13.0);
+    assert_eq!(metrics.radius_button, 10.0);
+}

@@ -100,7 +100,9 @@ impl AppView {
                     ))
                     .small()
                     .outline()
-                    .rounded(px(BUTTON_RADIUS))
+                    .rounded(px(self.metrics.radius_button))
+                    .bg(col(ui.accent))
+                    .text_color(col(ui.accent_fg))
                     .label(trigger_label)
                     .dropdown_caret(true)
                     .dropdown_menu(move |mut menu, _window, _cx| {
@@ -341,13 +343,14 @@ impl AppView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(BUTTON_RADIUS))
+                    .rounded(px(self.metrics.radius_button))
+                    .bg(col(ui.accent))
                     .cursor_pointer()
                     .hover(|style| style.bg(col(ui.hover_bg)))
                     .child(
                         Icon::new(IconName::Undo)
                             .with_size(gpui_kit::component::Size::XSmall)
-                            .text_color(col(ui.text_muted)),
+                            .text_color(col(ui.accent_fg)),
                     )
                     .on_mouse_down(
                         MouseButton::Left,

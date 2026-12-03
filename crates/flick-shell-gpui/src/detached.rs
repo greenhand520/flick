@@ -632,7 +632,7 @@ impl Render for DetachedSurfaceView {
                 .flex_1()
                 .min_h(px(0.0))
                 // 插件绘制区与搜索框共用 13px 圆角和不透明底色。
-                .rounded(px(theme::CARD_RADIUS))
+                .rounded(px(metrics.radius_card))
                 .overflow_hidden()
                 .bg(col(ui.panel_bg))
                 .child(

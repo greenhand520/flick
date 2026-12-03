@@ -787,6 +787,9 @@ impl Render for AppView {
 
             let input = Input::new(&self.input)
                 .appearance(false)
+                .rounded(px(self.metrics.radius_input))
+                .bg(col(ui.surface))
+                .text_color(col(ui.text))
                 .cleanable(!search_disabled)
                 .disabled(search_disabled)
                 .with_size(gpui_kit::component::Size::Large)
@@ -1000,7 +1003,7 @@ impl Render for AppView {
                         .w_full()
                         // 插件自绘区域与搜索框共用圆角，并统一底色，
                         // 避免插件内部不透明背景在圆角处露出直角。
-                        .rounded(px(CARD_RADIUS))
+                        .rounded(px(self.metrics.radius_card))
                         .overflow_hidden()
                         .bg(col(ui.panel_bg))
                         .child(
@@ -1045,7 +1048,7 @@ impl Render for AppView {
                         .w_full()
                         // 与搜索框共用 13px 圆角与不透明底色，插件自绘内容
                         // 不会再以直角贴住面板边缘。
-                        .rounded(px(CARD_RADIUS))
+                        .rounded(px(self.metrics.radius_card))
                         .overflow_hidden()
                         .bg(col(ui.panel_bg))
                         .child(

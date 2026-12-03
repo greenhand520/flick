@@ -182,8 +182,6 @@ pub(super) fn render_attachment_chips(
     Some(row.into_any_element())
 }
 
-/// 搜索结果 / 最近使用方块圆角，与搜索框保持一致。
-pub(super) const RESULT_TILE_RADIUS: f32 = 13.0;
 /// 方块内容与左右/上下边框的统一内边距。
 pub(super) const TILE_INNER_PADDING: f32 = 6.0;
 /// 方块内图标 / 文字两层之间的间距，与四周内边距保持一致。
