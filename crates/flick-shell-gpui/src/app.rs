@@ -55,6 +55,8 @@ pub struct DetachPayload {
     pub session_id: Option<SurfaceSessionId>,
     pub content: SurfaceContent,
     pub needs_search: bool,
+    /// Surface 声明的搜索框占位文字；None 表示使用默认「搜索」。
+    pub search_placeholder: Option<String>,
     /// 提供原生实现的插件 id；None 表示只能渲染声明式内容。
     pub plugin_id: Option<String>,
     /// 原生 Surface id。
@@ -458,6 +460,7 @@ impl AppState {
                                 session_id: Some(session_id),
                                 content: open.content.clone(),
                                 needs_search: open.needs_search,
+                                search_placeholder: open.search_placeholder.clone(),
                                 plugin_id: open.plugin_id.clone(),
                                 surface_id: open.surface_id.clone(),
                                 params: open.params.clone(),
@@ -1294,11 +1297,11 @@ mod tests {
                 session_id,
                 content: content.clone(),
                 needs_search: true,
+                search_placeholder: Some("搜索插件…".into()),
                 plugin_id: None,
                 params: std::collections::BTreeMap::new(),
                 from_plugin_id: None,
                 from_surface_id: None,
-                search_placeholder: None,
             },
             String::new(),
             true,
@@ -1315,6 +1318,7 @@ mod tests {
         assert_eq!(payload.content, content);
         assert_eq!(payload.session_id, Some(session_id));
         assert!(payload.needs_search);
+        assert_eq!(payload.search_placeholder.as_deref(), Some("搜索插件…"));
     }
 
     #[test]
@@ -1327,6 +1331,7 @@ mod tests {
                 body: Vec::new(),
             },
             needs_search: false,
+            search_placeholder: None,
             plugin_id: Some("demo".into()),
             surface_id: "page".into(),
             params: Default::default(),

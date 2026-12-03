@@ -342,6 +342,7 @@ fn open_detached_window(
         params,
         from_plugin_id,
         from_surface_id,
+        search_placeholder: _search_placeholder,
     } = payload;
     let Some(session_id) = session_id else {
         return Err("detached surface requires a session".to_string());
