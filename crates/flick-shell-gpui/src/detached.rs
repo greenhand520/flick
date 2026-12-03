@@ -15,6 +15,7 @@ use flick_ui::style::{SurfaceStyle, estimate_height};
 use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
+use gpui_kit::component::{Icon, IconName};
 use gpui_kit::*;
 use tokio::sync::mpsc;
 
@@ -33,6 +34,8 @@ pub const DETACHED_PAD_V: f32 = 16.0;
 pub const DETACHED_CASCADE_STEP: f32 = 24.0;
 /// 级联错开回绕数量。
 pub const DETACHED_CASCADE_WRAP: usize = 8;
+/// 独立窗顶栏在无搜索框时的高度（有搜索框时用 `crate::PANEL_INPUT_HEIGHT`）。
+pub const DETACHED_TITLEBAR_HEIGHT: f32 = 44.0;
 
 /// 由主题构造 Surface 渲染样式。
 ///
@@ -56,17 +59,19 @@ pub(crate) fn surface_style(theme: ThemeMode) -> SurfaceStyle {
 
 /// 由 Surface 内容与样式计算独立窗口尺寸（宽, 高）。
 ///
-/// `needs_search` 为真时在内容上方保留一条搜索框，因此高度额外加上
-/// `crate::PANEL_INPUT_HEIGHT`（与面板搜索行同高）。
+/// 内容上方始终保留一条顶栏：有搜索框时与面板搜索行同高，否则用
+/// `DETACHED_TITLEBAR_HEIGHT`。
 pub fn detached_size(
     content: &SurfaceContent,
     style: &SurfaceStyle,
     needs_search: bool,
 ) -> (f32, f32) {
     let mut content_h = estimate_height(content, style);
-    if needs_search {
-        content_h += crate::PANEL_INPUT_HEIGHT;
-    }
+    content_h += if needs_search {
+        crate::PANEL_INPUT_HEIGHT
+    } else {
+        DETACHED_TITLEBAR_HEIGHT
+    };
     let h = (content_h + DETACHED_PAD_V * 2.0).clamp(DETACHED_MIN_HEIGHT, DETACHED_MAX_HEIGHT);
     (DETACHED_WIDTH, h)
 }
@@ -134,6 +139,11 @@ pub struct DetachedSurfaceView {
     content: SurfaceContent,
     session_id: SurfaceSessionId,
     needs_search: bool,
+    /// Surface 声明的搜索框占位文字；`None` 时用 "搜索"。
+    #[allow(dead_code)]
+    search_placeholder: Option<String>,
+    /// 打开 Surface 的参数，顶栏用于读取 `__flick.plugin_name` / `__flick.plugin_icon`。
+    params: BTreeMap<String, String>,
     theme: ThemeMode,
     /// 宿主主题快照；原生 Surface 首次创建与主题切换时读取。
     pub surface_theme: flick_domain::ThemeMode,
@@ -160,6 +170,7 @@ impl DetachedSurfaceView {
         content: SurfaceContent,
         session_id: SurfaceSessionId,
         needs_search: bool,
+        search_placeholder: Option<String>,
         theme: ThemeMode,
         native_surfaces: Arc<NativeSurfaceRegistry>,
         plugin_id: Option<String>,
@@ -176,7 +187,10 @@ impl DetachedSurfaceView {
         let surface_theme = theme.into();
         let mut widget_subs: Vec<Subscription> = Vec::new();
         let search_input = if needs_search {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索"));
+            let placeholder = search_placeholder
+                .clone()
+                .unwrap_or_else(|| "搜索".to_string());
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
             let sub = cx.subscribe_in(&input, window, |this, state, event, _window, cx| {
                 let text = state.read(cx).value().to_string();
                 let kind = match event {
@@ -252,6 +266,8 @@ impl DetachedSurfaceView {
             content,
             session_id,
             needs_search,
+            search_placeholder,
+            params,
             theme,
             surface_theme,
             native,
@@ -367,9 +383,6 @@ impl DetachedSurfaceView {
 
 impl Render for DetachedSurfaceView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(native) = self.native.as_ref() {
-            return native.view.clone().into_any_element();
-        }
         let (ui, metrics) = theme::resolve(self.theme);
         let style = surface_style(self.theme);
 
@@ -377,24 +390,17 @@ impl Render for DetachedSurfaceView {
         let search_row = if self.needs_search {
             self.search_input.clone().map(|input| {
                 div()
-                    .h(px(crate::PANEL_INPUT_HEIGHT))
                     .w_full()
-                    .flex()
-                    .items_center()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                    )
                     .child(
-                        div()
-                            .w_full()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                            )
-                            .child(
-                                Input::new(&input)
-                                    .appearance(false)
-                                    .cleanable(true)
-                                    .with_size(gpui_kit::component::Size::Large)
-                                    .w_full(),
-                            ),
+                        Input::new(&input)
+                            .appearance(false)
+                            .cleanable(true)
+                            .with_size(gpui_kit::component::Size::Large)
+                            .w_full(),
                     )
             })
         } else {
@@ -408,27 +414,124 @@ impl Render for DetachedSurfaceView {
                 .child(Label::new(message))
         });
 
-        // Surface 交互节点的事件回送（session_id 固定为本窗口会话）。
-        let session = self.session_id;
-        let surface_tx = self.surface_tx.clone();
-        let events: Arc<dyn Fn(SurfaceEventKind) + Send + Sync> = Arc::new(move |kind| {
-            let _ = surface_tx.send(UiToHost::SurfaceEvent {
-                session_id: session,
-                kind,
+        // 主体：原生 Surface 与声明式内容统一放进同一面板，保证顶栏常驻。
+        let body: gpui::AnyElement = if let Some(native) = self.native.as_ref() {
+            native.view.clone().into_any_element()
+        } else {
+            // Surface 交互节点的事件回送（session_id 固定为本窗口会话）。
+            let session = self.session_id;
+            let surface_tx = self.surface_tx.clone();
+            let events: Arc<dyn Fn(SurfaceEventKind) + Send + Sync> = Arc::new(move |kind| {
+                let _ = surface_tx.send(UiToHost::SurfaceEvent {
+                    session_id: session,
+                    kind,
+                });
             });
-        });
-        let widgets = &self.widgets;
-        let input_widget = |spec: &InputWidgetSpec| {
-            widgets.get(spec.id).map(|entity| {
-                Input::new(entity)
-                    .appearance(false)
-                    .cleanable(true)
-                    .with_size(gpui_kit::component::Size::Large)
-                    .w_full()
-                    .into_any_element()
-            })
+            let widgets = &self.widgets;
+            let input_widget = |spec: &InputWidgetSpec| {
+                widgets.get(spec.id).map(|entity| {
+                    Input::new(entity)
+                        .appearance(false)
+                        .cleanable(true)
+                        .with_size(gpui_kit::component::Size::Large)
+                        .w_full()
+                        .into_any_element()
+                })
+            };
+            render_surface_with_inputs(&self.content, &style, events, &input_widget)
+                .into_any_element()
         };
-        let rendered = render_surface_with_inputs(&self.content, &style, events, &input_widget);
+
+        // 常驻顶栏。
+        let titlebar_h = if self.needs_search {
+            crate::PANEL_INPUT_HEIGHT
+        } else {
+            DETACHED_TITLEBAR_HEIGHT
+        };
+        let mut titlebar = div()
+            .id("flick-detached-titlebar")
+            .h(px(titlebar_h))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move());
+
+        let plugin_name = self.params.get("__flick.plugin_name").cloned();
+        let plugin_icon = self.params.get("__flick.plugin_icon").cloned();
+        let leading = if let Some(bytes) = plugin_icon
+            .as_deref()
+            .and_then(crate::app::plugin_icon_bytes)
+        {
+            div()
+                .id("flick-detached-plugin-icon")
+                .w(px(28.0))
+                .h(px(28.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(IconName::Search).data(bytes.as_ref()))
+                .into_any_element()
+        } else {
+            div()
+                .id("flick-detached-plugin-name")
+                .max_w(px(120.0))
+                .flex_none()
+                .truncate()
+                .child(Label::new(plugin_name.clone().unwrap_or_default()))
+                .into_any_element()
+        };
+        titlebar = titlebar.child(leading);
+        if let Some(row) = search_row {
+            titlebar = titlebar.child(div().flex_1().child(row));
+        } else {
+            titlebar = titlebar.child(div().flex_1());
+        }
+        let button = |id: &'static str, icon: IconName| {
+            div()
+                .id(id)
+                .w(px(28.0))
+                .h(px(28.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .cursor_pointer()
+                .hover(|style| style.bg(col(ui.hover_bg)))
+                .child(Icon::new(icon))
+        };
+        // 三个按钮各自用 `cx.listener` 捕获需要的窗口/通道，避免把 `self` 塞进
+        // `fn(&mut Window)` 函数指针。
+        titlebar = titlebar
+            .child(button("flick-detached-minimize", IconName::WindowMinimize).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, window, cx| {
+                    cx.stop_propagation();
+                    window.minimize_window();
+                }),
+            ))
+            .child(button("flick-detached-zoom", IconName::WindowMaximize).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, window, cx| {
+                    cx.stop_propagation();
+                    window.zoom_window();
+                }),
+            ));
+        let close_tx = self.close_tx.clone();
+        let surface_tx = self.surface_tx.clone();
+        let session_id = self.session_id;
+        titlebar = titlebar.child(
+            button("flick-detached-close", IconName::WindowClose).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_, _, window, cx| {
+                    cx.stop_propagation();
+                    let _ = surface_tx.send(UiToHost::SurfaceClosed { session_id });
+                    let _ = close_tx.send(window.window_handle());
+                }),
+            ),
+        );
 
         let mut panel = div()
             .id("flick-detached-panel")
@@ -444,10 +547,8 @@ impl Render for DetachedSurfaceView {
             // 卡片空白处拖动整个窗口。
             .on_mouse_down(MouseButton::Left, |_ev, window, _cx| {
                 window.start_window_move()
-            });
-        if let Some(row) = search_row {
-            panel = panel.child(row);
-        }
+            })
+            .child(titlebar);
         if let Some(row) = error_row {
             panel = panel.child(row);
         }
@@ -462,7 +563,7 @@ impl Render for DetachedSurfaceView {
                     MouseButton::Left,
                     cx.listener(|_, _, _, cx| cx.stop_propagation()),
                 )
-                .child(rendered),
+                .child(body),
         );
 
         div()
@@ -485,12 +586,13 @@ mod tests {
     // 作用域，令内置 `#[test]` 解析到 gpui 宏而递归爆栈（与 crate 根 `theme_config_tests`
     // 同因）。只显式引入被测项。
     use super::{
-        DETACHED_MAX_HEIGHT, DETACHED_MIN_HEIGHT, DETACHED_WIDTH, cascade_offset, detached_bounds,
-        detached_size,
+        DETACHED_MAX_HEIGHT, DETACHED_MIN_HEIGHT, DETACHED_PAD_V, DETACHED_TITLEBAR_HEIGHT,
+        DETACHED_WIDTH, cascade_offset, detached_bounds, detached_size, surface_style,
     };
     use crate::theme::ThemeMode;
     use flick_domain::{SURFACE_SCHEMA_VERSION, SurfaceContent, SurfaceNode};
     use flick_ui::style::SurfaceStyle;
+    use flick_ui::style::estimate_height;
 
     #[test]
     fn detached_payload_round_trip_keeps_surface_id() {
@@ -524,6 +626,31 @@ mod tests {
     }
 
     #[test]
+    fn detached_size_always_includes_titlebar() {
+        let style = surface_style(ThemeMode::Dark);
+        let content = SurfaceContent {
+            schema_version: SURFACE_SCHEMA_VERSION,
+            title: None,
+            body: vec![SurfaceNode::Text {
+                id: None,
+                text: "x".into(),
+                muted: false,
+            }],
+        };
+        let (_, with_search) = detached_size(&content, &style, true);
+        let (_, without_search) = detached_size(&content, &style, false);
+        let content_h = estimate_height(&content, &style) + DETACHED_PAD_V * 2.0;
+        assert_eq!(
+            with_search,
+            (content_h + crate::PANEL_INPUT_HEIGHT).clamp(DETACHED_MIN_HEIGHT, DETACHED_MAX_HEIGHT)
+        );
+        assert_eq!(
+            without_search,
+            (content_h + DETACHED_TITLEBAR_HEIGHT).clamp(DETACHED_MIN_HEIGHT, DETACHED_MAX_HEIGHT)
+        );
+    }
+
+    #[test]
     fn detached_size_clamps_to_min_and_max() {
         let style = SurfaceStyle::default();
         let (w, h) = detached_size(&content(vec![]), &style, false);
@@ -553,13 +680,16 @@ mod tests {
     }
 
     #[test]
-    fn detached_size_adds_search_row_height() {
+    fn detached_size_search_row_replaces_titlebar_height() {
         let style = SurfaceStyle::default();
         let c = medium_content();
         let (_, without) = detached_size(&c, &style, false);
         let (_, with) = detached_size(&c, &style, true);
         assert!(without > DETACHED_MIN_HEIGHT && without < DETACHED_MAX_HEIGHT);
-        assert_eq!(with, without + crate::PANEL_INPUT_HEIGHT);
+        assert_eq!(
+            with,
+            without + crate::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT
+        );
     }
 
     /// 正常（小）内容 + index 0：窗口居中、`y = oy + 208`，不应被改动。
@@ -622,7 +752,7 @@ mod tests {
     }
 
     #[test]
-    fn detached_bounds_needs_search_adds_input_height() {
+    fn detached_bounds_search_row_replaces_titlebar_height() {
         let without = detached_bounds(
             &medium_content(),
             ThemeMode::Dark,
@@ -637,7 +767,10 @@ mod tests {
             0,
             true,
         );
-        assert_eq!(with.3, without.3 + crate::PANEL_INPUT_HEIGHT);
+        assert_eq!(
+            with.3,
+            without.3 + crate::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT
+        );
         assert_eq!(with.2, DETACHED_WIDTH);
     }
 }
