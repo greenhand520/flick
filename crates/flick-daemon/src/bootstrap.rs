@@ -1389,7 +1389,9 @@ pub fn load_shell_config() -> flick_shell_gpui::ShellConfig {
         Ok(dirs) => dirs,
         Err(_) => {
             return flick_shell_gpui::ShellConfig {
-                theme: flick_shell_gpui::detect_initial_theme(),
+                theme: flick_domain::theme::ThemeSnapshot::builtin(
+                    flick_shell_gpui::detect_initial_theme().into(),
+                ),
                 ..flick_shell_gpui::ShellConfig::default()
             };
         }
@@ -1404,7 +1406,9 @@ pub fn shell_config_at(
     keys: flick_data::SharedKeySource,
 ) -> flick_shell_gpui::ShellConfig {
     let fallback = flick_shell_gpui::ShellConfig {
-        theme: flick_shell_gpui::detect_initial_theme(),
+        theme: flick_domain::theme::ThemeSnapshot::builtin(
+            flick_shell_gpui::detect_initial_theme().into(),
+        ),
         ..flick_shell_gpui::ShellConfig::default()
     };
     let theme_library = ThemeLibrary::new(dirs.config_root().join("theme"));
@@ -1429,7 +1433,7 @@ pub fn shell_config_at(
         return fallback;
     }
     flick_shell_gpui::ShellConfig {
-        theme: theme_mode(&service).unwrap_or_else(flick_shell_gpui::detect_initial_theme),
+        theme: crate::theme::snapshot(&dirs, &service),
         result_limit: result_limit(&service),
         show_recent: show_recent(&service),
         autopaste: autopaste_window(&service),
@@ -1570,16 +1574,6 @@ pub fn window_controls(service: &SettingsService) -> flick_domain::WindowControl
             flick_domain::WindowControlStyle::parse(&value).unwrap_or_default()
         }
         _ => flick_domain::WindowControlStyle::Auto,
-    }
-}
-
-/// 从设置系统读取主题模式；未设置或取值非法时返回 `None`。
-pub fn theme_mode(service: &SettingsService) -> Option<flick_shell_gpui::ThemeMode> {
-    let key = SettingKey::new(SettingNamespace::Core, "theme.mode");
-    match service.resolved(&key).ok()? {
-        SettingValue::Enum(mode) if mode == "light" => Some(flick_shell_gpui::ThemeMode::Light),
-        SettingValue::Enum(mode) if mode == "dark" => Some(flick_shell_gpui::ThemeMode::Dark),
-        _ => None,
     }
 }
 
