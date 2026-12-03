@@ -52,7 +52,7 @@ impl CatalogSnapshot {
                             title: decl.title.clone(),
                             kind: decl.kind,
                             placement: decl.default_placement,
-                            searches: manifest.needs_search,
+                            searches: decl.needs_search || manifest.needs_search,
                         })
                         .collect(),
                 },
