@@ -5,8 +5,9 @@ use flick_domain::settings::{
 };
 
 /// `core` schema 当前版本。v2 增加快捷键、最近使用、自动粘贴、自动清空；
-/// v3 将 `shortcut.show_search` 改名为 `shortcut.toggle_search`（保留值迁移）。
-pub const CORE_SCHEMA_VERSION: u32 = 3;
+/// v3 将 `shortcut.show_search` 改名为 `shortcut.toggle_search`（保留值迁移）；
+/// v4 增加 `theme.window_controls`（独立窗口控制按钮风格）。
+pub const CORE_SCHEMA_VERSION: u32 = 4;
 
 /// 构造宿主默认 schema。
 pub fn core_schema() -> SettingSchema {
@@ -22,6 +23,19 @@ pub fn core_schema() -> SettingSchema {
                     variants: vec!["dark".to_string(), "light".to_string()],
                 },
                 default: Some(SettingValue::Enum("dark".to_string())),
+                secret: false,
+                unit: None,
+            },
+            SettingDecl {
+                key: "theme.window_controls".to_string(),
+                renamed_from: None,
+                label: "窗口控制按钮风格".to_string(),
+                description: "独立窗口右上角最小化、最大化、关闭按钮的图标风格；auto 按当前桌面环境自动选择。"
+                    .to_string(),
+                kind: SettingKind::Enum {
+                    variants: flick_domain::WindowControlStyle::setting_variants(),
+                },
+                default: Some(SettingValue::Enum("auto".to_string())),
                 secret: false,
                 unit: None,
             },
@@ -98,7 +112,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn core_schema_declares_six_keys() {
+    fn core_schema_declares_seven_keys() {
         let schema = core_schema();
         let keys: Vec<&str> = schema
             .declarations
@@ -109,6 +123,7 @@ mod tests {
             keys,
             vec![
                 "theme.mode",
+                "theme.window_controls",
                 "search.result_limit",
                 "shortcut.toggle_search",
                 "search.show_recent",
@@ -116,7 +131,7 @@ mod tests {
                 "search.autoclear_minutes",
             ]
         );
-        assert_eq!(schema.schema_version, 3);
+        assert_eq!(schema.schema_version, 4);
         let shortcut = schema
             .declarations
             .iter()
