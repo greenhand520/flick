@@ -3,7 +3,12 @@
 //! 图标来源：https://github.com/hardpixel/unite-shell
 //! 许可：GPL-3.0
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
 use flick_domain::WindowControlStyle;
+use gpui_kit::{Image, ImageFormat};
 
 use crate::theme::ThemeMode;
 
@@ -41,10 +46,31 @@ impl WindowControlIconSet {
         }
     }
 
+    /// 把当前图标包装成 GPUI 图片资源。
+    ///
+    /// 不能使用 `Icon::data()`：该路径会把 SVG 当作 alpha mask 再用主题色
+    /// 整体染色，导致原 SVG 的多色与重叠图形丢失。`img()` 走
+    /// `render_single_frame`，会保留 SVG 自身颜色。
+    pub(crate) fn image(&self, kind: WindowControlKind, hovered: bool) -> Arc<Image> {
+        let bytes = self.icon(kind, hovered);
+        Arc::new(Image {
+            format: ImageFormat::Svg,
+            bytes: bytes.to_vec(),
+            id: image_id(bytes),
+        })
+    }
+
     #[cfg(test)]
     fn minimize(&self) -> &'static [u8] {
         self.minimize
     }
+}
+
+/// 为编译期固定的 SVG 字节生成稳定缓存 id。
+fn image_id(bytes: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// 声明一套编译期资源。
@@ -250,5 +276,14 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn custom_icons_are_svg_images_with_stable_ids() {
+        let set = icon_set(WindowControlStyle::Adwaita, crate::theme::ThemeMode::Dark).unwrap();
+        let image = set.image(WindowControlKind::Close, false);
+        assert_eq!(image.format, ImageFormat::Svg);
+        assert!(!image.bytes.is_empty());
+        assert_eq!(image.id, set.image(WindowControlKind::Close, false).id);
     }
 }

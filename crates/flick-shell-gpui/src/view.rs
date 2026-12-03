@@ -26,6 +26,7 @@ use flick_ui::style::SurfaceStyle;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Icon, IconName, Sizable};
 use gpui_kit::*;
@@ -2141,51 +2142,49 @@ impl AppView {
                 SettingKind::Enum { variants } => {
                     let selected =
                         enum_index(variants, current.as_ref().and_then(SettingValue::as_str));
-                    // 变体多时在 320px 内换行，而不是把整行撑出面板右边界；
-                    // 没有 `max_w` 时容器会按内容取宽，`flex_wrap` 永远不会触发。
-                    let mut row = div()
-                        .flex()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap(px(4.0))
-                        .max_w(px(320.0))
-                        .min_w(px(0.0));
-                    for (index, variant) in variants.iter().enumerate() {
-                        let key_for_click = key.clone();
-                        let value = variant.clone();
-                        let mut chip = div()
-                            .id(format!("flick-setting-{}-{index}", declaration.key))
-                            .px(px(8.0))
-                            .py(px(2.0))
-                            .rounded(px(6.0))
-                            .cursor_pointer()
-                            .bg(col(if index == selected {
-                                ui.selected_bg
-                            } else {
-                                ui.surface
-                            }))
-                            .text_color(col(if index == selected {
-                                ui.selected_fg
-                            } else {
-                                ui.text
-                            }))
-                            .child(Label::new(variant.clone()).text_size(px(12.0)))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _window, cx| {
-                                    let _ = this.host_tx.send(UiToHost::SetSetting {
-                                        key: key_for_click.clone(),
-                                        value: SettingValue::Enum(value.clone()),
-                                    });
-                                    cx.stop_propagation();
-                                }),
+                    let variants = variants.clone();
+                    let trigger_label = variants
+                        .get(selected)
+                        .map(|variant| setting_variant_label(variant))
+                        .unwrap_or("—")
+                        .to_string();
+                    let weak_self = cx.entity().downgrade();
+                    let key_for_menu = key.clone();
+                    Button::new(format!(
+                        "flick-setting-dropdown-{}",
+                        declaration.key
+                    ))
+                    .small()
+                    .outline()
+                    .label(trigger_label)
+                    .dropdown_caret(true)
+                    .dropdown_menu(move |mut menu, _window, _cx| {
+                        for (index, variant) in variants.iter().enumerate() {
+                            let variant = variant.clone();
+                            let weak_self = weak_self.clone();
+                            let key = key_for_menu.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(setting_variant_label(&variant))
+                                    .checked(index == selected)
+                                    .on_click(move |_, _, app| {
+                                        if let Some(this) = weak_self.upgrade() {
+                                            let _ = this.update(app, |this, _| {
+                                                let _ = this.host_tx.send(
+                                                    UiToHost::SetSetting {
+                                                        key: key.clone(),
+                                                        value: SettingValue::Enum(
+                                                            variant.clone(),
+                                                        ),
+                                                    },
+                                                );
+                                            });
+                                        }
+                                    }),
                             );
-                        if index != selected {
-                            chip = chip.hover(|style| style.bg(col(ui.hover_bg)));
                         }
-                        row = row.child(chip);
-                    }
-                    row.into_any_element()
+                        menu
+                    })
+                    .into_any_element()
                 }
                 SettingKind::Integer {
                     min,
@@ -2827,6 +2826,14 @@ const CHIP_BASE_WIDTH: f32 = 38.0;
 const OVERFLOW_BADGE_WIDTH: f32 = 34.0;
 
 /// 估算文本在 chip 里占用的宽度：ASCII 约 7px，CJK/全角约 14px。
+/// 设置页枚举值的展示文案：底层仍保留 `gpui` 兼容旧配置，界面显示 `default`。
+fn setting_variant_label(variant: &str) -> &str {
+    match variant {
+        "gpui" => "default",
+        other => other,
+    }
+}
+
 fn estimated_label_width(label: &str) -> f32 {
     label
         .chars()
@@ -2988,8 +2995,9 @@ mod tests {
     use super::{
         accelerator_from_keystroke, desired_placeholder, estimated_label_width,
         is_raster_image_path, recent_tile_title, setting_value_from_text,
-        should_show_running_row, split_tile_title, split_title_by_range, stepped_value,
-        tile_icon_size, visible_file_count, RESULT_TILE_RADIUS,
+        setting_variant_label, should_show_running_row, split_tile_title,
+        split_title_by_range, stepped_value, tile_icon_size, visible_file_count,
+        RESULT_TILE_RADIUS,
     };
     use flick_domain::{FileInput, SettingKind, SettingValue, SurfaceOpen};
     use std::path::Path;
@@ -3232,5 +3240,11 @@ mod tests {
             split_title_by_range("中文标题", Some((0, 2))),
             Some((String::new(), "中文".to_string(), "标题".to_string()))
         );
+    }
+
+    #[test]
+    fn setting_variant_label_displays_default_for_gpui() {
+        assert_eq!(setting_variant_label("gpui"), "default");
+        assert_eq!(setting_variant_label("adwaita"), "adwaita");
     }
 }
