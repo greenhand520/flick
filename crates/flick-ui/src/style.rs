@@ -74,7 +74,7 @@ impl Default for SurfaceStyle {
             badge_danger: (240, 120, 120, 255),
             primary: (103, 80, 164, 255),
             primary_fg: (255, 255, 255, 255),
-            accent: (76, 141, 255, 255),
+            accent: (53, 132, 228, 255),
             accent_fg: (255, 255, 255, 255),
             danger: (230, 45, 66, 255),
             success: (52, 199, 123, 255),
@@ -242,7 +242,7 @@ mod tests {
         let snapshot = flick_domain::theme::ThemeSnapshot::builtin(flick_domain::ThemeMode::Dark);
         let style = SurfaceStyle::from_theme(&snapshot);
         assert_eq!(style.panel_bg, (28, 28, 31, 255));
-        assert_eq!(style.accent, (76, 141, 255, 255));
+        assert_eq!(style.accent, (53, 132, 228, 255));
         assert_eq!(style.radius_input, 13.0);
         assert_eq!(style.radius_button, 10.0);
     }

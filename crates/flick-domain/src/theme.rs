@@ -196,12 +196,12 @@ impl ThemePack {
                 border: ThemeColor::rgb(46, 46, 50),
                 shadow: ThemeColor::rgba(0, 0, 0, 87),
                 nav_selected: ThemeColor::rgb(46, 46, 50),
-                accent: ThemeColor::rgb(76, 141, 255),
+                accent: ThemeColor::rgb(53, 132, 228),
                 accent_fg: ThemeColor::rgb(255, 255, 255),
                 danger: ThemeColor::rgb(230, 45, 66),
                 success: ThemeColor::rgb(52, 199, 123),
                 warning: ThemeColor::rgb(245, 181, 68),
-                chart_data: ThemeColor::rgb(76, 141, 255),
+                chart_data: ThemeColor::rgb(53, 132, 228),
                 chart_cache: ThemeColor::rgb(63, 185, 80),
                 chart_tmp: ThemeColor::rgb(210, 153, 34),
                 chart_body: ThemeColor::rgb(139, 92, 246),
@@ -217,7 +217,7 @@ impl ThemePack {
                 border: ThemeColor::rgb(226, 231, 239),
                 shadow: ThemeColor::rgba(0, 0, 0, 51),
                 nav_selected: ThemeColor::rgb(255, 255, 255),
-                accent: ThemeColor::rgb(76, 141, 255),
+                accent: ThemeColor::rgb(53, 132, 228),
                 accent_fg: ThemeColor::rgb(255, 255, 255),
                 danger: ThemeColor::rgb(230, 45, 66),
                 success: ThemeColor::rgb(34, 169, 94),
@@ -335,7 +335,7 @@ mod tests {
     #[test]
     fn snapshot_toggled_keeps_pack_and_override() {
         let mut snapshot = ThemeSnapshot::builtin(ThemeMode::Dark);
-        snapshot.accent_override = Some(ThemeColor::rgb(76, 141, 255));
+        snapshot.accent_override = Some(ThemeColor::rgb(53, 132, 228));
         let toggled = snapshot.toggled();
         assert_eq!(toggled.mode, ThemeMode::Light);
         assert_eq!(toggled.accent_override, snapshot.accent_override);

@@ -255,7 +255,7 @@ fn theme_tokens_expose_nav_and_accent() {
     let snapshot = flick_domain::theme::ThemeSnapshot::builtin(flick_domain::ThemeMode::Dark);
     let (ui, metrics) = theme::resolve(&snapshot);
     assert_eq!(ui.nav_selected, ui.surface);
-    assert_eq!(ui.accent, (76, 141, 255, 255));
+    assert_eq!(ui.accent, (53, 132, 228, 255));
     assert_eq!(metrics.radius_input, 13.0);
     assert_eq!(metrics.radius_button, 10.0);
 }
