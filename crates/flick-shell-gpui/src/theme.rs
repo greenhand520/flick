@@ -6,6 +6,12 @@
 /// 全部派生自这里，避免三处字面量各写一份 800.0 而漂移。
 pub const PANEL_WIDTH: f32 = 800.0;
 
+/// 卡片、插件绘制区与搜索框共用的圆角。
+pub const CARD_RADIUS: f32 = 13.0;
+
+/// 主页普通按钮（不含开关）的圆角。
+pub const BUTTON_RADIUS: f32 = 10.0;
+
 /// 暗/亮主题。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeMode {
@@ -104,8 +110,8 @@ impl Default for Metrics {
             row_height: 56.0,
             row_gap: 12.0,
             panel_max_height: 600.0,
-            // 要比启动的时候的26圆角小不少
-            radius_panel: 16.0,
+            // 与搜索框 / 卡片共用同一套 13px 圆角。
+            radius_panel: CARD_RADIUS,
             radius_row: 14.0,
             padding_h: 12.0,
             icon_size: 24.0,
@@ -152,14 +158,14 @@ pub fn resolve(mode: ThemeMode) -> (UiTheme, Metrics) {
     let metrics = Metrics::default();
     let theme = match mode {
         ThemeMode::Dark => UiTheme {
-            panel_bg: (20, 20, 24, 250),       // 近不透明深色（圆角矩形，无模糊）
-            surface: (255, 255, 255, 10),      // rgba(255,255,255,.04)
-            text: (230, 225, 229, 255),        // #E6E1E5
-            text_muted: (154, 154, 160, 255),  // #9A9AA0
+            panel_bg: (28, 28, 31, 255),       // #1C1C1F，完全不透明
+            surface: (26, 29, 36, 255),        // #1A1D24 卡片表面
+            text: (231, 234, 240, 255),        // #E7EAF0
+            text_muted: (154, 163, 178, 255),  // #9AA3B2
             selected_bg: (208, 188, 255, 71),  // rgba(208,188,255,.28)
             selected_fg: (234, 221, 255, 255), // #EADDFF
             hover_bg: (255, 255, 255, 20),     // rgba(255,255,255,.08)
-            border: (255, 255, 255, 26),       // rgba(255,255,255,.10)
+            border: (42, 47, 58, 255),         // #2A2F3A
             shadow: (0, 0, 0, 87),             // rgba(0,0,0,.34)
             chart_data: (76, 141, 255, 255),   // #4C8DFF
             chart_cache: (63, 185, 80, 255),   // #3FB950
@@ -167,14 +173,14 @@ pub fn resolve(mode: ThemeMode) -> (UiTheme, Metrics) {
             chart_body: (139, 92, 246, 255),   // #8B5CF6
         },
         ThemeMode::Light => UiTheme {
-            panel_bg: (250, 250, 252, 250),  // 近不透明浅色
-            surface: (255, 255, 255, 140),   // rgba(255,255,255,.55)
-            text: (28, 27, 31, 255),         // #1C1B1F
-            text_muted: (90, 90, 102, 255),  // #5A5A66
+            panel_bg: (250, 250, 252, 255),  // 浅色不透明
+            surface: (255, 255, 255, 255),   // 卡片表面
+            text: (30, 35, 48, 255),         // #1E2330
+            text_muted: (107, 114, 128, 255), // #6B7280
             selected_bg: (103, 80, 164, 41), // rgba(103,80,164,.16)
             selected_fg: (33, 0, 93, 255),   // #21005D
             hover_bg: (0, 0, 0, 13),         // rgba(0,0,0,.05)
-            border: (0, 0, 0, 26),           // rgba(0,0,0,.10)
+            border: (226, 231, 239, 255),    // #E2E7EF
             shadow: (0, 0, 0, 51),           // rgba(0,0,0,.20)
             chart_data: (47, 111, 224, 255), // #2F6FE0
             chart_cache: (46, 158, 67, 255), // #2E9E43
@@ -199,8 +205,17 @@ mod tests {
     fn resolve_returns_mode_specific_palette() {
         let (dark, _) = resolve(ThemeMode::Dark);
         let (light, _) = resolve(ThemeMode::Light);
-        assert_eq!(dark.panel_bg, (20, 20, 24, 250));
-        assert_eq!(light.panel_bg, (250, 250, 252, 250));
+        assert_eq!(dark.panel_bg, (28, 28, 31, 255));
+        assert_eq!(light.panel_bg, (250, 250, 252, 255));
+    }
+
+    #[test]
+    fn card_tokens_match_reference_palette() {
+        let (dark, metrics) = resolve(ThemeMode::Dark);
+        assert_eq!(metrics.radius_panel, CARD_RADIUS);
+        assert_eq!(dark.surface, (26, 29, 36, 255));
+        assert_eq!(dark.border, (42, 47, 58, 255));
+        assert_eq!(BUTTON_RADIUS, 10.0);
     }
 
     /// 图表四色必须深浅两套都给出，且互不相同（否则条形图分段不可辨）。
