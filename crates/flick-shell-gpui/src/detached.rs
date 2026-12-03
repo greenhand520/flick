@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use flick_domain::{SurfaceContent, SurfaceEventKind, SurfaceSessionId, UiToHost};
+use flick_domain::{
+    SurfaceContent, SurfaceEventKind, SurfaceSessionId, UiToHost, WindowControlStyle,
+};
 use flick_ui::native::{NativeSurface, NativeSurfaceHost, NativeSurfaceInit, NativeSurfaceRegistry};
 use flick_ui::render::{InputWidgetSpec, col, render_surface_with_inputs};
 use flick_ui::style::{SurfaceStyle, estimate_height};
@@ -21,6 +23,7 @@ use tokio::sync::mpsc;
 
 use crate::theme::{self, ThemeMode};
 use crate::view::{CloseDetached, collect_inputs};
+use crate::window_controls::{self, WindowControlKind};
 
 /// 独立窗口逻辑宽度（与搜索面板一致，统一取 `theme::PANEL_WIDTH`）。
 pub const DETACHED_WIDTH: f32 = theme::PANEL_WIDTH;
@@ -145,6 +148,10 @@ pub struct DetachedSurfaceView {
     /// 打开 Surface 的参数，顶栏用于读取 `__flick.plugin_name` / `__flick.plugin_icon`。
     params: BTreeMap<String, String>,
     theme: ThemeMode,
+    /// 窗口控制按钮风格；`Auto` 由 `window_controls::icon_set` 解析。
+    window_controls: WindowControlStyle,
+    /// 当前鼠标悬停的按钮；用于切换 hover SVG。
+    control_hover: Option<WindowControlKind>,
     /// 宿主主题快照；原生 Surface 首次创建与主题切换时读取。
     pub surface_theme: flick_domain::ThemeMode,
     /// 插件原生 Surface；存在时优先于声明式内容渲染。
@@ -171,6 +178,7 @@ impl DetachedSurfaceView {
         session_id: SurfaceSessionId,
         needs_search: bool,
         search_placeholder: Option<String>,
+        window_controls: WindowControlStyle,
         theme: ThemeMode,
         native_surfaces: Arc<NativeSurfaceRegistry>,
         plugin_id: Option<String>,
@@ -269,6 +277,8 @@ impl DetachedSurfaceView {
             search_placeholder,
             params,
             theme,
+            window_controls,
+            control_hover: None,
             surface_theme,
             native,
             focus,
@@ -369,6 +379,26 @@ impl DetachedSurfaceView {
             }
         }
         cx.notify();
+    }
+
+    /// 设置变更广播：更新窗口控制按钮风格并重绘。
+    pub fn set_window_controls(&mut self, style: WindowControlStyle, cx: &mut Context<Self>) {
+        self.window_controls = style;
+        cx.notify();
+    }
+
+    /// 鼠标进入/离开某个窗口控制按钮时更新 hover 状态。
+    pub(crate) fn set_control_hover(
+        &mut self,
+        kind: WindowControlKind,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let next = hovered.then_some(kind);
+        if self.control_hover != next {
+            self.control_hover = next;
+            cx.notify();
+        }
     }
 
     fn on_close(&mut self, _: &CloseDetached, window: &mut Window, _cx: &mut Context<Self>) {
@@ -488,42 +518,79 @@ impl Render for DetachedSurfaceView {
         } else {
             titlebar = titlebar.child(div().flex_1());
         }
-        let button = |id: &'static str, icon: IconName| {
-            div()
-                .id(id)
-                .w(px(28.0))
-                .h(px(28.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.0))
-                .cursor_pointer()
-                .hover(|style| style.bg(col(ui.hover_bg)))
-                .child(Icon::new(icon))
-        };
+        let icon_set = window_controls::icon_set(self.window_controls, self.theme);
+        let hovered_kind = self.control_hover;
+        macro_rules! button {
+            ($id:literal, $kind:expr, $fallback:expr) => {{
+                let kind: WindowControlKind = $kind;
+                let fallback: IconName = $fallback;
+                let hovered = hovered_kind == Some(kind);
+                let icon = match icon_set {
+                    Some(set) => Icon::new(fallback).data(set.icon(kind, hovered)),
+                    None => Icon::new(fallback),
+                };
+                let base = div()
+                    .id($id)
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.0))
+                    .cursor_pointer();
+                // 自定义 SVG 自带 hover 图案，只有 gpui 内置图标才叠加背景 hover。
+                let base = if icon_set.is_some() {
+                    base
+                } else {
+                    base.hover(|style| style.bg(col(ui.hover_bg)))
+                };
+                base.child(icon).on_hover(cx.listener(move |this, hovered, _, cx| {
+                    this.set_control_hover(kind, *hovered, cx);
+                }))
+            }};
+        }
         // 三个按钮各自用 `cx.listener` 捕获需要的窗口/通道，避免把 `self` 塞进
         // `fn(&mut Window)` 函数指针。
         titlebar = titlebar
-            .child(button("flick-detached-minimize", IconName::WindowMinimize).on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_, _, window, cx| {
-                    cx.stop_propagation();
-                    window.minimize_window();
-                }),
-            ))
-            .child(button("flick-detached-zoom", IconName::WindowMaximize).on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_, _, window, cx| {
-                    cx.stop_propagation();
-                    window.zoom_window();
-                }),
-            ));
+            .child(
+                button!(
+                    "flick-detached-minimize",
+                    WindowControlKind::Minimize,
+                    IconName::WindowMinimize
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_, _, window, cx| {
+                        cx.stop_propagation();
+                        window.minimize_window();
+                    }),
+                ),
+            )
+            .child(
+                button!(
+                    "flick-detached-zoom",
+                    WindowControlKind::Maximize,
+                    IconName::WindowMaximize
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_, _, window, cx| {
+                        cx.stop_propagation();
+                        window.zoom_window();
+                    }),
+                ),
+            );
         let close_tx = self.close_tx.clone();
         let surface_tx = self.surface_tx.clone();
         let session_id = self.session_id;
         titlebar = titlebar.child(
-            button("flick-detached-close", IconName::WindowClose).on_mouse_down(
+            button!(
+                "flick-detached-close",
+                WindowControlKind::Close,
+                IconName::WindowClose
+            )
+            .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |_, _, window, cx| {
                     cx.stop_propagation();

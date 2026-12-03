@@ -1410,6 +1410,7 @@ pub fn shell_config_at(
         show_recent: show_recent(&service),
         autopaste: autopaste_window(&service),
         autoclear: autoclear_window(&service),
+        window_controls: window_controls(&service),
     }
 }
 
@@ -1981,6 +1982,44 @@ mod init_settings_tests {
         }
         let config = shell_config_at(dirs, keys);
         assert_eq!(config.result_limit, 16);
+    }
+
+    /// 设置值应进入外壳配置：窗口控制按钮风格。
+    #[test]
+    fn shell_config_reads_window_controls_from_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dirs = flick_data::DataDirectories::with_roots(
+            root.join("config"),
+            root.join("data"),
+            root.join("cache"),
+            root.join("runtime"),
+        );
+        let keys: flick_data::SharedKeySource =
+            Arc::new(flick_data::FixedMasterKeySource(flick_data::MasterKey {
+                key_id: "test".into(),
+                bytes: [13u8; 32],
+            }));
+        {
+            let storage = Arc::new(StorageManager::open(dirs.clone(), keys.clone()).unwrap());
+            let service = SettingsService::new(storage);
+            let version = env!("CARGO_PKG_VERSION");
+            service
+                .register_schema(core_schema(), version, version)
+                .unwrap();
+            let key = SettingKey::new(SettingNamespace::Core, "theme.window_controls");
+            service
+                .set(
+                    &key,
+                    SettingValue::Enum(flick_domain::WindowControlStyle::WhiteSur.as_str().into()),
+                )
+                .unwrap();
+        }
+        let config = shell_config_at(dirs, keys);
+        assert_eq!(
+            config.window_controls,
+            flick_domain::WindowControlStyle::WhiteSur
+        );
     }
 
     fn adapter_service(temp: &tempfile::TempDir) -> Arc<SettingsService> {
