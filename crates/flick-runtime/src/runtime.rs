@@ -940,6 +940,7 @@ impl ActionRuntime {
             params: effective_params,
             from_plugin_id,
             from_surface_id,
+            search_placeholder: None,
         })
     }
 

@@ -76,6 +76,7 @@ impl FakeRuntime {
                 params: BTreeMap::new(),
                 from_plugin_id: None,
                 from_surface_id: None,
+                search_placeholder: None,
             })),
             surface_events: Arc::new(Mutex::new(Vec::new())),
             surface_closed: Arc::new(Mutex::new(Vec::new())),
@@ -511,6 +512,7 @@ async fn invoke_action_opening_surface_emits_surface_opened() {
         params: BTreeMap::new(),
         from_plugin_id: None,
         from_surface_id: None,
+        search_placeholder: None,
     });
     let (sink, events) = FakeSink::new();
     let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));

@@ -872,6 +872,7 @@ mod tests {
             params: std::collections::BTreeMap::new(),
             from_plugin_id: None,
             from_surface_id: None,
+            search_placeholder: None,
         }
     }
 
@@ -1181,6 +1182,7 @@ mod tests {
             params: Default::default(),
             from_plugin_id: None,
             from_surface_id: None,
+            search_placeholder: None,
         };
         st.restore_surface(open.clone(), "query".into(), true, Instant::now());
         assert_eq!(st.surface_session(), Some(first));

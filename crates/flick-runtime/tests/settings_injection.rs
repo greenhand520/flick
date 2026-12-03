@@ -177,6 +177,8 @@ impl Plugin for DemoPlugin {
                 title: "Info".into(),
                 kind: SurfaceKind::Panel,
                 default_placement: SurfacePlacement::BelowSearchBox,
+                needs_search: false,
+                search_placeholder: None,
             }],
             supported_os: vec![],
             supported_architectures: vec![],

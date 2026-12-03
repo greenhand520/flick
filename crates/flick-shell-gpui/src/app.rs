@@ -708,6 +708,7 @@ mod tests {
                 params: Default::default(),
                 from_plugin_id: None,
                 from_surface_id: None,
+                search_placeholder: None,
             },
             String::new(),
             false,
@@ -724,6 +725,7 @@ mod tests {
                 params: Default::default(),
                 from_plugin_id: None,
                 from_surface_id: None,
+                search_placeholder: None,
             },
         );
         assert_eq!(state.surface_stack.len(), 1);
@@ -827,6 +829,7 @@ mod tests {
                 params,
                 from_plugin_id: None,
                 from_surface_id: None,
+                search_placeholder: None,
             },
             String::new(),
             true,
@@ -1040,6 +1043,7 @@ mod tests {
                 params: std::collections::BTreeMap::new(),
                 from_plugin_id: None,
                 from_surface_id: None,
+                search_placeholder: None,
             },
             String::new(),
             false,
@@ -1069,6 +1073,7 @@ mod tests {
             params: std::collections::BTreeMap::new(),
             from_plugin_id: None,
             from_surface_id: None,
+            search_placeholder: None,
         }
     }
 
@@ -1256,6 +1261,7 @@ mod tests {
                 params: std::collections::BTreeMap::new(),
                 from_plugin_id: None,
                 from_surface_id: None,
+                search_placeholder: None,
             },
             String::new(),
             false,
@@ -1292,6 +1298,7 @@ mod tests {
                 params: std::collections::BTreeMap::new(),
                 from_plugin_id: None,
                 from_surface_id: None,
+                search_placeholder: None,
             },
             String::new(),
             true,
@@ -1347,6 +1354,7 @@ mod tests {
                 params: std::collections::BTreeMap::new(),
                 from_plugin_id: None,
                 from_surface_id: None,
+                search_placeholder: None,
             },
             String::new(),
             false,
@@ -1398,6 +1406,7 @@ mod tests {
                 params: std::collections::BTreeMap::new(),
                 from_plugin_id: None,
                 from_surface_id: None,
+                search_placeholder: None,
             },
             String::new(),
             needs_search,

@@ -278,6 +278,8 @@ fn register_plugin_rejects_duplicate_surface_id() {
         title: "Info".into(),
         kind: SurfaceKind::Panel,
         default_placement: SurfacePlacement::BelowSearchBox,
+        needs_search: false,
+        search_placeholder: None,
     };
     m.surfaces = vec![surface.clone(), surface];
     let p = P {
@@ -302,6 +304,8 @@ fn register_plugin_allows_same_surface_id_across_plugins() {
         title: "Info".into(),
         kind: SurfaceKind::Panel,
         default_placement: SurfacePlacement::BelowSearchBox,
+        needs_search: false,
+        search_placeholder: None,
     };
     let mut first = manifest("demo.one");
     first.surfaces = vec![surface.clone()];

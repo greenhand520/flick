@@ -134,6 +134,13 @@ pub struct UiSurfaceDecl {
     pub title: String,
     pub kind: SurfaceKind,
     pub default_placement: SurfacePlacement,
+    /// 该 Surface 是否需要宿主搜索框（逐 Surface 声明，默认 false）。
+    /// 生效值为 `本字段 || PluginManifest::needs_search`。
+    #[serde(default)]
+    pub needs_search: bool,
+    /// 搜索框的灰色占位提示文字；`None` 时宿主回退为 `"搜索"`。
+    #[serde(default)]
+    pub search_placeholder: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -160,7 +167,8 @@ pub struct PluginManifest {
     pub supported_os: Vec<OperatingSystem>,
     /// 支持的处理器架构；空列表表示"全部架构"。
     pub supported_architectures: Vec<Architecture>,
-    /// 该插件的 Surface 是否需要宿主搜索框（全局，默认 false）。
+    /// 插件级搜索框默认值（兼容旧清单）。逐 Surface 声明建议改用
+    /// `UiSurfaceDecl::needs_search`；生效时二者取 OR。
     #[serde(default)]
     pub needs_search: bool,
     /// 该插件提供的能力（Capability，Phase 5）。
