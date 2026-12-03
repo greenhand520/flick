@@ -237,11 +237,7 @@ impl AppView {
     }
 
     /// 主题广播入口：更新本地主题并重绘（由应用级泵调用）。
-    pub fn set_theme(
-        &mut self,
-        theme: flick_domain::theme::ThemeSnapshot,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_theme(&mut self, theme: flick_domain::theme::ThemeSnapshot, cx: &mut Context<Self>) {
         self.state.theme = theme;
         if let Some((_, native)) = self.native.as_ref() {
             let style = crate::detached::surface_style(&self.state.theme);
@@ -707,11 +703,25 @@ impl Render for AppView {
                     cx.stop_propagation();
                 }),
             )
-            .bg(col(ui.panel_bg))
+            // 搜索视图使用独立「搜索框」背景；主页与独立 Surface 仍用面板背景。
+            .bg(col(if self.state.view == PanelView::Search {
+                ui.search_box_bg
+            } else {
+                ui.panel_bg
+            }))
             .text_color(col(ui.text))
             .rounded(px(self.metrics.radius_panel))
+            // 搜索视图的上下左右内边距统一为 `padding_h`，让输入区、结果区
+            // 与面板四条边的距离完全一致。
             .px(px(self.metrics.padding_h));
-        if has_body {
+        if self.state.view == PanelView::Search {
+            panel = panel
+                .border_1()
+                .border_color(col(ui.search_box_border))
+                .pt(px(self.metrics.padding_h))
+                .pb(px(self.metrics.padding_h));
+        }
+        if has_body && self.state.view != PanelView::Search {
             panel = panel.pb(px(self.metrics.padding_bottom));
         }
 
@@ -738,11 +748,7 @@ impl Render for AppView {
                         cx.stop_propagation();
                     }),
                 )
-                .child(
-                    Icon::new(IconName::Search)
-                        .with_size(gpui_kit::component::Size::Small)
-                        .text_color(col(ui.text_muted)),
-                );
+                .child(render_svg_image(SEARCH_ICON, 20.0));
 
             let leading_button = match surface_identity {
                 Some((name, icon)) => {
@@ -775,7 +781,8 @@ impl Render for AppView {
                         ),
                         None => button.px(px(10.0)).child(
                             Label::new(name)
-                                .text_size(px(13.0))
+                                // 与搜索输入框占位文字保持一致。
+                                .text_size(px(16.0))
                                 .text_color(col(ui.text))
                                 .truncate(),
                         ),
@@ -788,13 +795,16 @@ impl Render for AppView {
             let input = Input::new(&self.input)
                 .appearance(false)
                 .rounded(px(self.metrics.radius_input))
-                .bg(col(ui.surface))
+                .border_1()
+                .border_color(col(ui.input_border))
+                .bg(col(ui.input_bg))
                 .text_color(col(ui.text))
                 .cleanable(!search_disabled)
                 .disabled(search_disabled)
                 .with_size(gpui_kit::component::Size::Large)
                 .w_full()
-                .px(px(self.metrics.input_padding_h))
+                // 输入框左右内边距与面板 padding 使用同一 token。
+                .px(px(self.metrics.padding_h))
                 .on_paste({
                     let weak = self.weak_self.clone();
                     let pending = Rc::clone(&self.paste_text_pending);
@@ -853,6 +863,14 @@ impl Render for AppView {
                 );
             }
             row = row.child(div().flex_1().child(input));
+            // 左侧图标/关闭按钮占用的宽度，在右侧留出等宽空白，
+            // 让输入框（以及提示文字）在搜索框整体中保持视觉居中。
+            let leading_width = if self.state.panel.opened_surface().is_some() {
+                62.0
+            } else {
+                28.0
+            };
+            row = row.child(div().w(px(leading_width)).h(px(1.0)).flex_none());
             panel = panel.child(
                 div()
                     .w_full()
@@ -931,12 +949,7 @@ impl Render for AppView {
                         .state
                         .panel
                         .opened_surface()
-                        .map(|open| {
-                            (
-                                open.from_plugin_id.clone(),
-                                open.from_surface_id.clone(),
-                            )
-                        })
+                        .map(|open| (open.from_plugin_id.clone(), open.from_surface_id.clone()))
                         .unwrap_or_default();
                     if needs_create {
                         let host_session = session;
@@ -946,7 +959,8 @@ impl Render for AppView {
                         let host = flick_ui::native::NativeSurfaceHost {
                             close: Rc::new(move |_cx| {
                                 if let Some(session_id) = host_session {
-                                    let _ = host_tx_close.send(UiToHost::SurfaceClosed { session_id });
+                                    let _ =
+                                        host_tx_close.send(UiToHost::SurfaceClosed { session_id });
                                 }
                             }),
                             navigate: Rc::new(move |_cx, plugin_id, surface_id, params| {
@@ -961,7 +975,8 @@ impl Render for AppView {
                             }),
                             back: Rc::new(move |_cx| {
                                 if let Some(from_session_id) = host_session {
-                                    let _ = host_tx_back.send(UiToHost::SurfaceBack { from_session_id });
+                                    let _ = host_tx_back
+                                        .send(UiToHost::SurfaceBack { from_session_id });
                                 }
                             }),
                         };
@@ -1191,5 +1206,5 @@ mod widgets;
 #[cfg(test)]
 mod tests;
 
-use widgets::*;
 pub(crate) use widgets::collect_inputs;
+use widgets::*;

@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// 把设置项的输入文本转成领域值；类型不符或越界时返回 `None`。
 ///
 /// `Bool`/`Enum` 不走文本输入，因此这里只处理其余四种。
@@ -76,7 +75,11 @@ pub(super) fn stat_card(label: &'static str, value: usize, ui: &theme::UiTheme) 
 }
 
 /// 条形图图例项。
-pub(super) fn legend(color: (u8, u8, u8, u8), label: &'static str, ui: &theme::UiTheme) -> AnyElement {
+pub(super) fn legend(
+    color: (u8, u8, u8, u8),
+    label: &'static str,
+    ui: &theme::UiTheme,
+) -> AnyElement {
     div()
         .flex()
         .items_center()
@@ -188,6 +191,9 @@ pub(super) const TILE_INNER_PADDING: f32 = 6.0;
 pub(super) const TILE_LAYER_GAP: f32 = 2.0;
 /// 方块内每层文字固定占用的高度。
 pub(super) const TILE_TEXT_LINE_HEIGHT: f32 = 14.0;
+
+/// 搜索框左侧放大镜图标（彩色 SVG，随二进制内嵌）。
+pub(super) const SEARCH_ICON: &[u8] = include_bytes!("../../assets/search.svg");
 
 /// 方块图标边长：把固定内边距、层间距和两行文字之外的剩余高度全部给图标，
 /// 使图标、两行文字与上下边框的间距都严格等于 [`TILE_INNER_PADDING`]。
@@ -466,4 +472,3 @@ pub(super) fn desired_placeholder(open: Option<&SurfaceOpen>) -> String {
     open.and_then(|o| o.search_placeholder.clone())
         .unwrap_or_else(|| "搜索".to_string())
 }
-

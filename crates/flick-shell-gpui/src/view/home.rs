@@ -21,7 +21,11 @@ impl AppView {
             .into_any_element()
     }
 
-    pub(crate) fn render_home_nav(&self, ui: &theme::UiTheme, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_home_nav(
+        &self,
+        ui: &theme::UiTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut nav = div()
             .id("flick-home-nav")
             .w(px(HOME_NAV_WIDTH))
@@ -132,7 +136,11 @@ impl AppView {
 
         // 概览页已经由多张卡片组成；其余页面统一放进一张内容卡片，
         // 与参考设计的卡片底色、边框和 13px 圆角保持一致。
-        let body = if self.state.home.page == HomePage::Overview {
+        let body = if matches!(
+            self.state.home.page,
+            HomePage::Overview | HomePage::Preferences
+        ) {
+            // 概览页与偏好设置自己就是多卡片布局，不再套外层卡片。
             body
         } else {
             home_card(ui).child(body).into_any_element()
@@ -159,7 +167,11 @@ impl AppView {
             .into_any_element()
     }
 
-    pub(crate) fn render_home_overview(&self, ui: &theme::UiTheme, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_home_overview(
+        &self,
+        ui: &theme::UiTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(snapshot) = &self.state.home.snapshot else {
             return div().into_any_element();
         };
@@ -171,10 +183,10 @@ impl AppView {
             div()
                 .w_full()
                 .flex()
-                .gap(px(8.0))
+                .gap(px(self.metrics.row_gap))
                 .child(stat_card("插件", plugins, ui))
                 .child(stat_card("动作", actions, ui))
-                .child(stat_card("Surface", surfaces, ui)),
+                .child(stat_card("页面", surfaces, ui)),
         );
 
         // 最近使用
@@ -415,7 +427,7 @@ impl AppView {
                     )
                     .child(
                         Label::new(format!(
-                            "{} 动作 · {} Surface · {}",
+                            "{} 动作 · {} 页面 · {}",
                             plugin.action_count,
                             plugin.surface_count,
                             format_size(plugin.size.total())
