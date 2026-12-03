@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::hotkey::HotkeyBinding;
 use crate::id::ActionId;
+use crate::plugin::PluginRegistrationFailure;
 use crate::settings::{SettingDecl, SettingNamespace, SettingValue};
 
 /// 主页的页签。
@@ -134,6 +135,8 @@ pub struct HomeSnapshot {
     pub recent: Vec<RecentEntry>,
     /// 四个数据根目录，`(名称, 路径)`，名称取 `config`/`data`/`cache`/`runtime`。
     pub paths: Vec<(String, String)>,
+    /// 注册失败 / 依赖失败记录，按发生顺序排列。
+    pub plugin_failures: Vec<PluginRegistrationFailure>,
 }
 
 #[cfg(test)]

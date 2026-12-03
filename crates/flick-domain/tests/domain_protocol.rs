@@ -234,7 +234,14 @@ fn host_to_ui_round_trips() {
         },
         HostToUi::HomeSnapshot {
             request_id: 3,
-            snapshot: flick_domain::HomeSnapshot::default(),
+            snapshot: flick_domain::HomeSnapshot {
+                plugin_failures: vec![flick_domain::PluginRegistrationFailure {
+                    plugin_id: "demo.plugin".into(),
+                    name: "Demo".into(),
+                    summary: "动作 id 不能与插件 id 相同".into(),
+                }],
+                ..flick_domain::HomeSnapshot::default()
+            },
         },
         HostToUi::HomeSnapshotFailed {
             request_id: 4,
