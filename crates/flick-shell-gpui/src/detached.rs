@@ -535,7 +535,10 @@ impl Render for DetachedSurfaceView {
 
         let mut panel = div()
             .id("flick-detached-panel")
-            .w(px(DETACHED_WIDTH))
+            // 初始窗口宽度由 `detached_bounds` 用 `DETACHED_WIDTH` 决定；这里必须
+            // 跟随窗口实际宽度，否则最大化/手动拉伸时只有高度变化，内容仍被固定
+            // 在面板宽度内。
+            .w_full()
             .h_full()
             .flex()
             .flex_col()
