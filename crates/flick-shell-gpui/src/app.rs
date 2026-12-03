@@ -346,6 +346,8 @@ impl AppState {
                         self.theme = mode.into();
                         return Vec::new();
                     }
+                    // 窗口控制按钮风格由 lib.rs 的事件泵直接广播到独立窗。
+                    HostToUi::WindowControlsChanged { .. } => return Vec::new(),
                     HostToUi::ResultLimitChanged { limit } => {
                         self.panel.set_result_limit(limit);
                         return Vec::new();
