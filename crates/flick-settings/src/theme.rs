@@ -3,9 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use flick_domain::theme::{
-    ThemeOption, ThemePack, ThemePalette, ThemeRadii,
-};
+use flick_domain::theme::{ThemeOption, ThemePack, ThemePalette, ThemeRadii};
 use serde::{Deserialize, Serialize};
 
 /// 主题文件扩展名（不带点）。
@@ -336,7 +334,50 @@ chart_body = "#7145D6"
         )
         .unwrap();
         let ids: Vec<String> = library.options().into_iter().map(|item| item.id).collect();
-        assert_eq!(ids, vec!["gnome".to_string(), "example".to_string(), "zeta".to_string()]);
+        assert_eq!(
+            ids,
+            vec![
+                "gnome".to_string(),
+                "example".to_string(),
+                "zeta".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn load_old_theme_uses_defaults_for_new_search_fields() {
+        let (_dir, library) = library();
+        library.ensure_dir().unwrap();
+        let mut pack = ThemePack::builtin_gnome();
+        pack.id = "old".to_string();
+        pack.name = "Old".to_string();
+        let full = toml::to_string_pretty(&ThemeFile::from_pack(&pack)).unwrap();
+        // 模拟本次改动前生成的主题文件：没有搜索框 / 输入框 / 结果色字段。
+        let old: String = full
+            .lines()
+            .filter(|line| {
+                ![
+                    "search_box_bg",
+                    "search_box_border",
+                    "input_bg",
+                    "input_border",
+                    "result_bg",
+                    "result_border",
+                ]
+                .iter()
+                .any(|key| line.trim_start().starts_with(&format!("{key} =")))
+            })
+            .map(|line| format!("{line}\n"))
+            .collect();
+        std::fs::write(library.path("old"), old).unwrap();
+
+        let loaded = library.load("old").unwrap();
+        assert_eq!(loaded.dark.search_box_bg.to_hex(), "#1C1C1F");
+        assert_eq!(loaded.dark.search_box_border.to_hex(), "#2E2E32");
+        assert_eq!(loaded.dark.input_bg.to_hex(), "#2E2E32");
+        assert_eq!(loaded.dark.input_border.to_hex(), "#2E2E32");
+        assert_eq!(loaded.dark.result_bg.to_hex(), "#2E2E32");
+        assert_eq!(loaded.dark.result_border.to_hex(), "#2E2E32");
     }
 
     #[test]
@@ -363,7 +404,10 @@ chart_body = "#7145D6"
 
         let bad = dir.path().join("mine.toml");
         std::fs::write(&bad, "name = \"bad\"\n").unwrap();
-        assert!(matches!(library.import(&bad), Err(ThemeError::InvalidExtension)));
+        assert!(matches!(
+            library.import(&bad),
+            Err(ThemeError::InvalidExtension)
+        ));
     }
 
     #[test]

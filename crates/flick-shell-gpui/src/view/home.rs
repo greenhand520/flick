@@ -161,6 +161,9 @@ impl AppView {
                     .id("flick-home-scroll")
                     .flex_1()
                     .min_w(px(0.0))
+                    // flex 子项默认 min-height:auto 会被内容撑高，导致插件设置
+                    // 超出面板后无法滚动；显式归零后由 overflow_y_scroll 接管。
+                    .min_h(px(0.0))
                     .overflow_y_scroll()
                     .child(body),
             )
