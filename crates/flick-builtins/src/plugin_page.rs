@@ -349,6 +349,8 @@ impl Plugin for PluginPagePlugin {
                 title: PAGE_TITLE.into(),
                 kind: SurfaceKind::Panel,
                 default_placement: SurfacePlacement::BelowSearchBox,
+                needs_search: false,
+                search_placeholder: None,
             }],
             supported_os: vec![],
             supported_architectures: vec![],

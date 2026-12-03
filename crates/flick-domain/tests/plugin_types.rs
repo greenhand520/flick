@@ -38,6 +38,8 @@ fn plugin_manifest_roundtrips_via_json() {
             title: "Notes".into(),
             kind: SurfaceKind::Panel,
             default_placement: SurfacePlacement::BelowSearchBox,
+            needs_search: false,
+            search_placeholder: None,
         }],
         supported_os: vec![OperatingSystem::Linux, OperatingSystem::Windows],
         supported_architectures: vec![Architecture::X86_64],

@@ -161,6 +161,9 @@ pub struct SurfaceOpen {
     /// 来源 Surface id（在来源插件内唯一）；顶层打开时为 `None`。
     #[serde(default)]
     pub from_surface_id: Option<String>,
+    /// 该 Surface 搜索框的占位提示；`None` 时宿主回退为 `"搜索"`。
+    #[serde(default)]
+    pub search_placeholder: Option<String>,
 }
 
 /// 一次动作调用的结果：普通完成，或打开了一个 Surface。
@@ -222,6 +225,7 @@ mod tests {
             params: BTreeMap::new(),
             from_plugin_id: Some("demo.plugin".to_string()),
             from_surface_id: Some("info".to_string()),
+            search_placeholder: None,
         };
         let json = serde_json::to_string(&open).expect("serialize");
         let back: SurfaceOpen = serde_json::from_str(&json).expect("deserialize");

@@ -227,6 +227,7 @@ fn host_to_ui_round_trips() {
                 params: [("id".to_string(), "42".to_string())].into_iter().collect(),
                 from_plugin_id: None,
                 from_surface_id: None,
+                search_placeholder: Some("搜索文件…".into()),
             },
         },
         HostToUi::SurfaceBackRequested {
@@ -303,4 +304,12 @@ fn execution_results_event_carries_generation_and_items() {
         }
         other => panic!("expected ExecutionResults, got {other:?}"),
     }
+}
+
+#[test]
+fn surface_decl_defaults_for_search_fields() {
+    let json = r#"{"id":"s","title":"S","kind":"Panel","default_placement":"BelowSearchBox"}"#;
+    let decl: flick_domain::UiSurfaceDecl = serde_json::from_str(json).unwrap();
+    assert!(!decl.needs_search);
+    assert_eq!(decl.search_placeholder, None);
 }
