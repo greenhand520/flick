@@ -1495,15 +1495,53 @@ impl AppView {
     }
 
     /// 我的插件（只读）。
+    ///
+    /// 顶部先渲染注册失败区：注册失败与依赖失败的插件只在这里出现，
+    /// 不进入下面的正常插件列表（也不进概览页的条形图）。
     fn render_home_plugins(&self, ui: &theme::UiTheme) -> AnyElement {
         let Some(snapshot) = &self.state.home.snapshot else {
             return div().into_any_element();
         };
-        let mut column = div().flex().flex_col().gap(px(2.0)).w_full();
-        if snapshot.plugins.is_empty() {
+        if snapshot.plugins.is_empty() && snapshot.plugin_failures.is_empty() {
             return Label::new("还没有安装任何插件")
                 .text_color(col(ui.text_muted))
                 .into_any_element();
+        }
+        let mut column = div().flex().flex_col().gap(px(2.0)).w_full();
+        if !snapshot.plugin_failures.is_empty() {
+            column = column.child(
+                Label::new(format!("注册失败（{}）", snapshot.plugin_failures.len()))
+                    .text_size(px(11.0))
+                    .text_color(col(ui.text_muted)),
+            );
+            for failure in &snapshot.plugin_failures {
+                column = column.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .w_full()
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(Label::new(failure.name.clone()).text_color(col(ui.text)))
+                                .child(
+                                    Label::new(failure.plugin_id.clone())
+                                        .text_size(px(11.0))
+                                        .text_color(col(ui.text_muted)),
+                                ),
+                        )
+                        .child(
+                            Label::new(failure.summary.clone())
+                                .text_size(px(11.0))
+                                .text_color(col(ui.text_muted)),
+                        ),
+                );
+            }
         }
         for plugin in &snapshot.plugins {
             column = column.child(
