@@ -172,8 +172,8 @@ fn open_panel_window(
     app: &mut App,
     host_tx: mpsc::UnboundedSender<UiToHost>,
     hide_tx: mpsc::UnboundedSender<()>,
-    detach_tx: mpsc::UnboundedSender<(DetachPayload, ThemeMode)>,
-    theme_tx: mpsc::UnboundedSender<ThemeMode>,
+    detach_tx: mpsc::UnboundedSender<(DetachPayload, flick_domain::theme::ThemeSnapshot)>,
+    theme_tx: mpsc::UnboundedSender<flick_domain::theme::ThemeSnapshot>,
     clipboard_watch: clipboard_watch::ClipboardWatch,
     config: ShellConfig,
     native_surfaces: std::sync::Arc<flick_ui::native::NativeSurfaceRegistry>,
@@ -227,6 +227,7 @@ fn open_panel_window(
     let clipboard_watch1 = clipboard_watch.clone();
     let native_surfaces1 = native_surfaces.clone();
     let native_surfaces2 = native_surfaces.clone();
+    let config1 = config.clone();
     let result = app.open_window(options, move |window, cx| {
         cx.new(|cx| {
             AppView::new(
@@ -235,7 +236,7 @@ fn open_panel_window(
                 detach_tx1,
                 theme_tx1,
                 clipboard_watch1,
-                config,
+                config1,
                 native_surfaces1,
                 window,
                 cx,
@@ -328,7 +329,7 @@ fn fallback_panel_window_bounds(bounds: Bounds<Pixels>) -> WindowBounds {
 fn open_detached_window(
     app: &mut App,
     payload: DetachPayload,
-    theme: ThemeMode,
+    theme: flick_domain::theme::ThemeSnapshot,
     window_controls: WindowControlStyle,
     close_tx: mpsc::UnboundedSender<AnyWindowHandle>,
     host_tx: mpsc::UnboundedSender<UiToHost>,
@@ -356,7 +357,7 @@ fn open_detached_window(
             let db = display.bounds();
             detached::detached_bounds(
                 &content,
-                theme,
+                &theme,
                 (
                     f32::from(db.origin.x),
                     f32::from(db.origin.y),
@@ -369,7 +370,7 @@ fn open_detached_window(
         }
         None => {
             // 无显示器信息：退化为默认位置 + 内容尺寸（不做 clamp）。
-            let style = detached::surface_style(theme);
+            let style = detached::surface_style(&theme);
             let (w, h) = detached::detached_size(&content, &style, needs_search);
             (0.0, PANEL_TOP_MARGIN + PANEL_INPUT_HEIGHT + 24.0, w, h)
         }
@@ -430,7 +431,7 @@ pub fn run_with_theme(
         host_tx,
         host_rx,
         ShellConfig {
-            theme: initial,
+            theme: flick_domain::theme::ThemeSnapshot::builtin(initial.into()),
             ..ShellConfig::default()
         },
         std::sync::Arc::new(flick_ui::native::NativeSurfaceRegistry::new()),
@@ -439,11 +440,11 @@ pub fn run_with_theme(
 
 /// 外壳启动配置（由守护进程从设置系统读出后传入）。
 ///
-/// 整体 `Copy`，便于在事件泵里维护一份「当前生效值」并在热更新时整体替换。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 主题快照不是 `Copy`，事件泵里通过 `clone` 维护「当前生效值」。
+#[derive(Debug, Clone, PartialEq)]
 pub struct ShellConfig {
-    /// 初始主题模式。
-    pub theme: ThemeMode,
+    /// 当前完整主题快照。
+    pub theme: flick_domain::theme::ThemeSnapshot,
     /// 结果区一次展示的最大条数（`core.search.result_limit`）。
     pub result_limit: usize,
     /// 是否在搜索框下方显示最近使用一行（`core.search.show_recent`）。
@@ -459,7 +460,7 @@ pub struct ShellConfig {
 impl Default for ShellConfig {
     fn default() -> Self {
         Self {
-            theme: ThemeMode::Dark,
+            theme: flick_domain::theme::ThemeSnapshot::builtin(flick_domain::ThemeMode::Dark),
             result_limit: flick_application::presenter::DEFAULT_RESULT_LIMIT,
             show_recent: true,
             autopaste: Duration::from_secs(6),
@@ -488,25 +489,8 @@ pub fn run_with_config(
             init(cx);
             // 应用级启动剪贴板轮询；窗口销毁/重建时通过克隆句柄继续复用同一观察状态。
             let clipboard_watch = clipboard_watch::ClipboardWatch::start(cx);
-            // 让 gpui-kit 组件（Input/Label 等）使用与面板一致的暗/亮主题。
-            component::Theme::change(
-                match current_config.theme {
-                    ThemeMode::Dark => component::ThemeMode::Dark,
-                    ThemeMode::Light => component::ThemeMode::Light,
-                },
-                None,
-                cx,
-            );
-            // gpui-kit 的「窗口级」圆角来自 theme.window_radius，且它按物理像素应用
-            // （≈ UI 逻辑像素的 2 倍）。窗口保持 26，搜索框卡片用一半 13
-            // （见 theme::Metrics::radius_panel），两者视觉才一致；同时把 1px 窗口边框设为透明。
-            component::Theme::update(cx, |theme| {
-                theme.window_radius = px(26.0);
-                theme.colors.window_border.a = 0.0;
-                // 用真实安装的字体族替换 gpui-kit 默认的 `.SystemUIFont`（Linux 上不存在）。
-                theme.font_family = ui_font_family().into();
-                theme.mono_font_family = ui_mono_font_family().into();
-            });
+            // 让 gpui-kit 组件（Input/Label 等）与面板共用同一套主题快照。
+            theme::apply_component_theme(&current_config.theme, None, cx);
             cx.bind_keys([
                 KeyBinding::new("escape", view::HidePanel, Some("FlickPanel")),
                 KeyBinding::new("up", view::SelectPrev, Some("FlickPanel")),
@@ -520,11 +504,13 @@ pub fn run_with_config(
             // 视图失焦自发隐藏时，通过该通道请求应用级泵销毁窗口（在窗口更新帧之外执行）。
             let (hide_tx, mut hide_rx) = mpsc::unbounded_channel::<()>();
             let hide_tx_open = hide_tx.clone();
-            let (detach_tx, mut detach_rx) = mpsc::unbounded_channel::<(DetachPayload, ThemeMode)>();
+            let (detach_tx, mut detach_rx) =
+                mpsc::unbounded_channel::<(DetachPayload, flick_domain::theme::ThemeSnapshot)>();
             let (close_tx, mut close_rx) = mpsc::unbounded_channel::<AnyWindowHandle>();
             let detach_tx_open = detach_tx.clone();
             let close_tx_open = close_tx.clone();
-            let (theme_tx, mut theme_rx) = mpsc::unbounded_channel::<ThemeMode>();
+            let (theme_tx, mut theme_rx) =
+                mpsc::unbounded_channel::<flick_domain::theme::ThemeSnapshot>();
             let theme_tx_open = theme_tx.clone();
             let (window_controls_tx, mut window_controls_rx) =
                 mpsc::unbounded_channel::<WindowControlStyle>();
@@ -575,7 +561,7 @@ pub fn run_with_config(
                                                 detach_tx_open.clone(),
                                                 theme_tx_open.clone(),
                                                 clipboard_watch.clone(),
-                                                current_config,
+                                                current_config.clone(),
                                                 native_surfaces.clone(),
                                             )
                                         }) {
@@ -683,8 +669,8 @@ pub fn run_with_config(
                                 // 设置热更新：主题走既有的 theme 通道（同步 gpui-kit 主题、
                                 // 面板与所有独立窗口）；结果上限直接应用到面板视图。
                                 HostToUi::ThemeChanged { theme } => {
-                                    current_config.theme = theme.mode.into();
-                                    let _ = theme_tx_open.send(theme.mode.into());
+                                    current_config.theme = theme.clone();
+                                    let _ = theme_tx_open.send(theme);
                                 }
                                 HostToUi::WindowControlsChanged { style } => {
                                     current_config.window_controls = style;
@@ -775,13 +761,13 @@ pub fn run_with_config(
                             }
                         }
                         maybe = theme_rx.recv() => {
-                            if let Some(mode) = maybe {
-                                current_config.theme = mode;
+                            if let Some(theme) = maybe {
+                                current_config.theme = theme.clone();
                                 if let Some(h) = handle {
                                     let _ = cx.update(|app| {
                                         let _ = h.update(app, |anyview, _, app2| {
                                             if let Ok(view) = anyview.downcast::<AppView>() {
-                                                view.update(app2, |v, cx2| v.set_theme(mode, cx2));
+                                                view.update(app2, |v, cx2| v.set_theme(theme.clone(), cx2));
                                             }
                                         });
                                     });
@@ -795,7 +781,7 @@ pub fn run_with_config(
                                             if let Ok(view) =
                                                 anyview.downcast::<DetachedSurfaceView>()
                                             {
-                                                view.update(app2, |v, cx2| v.set_theme(mode, cx2));
+                                                view.update(app2, |v, cx2| v.set_theme(theme.clone(), cx2));
                                             }
                                         })
                                         .is_ok()

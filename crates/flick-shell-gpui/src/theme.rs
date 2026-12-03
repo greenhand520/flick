@@ -76,6 +76,14 @@ pub struct Metrics {
     pub radius_panel: f32,
     /// 单条结果行的圆角。
     pub radius_row: f32,
+    /// 卡片圆角。
+    pub radius_card: f32,
+    /// 普通按钮圆角。
+    pub radius_button: f32,
+    /// 搜索输入框圆角。
+    pub radius_input: f32,
+    /// 结果矩形圆角。
+    pub radius_result: f32,
     /// 面板左右内边距；控制内容（包括搜索图标）距离卡片左右边缘的距离。
     /// 放大镜到左边距离 = 此值 + `input_padding_h`（已覆盖 gpui 默认内边距）。
     pub padding_h: f32,
@@ -112,7 +120,11 @@ impl Default for Metrics {
             panel_max_height: 600.0,
             // 与搜索框 / 卡片共用同一套 13px 圆角。
             radius_panel: CARD_RADIUS,
-            radius_row: 14.0,
+            radius_row: 13.0,
+            radius_card: CARD_RADIUS,
+            radius_button: BUTTON_RADIUS,
+            radius_input: CARD_RADIUS,
+            radius_result: CARD_RADIUS,
             padding_h: 12.0,
             icon_size: 24.0,
             content_gap: 8.0,
@@ -143,6 +155,18 @@ pub struct UiTheme {
     pub border: (u8, u8, u8, u8),
     /// 阴影颜色；当前面板不画 shadow，保留给后续样式使用。
     pub shadow: (u8, u8, u8, u8),
+    /// 主页导航选中项背景色。
+    pub nav_selected: (u8, u8, u8, u8),
+    /// 主题强调色（主按钮、选中态）。
+    pub accent: (u8, u8, u8, u8),
+    /// 强调色上的文字颜色。
+    pub accent_fg: (u8, u8, u8, u8),
+    /// 危险色。
+    pub danger: (u8, u8, u8, u8),
+    /// 成功色。
+    pub success: (u8, u8, u8, u8),
+    /// 警告色。
+    pub warning: (u8, u8, u8, u8),
     /// 条形图「数据」段颜色。
     pub chart_data: (u8, u8, u8, u8),
     /// 条形图「缓存」段颜色。
@@ -153,47 +177,84 @@ pub struct UiTheme {
     pub chart_body: (u8, u8, u8, u8),
 }
 
-/// 解析某模式的调色板与尺寸。
-pub fn resolve(mode: ThemeMode) -> (UiTheme, Metrics) {
-    let metrics = Metrics::default();
-    let theme = match mode {
-        ThemeMode::Dark => UiTheme {
-            panel_bg: (28, 28, 31, 255),       // #1C1C1F，完全不透明
-            surface: (26, 29, 36, 255),        // #1A1D24 卡片表面
-            text: (231, 234, 240, 255),        // #E7EAF0
-            text_muted: (154, 163, 178, 255),  // #9AA3B2
-            selected_bg: (208, 188, 255, 71),  // rgba(208,188,255,.28)
-            selected_fg: (234, 221, 255, 255), // #EADDFF
-            hover_bg: (255, 255, 255, 20),     // rgba(255,255,255,.08)
-            border: (42, 47, 58, 255),         // #2A2F3A
-            shadow: (0, 0, 0, 87),             // rgba(0,0,0,.34)
-            chart_data: (76, 141, 255, 255),   // #4C8DFF
-            chart_cache: (63, 185, 80, 255),   // #3FB950
-            chart_tmp: (210, 153, 34, 255),    // #D29922
-            chart_body: (139, 92, 246, 255),   // #8B5CF6
-        },
-        ThemeMode::Light => UiTheme {
-            panel_bg: (250, 250, 252, 255),  // 浅色不透明
-            surface: (255, 255, 255, 255),   // 卡片表面
-            text: (30, 35, 48, 255),         // #1E2330
-            text_muted: (107, 114, 128, 255), // #6B7280
-            selected_bg: (103, 80, 164, 41), // rgba(103,80,164,.16)
-            selected_fg: (33, 0, 93, 255),   // #21005D
-            hover_bg: (0, 0, 0, 13),         // rgba(0,0,0,.05)
-            border: (226, 231, 239, 255),    // #E2E7EF
-            shadow: (0, 0, 0, 51),           // rgba(0,0,0,.20)
-            chart_data: (47, 111, 224, 255), // #2F6FE0
-            chart_cache: (46, 158, 67, 255), // #2E9E43
-            chart_tmp: (181, 123, 18, 255),  // #B57B12
-            chart_body: (113, 69, 214, 255), // #7145D6
-        },
+/// 从完整主题快照解析 UI 调色板与尺寸。
+pub fn resolve(snapshot: &flick_domain::theme::ThemeSnapshot) -> (UiTheme, Metrics) {
+    let palette = snapshot.palette();
+    let color = |value: flick_domain::theme::ThemeColor| (value.r, value.g, value.b, value.a);
+    let mut metrics = Metrics::default();
+    metrics.radius_panel = snapshot.pack.radii.panel;
+    metrics.radius_row = snapshot.pack.radii.result;
+    metrics.radius_card = snapshot.pack.radii.card;
+    metrics.radius_button = snapshot.pack.radii.button;
+    metrics.radius_input = snapshot.pack.radii.input;
+    metrics.radius_result = snapshot.pack.radii.result;
+    let theme = UiTheme {
+        panel_bg: color(palette.panel_bg),
+        surface: color(palette.surface),
+        text: color(palette.text),
+        text_muted: color(palette.text_muted),
+        selected_bg: color(palette.selected_bg),
+        selected_fg: color(palette.selected_fg),
+        hover_bg: color(palette.hover_bg),
+        border: color(palette.border),
+        shadow: color(palette.shadow),
+        nav_selected: color(palette.nav_selected),
+        accent: color(palette.accent),
+        accent_fg: color(palette.accent_fg),
+        danger: color(palette.danger),
+        success: color(palette.success),
+        warning: color(palette.warning),
+        chart_data: color(palette.chart_data),
+        chart_cache: color(palette.chart_cache),
+        chart_tmp: color(palette.chart_tmp),
+        chart_body: color(palette.chart_body),
     };
     (theme, metrics)
+}
+
+/// 把 8 位 RGBA 颜色转成 gpui 的 HSLA。
+pub(crate) fn color_to_hsla((r, g, b, a): (u8, u8, u8, u8)) -> gpui_kit::Hsla {
+    gpui_kit::Rgba {
+        r: r as f32 / 255.0,
+        g: g as f32 / 255.0,
+        b: b as f32 / 255.0,
+        a: a as f32 / 255.0,
+    }
+    .into()
+}
+
+/// 把主题快照同步到 gpui-kit 组件全局主题（含下拉 popover 背景）。
+pub(crate) fn apply_component_theme(
+    snapshot: &flick_domain::theme::ThemeSnapshot,
+    window: Option<&mut gpui_kit::Window>,
+    cx: &mut gpui_kit::App,
+) {
+    use gpui_kit::component::{Theme, ThemeMode as KitMode};
+    let (ui, _) = resolve(snapshot);
+    let mode = match snapshot.mode {
+        flick_domain::ThemeMode::Dark => KitMode::Dark,
+        flick_domain::ThemeMode::Light => KitMode::Light,
+    };
+    Theme::change(mode, window, cx);
+    Theme::update(cx, |theme| {
+        theme.window_radius = gpui_kit::px(26.0);
+        theme.colors.window_border.a = 0.0;
+        theme.colors.popover = color_to_hsla(ui.panel_bg);
+        theme.colors.popover_foreground = color_to_hsla(ui.text);
+        theme.radius = gpui_kit::px(snapshot.pack.radii.button);
+        theme.font_family = crate::ui_font_family().into();
+        theme.mono_font_family = crate::ui_mono_font_family().into();
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flick_domain::ThemeMode as DomainMode;
+
+    fn snapshot(mode: DomainMode) -> flick_domain::theme::ThemeSnapshot {
+        flick_domain::theme::ThemeSnapshot::builtin(mode)
+    }
 
     #[test]
     fn dark_is_default_and_toggles() {
@@ -202,27 +263,27 @@ mod tests {
     }
 
     #[test]
-    fn resolve_returns_mode_specific_palette() {
-        let (dark, _) = resolve(ThemeMode::Dark);
-        let (light, _) = resolve(ThemeMode::Light);
-        assert_eq!(dark.panel_bg, (28, 28, 31, 255));
-        assert_eq!(light.panel_bg, (250, 250, 252, 255));
-    }
-
-    #[test]
-    fn card_tokens_match_reference_palette() {
-        let (dark, metrics) = resolve(ThemeMode::Dark);
-        assert_eq!(metrics.radius_panel, CARD_RADIUS);
-        assert_eq!(dark.surface, (26, 29, 36, 255));
-        assert_eq!(dark.border, (42, 47, 58, 255));
-        assert_eq!(BUTTON_RADIUS, 10.0);
+    fn resolve_returns_snapshot_palette() {
+        let dark = snapshot(DomainMode::Dark);
+        let light = snapshot(DomainMode::Light);
+        let (dark_ui, metrics) = resolve(&dark);
+        let (light_ui, _) = resolve(&light);
+        assert_eq!(dark_ui.panel_bg, (28, 28, 31, 255));
+        assert_eq!(dark_ui.surface, (46, 46, 50, 255));
+        assert_eq!(dark_ui.border, (46, 46, 50, 255));
+        assert_eq!(dark_ui.nav_selected, (46, 46, 50, 255));
+        assert_eq!(light_ui.panel_bg, (250, 250, 252, 255));
+        assert_eq!(metrics.radius_panel, 13.0);
+        assert_eq!(metrics.radius_card, 13.0);
+        assert_eq!(metrics.radius_button, 10.0);
+        assert_eq!(metrics.radius_input, 13.0);
     }
 
     /// 图表四色必须深浅两套都给出，且互不相同（否则条形图分段不可辨）。
     #[test]
     fn chart_colors_are_distinct_in_both_modes() {
-        for mode in [ThemeMode::Dark, ThemeMode::Light] {
-            let (theme, _) = resolve(mode);
+        for mode in [DomainMode::Dark, DomainMode::Light] {
+            let (theme, _) = resolve(&snapshot(mode));
             let colors = [
                 theme.chart_data,
                 theme.chart_cache,
