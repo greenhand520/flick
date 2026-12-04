@@ -1,14 +1,11 @@
     use super::widgets::{
-        accelerator_from_keystroke, desired_placeholder, estimated_label_width,
-        is_raster_image_path, recent_tile_title, setting_value_from_text,
-        setting_variant_label, should_show_running_row, split_tile_title,
-        split_title_by_range, stepped_value, tile_icon_size, visible_file_count,
+        desired_placeholder, estimated_label_width, is_raster_image_path, recent_tile_title,
+        should_show_running_row, split_tile_title, split_title_by_range, tile_icon_size,
+        visible_file_count,
     };
     use crate::theme;
-    use flick_domain::{FileInput, SettingKind, SettingValue, SurfaceOpen};
+    use flick_domain::{FileInput, SurfaceOpen};
     use std::path::Path;
-    // `gpui_kit` 把 gpui 自身重导出为 `gpui`，测试模块里要单独引入。
-    use gpui_kit::gpui;
 
     #[test]
     fn desired_placeholder_uses_opened_surface_or_default() {
@@ -32,92 +29,16 @@
     }
 
     /// 整数设置项只在范围内才提交，越界与非法文本都丢弃。
-    #[test]
-    fn integer_setting_rejects_out_of_range_and_garbage() {
-        let kind = SettingKind::Integer {
-            min: 1,
-            max: 20,
-            step: None,
-        };
-        assert_eq!(
-            setting_value_from_text(&kind, "5"),
-            Some(SettingValue::Integer(5))
-        );
-        assert_eq!(setting_value_from_text(&kind, "21"), None);
-        assert_eq!(setting_value_from_text(&kind, "abc"), None);
-    }
 
     /// 步进控件在边界处停下，0 仍是合法值（「关闭」语义）。
-    #[test]
-    fn stepped_value_stops_at_bounds() {
-        assert_eq!(stepped_value(20, 5, 5, 30, 1), Some(25));
-        assert_eq!(stepped_value(20, 5, 5, 30, -1), Some(15));
-        assert_eq!(stepped_value(30, 5, 5, 30, 1), None);
-        assert_eq!(stepped_value(5, 5, 5, 30, -1), None);
-        // 0 是合法的「关闭」值，不能被当成下界排除。
-        assert_eq!(stepped_value(2, 2, 0, 30, -1), Some(0));
-    }
 
     /// 快捷键捕获必须带修饰键，且归一化成 `Alt+Space` 这类规范形式。
-    #[test]
-    fn accelerator_requires_modifier_key() {
-        let plain = gpui::Keystroke {
-            modifiers: gpui::Modifiers::default(),
-            key: "a".to_string(),
-            key_char: None,
-        };
-        assert_eq!(accelerator_from_keystroke(&plain), None);
-
-        let with_alt = gpui::Keystroke {
-            modifiers: gpui::Modifiers {
-                alt: true,
-                ..gpui::Modifiers::default()
-            },
-            key: "space".to_string(),
-            key_char: None,
-        };
-        assert_eq!(
-            accelerator_from_keystroke(&with_alt),
-            Some("Alt+Space".to_string())
-        );
-    }
 
     /// 手工输入的快捷键文本同样要求修饰键。
-    #[test]
-    fn accelerator_text_requires_modifier() {
-        let kind = SettingKind::Accelerator;
-        assert_eq!(
-            setting_value_from_text(&kind, "alt+space"),
-            Some(SettingValue::Accelerator("Alt+Space".to_string()))
-        );
-        assert_eq!(setting_value_from_text(&kind, "space"), None);
-    }
 
     /// Json 设置项要求能解析，纯文本不提交。
-    #[test]
-    fn json_setting_requires_parseable_text() {
-        let kind = SettingKind::Json;
-        assert!(matches!(
-            setting_value_from_text(&kind, "{\"a\":1}"),
-            Some(SettingValue::Json(_))
-        ));
-        assert_eq!(setting_value_from_text(&kind, "oops"), None);
-    }
 
     /// Bool / Enum 由专用控件处理，文本通道一律返回 None。
-    #[test]
-    fn text_channel_ignores_bool_and_enum() {
-        assert_eq!(setting_value_from_text(&SettingKind::Bool, "true"), None);
-        assert_eq!(
-            setting_value_from_text(
-                &SettingKind::Enum {
-                    variants: vec!["dark".to_string()]
-                },
-                "dark"
-            ),
-            None
-        );
-    }
 
     fn file(name: &str) -> FileInput {
         FileInput {
@@ -243,11 +164,6 @@
         );
     }
 
-    #[test]
-    fn setting_variant_label_displays_default_for_gpui() {
-        assert_eq!(setting_variant_label("gpui"), "default");
-        assert_eq!(setting_variant_label("adwaita"), "adwaita");
-    }
 
 
 #[test]

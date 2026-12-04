@@ -10,7 +10,9 @@ use gpui_kit::component::{Sizable};
 use gpui_kit::*;
 use flick_domain::UiToHost;
 use crate::theme::{self, BUTTON_RADIUS};
-use crate::view::widgets::{home_card, setting_value_from_text, setting_variant_label, stepped_value};
+use crate::home::widgets::{
+    home_card, setting_value_from_text, setting_variant_label, stepped_value,
+};
 use flick_ui::render::col;
 
 impl HomeWindowView {

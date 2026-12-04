@@ -6,7 +6,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::label::Label;
 use gpui_kit::{Context, *};
 use crate::theme::{self, BUTTON_RADIUS};
-use crate::view::widgets::{home_card, legend, stat_card};
+use crate::home::widgets::{home_card, legend, stat_card};
 use flick_ui::render::col;
 
 

@@ -1,149 +1,15 @@
 use super::*;
-use crate::home::parse_json_value;
 
-/// 把设置项的输入文本转成领域值；类型不符或越界时返回 `None`。
-///
-/// `Bool`/`Enum` 不走文本输入，因此这里只处理其余四种。
-pub(crate) fn setting_value_from_text(
-    kind: &flick_domain::SettingKind,
-    text: &str,
-) -> Option<flick_domain::SettingValue> {
-    use flick_domain::{SettingKind, SettingValue};
-    match kind {
-        SettingKind::Integer { min, max, step } => {
-            let number = text.trim().parse::<i64>().ok()?;
-            if !(*min..=*max).contains(&number) {
-                return None;
-            }
-            if let Some(step) = step {
-                if *step <= 0 || (number - min) % step != 0 {
-                    return None;
-                }
-            }
-            Some(SettingValue::Integer(number))
-        }
-        SettingKind::String => Some(SettingValue::String(text.to_string())),
-        SettingKind::Path => Some(SettingValue::Path(text.to_string())),
-        SettingKind::Json => parse_json_value(text).map(SettingValue::Json),
-        SettingKind::Accelerator => {
-            // 主要入口是捕获框；这里兼容手工输入，规则与 `SettingKind::validate` 一致。
-            let normalized = flick_domain::normalize_shortcut(text).ok()?;
-            if normalized.split('+').count() < 2 {
-                return None;
-            }
-            Some(SettingValue::Accelerator(normalized))
-        }
-        SettingKind::Bool | SettingKind::Enum { .. } => None,
-    }
-}
 
-/// 主页通用卡片容器：统一 13px 圆角、卡片底色与边框。
-pub(crate) fn home_card(ui: &theme::UiTheme) -> Div {
-    div()
-        .w_full()
-        .rounded(px(CARD_RADIUS))
-        .bg(col(ui.surface))
-        .border_1()
-        .border_color(col(ui.border))
-        .p(px(12.0))
-}
 
-/// 概览页统计卡片。
-pub(crate) fn stat_card(label: &'static str, value: usize, ui: &theme::UiTheme) -> AnyElement {
-    div()
-        .flex_1()
-        .h(px(64.0))
-        .rounded(px(CARD_RADIUS))
-        .bg(col(ui.surface))
-        .border_1()
-        .border_color(col(ui.border))
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(2.0))
-        .child(
-            Label::new(value.to_string())
-                .text_size(px(18.0))
-                .text_color(col(ui.text)),
-        )
-        .child(
-            Label::new(label)
-                .text_size(px(11.0))
-                .text_color(col(ui.text_muted)),
-        )
-        .into_any_element()
-}
 
-/// 条形图图例项。
-pub(crate) fn legend(
-    color: impl Into<flick_domain::theme::ThemeColor>,
-    label: &'static str,
-    ui: &theme::UiTheme,
-) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(4.0))
-        .child(
-            div()
-                .w(px(10.0))
-                .h(px(10.0))
-                .rounded(px(2.0))
-                .bg(col(color.into())),
-        )
-        .child(
-            Label::new(label)
-                .text_size(px(11.0))
-                .text_color(col(ui.text_muted)),
-        )
-        .into_any_element()
-}
 
-/// 渲染文件/图片附件 chip；没有附件时返回 `None`（完全不占高度）。
-/// 按步进求下一个值；越界返回 `None`（按钮置灰、不响应点击）。
-pub(crate) fn stepped_value(
-    current: i64,
-    step: i64,
-    min: i64,
-    max: i64,
-    delta: i64,
-) -> Option<i64> {
-    let next = current.saturating_add(step.saturating_mul(delta));
-    (min..=max).contains(&next).then_some(next)
-}
 
 /// 把 gpui 的一次按键归一化成快捷键字符串；缺修饰键或归一化失败返回 `None`。
 ///
 /// `Keystroke` 自带的 `Display` 是 `ctrl-alt-space` 这种小写连字符格式，
 /// 不能直接喂给 `normalize_shortcut`——必须自己拼 `Ctrl+Alt+Space`。
 #[allow(dead_code)] // 仅单测使用；设置页加速键采集已随主页拆窗迁移。
-pub(crate) fn accelerator_from_keystroke(keystroke: &gpui::Keystroke) -> Option<String> {
-    let modifiers = &keystroke.modifiers;
-    // `Fn` 不在 `normalize_shortcut` 的修饰键表里，直接拒绝。
-    if modifiers.function {
-        return None;
-    }
-    let mut parts: Vec<&str> = Vec::new();
-    if modifiers.control {
-        parts.push("Ctrl");
-    }
-    if modifiers.alt {
-        parts.push("Alt");
-    }
-    if modifiers.shift {
-        parts.push("Shift");
-    }
-    if modifiers.platform {
-        parts.push("Super");
-    }
-    // 至少一个修饰键，否则单键会抢走全局输入。
-    if parts.is_empty() {
-        return None;
-    }
-    parts.push(keystroke.key.as_str());
-    flick_domain::normalize_shortcut(&parts.join("+")).ok()
-}
 
 pub(super) fn render_attachment_chips(
     attachments: &Attachments,
@@ -310,14 +176,6 @@ pub(super) const CHIP_BASE_WIDTH: f32 = 38.0;
 /// `+N` 角标的估算宽度。
 pub(super) const OVERFLOW_BADGE_WIDTH: f32 = 34.0;
 
-/// 估算文本在 chip 里占用的宽度：ASCII 约 7px，CJK/全角约 14px。
-/// 设置页枚举值的展示文案：底层仍保留 `gpui` 兼容旧配置，界面显示 `default`。
-pub(crate) fn setting_variant_label(variant: &str) -> &str {
-    match variant {
-        "gpui" => "default",
-        other => other,
-    }
-}
 
 pub(super) fn estimated_label_width(label: &str) -> f32 {
     label
