@@ -38,7 +38,7 @@ pub(crate) fn setting_value_from_text(
 }
 
 /// 主页通用卡片容器：统一 13px 圆角、卡片底色与边框。
-pub(super) fn home_card(ui: &theme::UiTheme) -> Div {
+pub(crate) fn home_card(ui: &theme::UiTheme) -> Div {
     div()
         .w_full()
         .rounded(px(CARD_RADIUS))
@@ -49,7 +49,7 @@ pub(super) fn home_card(ui: &theme::UiTheme) -> Div {
 }
 
 /// 概览页统计卡片。
-pub(super) fn stat_card(label: &'static str, value: usize, ui: &theme::UiTheme) -> AnyElement {
+pub(crate) fn stat_card(label: &'static str, value: usize, ui: &theme::UiTheme) -> AnyElement {
     div()
         .flex_1()
         .h(px(64.0))
@@ -76,7 +76,7 @@ pub(super) fn stat_card(label: &'static str, value: usize, ui: &theme::UiTheme) 
 }
 
 /// 条形图图例项。
-pub(super) fn legend(
+pub(crate) fn legend(
     color: (u8, u8, u8, u8),
     label: &'static str,
     ui: &theme::UiTheme,
@@ -312,7 +312,7 @@ pub(super) const OVERFLOW_BADGE_WIDTH: f32 = 34.0;
 
 /// 估算文本在 chip 里占用的宽度：ASCII 约 7px，CJK/全角约 14px。
 /// 设置页枚举值的展示文案：底层仍保留 `gpui` 兼容旧配置，界面显示 `default`。
-pub(super) fn setting_variant_label(variant: &str) -> &str {
+pub(crate) fn setting_variant_label(variant: &str) -> &str {
     match variant {
         "gpui" => "default",
         other => other,

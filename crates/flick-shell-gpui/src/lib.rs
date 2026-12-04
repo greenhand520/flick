@@ -7,7 +7,6 @@ pub mod detached {
     pub use crate::view::detached::*;
 }
 pub mod home;
-pub(crate) mod home_window;
 pub(crate) mod input_capture;
 pub mod search_layout;
 pub mod theme;
@@ -57,11 +56,11 @@ fn dispatch_panel_event(cx: &mut AsyncApp, handle: AnyWindowHandle, ev: HostToUi
 pub(crate) fn dispatch_home_event(
     cx: &mut AsyncApp,
     handle: AnyWindowHandle,
-    event: crate::home_window::HomeEvent,
+    event: crate::home::HomeEvent,
 ) {
     let _ = cx.update(|app| {
         let _ = handle.update(app, |anyview, window, app2| {
-            if let Ok(view) = anyview.downcast::<crate::home_window::HomeWindowView>() {
+            if let Ok(view) = anyview.downcast::<crate::home::HomeWindowView>() {
                 view.update(app2, |v, cx2| v.dispatch_home(event, window, cx2));
             }
         });
@@ -93,8 +92,8 @@ pub(crate) fn home_window_options(bounds: Bounds<Pixels>) -> WindowOptions {
         focus: true,
         app_id: Some(flick_domain::APP_ID.into()),
         window_min_size: Some(size(
-            px(crate::home_window::HOME_WINDOW_MIN_WIDTH),
-            px(crate::home_window::HOME_WINDOW_MIN_HEIGHT),
+            px(crate::home::HOME_WINDOW_MIN_WIDTH),
+            px(crate::home::HOME_WINDOW_MIN_HEIGHT),
         )),
         ..Default::default()
     }
@@ -154,11 +153,11 @@ pub(crate) fn ensure_home_window(
             *home = None;
         } else {
             let _ = h.update(app, |anyview, _window, _app2| {
-                if let Ok(view) = anyview.downcast::<crate::home_window::HomeWindowView>() {
+                if let Ok(view) = anyview.downcast::<crate::home::HomeWindowView>() {
                     view.update(_app2, |_v, cx| {
                         // 页签相同：HomeWindowState::update 对 Open 同页是 no-op。
                         let _ = cx;
-                        _v.dispatch_home(crate::home_window::HomeEvent::Open(tab), _window, cx);
+                        _v.dispatch_home(crate::home::HomeEvent::Open(tab), _window, cx);
                     });
                 }
             });
@@ -180,7 +179,7 @@ pub(crate) fn ensure_home_window(
                 Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(800.0)))
             }),
     };
-    let (x, y, w, hgt) = crate::home_window::home_window_bounds((
+    let (x, y, w, hgt) = crate::home::home_window_bounds((
         f32::from(bounds.origin.x),
         f32::from(bounds.origin.y),
         f32::from(bounds.size.width),
@@ -202,7 +201,7 @@ pub(crate) fn ensure_home_window(
     let result = app.open_window(options, move |window, cx| {
         window.set_window_title("主页");
         cx.new(|cx| {
-            crate::home_window::HomeWindowView::new(
+            crate::home::HomeWindowView::new(
                 host_tx1,
                 home_active_tx1,
                 home_close_tx,
@@ -898,7 +897,7 @@ pub fn run_with_config(
                                         let _ = cx.update(|app| {
                                             let _ = h.update(app, |anyview, window, app2| {
                                                 if let Ok(view) = anyview
-                                                    .downcast::<crate::home_window::HomeWindowView>()
+                                                    .downcast::<crate::home::HomeWindowView>()
                                                 {
                                                     view.update(app2, |v, cx2| {
                                                         v.set_theme(theme.clone(), window, cx2)
@@ -964,7 +963,7 @@ pub fn run_with_config(
                                         dispatch_home_event(
                                             cx,
                                             h,
-                                            crate::home_window::HomeEvent::Snapshot {
+                                            crate::home::HomeEvent::Snapshot {
                                                 request_id,
                                                 snapshot,
                                             },
@@ -976,7 +975,7 @@ pub fn run_with_config(
                                         dispatch_home_event(
                                             cx,
                                             h,
-                                            crate::home_window::HomeEvent::SnapshotFailed {
+                                            crate::home::HomeEvent::SnapshotFailed {
                                                 request_id,
                                                 message,
                                             },
@@ -988,7 +987,7 @@ pub fn run_with_config(
                                         dispatch_home_event(
                                             cx,
                                             h,
-                                            crate::home_window::HomeEvent::SettingsChanged {
+                                            crate::home::HomeEvent::SettingsChanged {
                                                 namespace,
                                             },
                                         );
@@ -1004,7 +1003,7 @@ pub fn run_with_config(
                                             dispatch_home_event(
                                                 cx,
                                                 h,
-                                                crate::home_window::HomeEvent::InvocationCompleted {
+                                                crate::home::HomeEvent::InvocationCompleted {
                                                     invocation_id,
                                                     outcome,
                                                 },
@@ -1167,7 +1166,7 @@ pub fn run_with_config(
                                     let _ = cx.update(|app| {
                                         let _ = h.update(app, |anyview, _, app2| {
                                             if let Ok(view) = anyview
-                                                .downcast::<crate::home_window::HomeWindowView>(
+                                                .downcast::<crate::home::HomeWindowView>(
                                             )
                                             {
                                                 view.update(app2, |v, cx2| {

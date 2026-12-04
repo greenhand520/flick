@@ -23,18 +23,15 @@ use flick_domain::{
 use flick_ui::native::{NativeSurface, NativeSurfaceRegistry};
 use flick_ui::render::{InputWidgetSpec, col, render_surface_with_inputs};
 use flick_ui::style::SurfaceStyle;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Icon, IconName, Sizable};
 use gpui_kit::*;
 use tokio::sync::mpsc;
 
 use crate::app::{AppState, DEBOUNCE_MILLIS, DetachPayload, Effect, UiEvent};
 use crate::clipboard_watch::ClipboardWatch;
-use crate::theme::{self, BUTTON_RADIUS, CARD_RADIUS, Metrics};
+use crate::theme::{self, CARD_RADIUS, Metrics};
 
 actions!(
     flick_shell,
@@ -1140,10 +1137,8 @@ impl Render for AppView {
 }
 
 pub mod detached;
-mod home;
 mod results;
-mod settings;
-mod widgets;
+pub(crate) mod widgets;
 
 #[cfg(test)]
 mod tests;

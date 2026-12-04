@@ -1,8 +1,7 @@
-//! 主页视图的纯状态与纯计算。
+//! 主页六页导航、尺寸常量与格式化纯函数。
 //!
-//! 主页已拆为独立窗口；本模块只放可单测的状态与计算（六页导航、快照请求
-//! 序号、体积/时间格式化），不引入任何 GPUI 元素。渲染在 `home_window.rs`
-//! 与 `view/home.rs`、`view/settings.rs`。
+//! 本模块不引入 GPUI 控件；窗口状态在 [`super::state`]，渲染在
+//! `home::{window_view, shell_view}` 与各页面子模块。
 
 
 use flick_domain::{HomeSnapshot, HomeTab, PluginSize};
