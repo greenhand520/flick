@@ -236,45 +236,11 @@ fn txt_family(s: impl Into<String>, size: f32, color: Rgba8, family: &'static st
 /// 显式指定覆盖它的字体族，宁可少显示也绝不触发回退扫描。
 fn symbol_family(ch: char, available: &std::collections::HashSet<String>) -> Option<&'static str> {
     match symbol_fonts::family_for(ch) {
-        Some(family) if available.contains(family) => {
-            note_first_use(family);
-            Some(family)
-        }
+        Some(family) if available.contains(family) => Some(family),
         _ => None,
     }
 }
 
-/// 记录每个分类/页码首次渲染时的 RSS（去重，避免每次重绘都打印）。
-fn note_page_rendered(label: String) {
-    use std::collections::HashSet;
-    use std::sync::{Mutex, OnceLock};
-
-    static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    let seen = SEEN.get_or_init(|| Mutex::new(HashSet::new()));
-    let mut guard = match seen.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    if guard.insert(label.clone()) {
-        mem_trace(&label);
-    }
-}
-
-/// 记录字体族首次使用；`FLICK_MEM_TRACE=1` 时打印，便于把 RSS 跳变归因到具体字体。
-fn note_first_use(family: &'static str) {
-    use std::collections::HashSet;
-    use std::sync::{Mutex, OnceLock};
-
-    static SEEN: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
-    let seen = SEEN.get_or_init(|| Mutex::new(HashSet::new()));
-    let mut guard = match seen.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    if guard.insert(family) {
-        mem_trace(&format!("symbol_font_first_use [{family}]"));
-    }
-}
 /// 计算一个符号条目应使用的字体族；仅单字符且字体可用时才返回。
 ///
 /// 多字符组合（如键帽序列）直接交给 Emoji 页展示，避免逐字符回退。
@@ -287,25 +253,6 @@ fn item_family(item: &str, available: &std::collections::HashSet<String>) -> Opt
     symbol_family(first, available)
 }
 
-/// 诊断：设置 `FLICK_MEM_TRACE=1` 时打印进程当前 RSS（单位 MB）。
-///
-/// 仅用于定位内存问题（例如特殊符号页触发的字体回退），默认关闭，不影响正常渲染。
-fn mem_trace(label: &str) {
-    if std::env::var_os("FLICK_MEM_TRACE").is_none() {
-        return;
-    }
-    let Ok(statm) = std::fs::read_to_string("/proc/self/statm") else {
-        return;
-    };
-    let Some(rss_pages) = statm.split_whitespace().nth(1) else {
-        return;
-    };
-    let Ok(pages) = rss_pages.parse::<u64>() else {
-        return;
-    };
-    let rss_mb = pages * 4096 / 1024 / 1024;
-    eprintln!("[MEM] {label} rss={rss_mb}MB");
-}
 /// Emoji 文本：强制使用彩色 Emoji 字体。
 ///
 /// 不指定字体时，GPUI 的字形回退可能先命中 DejaVu Sans 等字体的黑白线条
@@ -476,7 +423,6 @@ impl Render for EmojiView {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _ev, _window, cx| {
-                        mem_trace(&format!("emoji_tab [{}]", EMOJI_GROUPS[gi].0));
                         this.group = gi;
                         this.selected = vec![0; EMOJI_GROUPS[gi].1.len()];
                         this.variant_open = None;
@@ -659,10 +605,6 @@ impl Render for EmojiView {
             ))
             .child(txt(status, 11.0, p.muted));
 
-        note_page_rendered(format!(
-            "emoji_page_rendered [{group_name}] page={}",
-            self.page + 1
-        ));
         let mut content = card(&p).w_full().child(header).child(grid);
         if page_count > 1 {
             let prev = div()
@@ -792,7 +734,6 @@ impl Render for SymbolView {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _ev, _window, cx| {
-                        mem_trace(&format!("symbol_tab [{name}]"));
                         this.group = gi;
                         this.page = 0;
                         this.copied = None;
@@ -838,13 +779,6 @@ impl Render for SymbolView {
             .filter_map(|sym| item_family(sym, &self.available_fonts).map(|family| (*sym, family)))
             .collect();
         // if visible.len() != items.len() {
-        if visible.len() != items.len() {
-            mem_trace(&format!(
-                "symbol_tab_hidden [{group_name}] {}/{}",
-                items.len() - visible.len(),
-                items.len()
-            ));
-        }
         // }
 
         // 符号网格；变音符号等组合字符使用虚线圆占位以便可见。
@@ -921,10 +855,6 @@ impl Render for SymbolView {
             ))
             .child(txt(status, 11.0, p.muted));
 
-        note_page_rendered(format!(
-            "symbol_page_rendered [{group_name}] page={}",
-            self.page + 1
-        ));
         let mut content = card(&p).w_full().child(header).child(grid);
         if page_count > 1 {
             let prev = div()
