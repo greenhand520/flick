@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionOutcome, ActionRequest, ConcurrencyPolicy,
-    InputContext, PluginContext, PluginKind, PluginManifest, PluginProfile, SearchProviderDescriptor,
-    SearchResult,
+    InputContext, PluginContext, PluginKind, PluginManifest, PluginProfile,
+    SearchProviderDescriptor, SearchResult,
 };
 use flick_runtime::{ActionHandler, ActionSpec, Plugin};
 use flick_search::SearchProvider;
@@ -58,25 +58,9 @@ impl ActionHandler for WebSearchHandler {
     }
 }
 
-/// 用系统默认浏览器打开 URL；非 Linux 平台只返回提示。
+/// 用系统默认浏览器打开 URL（跨平台，见 [`crate::url::open_external`]）。
 fn open_url(url: &str) -> Result<(), ActionError> {
-    #[cfg(target_os = "linux")]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(url)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map(|_| ())
-            .map_err(|error| ActionError::InvalidInput {
-                message: format!("无法打开浏览器: {error}"),
-            })
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = url;
-        Ok(())
-    }
+    crate::url::open_external(url).map_err(|message| ActionError::InvalidInput { message })
 }
 
 /// 动作描述符。
@@ -188,7 +172,10 @@ mod tests {
     #[test]
     fn url_encodes_spaces_and_keeps_ascii() {
         assert_eq!(duckduckgo_url("a b"), "https://duckduckgo.com/?q=a+b");
-        assert_eq!(duckduckgo_url("Rust 语言"), "https://duckduckgo.com/?q=Rust+%E8%AF%AD%E8%A8%80");
+        assert_eq!(
+            duckduckgo_url("Rust 语言"),
+            "https://duckduckgo.com/?q=Rust+%E8%AF%AD%E8%A8%80"
+        );
     }
 
     #[test]
@@ -196,7 +183,8 @@ mod tests {
         use flick_domain::{InputSource, SearchInputSnapshot};
         let provider = WebSearchProvider::default();
         let snapshot = SearchInputSnapshot::text("duck rust", InputSource::Manual);
-        let context = InputContext::from_snapshot(flick_domain::QueryGeneration::INITIAL, &snapshot);
+        let context =
+            InputContext::from_snapshot(flick_domain::QueryGeneration::INITIAL, &snapshot);
         let rows = block_on(provider.search(&context));
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "web:duckduckgo:search");

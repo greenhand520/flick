@@ -764,11 +764,11 @@ impl Render for SymbolView {
                     .text_color(col(p.muted))
                     .cursor_pointer()
                     .hover(|s| s.text_color(col(p.accent)))
-                    .child("特殊符号来源 lddgo，更多符号点击访问 https://www.lddgo.net/common/symbol#punctuationSymbols")
+                    .child("特殊符号来源 lddgo 更多符号点击访问 https://www.lddgo.net/common/symbol#punctuationSymbols")
                     .on_mouse_down(MouseButton::Left, |_ev, _window, _cx| {
-                        let _ = std::process::Command::new("xdg-open")
-                            .arg("https://www.lddgo.net/common/symbol#punctuationSymbols")
-                            .spawn();
+                        let _ = flick_builtins::url::open_external(
+                            "https://www.lddgo.net/common/symbol#punctuationSymbols",
+                        );
                     }),
             );
 

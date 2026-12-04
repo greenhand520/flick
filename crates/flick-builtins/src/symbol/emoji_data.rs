@@ -5550,4 +5550,369 @@ pub static EMOJI_GROUPS: &[(&str, &[EmojiDef])] = &[
             },
         ],
     ),
+    (
+        "旗帜",
+        &[
+            EmojiDef {
+                ch: "🇨🇳",
+                name: "flag: China",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇭🇰",
+                name: "flag: Hong Kong SAR China",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇲🇴",
+                name: "flag: Macao SAR China",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇹🇼",
+                name: "flag: Taiwan",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇯🇵",
+                name: "flag: Japan",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇰🇷",
+                name: "flag: South Korea",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇰🇵",
+                name: "flag: North Korea",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇲🇳",
+                name: "flag: Mongolia",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇮🇳",
+                name: "flag: India",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇵🇰",
+                name: "flag: Pakistan",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇧🇩",
+                name: "flag: Bangladesh",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇱🇰",
+                name: "flag: Sri Lanka",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇳🇵",
+                name: "flag: Nepal",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇹🇭",
+                name: "flag: Thailand",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇻🇳",
+                name: "flag: Vietnam",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇱🇦",
+                name: "flag: Laos",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇰🇭",
+                name: "flag: Cambodia",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇲🇲",
+                name: "flag: Myanmar",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇵🇭",
+                name: "flag: Philippines",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇲🇾",
+                name: "flag: Malaysia",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇸🇬",
+                name: "flag: Singapore",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇮🇩",
+                name: "flag: Indonesia",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇦🇺",
+                name: "flag: Australia",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇳🇿",
+                name: "flag: New Zealand",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇺🇸",
+                name: "flag: United States",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇨🇦",
+                name: "flag: Canada",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇲🇽",
+                name: "flag: Mexico",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇧🇷",
+                name: "flag: Brazil",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇦🇷",
+                name: "flag: Argentina",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇨🇱",
+                name: "flag: Chile",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇵🇪",
+                name: "flag: Peru",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇨🇴",
+                name: "flag: Colombia",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇬🇧",
+                name: "flag: United Kingdom",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇮🇪",
+                name: "flag: Ireland",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇫🇷",
+                name: "flag: France",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇩🇪",
+                name: "flag: Germany",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇮🇹",
+                name: "flag: Italy",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇪🇸",
+                name: "flag: Spain",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇵🇹",
+                name: "flag: Portugal",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇳🇱",
+                name: "flag: Netherlands",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇧🇪",
+                name: "flag: Belgium",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇨🇭",
+                name: "flag: Switzerland",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇦🇹",
+                name: "flag: Austria",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇸🇪",
+                name: "flag: Sweden",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇳🇴",
+                name: "flag: Norway",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇩🇰",
+                name: "flag: Denmark",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇫🇮",
+                name: "flag: Finland",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇮🇸",
+                name: "flag: Iceland",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇵🇱",
+                name: "flag: Poland",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇨🇿",
+                name: "flag: Czechia",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇭🇺",
+                name: "flag: Hungary",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇷🇴",
+                name: "flag: Romania",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇬🇷",
+                name: "flag: Greece",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇹🇷",
+                name: "flag: Türkiye",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇷🇺",
+                name: "flag: Russia",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇺🇦",
+                name: "flag: Ukraine",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇮🇱",
+                name: "flag: Israel",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇸🇦",
+                name: "flag: Saudi Arabia",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇦🇪",
+                name: "flag: United Arab Emirates",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇪🇬",
+                name: "flag: Egypt",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇿🇦",
+                name: "flag: South Africa",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇳🇬",
+                name: "flag: Nigeria",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇰🇪",
+                name: "flag: Kenya",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇪🇺",
+                name: "flag: European Union",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🇺🇳",
+                name: "flag: United Nations",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🏳️",
+                name: "white flag",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🏴",
+                name: "black flag",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🏁",
+                name: "chequered flag",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🚩",
+                name: "triangular flag",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🏴‍☠️",
+                name: "pirate flag",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🏳️‍🌈",
+                name: "rainbow flag",
+                var: VarKind::None,
+            },
+            EmojiDef {
+                ch: "🏳️‍⚧️",
+                name: "transgender flag",
+                var: VarKind::None,
+            },
+        ],
+    ),
 ];
