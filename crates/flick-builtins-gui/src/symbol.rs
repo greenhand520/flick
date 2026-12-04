@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use flick_builtins::symbol::emoji_data::{EMOJI_GROUPS, EmojiDef, VarKind};
 use flick_builtins::symbol::symbol_data::SYMBOL_GROUPS;
+use flick_builtins::symbol::symbol_fonts;
 use flick_builtins::symbol::{EMOJI_SURFACE_ID, PLUGIN_ID, SYMBOL_SURFACE_ID};
 use flick_ui::native::{
     NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, NativeSurfaceRegistry,
@@ -218,6 +219,38 @@ fn txt(s: impl Into<String>, size: f32, color: Rgba8) -> Label {
         .font_family(ui_font_family())
         .text_size(px(size))
         .text_color(col(color))
+}
+
+/// 使用指定字体族创建文本标签。
+fn txt_family(s: impl Into<String>, size: f32, color: Rgba8, family: &'static str) -> Label {
+    Label::new(s.into())
+        .font_family(family)
+        .text_size(px(size))
+        .text_color(col(color))
+}
+
+/// 为单个字符挑选可用字体族；无覆盖或字体未安装时返回 `None`。
+///
+/// GPUI 的文本栈在遇到主字体缺字时会触发平台级字体回退，而一次回退会把
+/// 系统中大量字体解析进内存（实测特殊符号页约 190MB）。所以这里对每个字符
+/// 显式指定覆盖它的字体族，宁可少显示也绝不触发回退扫描。
+fn symbol_family(ch: char, available: &std::collections::HashSet<String>) -> Option<&'static str> {
+    match symbol_fonts::family_for(ch) {
+        Some(family) if available.contains(family) => Some(family),
+        _ => None,
+    }
+}
+
+/// 计算一个符号条目应使用的字体族；仅单字符且字体可用时才返回。
+///
+/// 多字符组合（如键帽序列）直接交给 Emoji 页展示，避免逐字符回退。
+fn item_family(item: &str, available: &std::collections::HashSet<String>) -> Option<&'static str> {
+    let mut chars = item.chars();
+    let first = chars.next()?;
+    if chars.next().is_some() {
+        return None;
+    }
+    symbol_family(first, available)
 }
 
 /// Emoji 文本：强制使用彩色 Emoji 字体。
@@ -556,7 +589,7 @@ impl Render for EmojiView {
         let status = self
             .copied
             .as_ref()
-            .map(|ch| format!("已复制 {ch}"))
+            .map(|_| "已复制".to_string())
             .unwrap_or_else(|| "点击表情复制；▾ 可切换颜色 / 肤色".to_string());
         let header = div()
             .flex()
@@ -647,6 +680,8 @@ impl Render for EmojiView {
 struct SymbolView {
     /// 当前主题色板（来自宿主 ThemeSnapshot）。
     palette: Palette,
+    /// 当前系统可用的字体族集合（用于校验符号字体是否已安装）。
+    available_fonts: std::collections::HashSet<String>,
     /// 当前分类下标。
     group: usize,
     /// 最近一次复制的符号。
@@ -657,9 +692,10 @@ struct SymbolView {
 
 impl SymbolView {
     /// 创建视图。
-    fn new(palette: Palette) -> Self {
+    fn new(palette: Palette, available_fonts: std::collections::HashSet<String>) -> Self {
         Self {
             palette,
+            available_fonts,
             group: 0,
             copied: None,
             page: 0,
@@ -720,15 +756,22 @@ impl Render for SymbolView {
             )
             .child(tabs);
 
+        // 过滤掉没有任何已安装字体覆盖的符号：它们既显示为豆腐块，又会触发
+        // 平台字体回退把大量系统字体载入内存。
+        let visible: Vec<(&str, &'static str)> = items
+            .iter()
+            .filter_map(|sym| item_family(sym, &self.available_fonts).map(|family| (*sym, family)))
+            .collect();
+
         // 符号网格；变音符号等组合字符使用虚线圆占位以便可见。
         // 分页渲染：特殊符号每行 14 个，每页 10 行共 140 个，避免一次性构建过多元素。
         const PAGE_SIZE: usize = 140;
-        let page_count = ((items.len() + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
+        let page_count = ((visible.len() + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
         if self.page >= page_count {
             self.page = page_count - 1;
         }
         let start = self.page * PAGE_SIZE;
-        let end = (start + PAGE_SIZE).min(items.len());
+        let end = (start + PAGE_SIZE).min(visible.len());
         // 居中对齐：铺满一行时首尾与卡片边缘的距离保持一致。
         let mut grid = div()
             .flex()
@@ -737,10 +780,14 @@ impl Render for SymbolView {
             .justify_center()
             .gap(px(6.0))
             .w_full();
-        for (idx, sym) in items.iter().enumerate().take(end).skip(start) {
+        for (idx, (sym, family)) in visible.iter().enumerate().take(end).skip(start) {
             let copy_sym = (*sym).to_string();
-            let display = if group_name == "变音符号" {
-                format!("◌{sym}")
+            // 变音符号等组合字符需要一个虚线圆占位才可见；仅当该字体族同样覆盖
+            // 占位符时才添加，否则单独渲染组合字符。
+            let display = if group_name == "变音符号"
+                && symbol_fonts::family_for('\u{25CC}') == Some(*family)
+            {
+                format!("\u{25CC}{sym}")
             } else {
                 (*sym).to_string()
             };
@@ -758,7 +805,7 @@ impl Render for SymbolView {
                     .border_color(col(p.border))
                     .cursor_pointer()
                     .hover(|s| s.bg(col(p.track)))
-                    .child(txt(display, 22.0, p.text))
+                    .child(txt_family(display, 22.0, p.text, family))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _ev, _window, cx| {
@@ -774,7 +821,7 @@ impl Render for SymbolView {
         let status = self
             .copied
             .as_ref()
-            .map(|s| format!("已复制 {s}"))
+            .map(|_| "已复制".to_string())
             .unwrap_or_else(|| "点击符号复制".to_string());
         let header = div()
             .flex()
@@ -784,7 +831,7 @@ impl Render for SymbolView {
             .gap(px(12.0))
             .w_full()
             .child(txt(
-                format!("{group_name} · {} 个", items.len()),
+                format!("{group_name} · {} 个", visible.len()),
                 12.0,
                 p.muted,
             ))
@@ -888,7 +935,10 @@ pub struct SymbolFactory;
 impl NativeSurfaceFactory for SymbolFactory {
     fn create(&self, init: NativeSurfaceInit<'_>, cx: &mut App) -> NativeSurface {
         let palette = Palette::from_snapshot(init.theme_snapshot);
-        let entity = cx.new(|_cx| SymbolView::new(palette));
+        // 预先读取系统可用字体族，供符号页按覆盖关系显式指定字体，避免回退扫描。
+        let available_fonts: std::collections::HashSet<String> =
+            cx.text_system().all_font_names().into_iter().collect();
+        let entity = cx.new(|_cx| SymbolView::new(palette, available_fonts));
         let weak = entity.downgrade();
         let mut surface = NativeSurface::new(entity.into(), None);
         surface.apply_theme_snapshot = Some(Box::new(move |cx, theme, _style| {
@@ -906,4 +956,22 @@ impl NativeSurfaceFactory for SymbolFactory {
 pub fn register(registry: &mut NativeSurfaceRegistry) {
     registry.register(PLUGIN_ID, EMOJI_SURFACE_ID, Arc::new(EmojiFactory));
     registry.register(PLUGIN_ID, SYMBOL_SURFACE_ID, Arc::new(SymbolFactory));
+}
+
+#[cfg(test)]
+mod symbol_font_dispatch_tests {
+    use super::item_family;
+    use std::collections::HashSet;
+
+    #[test]
+    fn item_family_requires_single_char_and_installed_font() {
+        let empty = HashSet::new();
+        assert_eq!(item_family("。", &empty), None);
+
+        let mut installed = HashSet::new();
+        installed.insert("Noto Sans CJK SC".to_string());
+        assert_eq!(item_family("。", &installed), Some("Noto Sans CJK SC"));
+        assert_eq!(item_family("0\u{FE0F}\u{20E3}", &installed), None);
+        assert_eq!(item_family("\u{1D127}", &installed), None);
+    }
 }
