@@ -27,11 +27,30 @@ use gpui_kit::*;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+/// 诊断：设置 `FLICK_MEM_TRACE=1` 时打印进程当前 RSS（单位 MB），
+/// 便于定位内存增长发生在窗口创建、Surface 渲染还是窗口销毁等哪个阶段。
+pub(crate) fn mem_trace(label: &str) {
+    if std::env::var_os("FLICK_MEM_TRACE").is_none() {
+        return;
+    }
+    let Ok(statm) = std::fs::read_to_string("/proc/self/statm") else {
+        return;
+    };
+    let pages: u64 = statm
+        .split_whitespace()
+        .nth(1)
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    eprintln!("[MEM] {label} rss={}MB", pages * 4096 / (1024 * 1024));
+}
+
 /// 在应用线程上销毁窗口（忽略句柄已失效的情况）。
 fn close_window(cx: &mut AsyncApp, handle: AnyWindowHandle) {
+    mem_trace("window_close_begin");
     let _ = cx.update(|app| {
         let _ = handle.update(app, |_, window, _| window.remove_window());
     });
+    mem_trace("window_close_end");
 }
 
 /// 是否已就「当前合成器不支持 wlr-layer-shell」打印过警告。
@@ -658,6 +677,7 @@ fn open_detached_window(
             })
         })
         .map_err(|err| err.to_string())?;
+    mem_trace("detached_window_opened");
     Ok(handle.into())
 }
 
@@ -767,6 +787,14 @@ pub fn run_with_config(
             let home_tx_open = home_tx.clone();
             let home_close_tx_open = home_close_tx.clone();
 
+            // 诊断采样线程：`FLICK_MEM_TRACE=1` 时每 2 秒打印一次 RSS，便于与操作时间线对齐。
+            if std::env::var_os("FLICK_MEM_TRACE").is_some() {
+                std::thread::spawn(|| loop {
+                    std::thread::sleep(Duration::from_secs(2));
+                    mem_trace("tick");
+                });
+            }
+
             // 应用级宿主事件泵（与窗口解耦）：窗口销毁后它仍存活，可再创建新窗口。
             cx.spawn(async move |cx: &mut AsyncApp| {
                 let mut rx = host_rx;
@@ -815,6 +843,7 @@ pub fn run_with_config(
                                         &current_config,
                                         &native_surfaces,
                                     );
+                                    mem_trace("panel_opened");
                                 }
                                 HostToUi::ShowHome { tab } => {
                                     // 主页独立窗口：先建/激活，再隐藏搜索面板。
@@ -831,6 +860,7 @@ pub fn run_with_config(
                                             current_config.theme.clone(),
                                         );
                                     });
+                                    mem_trace("home_opened");
                                     hide_panel_if_open(cx, &mut handle);
                                 }
 
@@ -838,6 +868,7 @@ pub fn run_with_config(
                                     if let Some(h) = handle.take() {
                                         close_window(cx, h);
                                     }
+                                    mem_trace("panel_hidden");
                                 }
                                 HostToUi::SurfaceUpdated { session_id, content } => {
                                     // 面板未持有该会话时，把更新路由到匹配的独立窗口。
@@ -1064,6 +1095,7 @@ pub fn run_with_config(
                                                     detached.push((session_id, h));
                                                 }
                                                 detach_seq += 1;
+                                                mem_trace("home_surface_detached_opened");
                                             }
                                             Err(err) => {
                                                 eprintln!(
@@ -1081,6 +1113,7 @@ pub fn run_with_config(
                                                 open,
                                             },
                                         );
+                                        mem_trace("panel_surface_opened");
                                     }
                                 }
                                 other => {
