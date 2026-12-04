@@ -88,8 +88,15 @@ fn ui_font_family() -> &'static str {
 /// 字体系统，既保留彩色渲染又不触发字体匹配错误。
 static COLOR_EMOJI_READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
+/// 实际使用的 Emoji 字体族名。默认按是否成功注入 Noto 决定，
+/// 也可由 `FLICK_EMOJI_FAMILY` 覆盖（用于内存诊断时切换矢量字体做 A/B 对比）。
+static EMOJI_FAMILY_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 /// 探测可用的 Emoji 彩色字体族；Noto 不可用时退回 Segoe。
 fn emoji_font_family() -> &'static str {
+    if let Some(name) = EMOJI_FAMILY_NAME.get() {
+        return name.as_str();
+    }
     if COLOR_EMOJI_READY.get().copied().unwrap_or(false) {
         "Noto Color Emoji"
     } else {
@@ -100,6 +107,22 @@ fn emoji_font_family() -> &'static str {
 /// 读取并修补系统 Noto Color Emoji，使其能通过 GPUI 的 `m` 字形检查。
 fn ensure_color_emoji_font(cx: &App) -> bool {
     *COLOR_EMOJI_READY.get_or_init(|| {
+        // 诊断用：`FLICK_EMOJI_FONT` 指定字体文件时优先加载它（配合 `FLICK_EMOJI_FAMILY`
+        // 指定族名），用于比较位图 Emoji 字体与矢量 Emoji 字体的内存差异。
+        if let Ok(path) = std::env::var("FLICK_EMOJI_FONT") {
+            if let Ok(bytes) = std::fs::read(&path) {
+                let family = std::env::var("FLICK_EMOJI_FAMILY")
+                    .unwrap_or_else(|_| "Segoe UI Emoji".to_string());
+                if cx
+                    .text_system()
+                    .add_fonts(vec![std::borrow::Cow::Owned(bytes)])
+                    .is_ok()
+                {
+                    let _ = EMOJI_FAMILY_NAME.set(family);
+                    return true;
+                }
+            }
+        }
         for path in [
             "/usr/share/fonts/noto/NotoColorEmoji.ttf",
             "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
