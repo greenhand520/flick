@@ -204,8 +204,11 @@ impl PanelView {
     /// Surface 会话结束、切换到其它 Surface 或面板隐藏时调用；否则插件自绘的实体树
     /// 会一直挂在面板视图上，直到窗口销毁才释放。
     fn release_native_surface(&mut self) {
-        self.native = None;
-        self.native_search.clear();
+        if self.native.is_some() {
+            self.native = None;
+            self.native_search.clear();
+            crate::mem_trace("native_surface_released");
+        }
     }
 
     /// 主题广播入口：更新本地主题并重绘（由应用级泵调用）。
@@ -916,6 +919,7 @@ impl Render for PanelView {
                         if let Some(session) = session {
                             self.native = Some((session, created));
                         }
+                        crate::mem_trace("native_surface_created");
                         self.native_search.clear();
                     }
                     if let Some((_, native)) = &self.native {
