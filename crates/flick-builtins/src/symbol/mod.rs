@@ -6,6 +6,7 @@
 
 pub mod emoji_data;
 pub mod symbol_data;
+pub mod symbol_fonts;
 
 use std::sync::Arc;
 
@@ -288,11 +289,58 @@ mod tests {
     fn data_groups_are_non_empty() {
         assert!(emoji_data::EMOJI_GROUPS.len() >= 10);
         assert!(symbol_data::SYMBOL_GROUPS.len() >= 20);
-        assert!(emoji_data::EMOJI_GROUPS
-            .iter()
-            .all(|(_, items)| !items.is_empty()));
-        assert!(symbol_data::SYMBOL_GROUPS
-            .iter()
-            .all(|(_, items)| !items.is_empty()));
+        assert!(
+            emoji_data::EMOJI_GROUPS
+                .iter()
+                .all(|(_, items)| !items.is_empty())
+        );
+        assert!(
+            symbol_data::SYMBOL_GROUPS
+                .iter()
+                .all(|(_, items)| !items.is_empty())
+        );
+    }
+}
+
+#[cfg(test)]
+mod symbol_font_tests {
+    use super::symbol_data::SYMBOL_GROUPS;
+    use super::symbol_fonts;
+
+    /// 没有任何已安装字体覆盖的字符（符号页会跳过它们）。
+    const ORPHANS: &[char] = &[
+        '\u{1D127}',
+        '\u{1D128}',
+        '\u{1D1E9}',
+        '\u{1D1EA}',
+        '\u{1F0AF}',
+        '\u{1F0B0}',
+        '\u{1F0C0}',
+        '\u{1F0D0}',
+    ];
+
+    #[test]
+    fn every_single_char_symbol_has_a_font_family() {
+        let mut missing = Vec::new();
+        for (_name, items) in SYMBOL_GROUPS {
+            for item in *items {
+                let mut chars = item.chars();
+                let Some(first) = chars.next() else { continue };
+                // 多字符组合（键帽等）由 Emoji 页负责，不参与符号页字体映射。
+                if chars.next().is_some() {
+                    continue;
+                }
+                if symbol_fonts::family_for(first).is_none() && !ORPHANS.contains(&first) {
+                    missing.push(first);
+                }
+            }
+        }
+        assert!(missing.is_empty(), "符号缺少字体映射: {missing:?}");
+    }
+
+    #[test]
+    fn family_for_known_characters() {
+        assert_eq!(symbol_fonts::family_for('。'), Some("Noto Sans CJK SC"));
+        assert_eq!(symbol_fonts::family_for('\u{1D127}'), None);
     }
 }
