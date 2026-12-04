@@ -308,14 +308,7 @@ mod symbol_font_tests {
     use super::symbol_fonts;
 
     /// 没有任何已安装字体覆盖的字符（符号页会跳过它们）。
-    const ORPHANS: &[char] = &[
-        '\u{1D127}',
-        '\u{1D128}',
-        '\u{1F0AF}',
-        '\u{1F0B0}',
-        '\u{1F0C0}',
-        '\u{1F0D0}',
-    ];
+    const ORPHANS: &[char] = &['\u{1F0AF}', '\u{1F0B0}', '\u{1F0C0}', '\u{1F0D0}'];
 
     #[test]
     fn every_single_char_symbol_has_a_font_family() {
