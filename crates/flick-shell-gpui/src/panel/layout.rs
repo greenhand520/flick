@@ -150,7 +150,7 @@ mod tests {
         let s = state();
         let (w, h) = desired_size(&s, &Metrics::default());
         assert_eq!(w, PANEL_WIDTH);
-        assert_eq!(h, 64.0 + Metrics::default().padding_h * 2.0);
+        assert_eq!(h, Metrics::default().input_height + Metrics::default().padding_h * 2.0);
     }
 
     #[test]
@@ -169,7 +169,7 @@ mod tests {
         let (_, h) = desired_size(&s, &Metrics::default());
         assert_eq!(
             h,
-            64.0 + ATTACHMENT_ROW_HEIGHT
+            Metrics::default().input_height + ATTACHMENT_ROW_HEIGHT
                 + Metrics::default().padding_bottom
                 + Metrics::default().padding_h
         );
@@ -190,7 +190,7 @@ mod tests {
         let (_, h) = desired_size(&s, &Metrics::default());
         assert_eq!(
             h,
-            64.0 + ATTACHMENT_IMAGE_HEIGHT
+            Metrics::default().input_height + ATTACHMENT_IMAGE_HEIGHT
                 + Metrics::default().padding_bottom
                 + Metrics::default().padding_h
         );

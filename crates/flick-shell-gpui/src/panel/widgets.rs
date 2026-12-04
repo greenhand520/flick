@@ -345,7 +345,15 @@ pub(super) fn desired_placeholder(open: Option<&SurfaceOpen>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // 不 `use super::*`：父模块的 `use gpui_kit::*` 会把 gpui 的 `test` 宏带进作用域，
+    // 令内置 `#[test]` 解析到该宏并递归爆栈（见 gpui-kit 文档）。
+    use super::{
+        desired_placeholder, estimated_label_width, is_raster_image_path, recent_tile_title,
+        should_show_running_row, split_tile_title, split_title_by_range, tile_icon_size,
+        visible_file_count,
+    };
+    use flick_domain::{FileInput, SurfaceOpen};
+    use std::path::Path;
 
     pub(crate) fn file(name: &str) -> FileInput {
         FileInput {

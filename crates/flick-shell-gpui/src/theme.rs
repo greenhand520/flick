@@ -216,8 +216,8 @@ mod tests {
         assert_eq!(dark_ui.surface, ThemeColor::rgb(46, 46, 50));
         assert_eq!(dark_ui.search_box_bg, ThemeColor::rgb(28, 28, 31));
         assert_eq!(dark_ui.search_box_border, ThemeColor::rgb(46, 46, 50));
-        assert_eq!(dark_ui.input_bg, ThemeColor::rgb(46, 46, 50));
-        assert_eq!(dark_ui.input_border, ThemeColor::rgb(46, 46, 50));
+        assert_eq!(dark_ui.input_bg, ThemeColor::rgb(28, 28, 31));
+        assert_eq!(dark_ui.input_border, ThemeColor::rgb(28, 28, 31));
         assert_eq!(dark_ui.result_bg, ThemeColor::rgb(46, 46, 50));
         assert_eq!(dark_ui.result_border, ThemeColor::rgb(46, 46, 50));
         assert_eq!(dark_ui.border, ThemeColor::rgb(46, 46, 50));
