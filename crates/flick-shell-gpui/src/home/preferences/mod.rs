@@ -1,8 +1,17 @@
-use super::*;
-use crate::home::{
-    HOME_ABOUT_ROW_HEIGHT, HOME_SETTING_ROW_HEIGHT, enum_index, overview_counters, secret_hint,
-};
-use crate::home_window::HomeWindowView;
+//! 偏好设置页（唯一可写页）与关于页。
+use crate::home::view::HomeWindowView;
+use crate::home::page::{HOME_SETTING_ROW_HEIGHT, enum_index, secret_hint};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::label::Label;
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{Sizable};
+use gpui_kit::*;
+use flick_domain::UiToHost;
+use crate::theme::{self, BUTTON_RADIUS};
+use crate::view::widgets::{home_card, setting_value_from_text, setting_variant_label, stepped_value};
+use flick_ui::render::col;
 
 impl HomeWindowView {
     pub(crate) fn render_home_preferences(
@@ -68,6 +77,7 @@ impl HomeWindowView {
         }
         column.into_any_element()
     }
+
 
     pub(crate) fn render_setting_row(
         &mut self,
@@ -396,6 +406,7 @@ impl HomeWindowView {
             .into_any_element()
     }
 
+
     pub(crate) fn setting_input(
         &mut self,
         key: &flick_domain::SettingKey,
@@ -437,73 +448,5 @@ impl HomeWindowView {
         self._subscriptions.push(sub);
         self.home_inputs.insert(cache_key, input.clone());
         input
-    }
-
-    pub(crate) fn render_home_about(&self, ui: &theme::UiTheme) -> AnyElement {
-        let Some(snapshot) = &self.state.snapshot else {
-            return div().into_any_element();
-        };
-        let (plugins, actions, _) = overview_counters(snapshot);
-        let rows = [
-            ("应用", flick_domain::APP_ID.to_string()),
-            ("版本", env!("CARGO_PKG_VERSION").to_string()),
-            (
-                "构建",
-                if cfg!(debug_assertions) {
-                    "debug"
-                } else {
-                    "release"
-                }
-                .to_string(),
-            ),
-            ("插件数", plugins.to_string()),
-            ("动作数", actions.to_string()),
-        ];
-        let mut column = div().flex().flex_col().gap(px(2.0)).w_full();
-        for (label, value) in rows {
-            column = column.child(
-                div()
-                    .h(px(HOME_ABOUT_ROW_HEIGHT))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div().w(px(72.0)).flex_none().child(
-                            Label::new(label)
-                                .text_size(px(12.0))
-                                .text_color(col(ui.text_muted)),
-                        ),
-                    )
-                    .child(
-                        Label::new(value)
-                            .text_size(px(12.0))
-                            .text_color(col(ui.text)),
-                    ),
-            );
-        }
-        for (name, path) in &snapshot.paths {
-            column = column.child(
-                div()
-                    .h(px(HOME_ABOUT_ROW_HEIGHT))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div().w(px(72.0)).flex_none().child(
-                            Label::new(name.clone())
-                                .text_size(px(12.0))
-                                .text_color(col(ui.text_muted)),
-                        ),
-                    )
-                    .child(
-                        Label::new(path.clone())
-                            .text_size(px(12.0))
-                            .text_color(col(ui.text)),
-                    ),
-            );
-        }
-        column.into_any_element()
     }
 }
