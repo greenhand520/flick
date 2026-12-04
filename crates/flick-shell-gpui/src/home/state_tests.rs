@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use flick_domain::{ActionId, ActionOutcome, HomeSnapshot, HomeTab, UiToHost};
 
-use super::page::{HOME_REFRESH_THROTTLE_MS, HomePage};
+use super::page::HOME_REFRESH_THROTTLE_MS;
 use super::state::{HomeEffect, HomeEvent, HomeWindowState};
 
 fn sample_snapshot() -> HomeSnapshot {
@@ -23,7 +23,7 @@ fn sample_snapshot() -> HomeSnapshot {
 fn open_emits_home_request_and_selects_tab_page() {
     let mut state = HomeWindowState::new(HomeTab::Overview);
     let effects = state.update(HomeEvent::Open(HomeTab::Preferences), Instant::now());
-    assert_eq!(state.page, HomePage::Preferences);
+    assert_eq!(state.page, HomeTab::Preferences);
     assert_eq!(
         effects,
         vec![HomeEffect::Send(UiToHost::HomeRequest { request_id: 1 })]
@@ -34,8 +34,8 @@ fn open_emits_home_request_and_selects_tab_page() {
 fn select_page_resets_scroll_without_protocol() {
     let mut state = HomeWindowState::new(HomeTab::Overview);
     state.scroll = 120.0;
-    let effects = state.update(HomeEvent::SelectPage(HomePage::Plugins), Instant::now());
-    assert_eq!(state.page, HomePage::Plugins);
+    let effects = state.update(HomeEvent::SelectPage(HomeTab::Plugins), Instant::now());
+    assert_eq!(state.page, HomeTab::Plugins);
     assert_eq!(state.scroll, 0.0);
     assert!(effects.is_empty());
 }

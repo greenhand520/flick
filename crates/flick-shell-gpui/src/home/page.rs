@@ -8,27 +8,21 @@ use flick_domain::{HomeSnapshot, HomeTab, PluginSize};
 
 
 
-/// 主页左侧导航的六个页面。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum HomePage {
-    /// 概览：最近使用、插件统计、磁盘条形图、备份入口。
-    #[default]
-    Overview,
-    /// 我的插件。
-    Plugins,
-    /// 快捷方式（全局快捷键）。
-    Shortcuts,
-    /// 所有功能（全部动作）。
-    Actions,
-    /// 偏好设置（唯一可写页）。
-    Preferences,
-    /// 关于。
-    About,
+/// `HomeTab` 的外壳扩展：导航标题、图标与固定顺序。
+///
+/// 图标与中文标题属于渲染细节，不放进 `flick-domain`；
+/// 变体本身与 `HomeTab` 完全一致，不再另造 `HomePage`。
+pub trait HomeTabExt {
+    /// 导航标题。
+    fn title(self) -> &'static str;
+    /// 导航图标。
+    fn icon(self) -> gpui_kit::assets::IconName;
+    /// 按导航顺序返回全部页面。
+    fn all() -> [Self; 6] where Self: Sized;
 }
 
-impl HomePage {
-    /// 导航标题。
-    pub fn title(self) -> &'static str {
+impl HomeTabExt for HomeTab {
+    fn title(self) -> &'static str {
         match self {
             Self::Overview => "概览",
             Self::Plugins => "我的插件",
@@ -39,11 +33,7 @@ impl HomePage {
         }
     }
 
-    /// 导航图标。
-    ///
-    /// 返回完整图标目录（`gpui_kit::assets::IconName`）而非 `gpui_kit::component`
-    /// 的兼容子集：后者只有 106 个变体，缺少 `Puzzle`/`Keyboard`/`ListChecks`。
-    pub fn icon(self) -> gpui_kit::assets::IconName {
+    fn icon(self) -> gpui_kit::assets::IconName {
         use gpui_kit::assets::IconName;
         match self {
             Self::Overview => IconName::LayoutDashboard,
@@ -55,8 +45,7 @@ impl HomePage {
         }
     }
 
-    /// 按导航顺序返回全部页面。
-    pub fn all() -> [Self; 6] {
+    fn all() -> [Self; 6] {
         [
             Self::Overview,
             Self::Plugins,
@@ -65,32 +54,6 @@ impl HomePage {
             Self::Preferences,
             Self::About,
         ]
-    }
-}
-
-impl From<HomeTab> for HomePage {
-    fn from(tab: HomeTab) -> Self {
-        match tab {
-            HomeTab::Overview => Self::Overview,
-            HomeTab::Plugins => Self::Plugins,
-            HomeTab::Shortcuts => Self::Shortcuts,
-            HomeTab::Actions => Self::Actions,
-            HomeTab::Preferences => Self::Preferences,
-            HomeTab::About => Self::About,
-        }
-    }
-}
-
-impl From<HomePage> for HomeTab {
-    fn from(page: HomePage) -> Self {
-        match page {
-            HomePage::Overview => Self::Overview,
-            HomePage::Plugins => Self::Plugins,
-            HomePage::Shortcuts => Self::Shortcuts,
-            HomePage::Actions => Self::Actions,
-            HomePage::Preferences => Self::Preferences,
-            HomePage::About => Self::About,
-        }
     }
 }
 
@@ -203,14 +166,14 @@ mod tests {
     #[test]
     fn pages_are_in_navigation_order() {
         assert_eq!(
-            HomePage::all(),
+            HomeTab::all(),
             [
-                HomePage::Overview,
-                HomePage::Plugins,
-                HomePage::Shortcuts,
-                HomePage::Actions,
-                HomePage::Preferences,
-                HomePage::About,
+                HomeTab::Overview,
+                HomeTab::Plugins,
+                HomeTab::Shortcuts,
+                HomeTab::Actions,
+                HomeTab::Preferences,
+                HomeTab::About,
             ]
         );
     }

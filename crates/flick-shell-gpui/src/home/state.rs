@@ -5,7 +5,7 @@ use flick_domain::{
     ActionId, ActionInput, ActionOutcome, HomeSnapshot, HomeTab, InvocationId, UiToHost,
 };
 
-use super::page::{HOME_REFRESH_THROTTLE_MS, HomePage};
+use super::page::HOME_REFRESH_THROTTLE_MS;
 
 /// 动作缺少必填输入时，主页页内补参所需的上下文。
 ///
@@ -28,7 +28,7 @@ pub(crate) struct NeedsInputPrompt {
 #[derive(Debug)]
 pub(crate) struct HomeWindowState {
     /// 当前页面。
-    pub(crate) page: HomePage,
+    pub(crate) page: HomeTab,
     /// 最近一次成功拉取的快照。
     pub(crate) snapshot: Option<HomeSnapshot>,
     /// 最近一次请求序号；响应小于它即视为过期。
@@ -53,7 +53,7 @@ impl HomeWindowState {
     /// 以指定页签创建状态；`request_id` 从 0 开始。
     pub(crate) fn new(tab: HomeTab) -> Self {
         Self {
-            page: tab.into(),
+            page: tab,
             snapshot: None,
             request_id: 0,
             error: None,
@@ -76,7 +76,7 @@ impl HomeWindowState {
     pub(crate) fn update(&mut self, event: HomeEvent, now: Instant) -> Vec<HomeEffect> {
         match event {
             HomeEvent::Open(tab) => {
-                self.page = tab.into();
+                self.page = tab;
                 self.snapshot = None;
                 self.error = None;
                 self.notice = None;
@@ -117,7 +117,7 @@ impl HomeWindowState {
                 Vec::new()
             }
             HomeEvent::SettingsChanged { namespace } => {
-                if self.page != HomePage::Preferences || namespace.is_empty() {
+                if self.page != HomeTab::Preferences || namespace.is_empty() {
                     return Vec::new();
                 }
                 let elapsed = self
@@ -199,7 +199,7 @@ pub(crate) enum HomeEvent {
     /// 打开主页并定位到指定页签。
     Open(HomeTab),
     /// 左侧导航切换页面。
-    SelectPage(HomePage),
+    SelectPage(HomeTab),
     /// 宿主返回快照。
     Snapshot {
         /// 对应请求序号。
