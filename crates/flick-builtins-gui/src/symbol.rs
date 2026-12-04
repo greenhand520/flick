@@ -275,7 +275,6 @@ fn note_first_use(family: &'static str) {
         mem_trace(&format!("symbol_font_first_use [{family}]"));
     }
 }
-
 /// 计算一个符号条目应使用的字体族；仅单字符且字体可用时才返回。
 ///
 /// 多字符组合（如键帽序列）直接交给 Emoji 页展示，避免逐字符回退。
@@ -307,7 +306,6 @@ fn mem_trace(label: &str) {
     let rss_mb = pages * 4096 / 1024 / 1024;
     eprintln!("[MEM] {label} rss={rss_mb}MB");
 }
-
 /// Emoji 文本：强制使用彩色 Emoji 字体。
 ///
 /// 不指定字体时，GPUI 的字形回退可能先命中 DejaVu Sans 等字体的黑白线条
@@ -771,8 +769,7 @@ impl Render for SymbolView {
         }
         let (group_name, items) = SYMBOL_GROUPS[self.group];
 
-        // 分类标签只显示名称；固定宽度使每行正好 10 个、共三行，
-        // 从而让「埃及象形文字」稳定对齐上一行的「圆圈中文字符」。
+        // 分类标签只显示名称；固定宽度使每行正好 10 个，便于整齐排布。
         let mut tabs = div().flex().flex_row().flex_wrap().gap(px(4.0)).w_full();
         for (gi, (name, _list)) in SYMBOL_GROUPS.iter().enumerate() {
             let active = gi == self.group;
@@ -815,7 +812,24 @@ impl Render for SymbolView {
                     .w_full()
                     .child(txt("特殊符号", 13.0, p.text).font_weight(FontWeight::SEMIBOLD)),
             )
-            .child(tabs);
+            .child(tabs)
+            .child(
+                // 数据来源说明：点击在新窗口打开 lddgo 符号页。
+                div()
+                    .id("symbol-source-note")
+                    .w_full()
+                    .pt(px(4.0))
+                    .text_size(px(10.0))
+                    .text_color(col(p.muted))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(col(p.accent)))
+                    .child("特殊符号来源 lddgo，更多符号点击访问 https://www.lddgo.net/common/symbol#punctuationSymbols")
+                    .on_mouse_down(MouseButton::Left, |_ev, _window, _cx| {
+                        let _ = std::process::Command::new("xdg-open")
+                            .arg("https://www.lddgo.net/common/symbol#punctuationSymbols")
+                            .spawn();
+                    }),
+            );
 
         // 过滤掉没有任何已安装字体覆盖的符号：它们既显示为豆腐块，又会触发
         // 平台字体回退把大量系统字体载入内存。
@@ -823,6 +837,7 @@ impl Render for SymbolView {
             .iter()
             .filter_map(|sym| item_family(sym, &self.available_fonts).map(|family| (*sym, family)))
             .collect();
+        // if visible.len() != items.len() {
         if visible.len() != items.len() {
             mem_trace(&format!(
                 "symbol_tab_hidden [{group_name}] {}/{}",
@@ -830,6 +845,7 @@ impl Render for SymbolView {
                 items.len()
             ));
         }
+        // }
 
         // 符号网格；变音符号等组合字符使用虚线圆占位以便可见。
         // 分页渲染：特殊符号每行 14 个，每页 10 行共 140 个，避免一次性构建过多元素。
