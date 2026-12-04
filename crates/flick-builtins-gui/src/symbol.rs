@@ -253,6 +253,26 @@ fn item_family(item: &str, available: &std::collections::HashSet<String>) -> Opt
     symbol_family(first, available)
 }
 
+/// 诊断：设置 `FLICK_MEM_TRACE=1` 时打印进程当前 RSS（单位 MB）。
+///
+/// 仅用于定位内存问题（例如特殊符号页触发的字体回退），默认关闭，不影响正常渲染。
+fn mem_trace(label: &str) {
+    if std::env::var_os("FLICK_MEM_TRACE").is_none() {
+        return;
+    }
+    let Ok(statm) = std::fs::read_to_string("/proc/self/statm") else {
+        return;
+    };
+    let Some(rss_pages) = statm.split_whitespace().nth(1) else {
+        return;
+    };
+    let Ok(pages) = rss_pages.parse::<u64>() else {
+        return;
+    };
+    let rss_mb = pages * 4096 / 1024 / 1024;
+    eprintln!("[MEM] {label} rss={rss_mb}MB");
+}
+
 /// Emoji 文本：强制使用彩色 Emoji 字体。
 ///
 /// 不指定字体时，GPUI 的字形回退可能先命中 DejaVu Sans 等字体的黑白线条
@@ -423,6 +443,7 @@ impl Render for EmojiView {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _ev, _window, cx| {
+                        mem_trace(&format!("emoji_tab [{}]", EMOJI_GROUPS[gi].0));
                         this.group = gi;
                         this.selected = vec![0; EMOJI_GROUPS[gi].1.len()];
                         this.variant_open = None;
@@ -735,6 +756,7 @@ impl Render for SymbolView {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _ev, _window, cx| {
+                        mem_trace(&format!("symbol_tab [{name}]"));
                         this.group = gi;
                         this.page = 0;
                         this.copied = None;
