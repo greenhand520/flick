@@ -335,3 +335,18 @@ mod symbol_font_tests {
         assert_eq!(symbol_fonts::family_for('\u{1D127}'), None);
     }
 }
+
+#[cfg(test)]
+mod emoji_group_tests {
+    use super::emoji_data::EMOJI_GROUPS;
+
+    #[test]
+    fn flags_group_exists_and_non_empty() {
+        let (_, items) = EMOJI_GROUPS
+            .iter()
+            .find(|(name, _)| *name == "旗帜")
+            .expect("应包含旗帜分类");
+        assert!(items.len() >= 60, "旗帜数量过少: {}", items.len());
+        assert!(items.iter().all(|item| !item.ch.is_empty()));
+    }
+}
