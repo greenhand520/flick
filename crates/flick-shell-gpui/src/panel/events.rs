@@ -84,9 +84,8 @@ pub struct SurfaceFrameInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::AppState;
-    use crate::panel::tests::{enter_surface_session, state, surface_with_text};
-    use flick_domain::{ActionId, RouteItem, SURFACE_SCHEMA_VERSION, SurfaceNode};
+    use crate::panel::tests::{enter_surface_session, state};
+    use flick_domain::{ActionId, SURFACE_SCHEMA_VERSION, SurfaceNode};
     use std::time::{Duration, Instant};
 
     #[test]
