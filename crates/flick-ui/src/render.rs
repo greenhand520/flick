@@ -14,7 +14,8 @@ const TEXT_MAX_CHARS: usize = 200;
 const TITLE_MAX_CHARS: usize = 80;
 
 /// 把 `(r,g,b,a)` 四元组转换为 gpui `Rgba`（供渲染层共用）。
-pub fn col((r, g, b, a): (u8, u8, u8, u8)) -> Rgba {
+pub fn col(color: impl Into<(u8, u8, u8, u8)>) -> Rgba {
+    let (r, g, b, a) = color.into();
     Rgba {
         r: r as f32 / 255.0,
         g: g as f32 / 255.0,

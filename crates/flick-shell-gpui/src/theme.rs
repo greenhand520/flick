@@ -138,65 +138,11 @@ impl Default for Metrics {
     }
 }
 
-/// 一套主题调色板（RGBA，0-255）。
-#[derive(Debug, Clone, Copy)]
-pub struct UiTheme {
-    /// 面板卡片主背景色；alpha 近 255 表示近不透明，不做真实背景模糊。
-    pub panel_bg: (u8, u8, u8, u8),
-    /// 结果行 / Surface 块的次要表面色。
-    pub surface: (u8, u8, u8, u8),
-    /// 搜索框（面板外壳）背景。
-    pub search_box_bg: (u8, u8, u8, u8),
-    /// 搜索框（面板外壳）边框。
-    pub search_box_border: (u8, u8, u8, u8),
-    /// 搜索输入框背景。
-    pub input_bg: (u8, u8, u8, u8),
-    /// 搜索输入框边框。
-    pub input_border: (u8, u8, u8, u8),
-    /// 搜索结果矩形背景。
-    pub result_bg: (u8, u8, u8, u8),
-    /// 搜索结果矩形边框。
-    pub result_border: (u8, u8, u8, u8),
-    /// 主要文字颜色（搜索词、结果标题）。
-    pub text: (u8, u8, u8, u8),
-    /// 次要文字颜色（占位、辅助信息）。
-    pub text_muted: (u8, u8, u8, u8),
-    /// 选中结果行的背景色。
-    pub selected_bg: (u8, u8, u8, u8),
-    /// 选中结果行的文字颜色。
-    pub selected_fg: (u8, u8, u8, u8),
-    /// 鼠标悬停时的背景色。
-    pub hover_bg: (u8, u8, u8, u8),
-    /// 边框颜色；当前面板不画 border，保留给后续样式使用。
-    pub border: (u8, u8, u8, u8),
-    /// 阴影颜色；当前面板不画 shadow，保留给后续样式使用。
-    pub shadow: (u8, u8, u8, u8),
-    /// 主页导航选中项背景色。
-    pub nav_selected: (u8, u8, u8, u8),
-    /// 主题强调色（主按钮、选中态）。
-    pub accent: (u8, u8, u8, u8),
-    /// 强调色上的文字颜色。
-    pub accent_fg: (u8, u8, u8, u8),
-    /// 危险色。
-    pub danger: (u8, u8, u8, u8),
-    /// 成功色。
-    pub success: (u8, u8, u8, u8),
-    /// 警告色。
-    pub warning: (u8, u8, u8, u8),
-    /// 条形图「数据」段颜色。
-    pub chart_data: (u8, u8, u8, u8),
-    /// 条形图「缓存」段颜色。
-    pub chart_cache: (u8, u8, u8, u8),
-    /// 条形图「临时」段颜色。
-    pub chart_tmp: (u8, u8, u8, u8),
-    /// 条形图「插件本体」段颜色。
-    pub chart_body: (u8, u8, u8, u8),
-}
+/// 面板渲染使用的语义色板 = 领域层 [`flick_domain::theme::ThemePalette`]。
+pub type UiTheme = flick_domain::theme::ThemePalette;
 
 /// 从完整主题快照解析 UI 调色板与尺寸。
 pub fn resolve(snapshot: &flick_domain::theme::ThemeSnapshot) -> (UiTheme, Metrics) {
-    let palette = snapshot.palette();
-    let color = |value: flick_domain::theme::ThemeColor| (value.r, value.g, value.b, value.a);
     let mut metrics = Metrics::default();
     metrics.radius_panel = snapshot.pack.radii.panel;
     metrics.radius_row = snapshot.pack.radii.result;
@@ -204,38 +150,12 @@ pub fn resolve(snapshot: &flick_domain::theme::ThemeSnapshot) -> (UiTheme, Metri
     metrics.radius_button = snapshot.pack.radii.button;
     metrics.radius_input = snapshot.pack.radii.input;
     metrics.radius_result = snapshot.pack.radii.result;
-    let theme = UiTheme {
-        panel_bg: color(palette.panel_bg),
-        surface: color(palette.surface),
-        search_box_bg: color(palette.search_box_bg),
-        search_box_border: color(palette.search_box_border),
-        input_bg: color(palette.input_bg),
-        input_border: color(palette.input_border),
-        result_bg: color(palette.result_bg),
-        result_border: color(palette.result_border),
-        text: color(palette.text),
-        text_muted: color(palette.text_muted),
-        selected_bg: color(palette.selected_bg),
-        selected_fg: color(palette.selected_fg),
-        hover_bg: color(palette.hover_bg),
-        border: color(palette.border),
-        shadow: color(palette.shadow),
-        nav_selected: color(palette.nav_selected),
-        accent: color(palette.accent),
-        accent_fg: color(palette.accent_fg),
-        danger: color(palette.danger),
-        success: color(palette.success),
-        warning: color(palette.warning),
-        chart_data: color(palette.chart_data),
-        chart_cache: color(palette.chart_cache),
-        chart_tmp: color(palette.chart_tmp),
-        chart_body: color(palette.chart_body),
-    };
-    (theme, metrics)
+    (snapshot.palette(), metrics)
 }
 
-/// 把 8 位 RGBA 颜色转成 gpui 的 HSLA。
-pub(crate) fn color_to_hsla((r, g, b, a): (u8, u8, u8, u8)) -> gpui_kit::Hsla {
+/// 把 [`flick_domain::theme::ThemeColor`] 转成 gpui 的 HSLA。
+pub(crate) fn color_to_hsla(color: impl Into<flick_domain::theme::ThemeColor>) -> gpui_kit::Hsla {
+    let flick_domain::theme::ThemeColor { r, g, b, a } = color.into();
     gpui_kit::Rgba {
         r: r as f32 / 255.0,
         g: g as f32 / 255.0,
@@ -244,7 +164,6 @@ pub(crate) fn color_to_hsla((r, g, b, a): (u8, u8, u8, u8)) -> gpui_kit::Hsla {
     }
     .into()
 }
-
 /// 把主题快照同步到 gpui-kit 组件全局主题（含下拉 popover 背景）。
 pub(crate) fn apply_component_theme(
     snapshot: &flick_domain::theme::ThemeSnapshot,
@@ -292,17 +211,18 @@ mod tests {
         let light = snapshot(DomainMode::Light);
         let (dark_ui, metrics) = resolve(&dark);
         let (light_ui, _) = resolve(&light);
-        assert_eq!(dark_ui.panel_bg, (28, 28, 31, 255));
-        assert_eq!(dark_ui.surface, (46, 46, 50, 255));
-        assert_eq!(dark_ui.search_box_bg, (28, 28, 31, 255));
-        assert_eq!(dark_ui.search_box_border, (46, 46, 50, 255));
-        assert_eq!(dark_ui.input_bg, (46, 46, 50, 255));
-        assert_eq!(dark_ui.input_border, (46, 46, 50, 255));
-        assert_eq!(dark_ui.result_bg, (46, 46, 50, 255));
-        assert_eq!(dark_ui.result_border, (46, 46, 50, 255));
-        assert_eq!(dark_ui.border, (46, 46, 50, 255));
-        assert_eq!(dark_ui.nav_selected, (46, 46, 50, 255));
-        assert_eq!(light_ui.panel_bg, (250, 250, 252, 255));
+        use flick_domain::theme::ThemeColor;
+        assert_eq!(dark_ui.panel_bg, ThemeColor::rgb(28, 28, 31));
+        assert_eq!(dark_ui.surface, ThemeColor::rgb(46, 46, 50));
+        assert_eq!(dark_ui.search_box_bg, ThemeColor::rgb(28, 28, 31));
+        assert_eq!(dark_ui.search_box_border, ThemeColor::rgb(46, 46, 50));
+        assert_eq!(dark_ui.input_bg, ThemeColor::rgb(46, 46, 50));
+        assert_eq!(dark_ui.input_border, ThemeColor::rgb(46, 46, 50));
+        assert_eq!(dark_ui.result_bg, ThemeColor::rgb(46, 46, 50));
+        assert_eq!(dark_ui.result_border, ThemeColor::rgb(46, 46, 50));
+        assert_eq!(dark_ui.border, ThemeColor::rgb(46, 46, 50));
+        assert_eq!(dark_ui.nav_selected, ThemeColor::rgb(46, 46, 50));
+        assert_eq!(light_ui.panel_bg, ThemeColor::rgb(250, 250, 252));
         assert_eq!(metrics.radius_panel, 13.0);
         assert_eq!(metrics.radius_card, 13.0);
         assert_eq!(metrics.radius_button, 10.0);
@@ -321,7 +241,7 @@ mod tests {
                 theme.chart_body,
             ];
             for (index, color) in colors.iter().enumerate() {
-                assert!(color.3 > 0, "{mode:?} chart color {index} is transparent");
+                assert!(color.a > 0, "{mode:?} chart color {index} is transparent");
                 for other in colors.iter().skip(index + 1) {
                     assert_ne!(color, other, "{mode:?} chart colors {index} collide");
                 }

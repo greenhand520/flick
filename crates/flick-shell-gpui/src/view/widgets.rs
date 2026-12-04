@@ -77,7 +77,7 @@ pub(crate) fn stat_card(label: &'static str, value: usize, ui: &theme::UiTheme) 
 
 /// 条形图图例项。
 pub(crate) fn legend(
-    color: (u8, u8, u8, u8),
+    color: impl Into<flick_domain::theme::ThemeColor>,
     label: &'static str,
     ui: &theme::UiTheme,
 ) -> AnyElement {
@@ -90,7 +90,7 @@ pub(crate) fn legend(
                 .w(px(10.0))
                 .h(px(10.0))
                 .rounded(px(2.0))
-                .bg(col(color)),
+                .bg(col(color.into())),
         )
         .child(
             Label::new(label)
