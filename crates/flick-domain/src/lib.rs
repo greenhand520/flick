@@ -19,6 +19,7 @@ pub mod id;
 pub mod input;
 pub mod invocation;
 pub mod paths;
+pub mod platform;
 pub mod plugin;
 pub mod plugin_data;
 pub mod provider;
@@ -57,6 +58,7 @@ pub use home::{
     ActionEntry, HomeSnapshot, HomeTab, PluginSize, PluginUsage, RecentEntry, SettingsPageEntry,
 };
 pub use host::HostInfo;
+pub use platform::open_url;
 pub use hotkey::{HotkeyBinding, HotkeyBindingId, HotkeyError, normalize_shortcut};
 pub use id::{ActionId, InvocationId, QueryGeneration, SurfaceSessionId};
 pub use invocation::{

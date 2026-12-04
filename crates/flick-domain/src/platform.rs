@@ -1,10 +1,10 @@
-//! 跨平台外部链接打开工具。
+//! 跨平台宿主能力：用系统默认程序打开外部链接。
 //!
-//! 之前直接用 `xdg-open`，只在 Linux 生效。这里按目标平台选择系统命令，
-//! 供插件（网页搜索、符号页来源链接等）复用。
+//! 插件通过 [`crate::action::PluginContext::open_url`] 调用，避免各自硬编码
+//! `xdg-open` 等平台命令。
 
 /// 根据 URL 返回应执行的程序与参数；不支持的平台返回 `None`。
-pub fn open_command(url: &str) -> Option<(&'static str, Vec<String>)> {
+fn open_command(url: &str) -> Option<(&'static str, Vec<String>)> {
     #[cfg(target_os = "linux")]
     {
         Some(("xdg-open", vec![url.to_string()]))
@@ -34,7 +34,13 @@ pub fn open_command(url: &str) -> Option<(&'static str, Vec<String>)> {
 }
 
 /// 用系统默认浏览器打开 URL。
-pub fn open_external(url: &str) -> Result<(), String> {
+///
+/// 只接受以 `http://`、`https://` 或 `mailto:` 开头的链接，其它协议返回错误，
+/// 防止插件借助宿主拉起任意本地程序。
+pub fn open_url(url: &str) -> Result<(), String> {
+    if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:")) {
+        return Err(format!("不支持的链接协议: {url}"));
+    }
     let Some((program, args)) = open_command(url) else {
         return Err(format!("当前平台不支持自动打开链接: {url}"));
     };
@@ -49,11 +55,12 @@ pub fn open_external(url: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::open_command;
+    use super::{open_command, open_url};
 
     #[test]
     fn open_command_targets_current_platform() {
-        let (program, args) = open_command("https://example.com").expect("supported platform");
+        let (program, args) =
+            open_command("https://example.com").expect("current platform is supported");
         #[cfg(target_os = "linux")]
         assert_eq!(program, "xdg-open");
         #[cfg(target_os = "macos")]
@@ -64,5 +71,11 @@ mod tests {
             assert_eq!(args[0], "/C");
         }
         assert!(args.iter().any(|arg| arg == "https://example.com"));
+    }
+
+    #[test]
+    fn open_url_rejects_unknown_scheme_without_spawning() {
+        let error = open_url("file:///etc/passwd").unwrap_err();
+        assert!(error.contains("不支持的链接协议"), "{error}");
     }
 }

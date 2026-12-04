@@ -58,9 +58,9 @@ impl ActionHandler for WebSearchHandler {
     }
 }
 
-/// 用系统默认浏览器打开 URL（跨平台，见 [`crate::url::open_external`]）。
+/// 用系统默认浏览器打开 URL（走宿主能力 [`flick_domain::open_url`]）。
 fn open_url(url: &str) -> Result<(), ActionError> {
-    crate::url::open_external(url).map_err(|message| ActionError::InvalidInput { message })
+    flick_domain::open_url(url).map_err(|message| ActionError::InvalidInput { message })
 }
 
 /// 动作描述符。
