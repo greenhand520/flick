@@ -2,7 +2,10 @@
 
 pub mod app;
 pub(crate) mod clipboard_watch;
-pub mod detached;
+pub mod detached {
+    //! 兼容路径：`DetachedSurfaceView` 已移至 `view::detached`。
+    pub use crate::view::detached::*;
+}
 pub mod home;
 pub(crate) mod home_window;
 pub(crate) mod input_capture;
@@ -12,7 +15,7 @@ pub mod view;
 pub(crate) mod window_controls;
 
 pub use app::{AppState, Effect, UiEvent, desired_size};
-pub use detached::DetachedSurfaceView;
+pub use view::detached::DetachedSurfaceView;
 pub use flick_application::presenter::{PanelAction, PanelEvent, PanelState, SelectionState};
 pub use theme::{Metrics, ThemeMode, UiTheme};
 pub use view::AppView;

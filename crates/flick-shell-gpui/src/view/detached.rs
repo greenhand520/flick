@@ -24,7 +24,7 @@ use gpui_kit::*;
 use tokio::sync::mpsc;
 
 use crate::theme;
-use crate::view::{CloseDetached, collect_inputs};
+use super::{CloseDetached, collect_inputs};
 use crate::window_controls::{self, WindowControlKind};
 
 /// 独立窗口逻辑宽度（与搜索面板一致，统一取 `theme::PANEL_WIDTH`）。

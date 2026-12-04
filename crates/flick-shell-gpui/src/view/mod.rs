@@ -1139,6 +1139,7 @@ impl Render for AppView {
     }
 }
 
+pub mod detached;
 mod home;
 mod results;
 mod settings;
