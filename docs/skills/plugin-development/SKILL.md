@@ -1,0 +1,152 @@
+---
+name: plugin-development
+description: 为 Flick 开发内置或外部（plugins.toml）插件时使用。覆盖 Plugin/ActionHandler/SearchProvider/SurfaceHandler/Capability 契约、manifest 与设置声明、依赖声明（C3）、xtask 桥接流程、测试与常见陷阱。触发词：开发插件、写插件、plugin、plugins.toml、flick-plugin、ActionHandler、SearchProvider、SurfaceHandler。
+---
+
+# Flick 插件开发 Skill
+
+> 完整参考文档见仓库 `docs/plugin-development.md`。本 skill 是执行摘要 + 操作流程 + 自查清单。
+> 本仓库硬约束：构建前缀 `CARGO_HOME=/mnt/LinuxData/Projects/flick/.cargo-home CARGO_TARGET_DIR=/mnt/LinuxData/Projects/flick/target`；提交时用显式路径 `git add <file...>` 后 `git commit -m "..." -- <file...>`，**禁止 `git add .`/`-A`/`--all`**；不提交 `docs/`、`flick_obsidian_docs`、`.superpowers/`、各 crate `README.md`；不新增 crates.io 依赖；新增 struct/field/fn 补中文注释；日志与异常信息用英文。
+
+## 何时用
+
+- 要给 Flick 增加一个动作/命令；
+- 要用 `plugins/plugins.toml` 接入一个独立的外部 Rust 插件；
+- 要给插件写动态搜索 Provider、数据驱动 Surface、或对外 Capability；
+- 要排查插件注册失败（`NamespaceViolation` / `NoActions` / `InvalidManifest` 等）。
+
+## 先分清两种形态
+
+| | 内置插件 | 外部插件 |
+| --- | --- | --- |
+| 位置 | `crates/flick-builtins/src/*.rs`（动作 + 数据驱动 Surface） | 独立仓库 → `plugins/<name>/` |
+| 原生视图 | `crates/flick-builtins-gui`（仅 GPUI 工厂） | 插件桥接层 `native_factories()`（`native = true`） |
+| 依赖 | `flick-runtime`（re-export 契约） | `flick-plugin`（+ 按需 `flick-domain`） |
+| `PluginKind` | `BuiltInRust` | `ExtRust` |
+| 注册 | `register_builtin` 中 `runtime.register_plugin(&X).await?`，末尾统一 `resolve_dependencies()` | `plugins/plugins.toml` + `cargo xtask plugins sync` |
+| 生成物 | 无 | `plugin-bridges/`（**不要手改**） |
+
+## 操作流程（内置插件）
+
+1. 新建 `crates/flick-builtins/src/my_plugin.rs`。
+2. `use flick_runtime::{ActionHandler, ActionSpec, Plugin};`（及需要的 `flick_domain::…`）。
+3. 实现 `ActionHandler`：
+   ```rust
+   #[async_trait::async_trait]
+   impl ActionHandler for MyHandler {
+       async fn invoke(&self, request: ActionRequest, ctx: PluginContext)
+           -> Result<ActionOutcome, ActionError> {
+           if request.input.kind != InputType::PlainText {
+               return Err(ActionError::InvalidInput { message: "only plain-text input".into() });
+           }
+           Ok(ActionOutcome::Text(request.input.text.clone()))
+       }
+   }
+   ```
+4. 实现 `Plugin`：`manifest()`（id/name/**author 非空**/version/kind/profile/...）+ `actions()`（≥1 个 `ActionSpec`）。
+5. 在 `crates/flick-builtins/src/lib.rs` 加 `pub mod my_plugin;` 并在 `register_builtin` 注册。
+6. 需要原生视图时，在 `crates/flick-builtins-gui/src/` 加工厂并挂到 `register_native`（动作/数据驱动部分仍留在 `flick-builtins`）。
+7. 验证：`cargo test -p flick-builtins` + `cargo check --workspace --all-targets`。
+
+## 操作流程（外部插件）
+
+1. 插件仓库放到 `plugins/<name>/`（或在 tables 里给 `url`/`branch`/`rev` 让它自动 clone）。
+2. `plugins/plugins.toml` 增加：
+   ```toml
+   [plugin.<name>]
+   path = "plugins/<name>"
+   crate_dir = "crates/<crate>"     # 留空自动探测
+   plugins = ["MyPlugin"]           # 实现 Plugin 的类型名
+   url = "https://…/…git"
+   branch = "main"                  # 跟随分支（未配置 rev 时生效）
+   rev = "<commit>"                 # 固定版本；配置后忽略 branch
+   enabled = true
+   native = false                   # 导出原生 GPUI 工厂时设 true
+   ```
+3. `cargo xtask plugins sync`  → 生成 `plugin-bridges/flick-plugin-bridge-<name>/` 并重写聚合入口 `flick-plugin-register/src/lib.rs`。
+4. `cargo build -p flick-daemon`。
+5. `cargo xtask plugins test`（逐插件测试）；CI 用 `cargo xtask plugins --check`。
+6. 插件 crate 的 `Cargo.toml` 只需 `flick-plugin`（源自本仓库 git/path），必要时 `flick-domain`、`async-trait`。
+
+## 关键契约（速查）
+
+- `Plugin`：`manifest()`, `actions()`，可选 `lifecycle()`, `surface_handler()`, `surface_handlers()`, `capabilities()`, `search_providers()`, `ui()`。
+- `ActionHandler`：`invoke(request, ctx)`；可选 `execution_event(parent_action_id, item_id, event, input, ctx)`（执行项点击）。
+- `SearchProvider`：`descriptor() -> &SearchProviderDescriptor`，`search(&InputContext) -> Vec<SearchResult>`；**每行必须带 `target: InvocationTarget`**。
+- `SurfaceHandler`：`on_event(session, event, ctx) -> Result<SurfaceContent, SurfaceError>`；需要从当前 Surface 跳到另一个 Surface 时改实现 `on_event_reply(session, event, ctx) -> Result<SurfaceReply, SurfaceError>`（默认把 `on_event` 结果包成 `SurfaceReply::Content`，两者只实现一个）。`render(session, params, ctx)` 生成**直接打开**时的首帧；另有可选 `on_open` / `on_close`。Surface 只产出数据（`SurfaceNode` 树），渲染由宿主负责。
+- `ctx.cancellation`：领域层 `Cancellation` trait（无 tokio），方法 `cancel()` / `is_cancelled()` / `cancelled().await`；长任务轮询它并返回 `ActionError::Cancelled`。
+- `ctx.theme()`：每次调用期由宿主刷新，返回 `ThemeMode::{Dark, Light}`；**不要缓存**。
+- `ctx.data_get/set/delete/list/clear`：按 `plugin_id` 隔离的私有键值存储；未注入时返回 `PluginDataError::Unavailable`（当「不持久化」处理，不要当致命错误）。
+- `CapabilityHandler`：`invoke(CapabilityRequest, ctx) -> Result<CapabilityResponse, CapabilityError>`。
+- `PluginLifecycle`：`activate(ctx)`（一次性初始化放这里）、`deactivate()`、`idle_timeout()`。
+
+## 数据与执行语义
+
+- `ActionOutcome`：`Data(json)` / `Text` / `Notice` / `Url` / `File` / `NeedsInput{field,label,placeholder,prefill}` / `OpenSurface{surface_id,params}`（**纯跳转请求，不带 content**）/ `Error`。运行时把 `OpenSurface` 渲染后以 `InvokeOutcome::SurfaceOpened(SurfaceOpen)` 返回。
+- `search_invocable = true` 的动作：搜索期被调用，`Data`（JSON 数组，元素 `{"id","title","subtitle","icon"}`）归一化为执行项；点击时 `execution_event` 收到 `item_id` 与**原始查询 input**（可拿附件 `files`）。
+- `InputType`：`PlainText|Url|PathCandidate|MathExpression|File|Files|ClipboardImage|None`；多文件放 `ActionInput.files`。
+- 缺参数 → `ActionOutcome::NeedsInput{…}` 让面板收集后再次 invoke。
+
+## Surface：数据驱动 / 导航 / 原生视图
+
+- **默认用数据驱动**：动作返回 `ActionOutcome::open_surface("surface.id")`（纯跳转请求）；运行时调用该 Surface 的 `render` 生成首帧 `SurfaceContent`，宿主渲染 `SurfaceNode` 树。列表、表单、详情、设置页都够用。没有注册处理器 → `ActionError::UnknownSurface`。
+- **要跳转**：`on_event_reply` 返回 `SurfaceReply::Navigate { plugin_id, surface_id, params }`（`plugin_id` 必填）。返回栈由宿主维护，**插件不要自己维护栈**；目标 Surface 必须在 `plugin_id` 对应插件的 `manifest.surfaces` 里声明。`surface_id` 只在该插件内唯一。
+- **要自绘**：提供原生 GPUI 视图 —— 外部插件 crate 导出 `native_factories() -> Vec<(plugin_id, surface_id, Arc<dyn NativeSurfaceFactory>)>` 并在 `plugins.toml` 设 `native = true`；内置插件把工厂放 `flick-builtins-gui` 并挂到 `register_native`。原生视图**不能跨 IPC**，只在进程内可用。
+- 原生视图的主题：创建时读 `NativeSurfaceInit.theme`，热更新走 `NativeSurface::apply_theme` 回调；`NativeSurfaceHost` 提供 `close` / `navigate` / `back`。
+- 面板内的 Surface 可被用户分离成独立窗口，宿主会重新 `create` 视图，插件不需要写分支。
+- **为什么以数据驱动为主**：节点树可序列化、可跨 IPC，主题/密度/尺寸由宿主统一保证，插件不依赖 UI 栈；`Plugin::ui()` 只是早期占位 trait，**不要实现**。
+
+## 设置读取
+
+- 声明在 `manifest.settings: Vec<SettingDecl>`（key 为命名空间内短 key；`secret=true` 走密文）。
+- 读取：`ctx.settings().bool/ i64/ str/ value/ is_enum("k")`；**secret 不进快照**，用 `ctx.secret("k")`。
+- 插件私有持久化：`ctx.data_set("prefix/key", &value)` / `ctx.data_get::<T>("prefix/key")`；键不能为空、≤256 字节、不含 NUL，建议带 `前缀/` 以便 `data_list` 批量取。
+
+## 依赖声明（C3，务必遵守）
+
+- **插件不能枚举宿主已装插件**（C3 硬约束）。
+- 需要别的插件只在 `manifest.plugin_dependencies: Vec<PluginDependency{plugin_id, requirement: Required|Optional}>` 声明。
+- 宿主统一解析：`Required` 缺失 → 本插件不可用、Action 移除、启动不中断；`Optional` 缺失 → 仍可用；传递失效会连带禁用。
+- 自依赖 → `InvalidManifest`；环允许。`ctx.catalog()` 只提供**本插件自身**的贡献快照。
+
+## 自查清单（提交前逐条过）
+
+- [ ] ActionId 以 `<plugin_id>.` 开头（否则 `NamespaceViolation`）。
+- [ ] `author` 非空；`actions()` 至少 1 个（否则 `NoActions`）。
+- [ ] 无自依赖、无重复 `plugin_dependencies`、setting key/surface id 不重复。
+- [ ] 没有在 `search_providers()` / `manifest()` / 构造函数里做 I/O 或起后台任务（放 `activate`）。
+- [ ] 没有枚举/读取其它插件（C3）。
+- [ ] Provider 的每个 `SearchResult` 都有 `target`。
+- [ ] `file_extensions` 小写、不带点。
+- [ ] 用 `ctx.theme()` 而不是自己缓存主题；`on_event` / `on_event_reply` 只实现一个。
+- [ ] 插件不自己维护 Surface 返回栈；`data_*` 的 `Unavailable` 已降级处理。
+- [ ] `OpenSurface` 只带 `surface_id` + `params`；目标 Surface 有 `render`；导航带 `plugin_id`。
+- [ ] 长任务检查 `ctx.cancellation` 并在取消时返回 `ActionError::Cancelled`。
+- [ ] 没有实现占位的 `Plugin::ui()`。
+- [ ] `native = true` 时已导出 `native_factories()`。
+- [ ] 新增 struct/field/fn 有中文注释；日志/异常用英文。
+- [ ] 改过 `plugins.toml` 已跑 `cargo xtask plugins sync`；未手改 `plugin-bridges/`。
+- [ ] `cargo check --workspace --all-targets` 零 warning；相关 crate 测试通过。
+
+## 常见失败对照
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| `NamespaceViolation` | 动作 id 没加 `<plugin_id>.` 前缀 | 改 id |
+| `NoActions` | `actions()` 返回空 | 至少给一个 Action |
+| `InvalidManifest` | 空 id/author、自依赖、重复依赖 | 按提示修正 |
+| `DuplicateSettingKey` / `SurfaceIdCollision` | 同插件内 key/id 重复 | 去重 |
+| 外部插件没生效 | 忘了 `cargo xtask plugins sync` | 重跑 sync |
+| 插件未出现在列表 | `enabled=false` 或 `plugins=[…]` 类型名错 | 检查配置 |
+| 搜索卡顿 | Provider/构造函数里做了 I/O | 移到 `activate` 或缓存 |
+| 主题不跟随 | 插件缓存了主题 | 每次调用期读 `ctx.theme()` |
+| `on_event_reply` 栈溢出 | 两个方法互相调用 | 只实现一个 |
+| `data_*` 返回 `Unavailable` | 宿主没注入存储（headless/测试） | 降级为「不持久化」，不要当致命错误 |
+| 原生 Surface 跨 IPC 空白 | 原生视图只支持进程内 | 改用数据驱动 `SurfaceContent` |
+| `UnknownSurface` | 动作开了没有 `render` 的 Surface | 为该 Surface 实现 `SurfaceHandler::render` |
+| `OpenSurface` 传 `content` 编译失败 | 已收窄为纯跳转请求 | 只传 `surface_id` + `params` |
+| 导航找错 Surface | `surface_id` 只在插件内唯一 | `SurfaceReply::Navigate` 必须带 `plugin_id` |
+
+## 参考实现
+
+`crates/flick-builtins/src/` 下：`symbol/mod.rs`（Emoji/符号：search_invocable + 数据驱动 Surface）、`apps.rs`（search_invocable+execution_event+附件）、`web_search.rs`（SearchProvider+NeedsInput）、`ocr.rs`（Capability+ClipboardImage）、`plugin_page.rs`（SurfaceHandler::render+ctx.catalog）。原生工厂：`crates/flick-builtins-gui/src/{plugin_page,symbol}.rs`。外部示例：`plugins/flick-plugin-clipboard/`、`plugins/flick-plugin-host_info/`（原生 GPUI Surface + `native_factories()` + 主题回调）。
