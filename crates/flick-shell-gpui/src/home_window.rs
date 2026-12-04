@@ -7,9 +7,12 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::{AppContext, Context, Entity, FocusHandle, IntoElement, Render, Subscription, Window};
-use flick_domain::{ActionId, ActionInput, ActionOutcome, HomeSnapshot, HomeTab, InvocationId, UiToHost};
+use flick_domain::{
+    ActionId, ActionInput, ActionOutcome, HomeSnapshot, HomeTab, InvocationId, UiToHost,
+    WindowControlStyle,
+};
 use crate::view::CloseHomeWindow;
-
+use crate::window_controls::WindowControlKind;
 use crate::home::{HOME_REFRESH_THROTTLE_MS, HomePage};
 
 /// 主页窗口默认宽度（逻辑像素）。
@@ -287,6 +290,9 @@ pub(crate) struct HomeWindowView {
     pub(crate) capturing_accelerator: Option<flick_domain::SettingKey>,
     /// 窗口焦点句柄。
     pub(crate) focus_handle: FocusHandle,
+    /// 窗口控制按钮风格；`Auto` 由 `window_controls::icon_set` 解析。
+    pub(crate) window_controls: WindowControlStyle,
+    pub(crate) control_hover: Option<WindowControlKind>,
 }
 
 impl HomeWindowView {
@@ -297,6 +303,7 @@ impl HomeWindowView {
         home_close_tx: tokio::sync::mpsc::UnboundedSender<()>,
         tab: HomeTab,
         theme: flick_domain::theme::ThemeSnapshot,
+        window_controls: WindowControlStyle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -313,6 +320,8 @@ impl HomeWindowView {
             needs_input: cx.new(|cx| InputState::new(window, cx)),
             _subscriptions: Vec::new(),
             capturing_accelerator: None,
+            window_controls,
+            control_hover: None,
             focus_handle,
         };
         this.dispatch_home(HomeEvent::Open(tab), window, cx);
@@ -372,6 +381,30 @@ impl HomeWindowView {
         self.metrics = metrics;
         crate::theme::apply_component_theme(&self.theme, Some(window), cx);
         cx.notify();
+    }
+
+    /// 设置变更广播：更新窗口控制按钮风格并重绘。
+    pub(crate) fn set_window_controls(
+        &mut self,
+        style: WindowControlStyle,
+        cx: &mut Context<Self>,
+    ) {
+        self.window_controls = style;
+        cx.notify();
+    }
+
+    /// 鼠标进入/离开某个窗口控制按钮时更新 hover 状态。
+    pub(crate) fn set_control_hover(
+        &mut self,
+        kind: WindowControlKind,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let next = hovered.then_some(kind);
+        if self.control_hover != next {
+            self.control_hover = next;
+            cx.notify();
+        }
     }
 }
 
