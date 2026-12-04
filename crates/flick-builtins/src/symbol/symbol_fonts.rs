@@ -22,6 +22,7 @@ pub static FAMILIES: &[&str] = &[
     "Noto Serif Tibetan",
     "Noto Serif Khmer",
     "Noto Sans Arabic",
+    "Noto Music",
 ];
 
 /// 连续码位区间 → 字体族下标（按起点升序，供二分查找）。
@@ -375,6 +376,7 @@ static RANGES: &[(u32, u32, usize)] = &[
     (0x13000, 0x1342F, 2),
     (0x1D100, 0x1D126, 5),
     (0x1D129, 0x1D1E8, 5),
+    (0x1D1E9, 0x1D1EA, 13),
     (0x1D400, 0x1D433, 3),
     (0x1D49C, 0x1D49C, 3),
     (0x1D49E, 0x1D49F, 3),
