@@ -13,7 +13,7 @@ async fn fake_host(
     // 使用与 daemon 相同的运行时与内置插件，让 demo 的路由/调用行为贴近真实。
     let runtime = Arc::new(ActionRuntime::new(
         Arc::new(flick_adapters_linux::host_info::collect_host_info()),
-        Arc::new(flick_domain::NoopPaths),
+        Arc::new(NoopPaths),
     ));
     // 内置插件注册失败只记录并跳过，不阻断 demo 启动。
     flick_builtins::register_builtin(&runtime).await;
@@ -40,7 +40,7 @@ async fn fake_host(
                 }
                 // 与协调器同构的两阶段：先出候选，再补执行项。
                 let items = runtime.route_input(&context).await;
-                let results: Vec<flick_domain::SearchResult> =
+                let results: Vec<SearchResult> =
                     items.iter().map(flick_search::project_route_item).collect();
                 let _ = host_tx.send(HostToUi::Routes {
                     generation,
@@ -48,7 +48,7 @@ async fn fake_host(
                 });
                 let execution_items = runtime.search_invoke(generation, action_input).await;
                 if !execution_items.is_empty() {
-                    let results: Vec<flick_domain::SearchResult> = execution_items
+                    let results: Vec<SearchResult> = execution_items
                         .iter()
                         .map(flick_search::project_route_item)
                         .collect();
@@ -70,12 +70,12 @@ async fn fake_host(
                             invocation_id,
                             action_id,
                             input,
-                            source: flick_domain::ActionSource::Ui,
+                            source: ActionSource::Ui,
                             deadline: Deadline::from_secs(30),
                         };
                         match runtime.invoke(request).await {
-                            flick_domain::InvokeOutcome::Completed(outcome) => outcome,
-                            flick_domain::InvokeOutcome::SurfaceOpened(open) => {
+                            InvokeOutcome::Completed(outcome) => outcome,
+                            InvokeOutcome::SurfaceOpened(open) => {
                                 let _ = host_tx.send(HostToUi::SurfaceOpened {
                                     from_session_id: None,
                                     surface_id: open.surface_id.clone(),
@@ -109,7 +109,7 @@ async fn fake_host(
                         parent_action_id,
                         &item_id,
                         event,
-                        flick_domain::ActionInput::none(),
+                        ActionInput::none(),
                     )
                     .await
                 {
@@ -125,13 +125,13 @@ async fn fake_host(
             }
             UiToHost::SurfaceEvent { session_id, kind } => {
                 match runtime.surface_event(session_id, kind).await {
-                    Ok(flick_domain::SurfaceReply::Content(content)) => {
+                    Ok(SurfaceReply::Content(content)) => {
                         let _ = host_tx.send(HostToUi::SurfaceUpdated {
                             session_id,
                             content,
                         });
                     }
-                    Ok(flick_domain::SurfaceReply::Navigate { .. }) => {}
+                    Ok(SurfaceReply::Navigate { .. }) => {}
                     Err(err) => {
                         let _ = host_tx.send(HostToUi::SurfaceFailed {
                             session_id,

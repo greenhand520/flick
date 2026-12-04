@@ -1,9 +1,5 @@
 use super::*;
-
-
-
-
-
+use crate::panel::input_capture::display_label;
 
 /// 把 gpui 的一次按键归一化成快捷键字符串；缺修饰键或归一化失败返回 `None`。
 ///
@@ -20,9 +16,9 @@ pub(super) fn render_attachment_chips(
         return None;
     }
     let row_height = if attachments.image.is_some() {
-        crate::app::ATTACHMENT_IMAGE_HEIGHT
+        ATTACHMENT_IMAGE_HEIGHT
     } else {
-        crate::app::ATTACHMENT_ROW_HEIGHT
+        ATTACHMENT_ROW_HEIGHT
     };
     let mut row = div()
         .w_full()
@@ -60,8 +56,8 @@ pub(super) const TILE_LAYER_GAP: f32 = 2.0;
 /// 方块内每层文字固定占用的高度。
 pub(super) const TILE_TEXT_LINE_HEIGHT: f32 = 14.0;
 
-/// 搜索框左侧放大镜图标（彩色 SVG，随二进制内嵌）。
-pub(super) const SEARCH_ICON: &[u8] = include_bytes!("../../assets/search.svg");
+/// 搜索框左侧放大镜图标（单色，渲染时按主题色蒙版染色）。
+pub(super) const SEARCH_ICON: &[u8] = include_bytes!("../../assets/search_icon.svg");
 
 /// 方块图标边长：把固定内边距、层间距和两行文字之外的剩余高度全部给图标，
 /// 使图标、两行文字与上下边框的间距都严格等于 [`TILE_INNER_PADDING`]。
@@ -73,16 +69,32 @@ pub(super) fn tile_icon_size(tile_size: f32) -> f32 {
 /// 渲染内联 SVG 字节；`Image::from_bytes` 会走 gpui 的 SVG 渲染器并保留颜色。
 pub(super) fn render_svg_image(bytes: &[u8], size: f32) -> AnyElement {
     let source = Arc::new(Image::from_bytes(ImageFormat::Svg, bytes.to_vec()));
-    gpui_kit::img(source)
+    img(source)
         .w(px(size))
         .h(px(size))
         .object_fit(ObjectFit::Contain)
         .into_any_element()
 }
 
+/// 渲染单色 SVG 图标：只取 SVG 的 alpha 通道做蒙版，再用 `text_color` 染色。
+///
+/// 与 [`render_svg_image`] 相对：后者保留 SVG 自带的 RGB（插件彩色图标），
+/// 这里丢弃 RGB，适合跟随主题变色的小图标（搜索放大镜等）。
+pub(super) fn render_svg_masked(
+    bytes: &'static [u8],
+    size: f32,
+    color: impl Into<Hsla>,
+) -> AnyElement {
+    svg()
+        .data(bytes)
+        .size(px(size))
+        .text_color(color)
+        .into_any_element()
+}
+
 /// 渲染磁盘位图文件，交给 gpui 图片缓存按路径加载。
 pub(super) fn render_raster_image(path: &Path, size: f32) -> AnyElement {
-    gpui_kit::img(path.to_path_buf())
+    img(path.to_path_buf())
         .w(px(size))
         .h(px(size))
         .object_fit(ObjectFit::Contain)
@@ -176,7 +188,6 @@ pub(super) const CHIP_BASE_WIDTH: f32 = 38.0;
 /// `+N` 角标的估算宽度。
 pub(super) const OVERFLOW_BADGE_WIDTH: f32 = 34.0;
 
-
 pub(super) fn estimated_label_width(label: &str) -> f32 {
     label
         .chars()
@@ -192,8 +203,7 @@ pub(super) fn visible_file_count(files: &[FileInput], available_width: f32) -> u
     let mut used = 0.0;
     let mut count = 0;
     for (index, file) in files.iter().enumerate() {
-        let width =
-            CHIP_BASE_WIDTH + estimated_label_width(&crate::input_capture::display_label(file));
+        let width = CHIP_BASE_WIDTH + estimated_label_width(&display_label(file));
         let gap = if count == 0 { 0.0 } else { CHIP_GAP };
         // 后面还有文件时预留一个 `+N` 角标的位置。
         let reserve = if index + 1 < files.len() {
@@ -227,7 +237,7 @@ pub(super) fn render_file_chip(file: &FileInput, ui: &theme::UiTheme) -> AnyElem
         .bg(col(ui.surface))
         .text_color(col(ui.text))
         .child(Icon::new(icon).small().text_color(col(ui.text_muted)))
-        .child(Label::new(crate::input_capture::display_label(file)))
+        .child(Label::new(display_label(file)))
         .into_any_element()
 }
 
@@ -257,7 +267,7 @@ pub(super) fn render_image_preview(image: &ImageData, ui: &theme::UiTheme) -> An
         .rounded(px(8.0))
         .overflow_hidden()
         .bg(col(ui.surface))
-        .child(gpui_kit::img(source).w_full().h_full())
+        .child(img(source).w_full().h_full())
         .into_any_element()
 }
 
@@ -331,4 +341,156 @@ pub(super) fn should_show_running_row(active: Option<flick_domain::InvocationId>
 pub(super) fn desired_placeholder(open: Option<&SurfaceOpen>) -> String {
     open.and_then(|o| o.search_placeholder.clone())
         .unwrap_or_else(|| "搜索".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub(crate) fn file(name: &str) -> FileInput {
+        FileInput {
+            uri: format!("file:///tmp/{name}"),
+            display_name: name.into(),
+            extension: name.rsplit_once('.').map(|(_, ext)| ext.to_string()),
+            is_dir: false,
+            mime: None,
+        }
+    }
+
+    #[test]
+    fn desired_placeholder_uses_opened_surface_or_default() {
+        assert_eq!(desired_placeholder(None::<&SurfaceOpen>), "搜索");
+        let open = SurfaceOpen {
+            surface_id: "s".into(),
+            session_id: flick_domain::SurfaceSessionId::new(),
+            content: flick_domain::SurfaceContent {
+                schema_version: flick_domain::SURFACE_SCHEMA_VERSION,
+                title: None,
+                body: Vec::new(),
+            },
+            needs_search: true,
+            plugin_id: None,
+            params: std::collections::BTreeMap::new(),
+            from_plugin_id: None,
+            from_surface_id: None,
+            search_placeholder: Some("找文件…".into()),
+        };
+        assert_eq!(desired_placeholder(Some(&open)), "找文件…");
+    }
+
+    #[test]
+    fn visible_file_count_shows_all_when_width_allows() {
+        let files = vec![file("a.txt"), file("b.txt"), file("c.txt")];
+        assert_eq!(visible_file_count(&files, 800.0), 3);
+    }
+
+    #[test]
+    fn visible_file_count_keeps_first_and_reports_overflow() {
+        let files = vec![
+            file("a-very-long-file-name.txt"),
+            file("b-very-long-file-name.txt"),
+            file("c-very-long-file-name.txt"),
+        ];
+        assert_eq!(visible_file_count(&files, 120.0), 1);
+    }
+
+    #[test]
+    fn estimated_label_width_treats_cjk_as_double_width() {
+        assert!(estimated_label_width("截图.png") > estimated_label_width("ab.png"));
+    }
+
+    #[test]
+    fn split_tile_title_keeps_short_name_on_one_line() {
+        assert_eq!(
+            split_tile_title("Firefox", 86.5),
+            ("Firefox".to_string(), String::new())
+        );
+    }
+
+    #[test]
+    fn split_tile_title_splits_long_name_on_first_space() {
+        assert_eq!(
+            split_tile_title("Visual Studio Code", 86.5),
+            ("Visual".to_string(), "Studio Code".to_string())
+        );
+    }
+
+    #[test]
+    fn split_tile_title_without_space_stays_on_first_line() {
+        assert_eq!(
+            split_tile_title("一个非常非常长的无空格标题", 40.0),
+            ("一个非常非常长的无空格标题".to_string(), String::new())
+        );
+    }
+
+    #[test]
+    fn tile_icon_size_leaves_equal_padding_and_layer_gaps() {
+        // 86.5 - 2*6(padding) - 2*2(layer gap) - 2*14(text) = 42.5
+        assert!((tile_icon_size(86.5) - 42.5).abs() < 0.001);
+        // 极端窄方块下图标不再继续压缩到不可见。
+        assert_eq!(tile_icon_size(56.0), 16.0);
+    }
+
+    #[test]
+    fn recent_tile_uses_action_title() {
+        let entry = flick_domain::RecentEntry {
+            action_id: flick_domain::ActionId::from_static("demo.a"),
+            title: "A".into(),
+            plugin_id: "demo".into(),
+            plugin_name: "Demo".into(),
+            plugin_icon: None,
+            used_at_secs: 0,
+        };
+        assert_eq!(recent_tile_title(&entry), "A");
+    }
+
+    #[test]
+    fn running_invocation_hides_result_rows() {
+        assert!(should_show_running_row(Some(
+            flick_domain::InvocationId::new()
+        )));
+        assert!(!should_show_running_row(None));
+    }
+
+    #[test]
+    fn raster_image_path_recognizes_common_bitmap_extensions() {
+        assert!(is_raster_image_path(Path::new("/tmp/firefox.PNG")));
+        assert!(is_raster_image_path(Path::new("/tmp/icon.jpeg")));
+        assert!(!is_raster_image_path(Path::new("/tmp/icon.svg")));
+        assert!(!is_raster_image_path(Path::new("/tmp/icon")));
+    }
+
+    #[test]
+    fn split_title_by_range_splits_middle() {
+        let split = split_title_by_range("系统信息面板", Some((2, 4)));
+        assert_eq!(
+            split,
+            Some(("系统".to_string(), "信息".to_string(), "面板".to_string()))
+        );
+    }
+
+    #[test]
+    fn split_title_by_range_handles_prefix_and_suffix() {
+        assert_eq!(
+            split_title_by_range("abc", Some((0, 1))),
+            Some((String::new(), "a".to_string(), "bc".to_string()))
+        );
+        assert_eq!(
+            split_title_by_range("abc", Some((2, 3))),
+            Some(("ab".to_string(), "c".to_string(), String::new()))
+        );
+    }
+
+    #[test]
+    fn split_title_by_range_rejects_invalid_ranges() {
+        assert_eq!(split_title_by_range("abc", None), None);
+        assert_eq!(split_title_by_range("abc", Some((1, 1))), None);
+        assert_eq!(split_title_by_range("abc", Some((2, 1))), None);
+        assert_eq!(split_title_by_range("abc", Some((0, 4))), None);
+        // 按字符而非字节切分：中文 2 个字符 = 6 字节，区间仍按字符计。
+        assert_eq!(
+            split_title_by_range("中文标题", Some((0, 2))),
+            Some((String::new(), "中文".to_string(), "标题".to_string()))
+        );
+    }
 }

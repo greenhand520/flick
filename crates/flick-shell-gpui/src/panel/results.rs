@@ -1,11 +1,13 @@
 use super::*;
+use crate::panel::search_layout::{
+    RECENT_SECTION_TITLE, ResultSection, SECTION_GAP, SECTION_HEADER_HEIGHT, grid_column_gap,
+    grid_tile_size, recent_tile_size, tile_columns,
+};
 
-impl AppView {
+impl PanelView {
     pub(crate) fn result_icon(&self, item: &flick_domain::SearchResult) -> Option<ResultIcon> {
         match item.icon.as_ref()? {
-            flick_domain::IconRef::Svg(text) => {
-                crate::app::plugin_icon_bytes(text).map(ResultIcon::Svg)
-            }
+            flick_domain::IconRef::Svg(text) => plugin_icon_bytes(text).map(ResultIcon::Svg),
             flick_domain::IconRef::Path(text) => {
                 // 先按路径判断位图：位图不能读成字符串，也不能交给 SVG 渲染。
                 if let Some(path) = resolve_icon_file_path(text)
@@ -13,7 +15,7 @@ impl AppView {
                 {
                     return Some(ResultIcon::Raster(path));
                 }
-                crate::app::plugin_icon_bytes(text).map(ResultIcon::Svg)
+                plugin_icon_bytes(text).map(ResultIcon::Svg)
             }
         }
     }
@@ -52,7 +54,7 @@ impl AppView {
     pub(crate) fn render_section_header(&self, title: &str, ui: &theme::UiTheme) -> AnyElement {
         div()
             .w_full()
-            .h(px(crate::search_layout::SECTION_HEADER_HEIGHT))
+            .h(px(SECTION_HEADER_HEIGHT))
             .flex()
             .items_center()
             .child(
@@ -65,14 +67,14 @@ impl AppView {
 
     pub(crate) fn render_result_grid(
         &self,
-        section: &crate::search_layout::ResultSection,
+        section: &ResultSection,
         ui: &theme::UiTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let anchor = section.positions.first().copied().unwrap_or(0);
-        let columns = crate::search_layout::tile_columns(&self.metrics);
-        let column_gap = crate::search_layout::grid_column_gap(&self.metrics, columns);
-        let tile_size = crate::search_layout::grid_tile_size(&self.metrics, columns);
+        let columns = tile_columns(&self.metrics);
+        let column_gap = grid_column_gap(&self.metrics, columns);
+        let tile_size = grid_tile_size(&self.metrics, columns);
         let entries: Vec<_> = section
             .items
             .iter()
@@ -105,7 +107,7 @@ impl AppView {
         ui: &theme::UiTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let selected = index == self.state.panel.selection.index;
+        let selected = index == self.app_state.panel.selection.index;
         let (bg, fg) = if selected {
             (ui.selected_bg, ui.selected_fg)
         } else {
@@ -135,16 +137,16 @@ impl AppView {
             .cursor_pointer()
             .hover(|style| style.bg(col(ui.hover_bg)))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if this.state.panel.selection.index != index {
-                    this.state.panel.selection.index =
-                        index.clamp(0, this.state.panel.selection.total.saturating_sub(1));
+                if this.app_state.panel.selection.index != index {
+                    this.app_state.panel.selection.index =
+                        index.clamp(0, this.app_state.panel.selection.total.saturating_sub(1));
                     cx.notify();
                 }
             }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
-                    this.state.panel.selection.index = index;
+                    this.app_state.panel.selection.index = index;
                     this.dispatch(UiEvent::Submitted, window, cx);
                     cx.stop_propagation();
                 }),
@@ -157,7 +159,7 @@ impl AppView {
 
     pub(crate) fn render_result_list(
         &self,
-        section: &crate::search_layout::ResultSection,
+        section: &ResultSection,
         ui: &theme::UiTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -181,7 +183,7 @@ impl AppView {
         ui: &theme::UiTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let selected = index == self.state.panel.selection.index;
+        let selected = index == self.app_state.panel.selection.index;
         let (bg, fg) = if selected {
             (ui.selected_bg, ui.selected_fg)
         } else {
@@ -202,16 +204,16 @@ impl AppView {
             .bg(col(bg))
             .text_color(col(fg))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if this.state.panel.selection.index != index {
-                    this.state.panel.selection.index =
-                        index.clamp(0, this.state.panel.selection.total.saturating_sub(1));
+                if this.app_state.panel.selection.index != index {
+                    this.app_state.panel.selection.index =
+                        index.clamp(0, this.app_state.panel.selection.total.saturating_sub(1));
                     cx.notify();
                 }
             }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
-                    this.state.panel.selection.index = index;
+                    this.app_state.panel.selection.index = index;
                     this.dispatch(UiEvent::Submitted, window, cx);
                     cx.stop_propagation();
                 }),
@@ -285,14 +287,14 @@ impl AppView {
         ui: &theme::UiTheme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !crate::app::recent_section_visible(
-            &self.state.panel,
-            self.state.show_recent,
-            &self.state.recent,
+        if !recent_section_visible(
+            &self.app_state.panel,
+            self.app_state.show_recent,
+            &self.app_state.recent,
         ) {
             return None;
         }
-        let size = crate::search_layout::recent_tile_size(&self.metrics);
+        let size = recent_tile_size(&self.metrics);
         let mut row = div()
             .id("flick-recent-row")
             .w_full()
@@ -306,7 +308,7 @@ impl AppView {
                 MouseButton::Left,
                 cx.listener(|_, _, _, cx| cx.stop_propagation()),
             );
-        for entry in &self.state.recent {
+        for entry in &self.app_state.recent {
             let title = recent_tile_title(entry);
             let name = if entry.plugin_name.is_empty() {
                 entry.plugin_id.clone()
@@ -317,7 +319,7 @@ impl AppView {
             let bytes = entry
                 .plugin_icon
                 .as_deref()
-                .and_then(|key| self.state.icon_cache.get(key).cloned().flatten());
+                .and_then(|key| self.app_state.icon_cache.get(key).cloned().flatten());
             let (first_line, second_line) = split_tile_title(&title, size);
             let icon_size = tile_icon_size(size);
             let icon = match bytes {
@@ -365,7 +367,7 @@ impl AppView {
                         cx.listener(move |this, _, _window, cx| {
                             // 点击方块直接执行对应的 Action。
                             let invocation_id = flick_domain::InvocationId::new();
-                            this.state.panel.active_invocation = Some(invocation_id);
+                            this.app_state.panel.active_invocation = Some(invocation_id);
                             let _ = this.host_tx.send(UiToHost::InvokeAction {
                                 invocation_id,
                                 action_id: action_id.clone(),
@@ -381,15 +383,15 @@ impl AppView {
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(crate::search_layout::SECTION_GAP))
+                .gap(px(SECTION_GAP))
                 .child(
                     div()
                         .w_full()
-                        .h(px(crate::search_layout::SECTION_HEADER_HEIGHT))
+                        .h(px(SECTION_HEADER_HEIGHT))
                         .flex()
                         .items_center()
                         .child(
-                            Label::new(crate::search_layout::RECENT_SECTION_TITLE)
+                            Label::new(RECENT_SECTION_TITLE)
                                 .text_size(px(11.0))
                                 .text_color(col(ui.text_muted)),
                         ),

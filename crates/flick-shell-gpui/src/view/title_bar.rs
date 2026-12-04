@@ -229,7 +229,7 @@ impl TitleBar {
                         .bg(col(ui.input_bg))
                         .text_color(col(ui.text))
                         .cleanable(true)
-                        .with_size(gpui_kit::component::Size::Large)
+                        .with_size(component::Size::Large)
                         .w_full()
                         .px(px(metrics.padding_h)),
                 )
@@ -313,7 +313,7 @@ fn control_button<V: 'static>(
             .h(px(24.0))
             .into_any_element(),
         None => Icon::new(fallback)
-            .with_size(gpui_kit::component::Size::Size(px(16.0)))
+            .with_size(component::Size::Size(px(16.0)))
             .into_any_element(),
     };
     let base = div()
@@ -357,11 +357,11 @@ fn control_button<V: 'static>(
 
 /// 渲染内联 SVG 字节；`Image::from_bytes` 走 gpui 的 SVG 渲染器并保留颜色。
 fn render_svg(bytes: &[u8], size: f32) -> AnyElement {
-    let source = Arc::new(Image::from_bytes(gpui::ImageFormat::Svg, bytes.to_vec()));
+    let source = Arc::new(Image::from_bytes(ImageFormat::Svg, bytes.to_vec()));
     img(source)
         .w(px(size))
         .h(px(size))
-        .object_fit(gpui::ObjectFit::Contain)
+        .object_fit(ObjectFit::Contain)
         .into_any_element()
 }
 
