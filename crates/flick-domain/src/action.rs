@@ -377,6 +377,13 @@ impl PluginContext {
             .ok_or(crate::plugin_data::PluginDataError::Unavailable)
     }
 
+    /// 宿主能力：用系统默认浏览器打开外部链接。
+    ///
+    /// 仅允许 `http://`、`https://`、`mailto:`，其余协议直接返回错误。
+    pub fn open_url(&self, url: &str) -> Result<(), String> {
+        crate::platform::open_url(url)
+    }
+
     /// 读取插件目录快照；宿主未注入时为 `None`。
     pub fn catalog(&self) -> Option<&dyn crate::catalog::PluginCatalog> {
         self.catalog.as_deref()

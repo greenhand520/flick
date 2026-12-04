@@ -766,7 +766,7 @@ impl Render for SymbolView {
                     .hover(|s| s.text_color(col(p.accent)))
                     .child("特殊符号来源 lddgo 更多符号点击访问 https://www.lddgo.net/common/symbol#punctuationSymbols")
                     .on_mouse_down(MouseButton::Left, |_ev, _window, _cx| {
-                        let _ = flick_builtins::url::open_external(
+                        let _ = flick_domain::open_url(
                             "https://www.lddgo.net/common/symbol#punctuationSymbols",
                         );
                     }),

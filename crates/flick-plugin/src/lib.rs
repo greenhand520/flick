@@ -26,6 +26,7 @@ pub use flick_domain::{
     Architecture, Category, DependencyRequirement, ExecutionEventKind, ExecutionMode, InputType,
     OperatingSystem, PluginContext, PluginDependency, PluginKind, PluginManifest, PluginPaths,
     SearchProvider,
+    open_url,
     SettingDecl, SettingKind, SurfaceContent, SurfaceEventKind, SurfaceKind, SurfacePlacement,
     SurfaceSessionId, UiSurfaceDecl,
 };

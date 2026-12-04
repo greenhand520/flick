@@ -7,7 +7,6 @@ pub mod apps;
 pub mod ocr;
 pub mod plugin_page;
 pub mod symbol;
-pub mod url;
 pub mod web_search;
 
 use crate::apps::AppsPlugin;
