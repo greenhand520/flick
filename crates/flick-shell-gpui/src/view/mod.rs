@@ -31,7 +31,7 @@ use tokio::sync::mpsc;
 
 use crate::app::{AppState, DEBOUNCE_MILLIS, DetachPayload, Effect, UiEvent};
 use crate::clipboard_watch::ClipboardWatch;
-use crate::theme::{self, CARD_RADIUS, Metrics};
+use crate::theme::{self, Metrics};
 
 actions!(
     flick_shell,

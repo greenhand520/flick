@@ -8,7 +8,7 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::*;
 use crate::theme::{self};
-use crate::view::widgets::home_card;
+use crate::home::widgets::home_card;
 use flick_ui::render::col;
 
 impl HomeWindowView {
