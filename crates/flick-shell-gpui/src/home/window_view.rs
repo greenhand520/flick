@@ -20,28 +20,28 @@ impl HomeWindowView {
         cx: &mut Context<HomeWindowView>,
     ) -> AnyElement {
         // 标题栏：左侧「主页」，右侧窗口控制按钮；空白处拖动窗口。
-        let mut titlebar = div()
+        let mut title_bar = div()
             .id("flick-home-titlebar")
             .h(px(crate::detached::DETACHED_TITLEBAR_HEIGHT))
             .w_full()
             .flex()
             .items_center()
             .gap(px(12.0))
-            .pr(px(24.0))
+            .pr(px(HOME_PADDING))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move());
-        titlebar = titlebar.child(
+        title_bar = title_bar.child(
             div()
                 .id("flick-home-title")
                 .h(px(crate::detached::DETACHED_TITLEBAR_HEIGHT))
                 .flex()
                 .items_center()
                 .max_w(px(160.0))
-                .pl(px(24.0))
+                .pl(px(HOME_PADDING))
                 .flex_none()
                 .truncate()
                 .child(Label::new("主页").text_size(px(16.0))),
         );
-        titlebar = titlebar.child(div().flex_1());
+        title_bar = title_bar.child(div().flex_1());
         let icon_set = window_controls::icon_set(self.window_controls, self.theme.mode.into());
         let hovered_kind = self.control_hover;
         macro_rules! button {
@@ -49,8 +49,7 @@ impl HomeWindowView {
                 let kind: WindowControlKind = $kind;
                 let fallback: IconName = $fallback;
                 let hovered = hovered_kind == Some(kind);
-                // 关闭图标按文字字号 16px 设置；其余按钮沿用 20px。
-                // let icon_size = if kind == WindowControlKind::Close { 16.0 } else { 20.0 };
+                // 图标大小和svg文件中定义的一样
                 let icon_size = 24.0;
                 let icon = match icon_set {
                     Some(set) => img(set.image(kind, hovered))
@@ -58,7 +57,8 @@ impl HomeWindowView {
                         .h(px(icon_size))
                         .into_any_element(),
                     None => Icon::new(fallback)
-                        .with_size(gpui_kit::component::Size::Size(px(icon_size)))
+                    // 默认的gpui图标也使用24会显得太大
+                        .with_size(gpui_kit::component::Size::Size(px(16.0)))
                         .into_any_element(),
                 };
                 let base = div()
@@ -69,7 +69,7 @@ impl HomeWindowView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(6.0))
+                    // .rounded(px(6.0))
                     .cursor_pointer();
                 // 自定义 SVG 自带 hover 图案，只有 gpui 内置图标才叠加背景 hover。
                 let base = if icon_set.is_some() {
@@ -82,7 +82,7 @@ impl HomeWindowView {
                 }))
             }};
         }
-        titlebar = titlebar
+        title_bar = title_bar
             .child(
                 button!(
                     "flick-home-minimize",
@@ -111,7 +111,7 @@ impl HomeWindowView {
                     }),
                 ),
             );
-        titlebar = titlebar.child(
+        title_bar = title_bar.child(
             button!(
                 "flick-home-close",
                 WindowControlKind::Close,
@@ -137,7 +137,7 @@ impl HomeWindowView {
             .track_focus(&self.focus_handle)
             .key_context("FlickHomeWindow")
             .on_action(cx.listener(Self::on_close_home))
-            .child(titlebar);
+            .child(title_bar);
 
         // 内容区：标题栏下方，保留原有内边距与间距。
         let mut content = div()
@@ -145,7 +145,7 @@ impl HomeWindowView {
             .w_full()
             .flex_1()
             .min_h(px(0.0))
-            .p(px(HOME_PADDING))
+            // .p(px(HOME_PADDING))
             .pt(px(0.0))
             .flex()
             .flex_col()
@@ -249,7 +249,7 @@ impl HomeWindowView {
                     .child(
                         Input::new(&needs_input)
                             .w_full()
-                            .with_size(gpui_kit::component::Size::Large),
+                            .with_size(component::Size::Large),
                     )
                     .child(
                         Button::new("flick-home-needs-input-submit")

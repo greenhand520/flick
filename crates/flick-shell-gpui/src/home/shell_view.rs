@@ -47,7 +47,7 @@ impl HomeWindowView {
             .flex_none()
             .flex()
             .flex_col()
-            .gap(px(2.0));
+            .gap(px(4.0));
         for (index, page) in HomeTab::all().into_iter().enumerate() {
             let selected = self.state.page == page;
             let (bg, fg) = if selected {
@@ -59,7 +59,7 @@ impl HomeWindowView {
                 .id(("flick-home-nav-row", index))
                 .h(px(HOME_NAV_ROW_HEIGHT))
                 .w_full()
-                .px(px(10.0))
+                .px(px(20.0))
                 .flex()
                 .items_center()
                 .gap(px(8.0))
@@ -67,7 +67,7 @@ impl HomeWindowView {
                 .cursor_pointer()
                 .bg(col(bg))
                 .text_color(col(fg))
-                .child(Icon::new(page.icon()).with_size(gpui_kit::component::Size::Small))
+                .child(Icon::new(page.icon()).with_size(component::Size::Small))
                 .child(Label::new(page.title()))
                 .on_mouse_down(
                     MouseButton::Left,
