@@ -19,13 +19,14 @@ use flick_ui::style::{SurfaceStyle, estimate_height};
 use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{Icon, IconName};
+
 use gpui_kit::*;
 use tokio::sync::mpsc;
 
 use crate::theme;
+use crate::view::title_bar::{SearchSlot, TitleBar, TitleBarActions, TitleIcon};
 use super::{CloseDetached, collect_inputs};
-use crate::window_controls::{self, WindowControlKind};
+use crate::window_controls;
 
 /// 独立窗口逻辑宽度（与搜索面板一致，统一取 `theme::PANEL_WIDTH`）。
 pub const DETACHED_WIDTH: f32 = theme::PANEL_WIDTH;
@@ -142,7 +143,6 @@ pub struct DetachedSurfaceView {
     /// 窗口控制按钮风格；`Auto` 由 `window_controls::icon_set` 解析。
     window_controls: WindowControlStyle,
     /// 当前鼠标悬停的按钮；用于切换 hover SVG。
-    control_hover: Option<WindowControlKind>,
     /// 宿主主题快照；原生 Surface 首次创建与主题切换时读取。
     pub surface_theme: flick_domain::ThemeMode,
     /// 插件原生 Surface；存在时优先于声明式内容渲染。
@@ -271,7 +271,6 @@ impl DetachedSurfaceView {
             params,
             theme,
             window_controls,
-            control_hover: None,
             surface_theme,
             native,
             focus,
@@ -382,20 +381,6 @@ impl DetachedSurfaceView {
         cx.notify();
     }
 
-    /// 鼠标进入/离开某个窗口控制按钮时更新 hover 状态。
-    pub(crate) fn set_control_hover(
-        &mut self,
-        kind: WindowControlKind,
-        hovered: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let next = hovered.then_some(kind);
-        if self.control_hover != next {
-            self.control_hover = next;
-            cx.notify();
-        }
-    }
-
     fn on_close(&mut self, _: &CloseDetached, window: &mut Window, _cx: &mut Context<Self>) {
         // 先告知宿主会话已关闭（会话生命周期由运行时负责），
         // 再交给应用级泵在窗口更新帧之外销毁，避免 "window not found"。
@@ -407,36 +392,9 @@ impl DetachedSurfaceView {
 }
 
 impl Render for DetachedSurfaceView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (ui, metrics) = theme::resolve(&self.theme);
         let style = surface_style(&self.theme);
-
-        // 搜索行（仅插件声明 needs_search 时）。
-        let search_row = if self.needs_search {
-            self.search_input.clone().map(|input| {
-                div()
-                    .w_full()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                    )
-                    .child(
-                        Input::new(&input)
-                            .appearance(false)
-                            .rounded(px(metrics.radius_input))
-                            .border_1()
-                            .border_color(col(ui.input_border))
-                            .bg(col(ui.input_bg))
-                            .text_color(col(ui.text))
-                            .cleanable(true)
-                            .with_size(component::Size::Large)
-                            .w_full()
-                            .px(px(metrics.padding_h)),
-                    )
-            })
-        } else {
-            None
-        };
 
         let error_row = self.error.clone().map(|message| {
             div()
@@ -464,7 +422,7 @@ impl Render for DetachedSurfaceView {
                     Input::new(entity)
                         .appearance(false)
                         .cleanable(true)
-                        .with_size(gpui_kit::component::Size::Large)
+                        .with_size(component::Size::Large)
                         .w_full()
                         .into_any_element()
                 })
@@ -473,153 +431,36 @@ impl Render for DetachedSurfaceView {
                 .into_any_element()
         };
 
-        // 常驻顶栏。
+        // 常驻顶栏：图标（插件 SVG / 插件名）+ 可选搜索框 + 窗口控制。
         let title_bar_h = if self.needs_search {
             crate::PANEL_INPUT_HEIGHT
         } else {
             DETACHED_TITLEBAR_HEIGHT
         };
-        let mut titlebar = div()
-            .id("flick-detached-titlebar")
-            .h(px(title_bar_h))
-            .w_full()
-            .flex()
-            .items_center()
-            // 标题块与按钮统一 4px 间距；中间占位自动吸收剩余宽度。
-            .gap(px(4.0))
-            // 与插件卡片内部留白对齐：面板左右 16px + 标题块左外边距 12px，
-            // 让文字贴近组件左缘的同时不过分靠近窗口边框，并自然靠近右侧叉。
-            .pl(px(12.0))
-            // 卡片空白处拖动整个窗口；子控件各自 stop_propagation。
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move());
-
-        let plugin_name = self.params.get("__flick.plugin_name").cloned();
         let plugin_icon = self.params.get("__flick.plugin_icon").cloned();
-        let leading = if let Some(bytes) = plugin_icon
+        let plugin_name = self.params.get("__flick.plugin_name").cloned();
+        let icon = plugin_icon
             .as_deref()
             .and_then(crate::app::plugin_icon_bytes)
-        {
-            div()
-                .id("flick-detached-plugin-icon")
-                .w(px(28.0))
-                .h(px(28.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(Icon::new(IconName::Search).data(bytes.as_ref()))
-                .into_any_element()
-        } else {
-            div()
-                .id("flick-detached-plugin-name")
-                // 文字块占满标题栏高度并垂直居中，避免随标题栏高度变化而上浮。
-                .h(px(title_bar_h))
-                .flex()
-                .items_center()
-                .max_w(px(160.0))
-                .flex_none()
-                .truncate()
-                .child(
-                    Label::new(plugin_name.clone().unwrap_or_default())
-                        // 与搜索输入框的 Large 字号保持一致。
-                        .text_size(px(16.0)),
-                )
-                .into_any_element()
+            .map(TitleIcon::plugin);
+        let search = match (&self.search_input, self.needs_search) {
+            (Some(input), true) => SearchSlot::Input(input.clone()),
+            _ => SearchSlot::None,
         };
-        titlebar = titlebar.child(leading);
-        if let Some(row) = search_row {
-            titlebar = titlebar.child(div().flex_1().child(row));
-        } else {
-            titlebar = titlebar.child(div().flex_1());
-        }
-        let icon_set = window_controls::icon_set(self.window_controls, self.theme.mode.into());
-        let hovered_kind = self.control_hover;
-        macro_rules! button {
-            ($id:literal, $kind:expr, $fallback:expr) => {{
-                let kind: WindowControlKind = $kind;
-                let fallback: IconName = $fallback;
-                let hovered = hovered_kind == Some(kind);
-                // 关闭图标按文字字号 16px 设置；其余按钮沿用 20px。
-                let icon_size = if kind == WindowControlKind::Close { 16.0 } else { 20.0 };
-                let icon = match icon_set {
-                    Some(set) => img(set.image(kind, hovered))
-                        .w(px(icon_size))
-                        .h(px(icon_size))
-                        .into_any_element(),
-                    None => Icon::new(fallback)
-                        .with_size(gpui_kit::component::Size::Size(px(icon_size)))
-                        .into_any_element(),
-                };
-                let base = div()
-                    .id($id)
-                    .w(px(28.0))
-                    .h(px(28.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.0))
-                    .cursor_pointer();
-                // 自定义 SVG 自带 hover 图案，只有 gpui 内置图标才叠加背景 hover。
-                let base = if icon_set.is_some() {
-                    base
-                } else {
-                    base.hover(|style| style.bg(col(ui.hover_bg)))
-                };
-                base.child(icon).on_hover(cx.listener(move |this, hovered, _, cx| {
-                    this.set_control_hover(kind, *hovered, cx);
-                }))
-            }};
-        }
-        // 三个按钮各自用 `cx.listener` 捕获需要的窗口/通道，避免把 `self` 塞进
-        // `fn(&mut Window)` 函数指针。
-        titlebar = titlebar
-            .child(
-                button!(
-                    "flick-detached-minimize",
-                    WindowControlKind::Minimize,
-                    IconName::WindowMinimize
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_, _, window, cx| {
-                        cx.stop_propagation();
-                        window.minimize_window();
-                    }),
-                ),
-            )
-            .child(
-                button!(
-                    "flick-detached-zoom",
-                    WindowControlKind::Maximize,
-                    IconName::WindowMaximize
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_, _, window, cx| {
-                        cx.stop_propagation();
-                        window.zoom_window();
-                    }),
-                ),
-            );
         let close_tx = self.close_tx.clone();
         let surface_tx = self.surface_tx.clone();
         let session_id = self.session_id;
-        titlebar = titlebar.child(
-            button!(
-                "flick-detached-close",
-                WindowControlKind::Close,
-                IconName::WindowClose
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |_, _, window, cx| {
-                    cx.stop_propagation();
-                    let _ = surface_tx.send(UiToHost::SurfaceClosed { session_id });
-                    let _ = close_tx.send(window.window_handle());
-                }),
-            ),
-        );
+        // 关闭先告知宿主会话已结束，再请求泵在窗口更新帧之外销毁窗口。
+        let actions = TitleBarActions::new(move |_: &mut Self, window: &mut Window, _| {
+            let _ = surface_tx.send(UiToHost::SurfaceClosed { session_id });
+            let _ = close_tx.send(window.window_handle());
+        });
+        let icon_set = window_controls::icon_set(self.window_controls, self.theme.mode.into());
+        let title_bar = TitleBar::new("flick-detached-titlebar", title_bar_h)
+            .icon(icon)
+            .title(plugin_name.unwrap_or_default())
+            .search(search)
+            .render(window, actions, icon_set, &ui, &metrics, cx);
 
         let mut panel = div()
             .id("flick-detached-panel")
@@ -643,7 +484,7 @@ impl Render for DetachedSurfaceView {
             .on_mouse_down(MouseButton::Left, |_ev, window, _cx| {
                 window.start_window_move()
             })
-            .child(titlebar);
+            .child(title_bar);
         if let Some(row) = error_row {
             panel = panel.child(row);
         }

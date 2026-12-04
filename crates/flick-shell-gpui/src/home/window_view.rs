@@ -1,16 +1,14 @@
-//! 主页窗口根：自绘标题栏（「主页」+ 最小化/最大化/关闭）+ 错误/通知/补参。
-use crate::home::view::HomeWindowView;
-use crate::home::page::HOME_PADDING;
-use crate::home::HomeEvent;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::button::ButtonVariants;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{Icon, IconName, Sizable};
+use gpui_kit::component::Sizable;
 use gpui_kit::*;
-use crate::theme::{self, BUTTON_RADIUS};
-use crate::window_controls::{self, WindowControlKind};
 use flick_ui::render::col;
+use super::HomeEvent;
+use super::view::HomeWindowView;
+use crate::theme::{self, BUTTON_RADIUS};
+use crate::view::title_bar::{TitleBar, TitleBarActions};
+use crate::window_controls;
 
 impl HomeWindowView {
     pub(crate) fn render_home_window_root(
@@ -19,112 +17,15 @@ impl HomeWindowView {
         ui: &theme::UiTheme,
         cx: &mut Context<HomeWindowView>,
     ) -> AnyElement {
-        // 标题栏：左侧「主页」，右侧窗口控制按钮；空白处拖动窗口。
-        let mut title_bar = div()
-            .id("flick-home-titlebar")
-            .h(px(crate::detached::DETACHED_TITLEBAR_HEIGHT))
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(12.0))
-            .pr(px(HOME_PADDING))
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move());
-        title_bar = title_bar.child(
-            div()
-                .id("flick-home-title")
-                .h(px(crate::detached::DETACHED_TITLEBAR_HEIGHT))
-                .flex()
-                .items_center()
-                .max_w(px(160.0))
-                .pl(px(HOME_PADDING))
-                .flex_none()
-                .truncate()
-                .child(Label::new("主页").text_size(px(16.0))),
-        );
-        title_bar = title_bar.child(div().flex_1());
+        // 标题栏：默认文字图标 + 「主页」 + 窗口控制；搜索入口暂时隐藏。
         let icon_set = window_controls::icon_set(self.window_controls, self.theme.mode.into());
-        let hovered_kind = self.control_hover;
-        macro_rules! button {
-            ($id:literal, $kind:expr, $fallback:expr) => {{
-                let kind: WindowControlKind = $kind;
-                let fallback: IconName = $fallback;
-                let hovered = hovered_kind == Some(kind);
-                // 图标大小和svg文件中定义的一样
-                let icon_size = 24.0;
-                let icon = match icon_set {
-                    Some(set) => img(set.image(kind, hovered))
-                        .w(px(icon_size))
-                        .h(px(icon_size))
-                        .into_any_element(),
-                    None => Icon::new(fallback)
-                    // 默认的gpui图标也使用24会显得太大
-                        .with_size(gpui_kit::component::Size::Size(px(16.0)))
-                        .into_any_element(),
-                };
-                let base = div()
-                    .id($id)
-                    .w(px(icon_size))
-                    .h(px(icon_size))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    // .rounded(px(6.0))
-                    .cursor_pointer();
-                // 自定义 SVG 自带 hover 图案，只有 gpui 内置图标才叠加背景 hover。
-                let base = if icon_set.is_some() {
-                    base
-                } else {
-                    base.hover(|style| style.bg(col(ui.hover_bg)))
-                };
-                base.child(icon).on_hover(cx.listener(move |this, hovered, _, cx| {
-                    this.set_control_hover(kind, *hovered, cx);
-                }))
-            }};
-        }
-        title_bar = title_bar
-            .child(
-                button!(
-                    "flick-home-minimize",
-                    WindowControlKind::Minimize,
-                    IconName::WindowMinimize
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_, _, window, cx| {
-                        cx.stop_propagation();
-                        window.minimize_window();
-                    }),
-                ),
-            )
-            .child(
-                button!(
-                    "flick-home-zoom",
-                    WindowControlKind::Maximize,
-                    IconName::WindowMaximize
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_, _, window, cx| {
-                        cx.stop_propagation();
-                        window.zoom_window();
-                    }),
-                ),
-            );
-        title_bar = title_bar.child(
-            button!(
-                "flick-home-close",
-                WindowControlKind::Close,
-                IconName::WindowClose
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _window, cx| {
-                    cx.stop_propagation();
-                    let _ = this.home_close_tx.send(());
-                }),
-            ),
-        );
+        // 关闭交给泵销毁窗口；最小化/最大化沿用 gpui 默认行为。
+        let actions = TitleBarActions::new(|this: &mut Self, _: &mut Window, _: &mut Context<Self>| {
+            let _ = this.home_close_tx.send(());
+        });
+        let title_bar = TitleBar::new("flick-home-titlebar", crate::detached::DETACHED_TITLEBAR_HEIGHT)
+            .title("主页")
+            .render(window, actions, icon_set, ui, &self.metrics, cx);
 
         let root = div()
             .id("flick-home-window-root")
