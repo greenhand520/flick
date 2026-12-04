@@ -1,7 +1,7 @@
 //! 主页窗口专用控件与纯函数（搜索面板不共用）。
 //!
 //! 设置页与概览页的卡片、图例、设置值转换都只服务主页窗口，因此与
-//! [`crate::view::widgets`]（面板/Surface 共用控件）分开维护。
+//! [`crate::panel::widgets`]（面板/Surface 共用控件）分开维护。
 use gpui_kit::component::label::Label;
 use gpui_kit::*;
 

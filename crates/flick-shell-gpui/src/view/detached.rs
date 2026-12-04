@@ -22,10 +22,11 @@ use gpui_kit::component::label::Label;
 
 use gpui_kit::*;
 use tokio::sync::mpsc;
-
+use crate::panel::plugin_icon_bytes;
 use crate::theme;
 use crate::view::title_bar::{SearchSlot, TitleBar, TitleBarActions, TitleIcon};
-use super::{CloseDetached, collect_inputs};
+use super::CloseDetached;
+use crate::panel::collect_inputs;
 use crate::window_controls;
 
 /// 独立窗口逻辑宽度（与搜索面板一致，统一取 `theme::PANEL_WIDTH`）。
@@ -441,7 +442,7 @@ impl Render for DetachedSurfaceView {
         let plugin_name = self.params.get("__flick.plugin_name").cloned();
         let icon = plugin_icon
             .as_deref()
-            .and_then(crate::app::plugin_icon_bytes)
+            .and_then(plugin_icon_bytes)
             .map(TitleIcon::plugin);
         let search = match (&self.search_input, self.needs_search) {
             (Some(input), true) => SearchSlot::Input(input.clone()),
@@ -544,10 +545,11 @@ mod tests {
     use flick_domain::{SURFACE_SCHEMA_VERSION, SurfaceContent, SurfaceNode};
     use flick_ui::style::SurfaceStyle;
     use flick_ui::style::estimate_height;
+    use crate::panel::DetachPayload;
 
     #[test]
     fn detached_payload_round_trip_keeps_surface_id() {
-        let payload = crate::app::DetachPayload {
+        let payload = DetachPayload {
             session_id: None,
             content: SurfaceContent {
                 schema_version: SURFACE_SCHEMA_VERSION,

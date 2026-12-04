@@ -1,26 +1,25 @@
 //! `flick-shell-gpui` — 基于 gpui-kit 的 Flick 搜索面板外壳。
 
-pub mod app;
-pub(crate) mod clipboard_watch;
 pub mod detached {
     //! 兼容路径：`DetachedSurfaceView` 已移至 `view::detached`。
     pub use crate::view::detached::*;
 }
 pub mod home;
-pub(crate) mod input_capture;
-pub mod search_layout;
+pub mod panel;
 pub mod theme;
 pub mod view;
 pub(crate) mod window_controls;
 
-pub use app::{AppState, Effect, UiEvent, desired_size};
-pub use view::detached::DetachedSurfaceView;
 pub use flick_application::presenter::{PanelAction, PanelEvent, PanelState, SelectionState};
+pub use panel::PanelView;
+pub use panel::{AppState, Effect, UiEvent, desired_size};
 pub use theme::{Metrics, ThemeMode, UiTheme};
-pub use view::AppView;
+pub use view::detached::DetachedSurfaceView;
 
-use crate::app::DetachPayload;
-use flick_domain::{HomeTab, HostToUi, InvocationId, SurfaceSessionId, UiToHost, WindowControlStyle};
+use crate::panel::{DetachPayload, clipboard_watch};
+use flick_domain::{
+    HomeTab, HostToUi, InvocationId, SurfaceSessionId, UiToHost, WindowControlStyle,
+};
 use gpui_kit::layer_shell::{
     Anchor, KeyboardInteractivity, Layer, LayerShellNotSupportedError, LayerShellOptions,
 };
@@ -46,7 +45,7 @@ static LAYER_SHELL_WARNED: std::sync::atomic::AtomicBool =
 fn dispatch_panel_event(cx: &mut AsyncApp, handle: AnyWindowHandle, ev: HostToUi) {
     let _ = cx.update(|app| {
         let _ = handle.update(app, |anyview, window, app2| {
-            if let Ok(view) = anyview.downcast::<AppView>() {
+            if let Ok(view) = anyview.downcast::<PanelView>() {
                 view.update(app2, |v, cx2| v.on_host(ev, window, cx2));
             }
         });
@@ -56,11 +55,11 @@ fn dispatch_panel_event(cx: &mut AsyncApp, handle: AnyWindowHandle, ev: HostToUi
 pub(crate) fn dispatch_home_event(
     cx: &mut AsyncApp,
     handle: AnyWindowHandle,
-    event: crate::home::HomeEvent,
+    event: home::HomeEvent,
 ) {
     let _ = cx.update(|app| {
         let _ = handle.update(app, |anyview, window, app2| {
-            if let Ok(view) = anyview.downcast::<crate::home::HomeWindowView>() {
+            if let Ok(view) = anyview.downcast::<home::HomeWindowView>() {
                 view.update(app2, |v, cx2| v.dispatch_home(event, window, cx2));
             }
         });
@@ -92,8 +91,8 @@ pub(crate) fn home_window_options(bounds: Bounds<Pixels>) -> WindowOptions {
         focus: true,
         app_id: Some(flick_domain::APP_ID.into()),
         window_min_size: Some(size(
-            px(crate::home::HOME_WINDOW_MIN_WIDTH),
-            px(crate::home::HOME_WINDOW_MIN_HEIGHT),
+            px(home::HOME_WINDOW_MIN_WIDTH),
+            px(home::HOME_WINDOW_MIN_HEIGHT),
         )),
         ..Default::default()
     }
@@ -145,19 +144,20 @@ pub(crate) fn ensure_home_window(
     theme: flick_domain::theme::ThemeSnapshot,
 ) {
     if let Some(h) = *home {
-        let alive = h.update(app, |_, window, _| {
-            window.activate_window();
-        })
-        .is_ok();
+        let alive = h
+            .update(app, |_, window, _| {
+                window.activate_window();
+            })
+            .is_ok();
         if !alive {
             *home = None;
         } else {
             let _ = h.update(app, |anyview, _window, _app2| {
-                if let Ok(view) = anyview.downcast::<crate::home::HomeWindowView>() {
+                if let Ok(view) = anyview.downcast::<home::HomeWindowView>() {
                     view.update(_app2, |_v, cx| {
                         // 页签相同：HomeWindowState::update 对 Open 同页是 no-op。
                         let _ = cx;
-                        _v.dispatch_home(crate::home::HomeEvent::Open(tab), _window, cx);
+                        _v.dispatch_home(home::HomeEvent::Open(tab), _window, cx);
                     });
                 }
             });
@@ -175,11 +175,9 @@ pub(crate) fn ensure_home_window(
             .primary_display()
             .or_else(|| app.displays().into_iter().next())
             .map(|display| display.bounds())
-            .unwrap_or_else(|| {
-                Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(800.0)))
-            }),
+            .unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(800.0)))),
     };
-    let (x, y, w, hgt) = crate::home::home_window_bounds((
+    let (x, y, w, hgt) = home::home_window_bounds((
         f32::from(bounds.origin.x),
         f32::from(bounds.origin.y),
         f32::from(bounds.size.width),
@@ -201,7 +199,7 @@ pub(crate) fn ensure_home_window(
     let result = app.open_window(options, move |window, cx| {
         window.set_window_title("主页");
         cx.new(|cx| {
-            crate::home::HomeWindowView::new(
+            home::HomeWindowView::new(
                 host_tx1,
                 home_active_tx1,
                 home_close_tx,
@@ -224,10 +222,7 @@ pub(crate) fn ensure_home_window(
 }
 
 /// 打开主页窗口时隐藏搜索面板（不销毁独立 Surface 窗口）。
-pub(crate) fn hide_panel_if_open(
-    cx: &mut AsyncApp,
-    handle: &mut Option<AnyWindowHandle>,
-) {
+pub(crate) fn hide_panel_if_open(cx: &mut AsyncApp, handle: &mut Option<AnyWindowHandle>) {
     if let Some(h) = handle.take() {
         close_window(cx, h);
     }
@@ -389,7 +384,7 @@ fn show_search_panel(
             let _ = h.update(app, |anyview, window, app2| {
                 // 新窗口映射后请求激活并聚焦输入框。
                 window.activate_window();
-                if let Ok(view) = anyview.downcast::<AppView>() {
+                if let Ok(view) = anyview.downcast::<PanelView>() {
                     view.update(app2, |v, cx2| {
                         v.on_host(
                             HostToUi::ShowSearchPanel {
@@ -477,7 +472,7 @@ fn open_panel_window(
     let config1 = config.clone();
     let result = app.open_window(options, move |window, cx| {
         cx.new(|cx| {
-            AppView::new(
+            PanelView::new(
                 host_tx1,
                 hide_tx1,
                 detach_tx1,
@@ -525,7 +520,7 @@ fn open_panel_window(
             };
             app.open_window(fallback, move |window, cx| {
                 cx.new(|cx| {
-                    AppView::new(
+                    PanelView::new(
                         host_tx,
                         hide_tx,
                         detach_tx,
@@ -910,14 +905,14 @@ pub fn run_with_config(
                                 HostToUi::ThemeChanged { theme } => {
                                     current_config.theme = theme.clone();
                                     cx.update(|app| {
-                                        crate::theme::apply_component_theme(&theme, None, app);
+                                        theme::apply_component_theme(&theme, None, app);
                                     });
                                     let _ = theme_tx_open.send(theme.clone());
                                     if let Some(h) = home {
                                         let _ = cx.update(|app| {
                                             let _ = h.update(app, |anyview, window, app2| {
                                                 if let Ok(view) = anyview
-                                                    .downcast::<crate::home::HomeWindowView>()
+                                                    .downcast::<home::HomeWindowView>()
                                                 {
                                                     view.update(app2, |v, cx2| {
                                                         v.set_theme(theme.clone(), window, cx2)
@@ -936,7 +931,7 @@ pub fn run_with_config(
                                     if let Some(h) = handle {
                                         let _ = cx.update(|app| {
                                             let _ = h.update(app, |anyview, _, app2| {
-                                                if let Ok(view) = anyview.downcast::<AppView>() {
+                                                if let Ok(view) = anyview.downcast::<PanelView>() {
                                                     view.update(app2, |v, cx2| {
                                                         v.set_result_limit(limit, cx2)
                                                     });
@@ -983,7 +978,7 @@ pub fn run_with_config(
                                         dispatch_home_event(
                                             cx,
                                             h,
-                                            crate::home::HomeEvent::Snapshot {
+                                            home::HomeEvent::Snapshot {
                                                 request_id,
                                                 snapshot,
                                             },
@@ -995,7 +990,7 @@ pub fn run_with_config(
                                         dispatch_home_event(
                                             cx,
                                             h,
-                                            crate::home::HomeEvent::SnapshotFailed {
+                                            home::HomeEvent::SnapshotFailed {
                                                 request_id,
                                                 message,
                                             },
@@ -1007,7 +1002,7 @@ pub fn run_with_config(
                                         dispatch_home_event(
                                             cx,
                                             h,
-                                            crate::home::HomeEvent::SettingsChanged {
+                                            home::HomeEvent::SettingsChanged {
                                                 namespace,
                                             },
                                         );
@@ -1023,7 +1018,7 @@ pub fn run_with_config(
                                             dispatch_home_event(
                                                 cx,
                                                 h,
-                                                crate::home::HomeEvent::InvocationCompleted {
+                                                home::HomeEvent::InvocationCompleted {
                                                     invocation_id,
                                                     outcome,
                                                 },
@@ -1134,7 +1129,7 @@ pub fn run_with_config(
                                 if let Some(h) = handle {
                                     let _ = cx.update(|app| {
                                         let _ = h.update(app, |anyview, _, app2| {
-                                            if let Ok(view) = anyview.downcast::<AppView>() {
+                                            if let Ok(view) = anyview.downcast::<PanelView>() {
                                                 view.update(app2, |v, cx2| v.set_theme(theme.clone(), cx2));
                                             }
                                         });
@@ -1186,7 +1181,7 @@ pub fn run_with_config(
                                     let _ = cx.update(|app| {
                                         let _ = h.update(app, |anyview, _, app2| {
                                             if let Ok(view) = anyview
-                                                .downcast::<crate::home::HomeWindowView>(
+                                                .downcast::<home::HomeWindowView>(
                                             )
                                             {
                                                 view.update(app2, |v, cx2| {
@@ -1248,7 +1243,7 @@ pub fn run_with_config(
 #[cfg(test)]
 mod tests {
     use crate::{detach_payload_from_surface, home_active_result_target};
-    use flick_domain::{InvocationId, SurfaceContent, SurfaceNode, SURFACE_SCHEMA_VERSION};
+    use flick_domain::{InvocationId, SURFACE_SCHEMA_VERSION, SurfaceContent, SurfaceNode};
 
     /// 构造一个最简 `SurfaceOpen`（与 app.rs 测试的 `surface_open` 同形）。
     fn sample_surface_open() -> flick_domain::SurfaceOpen {

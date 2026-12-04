@@ -207,7 +207,9 @@ pub fn search_max_height(viewport_height: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flick_domain::{ActionId, InvocationTarget, SearchSource};
+    use crate::desired_size;
+    use crate::panel::tests::state;
+    use flick_domain::{ActionId, InvocationTarget, RouteItem, SearchSource};
 
     fn item(id: &str, source: Option<(&str, &str, SearchResultView)>) -> SearchResult {
         SearchResult {
@@ -358,5 +360,66 @@ mod tests {
     fn search_max_height_reserves_top_margin_and_bottom_safe_area() {
         assert_eq!(search_max_height(1000.0), 676.0);
         assert_eq!(search_max_height(200.0), 0.0);
+    }
+
+    #[test]
+    fn recent_section_adds_one_tile_row_with_header() {
+        let mut s = state();
+        s.recent = vec![flick_domain::RecentEntry {
+            action_id: ActionId::from_static("demo.action.v1.run"),
+            title: "Demo".into(),
+            plugin_id: "demo.plugin".into(),
+            plugin_name: "Demo".into(),
+            plugin_icon: None,
+            used_at_secs: 1,
+        }];
+        let m = Metrics::default();
+        let (_, h) = desired_size(&s, &m);
+        // 输入 64 + 「最近使用」tag(24) + 间距(8) + 方块行(86.5) + 底部内边距(12)
+        assert_eq!(
+            h,
+            64.0 + 24.0 + 8.0 + recent_tile_size(&m) + m.padding_bottom + m.padding_h
+        );
+    }
+
+    #[test]
+    fn only_recent_keeps_bottom_padding() {
+        let mut s = state();
+        s.recent = vec![flick_domain::RecentEntry {
+            action_id: ActionId::from_static("demo.action.v1.run"),
+            title: "Demo".into(),
+            plugin_id: "demo.plugin".into(),
+            plugin_name: "Demo".into(),
+            plugin_icon: None,
+            used_at_secs: 1,
+        }];
+        let m = Metrics::default();
+        let (_, h) = desired_size(&s, &m);
+        assert_eq!(
+            h,
+            m.input_height + recent_section_height(1, &m) + m.padding_bottom + m.padding_h
+        );
+    }
+
+    #[test]
+    fn results_are_laid_out_as_grid_rows() {
+        let mut s = state();
+        s.panel.routes = (0..23)
+            .map(|i| {
+                flick_search::project_route_item(&RouteItem::action(
+                    ActionId::new(format!("a{i}")).unwrap(),
+                    format!("T{i}"),
+                    1.0,
+                ))
+            })
+            .collect();
+        let metrics = Metrics::default();
+        let (_, h) = desired_size(&s, &metrics);
+        // 23 条按最多 8 列排成 3 行；方块边长按 800 宽与 12px 列间距反算为 86.5。
+        let columns = MAX_GRID_COLUMNS;
+        let tile = grid_tile_size(&metrics, columns);
+        let expected =
+            64.0 + 8.0 + 32.0 + (3.0 * tile + 2.0 * metrics.row_gap) + 12.0 + metrics.padding_h;
+        assert!((h - expected).abs() < 0.001);
     }
 }

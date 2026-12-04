@@ -118,7 +118,7 @@ impl Default for Metrics {
     fn default() -> Self {
         Self {
             width: PANEL_WIDTH,
-            input_height: 64.0,
+            input_height: 48.0,
             row_height: 56.0,
             row_gap: 12.0,
             panel_max_height: 600.0,

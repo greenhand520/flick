@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{App, AsyncApp, ClipboardItem};
 
-use crate::input_capture::clipboard_fingerprint;
+use crate::panel::input_capture::clipboard_fingerprint;
 
 /// 剪贴板最近一次变化的指纹与时刻。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
