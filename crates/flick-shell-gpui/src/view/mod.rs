@@ -1137,6 +1137,7 @@ impl Render for AppView {
 }
 
 pub mod detached;
+pub(crate) mod title_bar;
 mod results;
 pub(crate) mod widgets;
 

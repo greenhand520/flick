@@ -345,6 +345,67 @@ pub fn run(host_tx: mpsc::UnboundedSender<UiToHost>, host_rx: mpsc::UnboundedRec
     run_with_theme(host_tx, host_rx, detect_initial_theme());
 }
 
+/// 显示搜索面板：无窗口则创建，然后激活、投递 `ShowSearchPanel` 并聚焦输入框。
+///
+/// 供宿主事件（`HostToUi::ShowSearchPanel`）与主页标题栏搜索框共用。
+#[allow(clippy::too_many_arguments)]
+fn show_search_panel(
+    cx: &mut AsyncApp,
+    handle: &mut Option<AnyWindowHandle>,
+    activation_token: Option<String>,
+    host_tx_open: &mpsc::UnboundedSender<UiToHost>,
+    hide_tx_open: &mpsc::UnboundedSender<()>,
+    detach_tx_open: &mpsc::UnboundedSender<(DetachPayload, flick_domain::theme::ThemeSnapshot)>,
+    theme_tx_open: &mpsc::UnboundedSender<flick_domain::theme::ThemeSnapshot>,
+    home_tx_open: &mpsc::UnboundedSender<HomeOpenRequest>,
+    clipboard_watch: &clipboard_watch::ClipboardWatch,
+    current_config: &ShellConfig,
+    native_surfaces: &std::sync::Arc<flick_ui::native::NativeSurfaceRegistry>,
+) {
+    let alive = cx.update(|app| handle.map_or(false, |h| h.update(app, |_, _, _| {}).is_ok()));
+    if !alive {
+        match cx.update(|app| {
+            open_panel_window(
+                app,
+                host_tx_open.clone(),
+                hide_tx_open.clone(),
+                detach_tx_open.clone(),
+                theme_tx_open.clone(),
+                home_tx_open.clone(),
+                clipboard_watch.clone(),
+                current_config.clone(),
+                native_surfaces.clone(),
+            )
+        }) {
+            Ok(h) => *handle = Some(h),
+            Err(err) => {
+                eprintln!("flick: failed to open GPUI panel window: {err}");
+                return;
+            }
+        }
+    }
+    if let Some(h) = *handle {
+        let _ = cx.update(|app| {
+            let _ = h.update(app, |anyview, window, app2| {
+                // 新窗口映射后请求激活并聚焦输入框。
+                window.activate_window();
+                if let Ok(view) = anyview.downcast::<AppView>() {
+                    view.update(app2, |v, cx2| {
+                        v.on_host(
+                            HostToUi::ShowSearchPanel {
+                                activation_token: activation_token.clone(),
+                            },
+                            window,
+                            cx2,
+                        );
+                        v.focus_input(window, cx2);
+                    });
+                }
+            });
+        });
+    }
+}
+
 /// 打开面板窗口：**固定全屏透明 overlay**，内部只绘制顶部面板卡片。
 ///
 /// 参考 `awari` 的做法：窗口尺寸固定为显示器大小，结果增减只改变内部卡片高度，
@@ -746,60 +807,19 @@ pub fn run_with_config(
                                     break;
                                 }
                                 HostToUi::ShowSearchPanel { activation_token } => {
-                                    let alive = cx.update(|app| {
-                                        handle.map_or(false, |h| h.update(app, |_, _, _| {}).is_ok())
-                                    });
-                                    if !alive {
-                                        match cx.update(|app| {
-                                            open_panel_window(
-                                                app,
-                                                host_tx_open.clone(),
-                                                hide_tx_open.clone(),
-                                                detach_tx_open.clone(),
-                                                theme_tx_open.clone(),
-                                                home_tx_open.clone(),
-                                                clipboard_watch.clone(),
-                                                current_config.clone(),
-                                                native_surfaces.clone(),
-                                            )
-                                        }) {
-                                            Ok(h) => handle = Some(h),
-                                            Err(err) => {
-                                                eprintln!("flick: failed to open GPUI panel window: {err}");
-                                                continue;
-                                            }
-                                        }
-                                    }
-                                    if let Some(h) = handle {
-                                        let _ = cx.update(|app| {
-                                            let _ = h.update(app, |anyview, window, app2| {
-                                                let viewport = window.viewport_size();
-                                                let bounds = window.bounds();
-                                                tracing::debug!(
-                                                    viewport_width = f32::from(viewport.width),
-                                                    viewport_height = f32::from(viewport.height),
-                                                    bounds_width = f32::from(bounds.size.width),
-                                                    bounds_height = f32::from(bounds.size.height),
-                                                    scale = window.scale_factor(),
-                                                    "面板窗口尺寸"
-                                                );
-                                                // 新窗口映射后请求激活并聚焦输入框。
-                                                window.activate_window();
-                                                if let Ok(view) = anyview.downcast::<AppView>() {
-                                                    view.update(app2, |v, cx2| {
-                                                        v.on_host(
-                                                            HostToUi::ShowSearchPanel {
-                                                                activation_token,
-                                                            },
-                                                            window,
-                                                            cx2,
-                                                        );
-                                                        v.focus_input(window, cx2);
-                                                    });
-                                                }
-                                            });
-                                        });
-                                    }
+                                    show_search_panel(
+                                        cx,
+                                        &mut handle,
+                                        activation_token,
+                                        &host_tx_open,
+                                        &hide_tx_open,
+                                        &detach_tx_open,
+                                        &theme_tx_open,
+                                        &home_tx_open,
+                                        &clipboard_watch,
+                                        &current_config,
+                                        &native_surfaces,
+                                    );
                                 }
                                 HostToUi::ShowHome { tab } => {
                                     // 主页独立窗口：先建/激活，再隐藏搜索面板。

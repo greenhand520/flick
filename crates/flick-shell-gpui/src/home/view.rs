@@ -8,7 +8,6 @@ use flick_domain::{HomeTab, InvocationId, UiToHost, WindowControlStyle};
 
 use super::state::{HomeEffect, HomeEvent, HomeWindowState};
 use crate::view::CloseHomeWindow;
-use crate::window_controls::WindowControlKind;
 
 /// 主页窗口视图：持有纯状态、主题与对宿主的通道。
 ///
@@ -38,7 +37,6 @@ pub(crate) struct HomeWindowView {
     pub(crate) focus_handle: FocusHandle,
     /// 窗口控制按钮风格；`Auto` 由 `window_controls::icon_set` 解析。
     pub(crate) window_controls: WindowControlStyle,
-    pub(crate) control_hover: Option<WindowControlKind>,
 }
 
 impl HomeWindowView {
@@ -67,7 +65,6 @@ impl HomeWindowView {
             _subscriptions: Vec::new(),
             capturing_accelerator: None,
             window_controls,
-            control_hover: None,
             focus_handle,
         };
         this.dispatch_home(HomeEvent::Open(tab), window, cx);
@@ -138,20 +135,6 @@ impl HomeWindowView {
         self.window_controls = style;
         cx.notify();
     }
-
-    /// 鼠标进入/离开某个窗口控制按钮时更新 hover 状态。
-    pub(crate) fn set_control_hover(
-        &mut self,
-        kind: WindowControlKind,
-        hovered: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let next = hovered.then_some(kind);
-        if self.control_hover != next {
-            self.control_hover = next;
-            cx.notify();
-        }
-    }
 }
 
 impl Render for HomeWindowView {
@@ -160,4 +143,3 @@ impl Render for HomeWindowView {
         self.render_home_window_root(window, &ui, cx)
     }
 }
-
