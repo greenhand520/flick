@@ -236,8 +236,43 @@ fn txt_family(s: impl Into<String>, size: f32, color: Rgba8, family: &'static st
 /// 显式指定覆盖它的字体族，宁可少显示也绝不触发回退扫描。
 fn symbol_family(ch: char, available: &std::collections::HashSet<String>) -> Option<&'static str> {
     match symbol_fonts::family_for(ch) {
-        Some(family) if available.contains(family) => Some(family),
+        Some(family) if available.contains(family) => {
+            note_first_use(family);
+            Some(family)
+        }
         _ => None,
+    }
+}
+
+/// 记录每个分类/页码首次渲染时的 RSS（去重，避免每次重绘都打印）。
+fn note_page_rendered(label: String) {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+
+    static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let seen = SEEN.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut guard = match seen.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if guard.insert(label.clone()) {
+        mem_trace(&label);
+    }
+}
+
+/// 记录字体族首次使用；`FLICK_MEM_TRACE=1` 时打印，便于把 RSS 跳变归因到具体字体。
+fn note_first_use(family: &'static str) {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+
+    static SEEN: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let seen = SEEN.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut guard = match seen.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if guard.insert(family) {
+        mem_trace(&format!("symbol_font_first_use [{family}]"));
     }
 }
 
@@ -626,6 +661,10 @@ impl Render for EmojiView {
             ))
             .child(txt(status, 11.0, p.muted));
 
+        note_page_rendered(format!(
+            "emoji_page_rendered [{group_name}] page={}",
+            self.page + 1
+        ));
         let mut content = card(&p).w_full().child(header).child(grid);
         if page_count > 1 {
             let prev = div()
@@ -784,6 +823,13 @@ impl Render for SymbolView {
             .iter()
             .filter_map(|sym| item_family(sym, &self.available_fonts).map(|family| (*sym, family)))
             .collect();
+        if visible.len() != items.len() {
+            mem_trace(&format!(
+                "symbol_tab_hidden [{group_name}] {}/{}",
+                items.len() - visible.len(),
+                items.len()
+            ));
+        }
 
         // 符号网格；变音符号等组合字符使用虚线圆占位以便可见。
         // 分页渲染：特殊符号每行 14 个，每页 10 行共 140 个，避免一次性构建过多元素。
@@ -859,6 +905,10 @@ impl Render for SymbolView {
             ))
             .child(txt(status, 11.0, p.muted));
 
+        note_page_rendered(format!(
+            "symbol_page_rendered [{group_name}] page={}",
+            self.page + 1
+        ));
         let mut content = card(&p).w_full().child(header).child(grid);
         if page_count > 1 {
             let prev = div()
