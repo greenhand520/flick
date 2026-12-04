@@ -1,7 +1,9 @@
 //! 主页布局骨架：左侧导航 + 内容分发到各页 *_view。
 use crate::home::view::HomeWindowView;
-use crate::home::page::{HOME_NAV_ROW_HEIGHT, HOME_NAV_WIDTH, HOME_PADDING, HomePage};
+use crate::home::page::{HOME_NAV_ROW_HEIGHT, HOME_NAV_WIDTH, HOME_PADDING};
 use crate::home::HomeEvent;
+use flick_domain::HomeTab;
+use crate::home::page::HomeTabExt;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::*;
@@ -46,7 +48,7 @@ impl HomeWindowView {
             .flex()
             .flex_col()
             .gap(px(2.0));
-        for (index, page) in HomePage::all().into_iter().enumerate() {
+        for (index, page) in HomeTab::all().into_iter().enumerate() {
             let selected = self.state.page == page;
             let (bg, fg) = if selected {
                 (ui.nav_selected, ui.text)
@@ -114,12 +116,12 @@ impl HomeWindowView {
                 .into_any_element()
         } else {
             match self.state.page {
-                HomePage::Overview => self.render_home_overview(ui, cx),
-                HomePage::Plugins => self.render_home_plugins(ui),
-                HomePage::Shortcuts => self.render_home_shortcuts(ui),
-                HomePage::Actions => self.render_home_actions(ui),
-                HomePage::Preferences => self.render_home_preferences(window, ui, cx),
-                HomePage::About => self.render_home_about(ui),
+                HomeTab::Overview => self.render_home_overview(ui, cx),
+                HomeTab::Plugins => self.render_home_plugins(ui),
+                HomeTab::Shortcuts => self.render_home_shortcuts(ui),
+                HomeTab::Actions => self.render_home_actions(ui),
+                HomeTab::Preferences => self.render_home_preferences(window, ui, cx),
+                HomeTab::About => self.render_home_about(ui),
             }
         };
 
@@ -127,7 +129,7 @@ impl HomeWindowView {
         // 与参考设计的卡片底色、边框和 13px 圆角保持一致。
         let body = if matches!(
             self.state.page,
-            HomePage::Overview | HomePage::Preferences
+            HomeTab::Overview | HomeTab::Preferences
         ) {
             // 概览页与偏好设置自己就是多卡片布局，不再套外层卡片。
             body
