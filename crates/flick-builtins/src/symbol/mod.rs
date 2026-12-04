@@ -311,8 +311,6 @@ mod symbol_font_tests {
     const ORPHANS: &[char] = &[
         '\u{1D127}',
         '\u{1D128}',
-        '\u{1D1E9}',
-        '\u{1D1EA}',
         '\u{1F0AF}',
         '\u{1F0B0}',
         '\u{1F0C0}',
