@@ -164,12 +164,20 @@ pub(crate) fn ensure_home_window(
             return;
         }
     }
-    let display = app
-        .primary_display()
-        .or_else(|| app.displays().into_iter().next());
-    let bounds = match display {
-        Some(display) => display.bounds(),
-        None => Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(800.0))),
+    // 优先落在鼠标所在屏（与搜索面板一致）；Wayland 下 `primary_display()` 恒为
+    // None，直接取 `displays().next()` 在多显示器时可能落到非当前屏。
+    let bounds = match flick_adapters_linux::screen::pointer_monitor() {
+        Some(monitor) => Bounds::new(
+            point(px(monitor.x as f32), px(monitor.y as f32)),
+            size(px(monitor.width as f32), px(monitor.height as f32)),
+        ),
+        None => app
+            .primary_display()
+            .or_else(|| app.displays().into_iter().next())
+            .map(|display| display.bounds())
+            .unwrap_or_else(|| {
+                Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(800.0)))
+            }),
     };
     let (x, y, w, hgt) = crate::home_window::home_window_bounds((
         f32::from(bounds.origin.x),
@@ -354,11 +362,12 @@ fn open_panel_window(
 ) -> Result<AnyWindowHandle, String> {
     // GNOME/Wayland 下 `primary_display()` 在窗口创建前可能返回 None；此时退回
     // `displays()` 的第一块显示器，否则窗口会退化成 1280×800，四周露出一大片
-    // 透明区域（用户看到的“大的透明背景/边框”）。
-    let display = app
+    // 透明区域（用户看到的“大的透明背景/边框”）。真正建窗时若 layer-shell 不可用，
+    // 回退路径会改用鼠标所在屏的精确矩形（见 `fallback_panel_window_bounds`）。
+    let bounds = match app
         .primary_display()
-        .or_else(|| app.displays().into_iter().next());
-    let bounds = match display {
+        .or_else(|| app.displays().into_iter().next())
+    {
         Some(display) => display.bounds(),
         None => Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(800.0))),
     };
@@ -699,11 +708,6 @@ pub fn run_with_config(
             let (home_close_tx, home_close_rx) = mpsc::unbounded_channel::<()>();
             let home_tx_open = home_tx.clone();
             let home_close_tx_open = home_close_tx.clone();
-            // 用户点系统标题栏关闭主页时清掉单实例句柄（否则下次开窗误判仍活着）。
-            let (home_closed_tx, home_closed_rx) = mpsc::unbounded_channel::<()>();
-            let _home_closed_sub = cx.on_window_closed(move |_app, _window_id| {
-                let _ = home_closed_tx.send(());
-            });
 
             // 应用级宿主事件泵（与窗口解耦）：窗口销毁后它仍存活，可再创建新窗口。
             cx.spawn(async move |cx: &mut AsyncApp| {
@@ -722,7 +726,6 @@ pub fn run_with_config(
                 let mut home: Option<AnyWindowHandle> = None;
                 let mut home_rx = home_rx;
                 let mut home_close_rx = home_close_rx;
-                let mut home_closed_rx = home_closed_rx;
                 let _home_tx_guard = home_tx.clone();
                 let _home_close_tx_guard = home_close_tx.clone();
                 let mut home_active_rx = home_active_rx;
@@ -1187,13 +1190,10 @@ pub fn run_with_config(
                             }
                         }
                         _ = home_close_rx.recv() => {
+                            // 显式关闭主页（面板内 Esc / 关闭按钮）：销毁窗口，不回开搜索面板。
                             if let Some(h) = home.take() {
                                 close_window(cx, h);
                             }
-                        }
-                        _ = home_closed_rx.recv() => {
-                            // 系统标题栏关闭：清句柄即可；不回开搜索面板。
-                            home = None;
                         }
                     }
                 }
