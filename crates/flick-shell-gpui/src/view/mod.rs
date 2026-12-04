@@ -841,13 +841,13 @@ impl Render for AppView {
         // section_gap）保持 `SurfaceStyle::default()`，与 `app.rs` 中
         // `estimate_height(..., &SurfaceStyle::default())` 的估算口径一致。
         let surface_style = SurfaceStyle {
-            panel_bg: ui.panel_bg,
-            surface: ui.surface,
-            text: ui.text,
-            text_muted: ui.text_muted,
-            border: ui.border,
-            primary: ui.selected_bg,
-            primary_fg: ui.selected_fg,
+            panel_bg: ui.panel_bg.into(),
+            surface: ui.surface.into(),
+            text: ui.text.into(),
+            text_muted: ui.text_muted.into(),
+            border: ui.border.into(),
+            primary: ui.selected_bg.into(),
+            primary_fg: ui.selected_fg.into(),
             radius_row: self.metrics.radius_row,
             ..SurfaceStyle::default()
         };

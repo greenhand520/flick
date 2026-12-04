@@ -78,6 +78,12 @@ impl ThemeColor {
     }
 }
 
+impl From<ThemeColor> for (u8, u8, u8, u8) {
+    fn from(color: ThemeColor) -> Self {
+        (color.r, color.g, color.b, color.a)
+    }
+}
+
 impl From<ThemeColor> for String {
     fn from(color: ThemeColor) -> Self {
         color.to_hex()
