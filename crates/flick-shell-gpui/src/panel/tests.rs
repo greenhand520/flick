@@ -142,3 +142,23 @@ fn theme_tokens_expose_nav_and_accent() {
     assert_eq!(metrics.radius_input, 13.0);
     assert_eq!(metrics.radius_button, 10.0);
 }
+
+/// 原生 Surface 缓存过期判定：会话关闭或切换即过期，无缓存不复位。
+#[test]
+fn native_slot_staleness_tracks_session_lifecycle() {
+    use crate::panel::view::native_slot_is_stale;
+    use flick_domain::SurfaceSessionId;
+
+    let first = SurfaceSessionId::new();
+    let second = SurfaceSessionId::new();
+
+    // 会话关闭后必须过期（否则实体树泄漏）。
+    assert!(native_slot_is_stale(Some(first), None));
+    // 切换到别的会话必须过期。
+    assert!(native_slot_is_stale(Some(first), Some(second)));
+    // 同一会话保持缓存。
+    assert!(!native_slot_is_stale(Some(first), Some(first)));
+    // 本来就没有缓存时无需处理。
+    assert!(!native_slot_is_stale(None, Some(first)));
+    assert!(!native_slot_is_stale(None, None));
+}

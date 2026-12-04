@@ -199,6 +199,15 @@ impl PanelView {
         window.focus(&self.input_focus, cx);
     }
 
+    /// 释放缓存的原生 Surface 视图。
+    ///
+    /// Surface 会话结束、切换到其它 Surface 或面板隐藏时调用；否则插件自绘的实体树
+    /// 会一直挂在面板视图上，直到窗口销毁才释放。
+    fn release_native_surface(&mut self) {
+        self.native = None;
+        self.native_search.clear();
+    }
+
     /// 主题广播入口：更新本地主题并重绘（由应用级泵调用）。
     pub fn set_theme(&mut self, theme: flick_domain::theme::ThemeSnapshot, cx: &mut Context<Self>) {
         self.app_state.theme = theme;
@@ -469,6 +478,8 @@ impl PanelView {
         // 由应用级宿主泵在窗口更新之外统一销毁（与快捷键/esc 隐藏走同一条路径）。
         let now_visible = self.app_state.panel.visible;
         if self.was_visible && !now_visible {
+            // 面板隐藏时立即释放插件自绘视图，不等窗口销毁、也不依赖下一帧渲染。
+            self.release_native_surface();
             let _ = self.hide_tx.send(());
         }
         self.was_visible = now_visible;
@@ -552,7 +563,9 @@ impl PanelView {
 impl Render for PanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 隐藏态：不渲染任何东西（此时窗口通常已被 remove_window 销毁）。
+        // 同时释放缓存的原生 Surface，避免其视图实体树随视图常驻内存。
         if !self.app_state.panel.visible {
+            self.release_native_surface();
             return div().id("flick-root").size_full().into_any_element();
         }
         // 可见透明窗口根：无背景，桌面透出；面板按需挂载。
@@ -833,6 +846,12 @@ impl Render for PanelView {
                 .panel
                 .opened_surface()
                 .and_then(|open| Some((open.plugin_id.clone()?, open.surface_id.clone())));
+            // Surface 已关闭（回到搜索结果）或切换到别的 Surface 时，先释放旧的原生视图，
+            // 否则实体树会残留在面板视图上。
+            let cached_session = self.native.as_ref().map(|(session, _)| *session);
+            if native_slot_is_stale(cached_session, self.app_state.panel.surface_session()) {
+                self.release_native_surface();
+            }
             let mut native_rendered: Option<AnyElement> = None;
             if let Some((plugin_id, surface_id)) = native_key {
                 if let Some(factory) = self.native_surfaces.lookup(&plugin_id, &surface_id) {
@@ -1094,4 +1113,15 @@ impl Render for PanelView {
         root = root.child(panel);
         root.into_any_element()
     }
+}
+
+/// 判断缓存的原生 Surface 视图是否已过期。
+///
+/// 过期条件：曾有缓存会话（`cached` 为 `Some`），但当前会话已关闭（`current` 为 `None`）
+/// 或切换到了别的 Surface 会话。过期即应释放缓存，避免插件实体树随面板常驻内存。
+pub(crate) fn native_slot_is_stale(
+    cached: Option<flick_domain::SurfaceSessionId>,
+    current: Option<flick_domain::SurfaceSessionId>,
+) -> bool {
+    matches!(cached, Some(cached) if Some(cached) != current)
 }
