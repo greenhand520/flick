@@ -75,19 +75,16 @@ pub(crate) struct HomeOpenRequest {
 /// 主页窗口的窗口选项：普通系统标题栏窗口（设计 D1），900×640 起步。
 ///
 /// 与面板/独立 Surface 不同，主页是用户可移动、可调整大小的常规窗口，
-/// 背景不透明、装饰交给合成器（`WindowDecorations::Server`）。
+/// 背景不透明、自绘标题栏（与独立 Surface 窗一致，走 `window_controls` 按钮）。
 pub(crate) fn home_window_options(bounds: Bounds<Pixels>) -> WindowOptions {
     WindowOptions {
-        titlebar: Some(TitlebarOptions {
-            title: Some("Flick".into()),
-            ..Default::default()
-        }),
+        // 自绘标题栏：窗口控制按钮由主页视图绘制，不交给合成器。
+        titlebar: None,
         is_resizable: true,
         is_movable: true,
         kind: WindowKind::Normal,
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        // 系统标题栏：交给合成器绘制关闭/最大化按钮。
-        window_decorations: Some(WindowDecorations::Server),
+        window_decorations: Some(WindowDecorations::Client),
         // 主页是常规不透明窗口，不需要透明混合。
         window_background: WindowBackgroundAppearance::Opaque,
         focus: true,
@@ -142,6 +139,7 @@ pub(crate) fn ensure_home_window(
     host_tx: mpsc::UnboundedSender<UiToHost>,
     home_active_tx: mpsc::UnboundedSender<InvocationId>,
     home_close_tx: mpsc::UnboundedSender<()>,
+    window_controls: WindowControlStyle,
     theme: flick_domain::theme::ThemeSnapshot,
 ) {
     if let Some(h) = *home {
@@ -199,6 +197,7 @@ pub(crate) fn ensure_home_window(
     let theme1 = theme;
     let home_active_tx1 = home_active_tx.clone();
     let result = app.open_window(options, move |window, cx| {
+        window.set_window_title("主页");
         cx.new(|cx| {
             crate::home_window::HomeWindowView::new(
                 host_tx1,
@@ -206,6 +205,7 @@ pub(crate) fn ensure_home_window(
                 home_close_tx,
                 tab,
                 theme1,
+                window_controls,
                 window,
                 cx,
             )
@@ -810,6 +810,7 @@ pub fn run_with_config(
                                             host_tx_open.clone(),
                                             home_active_tx.clone(),
                                             home_close_tx_open.clone(),
+                                            current_config.window_controls,
                                             current_config.theme.clone(),
                                         );
                                     });
@@ -1159,6 +1160,20 @@ pub fn run_with_config(
                                     }
                                 }
                                 detached = live;
+                                if let Some(h) = home {
+                                    let _ = cx.update(|app| {
+                                        let _ = h.update(app, |anyview, _, app2| {
+                                            if let Ok(view) = anyview
+                                                .downcast::<crate::home_window::HomeWindowView>(
+                                            )
+                                            {
+                                                view.update(app2, |v, cx2| {
+                                                    v.set_window_controls(style, cx2)
+                                                });
+                                            }
+                                        });
+                                    });
+                                }
                             }
                         }
                         _ = hide_rx.recv() => {
@@ -1177,6 +1192,7 @@ pub fn run_with_config(
                                         host_tx_open.clone(),
                                         home_active_tx.clone(),
                                         home_close_tx_open.clone(),
+                                        current_config.window_controls,
                                         current_config.theme.clone(),
                                     );
                                 });
