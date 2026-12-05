@@ -57,6 +57,16 @@ pub struct NativeSurfaceHost {
     pub navigate: Rc<dyn Fn(&mut App, &str, &str, std::collections::BTreeMap<String, String>)>,
     /// 返回上一级。
     pub back: Rc<dyn Fn(&mut App)>,
+    /// 按自身内容请求窗口尺寸：`(cx, 宽, 高)`，单位逻辑像素。
+    ///
+    /// 独立窗口会直接改窗口大小；内嵌面板改的是面板卡片尺寸。宿主按下限
+    /// [`flick_domain::SURFACE_MIN_SIDE`] 与当前屏幕夹取，因此插件给出多大的值
+    /// 都不会产生不可用或超出屏幕的窗口。
+    ///
+    /// 只在**内容尺寸变化时**调用（例如布局完成后比较新旧值），宿主也会做
+    /// 「值没变就早退」的保护；不要在 `render` 里无条件调用，重复请求会引发
+    /// 无意义的窗口重排。
+    pub resize: Rc<dyn Fn(&mut App, f32, f32)>,
 }
 
 /// 创建结果：视图实体与可选的搜索/主题回调。
@@ -162,6 +172,24 @@ impl NativeSurfaceRegistry {
                         placement: entry.meta.placement,
                         searches: entry.meta.needs_search,
                     },
+                )
+            })
+            .collect()
+    }
+
+    /// 导出宿主侧完整元数据：`(插件 id, Surface id, 元数据)`。
+    ///
+    /// 与 [`Self::descriptors`] 的区别是不做字段裁剪：`geometry`、
+    /// `search_placeholder` 这类只有宿主关心的字段也一并带出，
+    /// 供 daemon 同步给运行时（目录展示仍用 `descriptors`）。
+    pub fn metas(&self) -> Vec<(String, String, NativeSurfaceMeta)> {
+        self.entries
+            .iter()
+            .map(|((plugin_id, surface_id), entry)| {
+                (
+                    plugin_id.clone(),
+                    surface_id.clone(),
+                    entry.meta.clone(),
                 )
             })
             .collect()
