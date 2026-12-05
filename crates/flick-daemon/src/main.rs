@@ -220,26 +220,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                 let mut metadata_registry = flick_ui::native::NativeSurfaceRegistry::new();
                 flick_builtins_gui::register_native(&mut metadata_registry);
                 flick_plugin_register::register_native(&mut metadata_registry);
-                runtime.set_native_surface_metadata(
-                    metadata_registry
-                        .descriptors()
-                        .into_iter()
-                        .map(|(plugin_id, descriptor)| {
-                            (
-                                plugin_id,
-                                descriptor.id.clone(),
-                                flick_domain::NativeSurfaceMeta {
-                                    title: descriptor.title,
-                                    kind: descriptor.kind,
-                                    placement: descriptor.placement,
-                                    needs_search: descriptor.searches,
-                                    search_placeholder: None,
-                                    geometry: None,
-                                },
-                            )
-                        })
-                        .collect(),
-                );
+                runtime.set_native_surface_metadata(metadata_registry.metas());
                 runtime.activate_all_plugins().await;
 
                 let runtime_port = Arc::new(bootstrap::RuntimeAdapter {
