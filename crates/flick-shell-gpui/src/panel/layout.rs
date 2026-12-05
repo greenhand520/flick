@@ -387,8 +387,8 @@ mod tests {
         );
         assert_eq!(desired_size(&s, &m).0, 520.0);
 
-        // 插件按自身内容请求更大尺寸：面板立刻跟随。
-        assert!(s.set_surface_size((880.0, 560.0)));
+        // 插件按自身内容请求更大尺寸：面板立刻跟随；只给尺寸时位置为 None。
+        assert!(s.set_surface_geometry(None, Some((880.0, 560.0))));
         let (w, h) = desired_size_within(
             &s,
             &m,
@@ -398,13 +398,20 @@ mod tests {
             }),
         );
         assert_eq!((w, h), (880.0, 560.0));
+        assert_eq!(s.current_surface_position(), None);
+
+        // 位置请求单独生效，尺寸沿用上一步的值。
+        assert!(s.set_surface_geometry(Some((120.0, 40.0)), Some((880.0, 560.0))));
+        assert_eq!(s.current_surface_position(), Some((120.0, 40.0)));
+        assert_eq!(s.current_surface_size(), Some((880.0, 560.0)));
 
         // 同值重复请求不再触发重排。
-        assert!(!s.set_surface_size((880.0, 560.0)));
+        assert!(!s.set_surface_geometry(Some((120.0, 40.0)), Some((880.0, 560.0))));
 
-        // 返回搜索框：Surface 会话消失，尺寸回到搜索面板默认值。
+        // 返回搜索框：Surface 会话消失，几何回到搜索面板默认值。
         s.panel.update(flick_application::PanelEvent::SurfaceBack);
         assert_eq!(s.current_surface_size(), None);
+        assert_eq!(s.current_surface_position(), None);
         let (w, _) = desired_size_within(
             &s,
             &m,
