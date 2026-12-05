@@ -850,13 +850,18 @@ impl Render for PanelView {
                         // 内嵌形态的位置/尺寸都写进 `AppState`：位置把卡片放到
                         // 插件要求的左上角（拖动偏移仍单独累加），尺寸由
                         // `desired_size_within` 读取；任一变化都触发重排。
+                        // 插件可能在自身 `render`/`create` 内请求几何，此时面板实体
+                        // 正被借用，直接 `update` 会 panic，因此推迟到本轮 effect。
                         let resize_weak = self.weak_self.clone();
                         let resize: Rc<dyn Fn(&mut App, Option<(f32, f32)>, Option<(f32, f32)>)> =
                             Rc::new(move |cx, position, size| {
-                                let _ = resize_weak.update(cx, |this, cx| {
-                                    if this.app_state.set_surface_geometry(position, size) {
-                                        cx.notify();
-                                    }
+                                let weak = resize_weak.clone();
+                                cx.defer(move |cx| {
+                                    let _ = weak.update(cx, |this, cx| {
+                                        if this.app_state.set_surface_geometry(position, size) {
+                                            cx.notify();
+                                        }
+                                    });
                                 });
                             });
                         let host = flick_ui::native::NativeSurfaceHost {
