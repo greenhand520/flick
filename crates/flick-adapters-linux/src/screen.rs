@@ -1,5 +1,4 @@
-//! 显示器布局探测：为外壳创建「铺满鼠标所在屏」的透明面板窗口提供精确的
-//! **逻辑像素** 矩形。
+//! 显示器布局与光标位置探测（**纯 Wayland**，不做任何 X11 分支）。
 //!
 //! 为什么需要探测：gpui 的 Wayland 后端用 `wl_output` 的**整数**缩放因子换算
 //! `Display::bounds()`，在分数缩放（如 2880×1800 @1.6667）下会把逻辑尺寸算小
@@ -7,14 +6,14 @@
 //! 窗口尺寸，改为向合成器（GNOME/Mutter 的 `DisplayConfig`）查询真实逻辑布局。
 //!
 //! 多显示器策略（全部进程内完成，不 fork 任何外部命令）：
-//! - 用 `x11rb` 的 `QueryPointer` 读 XWayland 根窗口指针坐标，再用 `x11rb` 的
-//!   RandR `GetMonitors` 把坐标映射到连接器名（`eDP-2`、`HDMI-1` ……）；
-//! - 用 `zbus` 调 Mutter 的 `DisplayConfig.GetCurrentState`，按连接器取该屏的
-//!   逻辑原点与缩放比例，结合当前模式的物理宽高换算出逻辑宽高；
-//! - 混合 DPI、负坐标、旋转（90°/270° 交换宽高）都在逻辑显示器这一层统一处理。
+//! - 显示器布局：用 `zbus` 调 Mutter 的 `DisplayConfig.GetCurrentState`，按连接器
+//!   取该屏的逻辑原点、缩放比例与当前模式的物理宽高，换算出逻辑宽高；
+//! - 光标位置：Wayland 协议本身不提供全局指针查询，改从「合成器侧」读取最新位置：
+//!   - GNOME：GNOME Shell 扩展通过 D-Bus `github.flick.Cursor.GetPointer` 暴露；
+//!   - Hyprland：IPC socket 的 `cursorpos` 命令。
 //!
-//! 指针仍要借 XWayland：Wayland 协议本身不提供全局指针查询。任一环节失败都
-//! 返回 `None`，由调用方回退到「最大化」建窗方案。
+//! 混合 DPI、负坐标、旋转（90°/270° 交换宽高）都在逻辑显示器这一层统一处理。
+//! 任一环节失败都返回 `None`，由调用方回退到「最大化」建窗方案。
 
 /// 一块显示器在逻辑坐标系中的矩形（单位：逻辑像素）。
 #[derive(Debug, Clone, PartialEq)]
@@ -33,85 +32,143 @@ pub struct MonitorRect {
 
 /// 查询「鼠标所在屏」的逻辑矩形；探测失败返回 `None`。
 pub fn pointer_monitor() -> Option<MonitorRect> {
-    let (x, y) = pointer_position()?;
-    let monitors = mutter_monitors();
-    if !monitors.is_empty() {
-        // 先按连接器名对齐：X 坐标 → 连接器 → Mutter 逻辑矩形。
-        let x11 = x11_monitors();
-        let connector = pick_monitor(&x11, x, y).map(|m| m.name.clone());
-        if let Some(connector) = connector {
-            if let Some(monitor) = monitors.iter().find(|m| m.name == connector) {
-                return Some(monitor.clone());
-            }
-        }
-        // 连接器对不上时，退化为「逻辑坐标包含指针」的那块屏。
-        if let Some(monitor) = monitors.iter().find(|m| contains(m, x, y)) {
-            return Some(monitor.clone());
-        }
-        return monitors.into_iter().next();
+    let (x, y) = cursor_position()?;
+    let monitors = monitors();
+    if monitors.is_empty() {
+        return None;
     }
-    // 没有 Mutter（非 GNOME）时，只能返回 X 坐标系的矩形。
-    pick_monitor(&x11_monitors(), x, y).cloned()
+    // 按逻辑坐标包含判定；指针恰在边界外时退回第一块屏。
+    monitors
+        .iter()
+        .find(|monitor| contains(monitor, x, y))
+        .cloned()
+        .or_else(|| monitors.into_iter().next())
+}
+
+/// 列出全部显示器（逻辑像素）；探测失败返回空列表。
+pub fn monitors() -> Vec<MonitorRect> {
+    mutter_monitors()
+}
+
+/// 主显示器的逻辑矩形。
+///
+/// Mutter 会显式标记主屏；没有该信息时退回「第一块」。
+pub fn primary_monitor() -> Option<MonitorRect> {
+    let mutter = mutter_monitors_with_primary();
+    if let Some((monitor, _)) = mutter.iter().find(|(_, primary)| *primary) {
+        return Some(monitor.clone());
+    }
+    mutter.into_iter().next().map(|(monitor, _)| monitor)
+}
+
+/// 坐标 `(x, y)` 落在哪块显示器上（右/下边界开区间）。
+pub fn monitor_at(x: f64, y: f64) -> Option<MonitorRect> {
+    monitors()
+        .into_iter()
+        .find(|monitor| contains(monitor, x, y))
+}
+
+/// 按显示器逻辑原点 `(x, y)` 精确匹配显示器。
+///
+/// 用于插件携带显示器坐标的场景（见 `flick_domain::SurfacePosition`）：
+/// 原点比连接器名稳定，插拔后连接器名会变。
+pub fn monitor_with_origin(x: f64, y: f64) -> Option<MonitorRect> {
+    monitors()
+        .into_iter()
+        .find(|monitor| (monitor.x - x).abs() < 1.0 && (monitor.y - y).abs() < 1.0)
+}
+
+/// 全局光标位置（逻辑像素）。
+///
+/// 依次尝试 GNOME Shell 扩展的 D-Bus 接口与 Hyprland 的 IPC socket；都没有时
+/// 返回 `None`，调用方按「默认屏幕居中」处理。
+pub fn cursor_position() -> Option<(f64, f64)> {
+    gnome_extension_pointer().or_else(hyprland_pointer)
+}
+
+/// GNOME Shell 扩展暴露的光标位置。
+///
+/// 扩展定期把最新的指针坐标写进自己的状态，宿主只做一次 `GetPointer` 读取，
+/// 不注册信号监听。接口约定：
+///
+/// - 名字 `github.flick.Cursor`
+/// - 对象 `/github/flick/Cursor`
+/// - 方法 `GetPointer() -> (i32, i32)`
+fn gnome_extension_pointer() -> Option<(f64, f64)> {
+    let connection = zbus::blocking::Connection::session().ok()?;
+    let reply = connection
+        .call_method(
+            Some("github.flick.Cursor"),
+            "/github/flick/Cursor",
+            Some("github.flick.Cursor"),
+            "GetPointer",
+            &(),
+        )
+        .ok()?;
+    let (x, y) = reply.body().deserialize::<(i32, i32)>().ok()?;
+    Some((f64::from(x), f64::from(y)))
+}
+
+/// Hyprland IPC 的 `cursorpos` 命令；只在其环境变量存在时可用。
+fn hyprland_pointer() -> Option<(f64, f64)> {
+    use std::io::{Read as _, Write as _};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok()?;
+    let runtime = std::env::var("XDG_RUNTIME_DIR").ok()?;
+    let path = format!("{runtime}/hypr/{signature}/.socket.sock");
+    let mut stream = UnixStream::connect(path).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_millis(120)))
+        .ok()?;
+    stream.write_all(b"cursorpos").ok()?;
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).ok()?;
+    let (x, y) = reply.trim().split_once(',')?;
+    Some((x.parse().ok()?, y.parse().ok()?))
+}
+
+/// 与 [`monitors`] 同源，但带上「是否主屏」标记。
+fn mutter_monitors_with_primary() -> Vec<(MonitorRect, bool)> {
+    let Ok(connection) = zbus::blocking::Connection::session() else {
+        return Vec::new();
+    };
+    let Ok(reply) = connection.call_method(
+        Some("org.gnome.Mutter.DisplayConfig"),
+        "/org/gnome/Mutter/DisplayConfig",
+        Some("org.gnome.Mutter.DisplayConfig"),
+        "GetCurrentState",
+        &(),
+    ) else {
+        return Vec::new();
+    };
+    let body = reply.body();
+    let Ok(state) = body.deserialize::<MutterState>() else {
+        return Vec::new();
+    };
+    let logical = &state.2;
+    state_to_monitors(&state)
+        .into_iter()
+        .map(|monitor| {
+            let primary = logical
+                .iter()
+                .any(|entry| entry.4 && monitor_matches_logical(&monitor, entry));
+            (monitor, primary)
+        })
+        .collect()
+}
+
+/// 逻辑显示器是否对应探测出来的这块矩形（按原点 + 连接器名）。
+fn monitor_matches_logical(monitor: &MonitorRect, logical: &MutterLogicalMonitor) -> bool {
+    (monitor.x - f64::from(logical.0)).abs() < 1.0
+        && (monitor.y - f64::from(logical.1)).abs() < 1.0
+        && logical.5.iter().any(|identity| identity.0 == monitor.name)
 }
 
 /// 判断逻辑矩形是否包含给定坐标（右/下边界开区间）。
 fn contains(rect: &MonitorRect, x: f64, y: f64) -> bool {
     x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height
-}
-
-/// 在显示器列表里挑出包含指针的那块。
-fn pick_monitor(monitors: &[MonitorRect], x: f64, y: f64) -> Option<&MonitorRect> {
-    monitors.iter().find(|m| contains(m, x, y))
-}
-
-/// 读取 X 指针位置（XWayland 根窗口坐标）。
-///
-/// 直接用 `x11rb` 在进程内查询，不再 fork `xdotool`：Wayland 协议本身不提供
-/// 全局指针查询，只能借 XWayland（GNOME 为 X11 应用起的兼容 X server）拿坐标。
-fn pointer_position() -> Option<(f64, f64)> {
-    use x11rb::connection::Connection as _;
-    use x11rb::protocol::xproto::ConnectionExt as _;
-
-    let (connection, screen_num) = x11rb::connect(None).ok()?;
-    let root = connection.setup().roots.get(screen_num)?.root;
-    let pointer = connection.query_pointer(root).ok()?.reply().ok()?;
-    Some((f64::from(pointer.root_x), f64::from(pointer.root_y)))
-}
-
-/// 读取 XRandR 的显示器列表（XWayland 坐标系，仅用于把指针映射到连接器名）。
-fn x11_monitors() -> Vec<MonitorRect> {
-    use x11rb::connection::Connection as _;
-    use x11rb::protocol::randr::ConnectionExt as _;
-    use x11rb::protocol::xproto::ConnectionExt as _;
-
-    let Ok((connection, screen_num)) = x11rb::connect(None) else {
-        return Vec::new();
-    };
-    let Some(root) = connection.setup().roots.get(screen_num).map(|s| s.root) else {
-        return Vec::new();
-    };
-    let Ok(cookie) = connection.randr_get_monitors(root, true) else {
-        return Vec::new();
-    };
-    let Ok(reply) = cookie.reply() else {
-        return Vec::new();
-    };
-    reply
-        .monitors
-        .iter()
-        .map(|monitor| MonitorRect {
-            name: connection
-                .get_atom_name(monitor.name)
-                .ok()
-                .and_then(|cookie| cookie.reply().ok())
-                .map(|reply| String::from_utf8_lossy(&reply.name).into_owned())
-                .unwrap_or_default(),
-            x: f64::from(monitor.x),
-            y: f64::from(monitor.y),
-            width: f64::from(monitor.width),
-            height: f64::from(monitor.height),
-        })
-        .collect()
 }
 
 /// 查询 Mutter 的逻辑显示器列表（逻辑像素）；不可用时返回空列表。
@@ -252,30 +309,46 @@ fn logical_size(width: f64, height: f64, scale: f64, transform: u32) -> (f64, f6
 mod tests {
     use super::*;
 
+    fn rect(name: &str, x: f64, y: f64, width: f64, height: f64) -> MonitorRect {
+        MonitorRect {
+            name: name.into(),
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
     #[test]
-    fn picks_monitor_containing_pointer_with_negative_origin() {
+    fn finds_monitor_containing_pointer_with_negative_origin() {
         let monitors = vec![
-            MonitorRect {
-                name: "left".into(),
-                x: -1920.0,
-                y: 0.0,
-                width: 1920.0,
-                height: 1080.0,
-            },
-            MonitorRect {
-                name: "main".into(),
-                x: 0.0,
-                y: 0.0,
-                width: 2560.0,
-                height: 1440.0,
-            },
+            rect("left", -1920.0, 0.0, 1920.0, 1080.0),
+            rect("main", 0.0, 0.0, 2560.0, 1440.0),
         ];
-        assert_eq!(pick_monitor(&monitors, -10.0, 100.0).unwrap().name, "left");
-        assert_eq!(
-            pick_monitor(&monitors, 2559.0, 1439.0).unwrap().name,
-            "main"
+        let find = |x, y| {
+            monitors
+                .iter()
+                .find(|monitor| contains(monitor, x, y))
+                .map(|monitor| monitor.name.as_str())
+        };
+        assert_eq!(find(-10.0, 100.0), Some("left"));
+        assert_eq!(find(2559.0, 1439.0), Some("main"));
+        assert_eq!(find(2560.0, 0.0), None);
+    }
+
+    #[test]
+    fn matches_monitor_by_origin_within_tolerance() {
+        let monitors = [rect("a", 1920.0, 0.0, 1920.0, 1080.0)];
+        assert!(
+            monitors
+                .iter()
+                .any(|monitor| (monitor.x - 1920.4).abs() < 1.0)
         );
-        assert!(pick_monitor(&monitors, 2560.0, 0.0).is_none());
+        assert!(
+            !monitors
+                .iter()
+                .any(|monitor| (monitor.x - 1922.0).abs() < 1.0)
+        );
     }
 
     #[test]
