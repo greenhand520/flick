@@ -2,7 +2,8 @@
 //!
 //! 两个动作都不接受输入，直接打开对应的原生自绘 Surface。Emoji 按分类
 //! 以表格展示，点击复制，带颜色/肤色变体的条目支持下拉切换；特殊符号按
-//! 分类展示，点击复制。声明式 Surface 仅作为非 GUI 宿主的回退。
+//! 分类展示，点击复制。声明式 Surface 回退已删除，原生视图缺失时由宿主
+//! 显示统一的「页面不可用」占位。
 
 pub mod emoji_data;
 pub mod symbol_data;
@@ -12,8 +13,7 @@ use std::sync::Arc;
 
 use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionOutcome, ActionRequest, ConcurrencyPolicy,
-    InputType, ListItem, OutputType, PluginContext, PluginKind, PluginManifest, PluginProfile,
-    SurfaceContent, SurfaceKind, SurfaceNode, SurfacePlacement, UiSurfaceDecl,
+    InputType, OutputType, PluginContext, PluginKind, PluginManifest, PluginProfile,
 };
 use flick_runtime::{ActionHandler, ActionSpec, Plugin};
 
@@ -31,56 +31,6 @@ pub const EMOJI_SURFACE_ID: &str = "emoji";
 
 /// 特殊符号 Surface id。
 pub const SYMBOL_SURFACE_ID: &str = "special";
-
-/// 生成一个只列出分类的声明式回退内容。
-fn fallback_content(title: &str, names: Vec<(String, String)>) -> SurfaceContent {
-    SurfaceContent {
-        schema_version: flick_domain::SURFACE_SCHEMA_VERSION,
-        title: Some(title.to_string()),
-        body: vec![
-            SurfaceNode::Heading {
-                id: None,
-                text: title.to_string(),
-            },
-            SurfaceNode::Text {
-                id: None,
-                text: "当前宿主不支持原生界面，请在 Flick 桌面端打开以使用表格与复制功能。".into(),
-                muted: true,
-            },
-            SurfaceNode::List {
-                id: Some("categories".into()),
-                items: names
-                    .into_iter()
-                    .map(|(title, subtitle)| ListItem {
-                        id: None,
-                        title,
-                        subtitle: Some(subtitle),
-                        value: None,
-                        badge: None,
-                    })
-                    .collect(),
-            },
-        ],
-    }
-}
-
-/// Emoji 声明式分类列表。
-fn emoji_fallback() -> SurfaceContent {
-    let names = emoji_data::EMOJI_GROUPS
-        .iter()
-        .map(|(name, items)| ((*name).to_string(), format!("{} 个", items.len())))
-        .collect();
-    fallback_content("Emoji 表情", names)
-}
-
-/// 特殊符号声明式分类列表。
-fn symbol_fallback() -> SurfaceContent {
-    let names = symbol_data::SYMBOL_GROUPS
-        .iter()
-        .map(|(name, items)| ((*name).to_string(), format!("{} 个", items.len())))
-        .collect();
-    fallback_content("特殊符号", names)
-}
 
 /// Emoji 动作处理器。
 pub struct EmojiHandler;
@@ -118,37 +68,6 @@ impl ActionHandler for SymbolHandler {
             });
         }
         Ok(ActionOutcome::open_surface(SYMBOL_SURFACE_ID))
-    }
-}
-
-/// Emoji / 特殊符号两个 Surface 共用的处理器：按 `session.surface_id` 分派回退内容。
-pub struct SymbolSurfaceHandler;
-
-#[async_trait::async_trait]
-impl flick_runtime::SurfaceHandler for SymbolSurfaceHandler {
-    async fn on_event(
-        &self,
-        _session: &flick_runtime::SurfaceSession,
-        _event: flick_domain::SurfaceEventKind,
-        _ctx: PluginContext,
-    ) -> Result<SurfaceContent, flick_runtime::SurfaceError> {
-        // 这两个 Surface 的交互全在原生视图内完成；声明式回退仅静态展示。
-        Err(flick_runtime::SurfaceError {
-            message: "surface 不支持交互".into(),
-        })
-    }
-
-    async fn render(
-        &self,
-        session: &flick_runtime::SurfaceSession,
-        _params: &std::collections::BTreeMap<String, String>,
-        _ctx: PluginContext,
-    ) -> Result<SurfaceContent, flick_runtime::SurfaceError> {
-        Ok(if session.surface_id == EMOJI_SURFACE_ID {
-            emoji_fallback()
-        } else {
-            symbol_fallback()
-        })
     }
 }
 
@@ -215,34 +134,11 @@ impl Plugin for SymbolPlugin {
             permissions: vec![],
             plugin_dependencies: vec![],
             settings: vec![],
-            surfaces: vec![
-                UiSurfaceDecl {
-                    id: EMOJI_SURFACE_ID.into(),
-                    title: "Emoji 表情".into(),
-                    kind: SurfaceKind::Panel,
-                    default_placement: SurfacePlacement::BelowSearchBox,
-                    needs_search: false,
-                    search_placeholder: None,
-                },
-                UiSurfaceDecl {
-                    id: SYMBOL_SURFACE_ID.into(),
-                    title: "特殊符号".into(),
-                    kind: SurfaceKind::Panel,
-                    default_placement: SurfacePlacement::BelowSearchBox,
-                    needs_search: false,
-                    search_placeholder: None,
-                },
-            ],
             supported_os: vec![],
             supported_architectures: vec![],
-            needs_search: false,
             capabilities: vec![],
             capability_dependencies: vec![],
         }
-    }
-
-    fn surface_handler(&self) -> Option<Arc<dyn flick_runtime::SurfaceHandler>> {
-        Some(Arc::new(SymbolSurfaceHandler))
     }
 
     fn actions(&self) -> Vec<ActionSpec> {
@@ -264,17 +160,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn manifest_declares_two_actions_and_surfaces() {
+    fn manifest_declares_two_actions() {
         let manifest = SymbolPlugin.manifest();
         assert_eq!(manifest.id, PLUGIN_ID);
-        assert_eq!(manifest.surfaces.len(), 2);
         assert_eq!(SymbolPlugin.actions().len(), 2);
-    }
-
-    #[test]
-    fn plugin_exposes_surface_handler() {
-        // 首开 Surface 需要 handler 才能渲染，缺了会返回 UnknownSurface。
-        assert!(SymbolPlugin.surface_handler().is_some());
     }
 
     #[test]

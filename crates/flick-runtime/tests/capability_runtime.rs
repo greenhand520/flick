@@ -51,10 +51,8 @@ impl flick_runtime::Plugin for CallerPlugin {
             permissions: vec![],
             plugin_dependencies: vec![],
             settings: vec![],
-            surfaces: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
-            needs_search: false,
             capabilities: vec![],
             capability_dependencies: self.dependency.clone().into_iter().collect(),
         }
@@ -119,10 +117,8 @@ impl flick_runtime::Plugin for ProviderPlugin {
             permissions: vec![],
             plugin_dependencies: vec![],
             settings: vec![],
-            surfaces: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
-            needs_search: false,
             capabilities: vec![self.descriptor.clone()],
             capability_dependencies: vec![],
         }

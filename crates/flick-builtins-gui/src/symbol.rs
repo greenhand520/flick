@@ -13,7 +13,7 @@ use flick_builtins::symbol::{EMOJI_SURFACE_ID, PLUGIN_ID, SYMBOL_SURFACE_ID};
 use flick_ui::native::{
     NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, NativeSurfaceRegistry,
 };
-use flick_ui::render::col;
+use flick_ui::col;
 use gpui_kit::component::label::Label;
 use gpui_kit::*;
 

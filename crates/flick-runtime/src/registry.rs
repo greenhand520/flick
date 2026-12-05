@@ -5,8 +5,7 @@ use flick_domain::{
     PluginManifest, PluginProfile, RouteItem, SearchProvider,
 };
 use flick_plugin::{
-    ActionHandler, Plugin, PluginLifecycle, PluginRegistrationError, SurfaceHandler,
-    validate_manifest,
+    ActionHandler, Plugin, PluginLifecycle, PluginRegistrationError, validate_manifest,
 };
 use flick_search::PluginIndex;
 use flick_search::ProviderRegistry;
@@ -43,8 +42,6 @@ pub struct ActionRegistry {
     /// 方法，拿不到 runtime 侧的字段；放在注册表里还能保证 Provider 与
     /// actions 的生命周期完全同步。
     providers: ProviderRegistry,
-    /// 插件 id → Surface 交互处理器。
-    surface_handlers: HashMap<(String, String), Arc<dyn SurfaceHandler>>,
     /// 插件 id → 生命周期句柄（仅在有提供时记录）。
     lifecycles: HashMap<String, Arc<dyn PluginLifecycle>>,
     /// 插件 id → 该插件的依赖解析结果（由 `resolve_dependencies` 填充）。
@@ -75,7 +72,6 @@ impl ActionRegistry {
             entries: HashMap::new(),
             plugins: PluginIndex::new(),
             providers: ProviderRegistry::new(),
-            surface_handlers: HashMap::new(),
             lifecycles: HashMap::new(),
             dependency_status: HashMap::new(),
             unavailable: HashSet::new(),
@@ -178,17 +174,6 @@ impl ActionRegistry {
                 },
             );
         }
-        for (surface_id, handler) in plugin.surface_handlers() {
-            // 只登记 manifest 已声明的 Surface，避免隐式多出不可见入口。
-            if manifest
-                .surfaces
-                .iter()
-                .any(|surface| surface.id == surface_id)
-            {
-                self.surface_handlers
-                    .insert((manifest.id.clone(), surface_id), handler);
-            }
-        }
         if let Some(lifecycle) = lifecycle {
             self.lifecycles.insert(manifest.id.clone(), lifecycle);
         }
@@ -214,8 +199,8 @@ impl ActionRegistry {
     /// 解析所有已注册插件的依赖关系，并把结果应用到注册表。
     ///
     /// 必需依赖（含传递）不满足的插件会被标记为不可用：其动作、
-    /// Surface 处理器与生命周期句柄一并移除，manifest 保留以便诊断
-    /// 区分「未安装」与「依赖不满足」。
+    /// 生命周期句柄与能力一并移除，manifest 保留以便诊断区分
+    /// 「未安装」与「依赖不满足」。
     ///
     /// 返回全部 `DependencyMissing` 错误，不短路。幂等。
     pub fn resolve_dependencies(&mut self) -> Vec<PluginRegistrationError> {
@@ -223,8 +208,6 @@ impl ActionRegistry {
         for plugin_id in &resolution.unavailable {
             self.entries
                 .retain(|_, entry| entry.plugin_id != *plugin_id);
-            self.surface_handlers
-                .retain(|(owner, _), _| owner != plugin_id);
             self.lifecycles.remove(plugin_id);
             self.capabilities
                 .retain(|_, entry| entry.provider_plugin_id != *plugin_id);
@@ -341,17 +324,6 @@ impl ActionRegistry {
     /// 返回持有给定动作的插件 manifest。
     pub fn plugin_for_action(&self, id: &ActionId) -> Option<&PluginManifest> {
         self.plugins.get(self.plugin_id_for_action(id)?)
-    }
-
-    /// 返回某插件某个 Surface 的交互处理器（若有注册）。
-    pub fn surface_handler_for(
-        &self,
-        plugin_id: &str,
-        surface_id: &str,
-    ) -> Option<Arc<dyn SurfaceHandler>> {
-        self.surface_handlers
-            .get(&(plugin_id.to_string(), surface_id.to_string()))
-            .cloned()
     }
 
     /// 返回所有 Public、输入匹配且显式 `search_invocable` 的 [`ActionId`]。
@@ -492,10 +464,8 @@ fn minimal_manifest(plugin_id: &str) -> PluginManifest {
         permissions: Vec::new(),
         plugin_dependencies: Vec::new(),
         settings: Vec::new(),
-        surfaces: Vec::new(),
         supported_os: Vec::new(),
         supported_architectures: Vec::new(),
-        needs_search: false,
 
         capabilities: vec![],
         capability_dependencies: vec![],
@@ -762,10 +732,8 @@ mod tests {
             permissions: vec![],
             plugin_dependencies: vec![],
             settings: vec![],
-            surfaces: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
-            needs_search: false,
 
             capabilities: vec![],
             capability_dependencies: vec![],
@@ -791,7 +759,6 @@ mod tests {
             entries,
             plugins,
             providers: ProviderRegistry::new(),
-            surface_handlers: HashMap::new(),
             lifecycles: HashMap::new(),
             dependency_status: HashMap::new(),
             unavailable: HashSet::new(),
@@ -827,10 +794,8 @@ mod tests {
                 })
                 .collect(),
             settings: vec![],
-            surfaces: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
-            needs_search: false,
 
             capabilities: vec![],
             capability_dependencies: vec![],

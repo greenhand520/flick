@@ -1,7 +1,7 @@
 //! 关于页。
 use crate::home::view::HomeWindowView;
 use crate::home::page::{HOME_ABOUT_ROW_HEIGHT, overview_counters};
-use flick_ui::render::col;
+use flick_ui::col;
 use gpui_kit::component::label::Label;
 use gpui_kit::*;
 use crate::theme;

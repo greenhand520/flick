@@ -25,8 +25,8 @@ pub use invocation::InvocationHandle;
 pub use flick_plugin::{
     ActionHandler, ActionSpec, CapabilityHandler, CapabilitySpec, DependencyResolution, Plugin,
     PluginLifecycle,
-    PluginRegistrationError, PluginRuntimeError, PluginUiFactory, SurfaceError, SurfaceHandler,
-    SurfaceSession, validate_manifest,
+    PluginRegistrationError, PluginRuntimeError, PluginUiFactory, SurfaceSession,
+    validate_manifest,
 };
 pub use catalog::CatalogSnapshot;
 pub use registry::{ActionRegistry, CapabilityEntry, MAX_ACTION_RESULTS};

@@ -63,16 +63,6 @@ impl RuntimePort for TestRuntimeAdapter {
     async fn cancel(&self, invocation_id: InvocationId) -> bool {
         self.runtime.cancel(invocation_id).await
     }
-    async fn surface_event(
-        &self,
-        session: SurfaceSessionId,
-        kind: SurfaceEventKind,
-    ) -> Result<SurfaceReply, String> {
-        self.runtime
-            .surface_event(session, kind)
-            .await
-            .map_err(|e| e.message)
-    }
     async fn surface_closed(&self, session: SurfaceSessionId) {
         self.runtime.surface_closed(session).await;
     }
@@ -813,10 +803,8 @@ impl flick_plugin::Plugin for BusyPlugin {
             permissions: vec![],
             plugin_dependencies: vec![],
             settings: vec![],
-            surfaces: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
-            needs_search: false,
             capabilities: vec![],
             capability_dependencies: vec![],
         }

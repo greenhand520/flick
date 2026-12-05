@@ -27,7 +27,6 @@ pub mod route;
 pub mod schema;
 pub mod search;
 pub mod settings;
-pub mod surface;
 pub mod theme;
 pub mod ui;
 pub mod usage;
@@ -80,10 +79,6 @@ pub use search::{SearchHighlight, SearchRequest, SearchResult, SearchResultView,
 pub use settings::{
     ConfigSnapshot, SettingChange, SettingDecl, SettingKey, SettingKind, SettingNamespace,
     SettingSchema, SettingSecretReader, SettingSnapshot, SettingValue, SettingValueError,
-};
-pub use surface::{
-    BadgeTone, ButtonTone, ListItem, SURFACE_SCHEMA_VERSION, SpacerSize, SurfaceContent,
-    SurfaceEventKind, SurfaceNode, SurfaceReply,
 };
 pub use theme::{
     AccentSource, ThemeColor, ThemeOption, ThemePack, ThemePalette, ThemeRadii, ThemeSnapshot,

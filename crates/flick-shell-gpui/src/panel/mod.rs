@@ -12,8 +12,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use flick_domain::{FileInput, ImageData, SearchInputSnapshot, SurfaceNode, SurfaceOpen, UiToHost};
-use flick_ui::render::col;
+use flick_domain::{FileInput, ImageData, SearchInputSnapshot, SurfaceOpen, UiToHost};
+use flick_ui::col;
 
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{Icon, IconName, Sizable};
@@ -42,9 +42,8 @@ pub use layout::{
     recent_section_visible,
 };
 pub use state::AppState;
-pub(crate) use surface::{active_surface, plugin_icon_bytes, surface_display};
+pub(crate) use surface::{plugin_icon_bytes, surface_display};
 pub use view::PanelView;
-pub(crate) use widgets::collect_inputs;
 use widgets::*;
 
 /// 搜索框附带的非文本内容。

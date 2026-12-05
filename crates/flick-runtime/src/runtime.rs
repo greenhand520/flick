@@ -5,12 +5,9 @@ use flick_domain::settings::{ConfigSnapshot, SettingSecretReader};
 use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionInput, ActionOutcome, ActionRequest,
     ConcurrencyPolicy, DependencyStatus, InputContext, InputType, InvocationId, PluginContext,
-    PluginPaths, PluginRegistrationFailure, QueryGeneration, RouteItem, SurfaceEventKind,
-    SurfaceSessionId,
+    PluginPaths, PluginRegistrationFailure, QueryGeneration, RouteItem, SurfaceSessionId,
 };
-use flick_plugin::{
-    ActionHandler, Plugin, PluginRegistrationError, SettingsProvider, SurfaceError, SurfaceSession,
-};
+use flick_plugin::{ActionHandler, Plugin, PluginRegistrationError, SettingsProvider, SurfaceSession};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -941,11 +938,8 @@ impl ActionRuntime {
             }
             None => (None, None),
         };
-        let (plugin_id, handler, needs_search, search_placeholder, display_name, display_icon) = {
+        let (plugin_id, needs_search, search_placeholder, display_name, display_icon) = {
             let reg = self.registry.read().await;
-            let handler = reg
-                .surface_handler_for(plugin_id, surface_id)
-                .ok_or_else(|| format!("未注册的 Surface：{plugin_id}:{surface_id}"))?;
             let plugin_id = plugin_id.to_string();
             // 展示插件：插件页展示 `params["plugin_id"]` 指向的目标插件，
             // 其它 Surface 展示所属插件。
@@ -958,24 +952,13 @@ impl ActionRuntime {
                 plugin_id.clone()
             };
             let manifest = reg.manifest(&display_id);
-            // 搜索框配置按所属插件的 Surface 声明计算；插件级 needs_search
-            // 仅作为兼容默认值保留，两者取 OR。
-            let owner_manifest = reg.manifest(&plugin_id);
-            let surface_decl = owner_manifest
-                .and_then(|m| m.surfaces.iter().find(|s| s.id == surface_id));
-            let needs_search = surface_decl.map(|s| s.needs_search).unwrap_or(false)
-                || owner_manifest.map(|m| m.needs_search).unwrap_or(false);
-            let search_placeholder = surface_decl.and_then(|s| s.search_placeholder.clone());
+            // search 标记来自宿主注册的原生 Surface 元数据。
+            let meta = self.native_surface_meta(&plugin_id, surface_id);
+            let needs_search = meta.as_ref().map(|m| m.needs_search).unwrap_or(false);
+            let search_placeholder = meta.and_then(|m| m.search_placeholder.clone());
             let display_name = manifest.map(|m| m.name.clone());
             let display_icon = manifest.and_then(|m| m.icon.clone());
-            (
-                plugin_id,
-                handler,
-                needs_search,
-                search_placeholder,
-                display_name,
-                display_icon,
-            )
+            (plugin_id, needs_search, search_placeholder, display_name, display_icon)
         };
         let session_id = SurfaceSessionId::new();
         let mut effective_params = params.clone();
@@ -993,13 +976,6 @@ impl ActionRuntime {
             from_plugin_id: from_plugin_id.clone(),
             from_surface_id: from_surface_id.clone(),
         };
-        let ctx = self.context_with(CancellationToken::new(), &plugin_id);
-        let content = handler
-            .render(&session, params, ctx)
-            .await
-            .map_err(|error| error.message)?;
-        // 渲染成功后先通知处理器「会话已打开」，再登记会话。
-        handler.on_open(&session).await;
         self.surface_sessions
             .write()
             .await
@@ -1007,7 +983,6 @@ impl ActionRuntime {
         Ok(flick_domain::SurfaceOpen {
             surface_id: surface_id.to_string(),
             session_id,
-            content,
             needs_search,
             plugin_id: Some(plugin_id),
             params: effective_params,
@@ -1017,47 +992,11 @@ impl ActionRuntime {
         })
     }
 
-    /// 向会话的插件处理器转发一次 Surface 交互事件，返回更新后的内容。
-    pub async fn surface_event(
-        &self,
-        session_id: SurfaceSessionId,
-        event: SurfaceEventKind,
-    ) -> Result<flick_domain::SurfaceReply, SurfaceError> {
-        let session = {
-            let sessions = self.surface_sessions.read().await;
-            sessions
-                .get(&session_id)
-                .map(|s| s.session.clone())
-                .ok_or(SurfaceError {
-                    message: "surface session not found".into(),
-                })?
-        };
-        let handler = {
-            let reg = self.registry.read().await;
-            reg.surface_handler_for(&session.plugin_id, &session.surface_id)
-        }
-        .ok_or(SurfaceError {
-            message: "surface handler not found".into(),
-        })?;
-        let ctx = self.context_with(CancellationToken::new(), &session.plugin_id);
-        handler.on_event_reply(&session, event, ctx).await
-    }
-
-    /// 关闭一个 Surface 会话（幂等）：触发 `on_close` 并移除会话。
+    /// 关闭一个 Surface 会话（幂等）：仅移除会话记录。
+    /// 原生视图的生命周期由外壳负责（视图销毁即释放资源）。
     pub async fn surface_closed(&self, session_id: SurfaceSessionId) {
-        let removed = {
-            let mut sessions = self.surface_sessions.write().await;
-            sessions.remove(&session_id)
-        };
-        if let Some(state) = removed {
-            let handler = {
-                let reg = self.registry.read().await;
-                reg.surface_handler_for(&state.session.plugin_id, &state.session.surface_id)
-            };
-            if let Some(h) = handler {
-                h.on_close(&state.session).await;
-            }
-        }
+        let mut sessions = self.surface_sessions.write().await;
+        sessions.remove(&session_id);
     }
 
     /// 取消正在执行中的调用。
@@ -1521,10 +1460,8 @@ mod active_guard_tests {
                 permissions: vec![],
                 plugin_dependencies: vec![],
                 settings: vec![],
-                surfaces: vec![],
                 supported_os: vec![],
                 supported_architectures: vec![],
-                needs_search: true,
 
                 capabilities: vec![],
                 capability_dependencies: vec![],
@@ -1621,10 +1558,8 @@ mod path_input_tests {
                 permissions: vec![],
                 plugin_dependencies: vec![],
                 settings: vec![],
-                surfaces: vec![],
                 supported_os: vec![],
                 supported_architectures: vec![],
-                needs_search: false,
 
                 capabilities: vec![],
                 capability_dependencies: vec![],
@@ -1803,10 +1738,8 @@ mod concurrency_tests {
                 permissions: vec![],
                 plugin_dependencies: vec![],
                 settings: vec![],
-                surfaces: vec![],
                 supported_os: vec![],
                 supported_architectures: vec![],
-                needs_search: true,
                 capabilities: vec![],
                 capability_dependencies: vec![],
             }

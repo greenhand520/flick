@@ -155,10 +155,8 @@ fn manifest(id: &str, dependencies: Vec<(&str, DependencyRequirement)>) -> Plugi
             })
             .collect(),
         settings: Vec::new(),
-        surfaces: Vec::new(),
         supported_os: Vec::new(),
         supported_architectures: Vec::new(),
-        needs_search: false,
         capabilities: Vec::new(),
         capability_dependencies: Vec::new(),
     }

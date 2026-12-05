@@ -136,7 +136,6 @@ pub(crate) fn home_active_result_target(
 pub(crate) fn detach_payload_from_surface(open: flick_domain::SurfaceOpen) -> DetachPayload {
     DetachPayload {
         session_id: Some(open.session_id),
-        content: open.content,
         needs_search: open.needs_search,
         search_placeholder: open.search_placeholder,
         plugin_id: open.plugin_id,
@@ -601,7 +600,6 @@ fn open_detached_window(
 ) -> Result<AnyWindowHandle, String> {
     let DetachPayload {
         session_id,
-        content,
         needs_search,
         plugin_id,
         surface_id,
@@ -619,7 +617,6 @@ fn open_detached_window(
         Some(display) => {
             let db = display.bounds();
             detached::detached_bounds(
-                &content,
                 &theme,
                 (
                     f32::from(db.origin.x),
@@ -632,9 +629,8 @@ fn open_detached_window(
             )
         }
         None => {
-            // 无显示器信息：退化为默认位置 + 内容尺寸（不做 clamp）。
-            let style = detached::surface_style(&theme);
-            let (w, h) = detached::detached_size(&content, &style, needs_search);
+            // 无显示器信息：退化为默认位置 + 默认尺寸（不做 clamp）。
+            let (w, h) = detached::detached_size(needs_search);
             (0.0, PANEL_TOP_MARGIN + PANEL_INPUT_HEIGHT + 24.0, w, h)
         }
     };
@@ -651,13 +647,12 @@ fn open_detached_window(
         app_id: Some(flick_domain::APP_ID.into()),
         ..Default::default()
     };
-    let title = content.title.clone().unwrap_or_else(|| "Flick".to_string());
+    let title = "Flick".to_string();
     let handle = app
         .open_window(options, move |window, cx| {
             window.set_window_title(&title);
             cx.new(|cx| {
                 DetachedSurfaceView::new(
-                    content,
                     session_id,
                     needs_search,
                     search_placeholder,
@@ -869,67 +864,6 @@ pub fn run_with_config(
                                         close_window(cx, h);
                                     }
                                     mem_trace("panel_hidden");
-                                }
-                                HostToUi::SurfaceUpdated { session_id, content } => {
-                                    // 面板未持有该会话时，把更新路由到匹配的独立窗口。
-                                    let mut routed = false;
-                                    for (sid, h) in detached.iter() {
-                                        if *sid == session_id {
-                                            routed = true;
-                                            let h = *h;
-                                            let c = content.clone();
-                                            let _ = cx.update(|app| {
-                                                let _ = h.update(app, |anyview, window, app2| {
-                                                    if let Ok(view) = anyview
-                                                        .downcast::<DetachedSurfaceView>(
-                                                    ) {
-                                                        view.update(app2, |v, cx2| {
-                                                            v.set_content(c, window, cx2)
-                                                        });
-                                                    }
-                                                });
-                                            });
-                                        }
-                                    }
-                                    if !routed {
-                                        if let Some(h) = handle {
-                                            let ev = HostToUi::SurfaceUpdated {
-                                                session_id,
-                                                content,
-                                            };
-                                            dispatch_panel_event(cx, h, ev);
-                                        }
-                                    }
-                                }
-                                HostToUi::SurfaceFailed { session_id, message } => {
-                                    let mut routed = false;
-                                    for (sid, h) in detached.iter() {
-                                        if *sid == session_id {
-                                            routed = true;
-                                            let h = *h;
-                                            let m = message.clone();
-                                            let _ = cx.update(|app| {
-                                                let _ = h.update(app, |anyview, _window, app2| {
-                                                    if let Ok(view) = anyview
-                                                        .downcast::<DetachedSurfaceView>(
-                                                    ) {
-                                                        view.update(app2, |v, cx2| {
-                                                            v.set_error(m, cx2)
-                                                        });
-                                                    }
-                                                });
-                                            });
-                                        }
-                                    }
-                                    if !routed {
-                                        if let Some(h) = handle {
-                                            let ev = HostToUi::SurfaceFailed {
-                                                session_id,
-                                                message,
-                                            };
-                                            dispatch_panel_event(cx, h, ev);
-                                        }
-                                    }
                                 }
                                 // 设置热更新：主题走既有的 theme 通道（同步 gpui-kit 主题、
                                 // 面板与所有独立窗口）；结果上限直接应用到面板视图。
@@ -1276,21 +1210,13 @@ pub fn run_with_config(
 #[cfg(test)]
 mod tests {
     use crate::{detach_payload_from_surface, home_active_result_target};
-    use flick_domain::{InvocationId, SURFACE_SCHEMA_VERSION, SurfaceContent, SurfaceNode};
+    use flick_domain::InvocationId;
 
-    /// 构造一个最简 `SurfaceOpen`（与 app.rs 测试的 `surface_open` 同形）。
+    /// 构造一个最简 `SurfaceOpen`。
     fn sample_surface_open() -> flick_domain::SurfaceOpen {
         flick_domain::SurfaceOpen {
             surface_id: "info".into(),
             session_id: flick_domain::SurfaceSessionId::new(),
-            content: SurfaceContent {
-                schema_version: SURFACE_SCHEMA_VERSION,
-                title: None,
-                body: vec![SurfaceNode::Heading {
-                    id: None,
-                    text: "系统信息".into(),
-                }],
-            },
             needs_search: false,
             plugin_id: None,
             params: std::collections::BTreeMap::new(),
@@ -1328,12 +1254,5 @@ mod tests {
         assert_eq!(payload.search_placeholder.as_deref(), Some("输入城市名"));
         assert!(payload.needs_search);
         assert_eq!(payload.params.get("city").map(String::as_str), Some("上海"));
-        assert_eq!(
-            payload.content.body.first().and_then(|n| match n {
-                SurfaceNode::Heading { text, .. } => Some(text.as_str()),
-                _ => None,
-            }),
-            Some("系统信息")
-        );
     }
 }

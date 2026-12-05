@@ -35,10 +35,8 @@ impl Plugin for AppSearchPlugin {
             permissions: vec![],
             plugin_dependencies: vec![],
             settings: vec![],
-            surfaces: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
-            needs_search: false,
         
             capabilities: vec![],
             capability_dependencies: vec![],
@@ -121,34 +119,7 @@ impl ActionHandler for SurfaceSearchHandler {
     }
 }
 
-/// 记录 `on_open` 调用次数的 Surface 处理器。
-struct CountingSurfaceHandler {
-    opened: Arc<AtomicUsize>,
-}
-
-#[async_trait]
-impl SurfaceHandler for CountingSurfaceHandler {
-    async fn on_event(
-        &self,
-        _session: &SurfaceSession,
-        _event: SurfaceEventKind,
-        _ctx: flick_domain::PluginContext,
-    ) -> Result<SurfaceContent, SurfaceError> {
-        Ok(SurfaceContent {
-            schema_version: SURFACE_SCHEMA_VERSION,
-            title: None,
-            body: vec![],
-        })
-    }
-
-    async fn on_open(&self, _session: &SurfaceSession) {
-        self.opened.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
-struct SurfacePlugin {
-    opened: Arc<AtomicUsize>,
-}
+struct SurfacePlugin;
 
 impl Plugin for SurfacePlugin {
     fn manifest(&self) -> PluginManifest {
@@ -164,10 +135,8 @@ impl Plugin for SurfacePlugin {
             permissions: vec![],
             plugin_dependencies: vec![],
             settings: vec![],
-            surfaces: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
-            needs_search: false,
         
             capabilities: vec![],
             capability_dependencies: vec![],
@@ -188,22 +157,13 @@ impl Plugin for SurfacePlugin {
             handler: Arc::new(SurfaceSearchHandler),
         }]
     }
-
-    fn surface_handler(&self) -> Option<Arc<dyn SurfaceHandler>> {
-        Some(Arc::new(CountingSurfaceHandler {
-            opened: self.opened.clone(),
-        }))
-    }
 }
 
 #[tokio::test]
 async fn search_route_open_surface_has_no_side_effects() {
-    let opened = Arc::new(AtomicUsize::new(0));
     let runtime = ActionRuntime::default();
     runtime
-        .register_plugin(&SurfacePlugin {
-            opened: opened.clone(),
-        })
+        .register_plugin(&SurfacePlugin)
         .await
         .unwrap();
 
@@ -213,19 +173,12 @@ async fn search_route_open_surface_has_no_side_effects() {
 
     // OpenSurface 在搜索阶段被丢弃，不产生执行项。
     assert!(items.is_empty(), "search-stage OpenSurface must be dropped");
-    // 不得触发 on_open（即不得创建 Surface 会话）。
-    assert_eq!(
-        opened.load(Ordering::SeqCst),
-        0,
-        "on_open must not fire for search-stage OpenSurface"
-    );
 }
 
 // ─── 并行、取消、上限与输入透传 ───────────────────────────────────────
 
 // 复用文件中部已有的 `use std::sync::atomic::{AtomicUsize, Ordering};`
-// （为 `CountingSurfaceHandler` 服务的那一行），此处只补下面这些 import，
-// 否则会触发 E0252 重复导入。
+// 此处只补下面这些 import，否则会触发 E0252 重复导入。
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -320,10 +273,8 @@ impl Plugin for SearchablePlugin {
             permissions: vec![],
             plugin_dependencies: vec![],
             settings: vec![],
-            surfaces: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
-            needs_search: false,
         
             capabilities: vec![],
             capability_dependencies: vec![],

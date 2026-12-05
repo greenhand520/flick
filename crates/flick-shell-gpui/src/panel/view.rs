@@ -6,21 +6,20 @@ use crate::panel::widgets::{
     SEARCH_ICON, desired_placeholder, render_attachment_chips, render_svg_masked,
     should_show_running_row,
 };
-use crate::panel::{Attachments, collect_inputs};
+use crate::panel::Attachments;
 use crate::panel::{
-    DEBOUNCE_MILLIS, DetachPayload, active_surface, desired_size_with_limit,
+    DEBOUNCE_MILLIS, DetachPayload, desired_size_with_limit,
     recent_section_visible, surface_display,
 };
 use crate::panel::{Effect, UiEvent};
 use crate::view::{DetachSurface, HidePanel, SelectNext, SelectPrev, ToggleThemeAction};
 use crate::{Metrics, theme};
 use flick_domain::{
-    ActionOutcome, HostToUi, InputSource, SearchInputSnapshot, SurfaceEventKind, UiInputKind,
-    UiToHost,
+    ActionOutcome, HostToUi, InputSource, SearchInputSnapshot, UiInputKind, UiToHost,
 };
 use flick_ui::SurfaceStyle;
 use flick_ui::native::{NativeSurface, NativeSurfaceRegistry};
-use flick_ui::render::{InputWidgetSpec, col, render_surface_with_inputs};
+use flick_ui::col;
 use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::label::Label;
@@ -32,7 +31,6 @@ use gpui_kit::{
     WeakEntity, Window, component, div, px,
 };
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -60,10 +58,6 @@ pub struct PanelView {
     /// 主题变更广播：通知应用级泵同步所有独立窗口。
     theme_tx: mpsc::UnboundedSender<flick_domain::theme::ThemeSnapshot>,
     _subscriptions: Vec<Subscription>,
-    /// Surface 内可编辑 Input/TextArea 的控件缓存，按节点 id 复用。
-    widgets: HashMap<String, Entity<InputState>>,
-    /// 各控件订阅的句柄，随视图存活。
-    _widget_subs: Vec<Subscription>,
     /// 请求应用级泵打开/激活独立主页窗口。
     home_tx: mpsc::UnboundedSender<crate::HomeOpenRequest>,
     _debounce: Option<Task<()>>,
@@ -167,8 +161,6 @@ impl PanelView {
             theme_tx,
             home_tx,
             _subscriptions: vec![input_sub],
-            widgets: HashMap::new(),
-            _widget_subs: Vec::new(),
             native_search: String::new(),
             _debounce: None,
             _clipboard_import: None,
@@ -370,72 +362,7 @@ impl PanelView {
         // 面板已隐藏时窗口即将被应用级泵销毁，不再为它 resize/调度下一帧，
         // 避免对「已删除窗口」调度帧引发 "window not found"。
         if self.app_state.panel.visible {
-            self.sync_surface_widgets(window, cx);
             cx.notify();
-        }
-    }
-
-    /// 为当前 Surface 的 Input/TextArea 建立（或复用）可编辑控件，并在其未聚焦时
-    /// 用内容里的值同步显示。控件事件翻译为 `UiToHost::SurfaceEvent` 上报宿主。
-    fn sync_surface_widgets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(content) = active_surface(&self.app_state.panel).cloned() else {
-            return;
-        };
-        let mut specs = Vec::new();
-        collect_inputs(&content.body, &mut specs);
-        for spec in specs {
-            if !self.widgets.contains_key(&spec.id) {
-                let placeholder = spec.placeholder.clone();
-                let entity = cx.new(|cx| {
-                    let mut state = InputState::new(window, cx);
-                    if let Some(p) = &placeholder {
-                        state = state.placeholder(p.clone());
-                    }
-                    state
-                });
-                self.widgets.insert(spec.id.clone(), entity.clone());
-                let node_id = spec.id.clone();
-                let sub =
-                    cx.subscribe_in(&entity, window, move |this, state, event, _window, cx| {
-                        match event {
-                            InputEvent::Change => {
-                                let text = state.read(cx).value().to_string();
-                                if let Some(session_id) = this.app_state.panel.surface_session() {
-                                    let _ = this.host_tx.send(UiToHost::SurfaceEvent {
-                                        session_id,
-                                        kind: SurfaceEventKind::TextChanged {
-                                            node_id: node_id.clone(),
-                                            text,
-                                        },
-                                    });
-                                }
-                            }
-                            InputEvent::PressEnter { .. } => {
-                                let text = state.read(cx).value().to_string();
-                                if let Some(session_id) = this.app_state.panel.surface_session() {
-                                    let _ = this.host_tx.send(UiToHost::SurfaceEvent {
-                                        session_id,
-                                        kind: SurfaceEventKind::Submitted {
-                                            node_id: node_id.clone(),
-                                            text,
-                                        },
-                                    });
-                                }
-                            }
-                            _ => {}
-                        }
-                    });
-                self._widget_subs.push(sub);
-            }
-            if let Some(entity) = self.widgets.get(&spec.id).cloned() {
-                let desired = spec.value.clone();
-                let w = &mut *window;
-                entity.update(cx, |state, cx| {
-                    if !state.focus_handle(cx).is_focused(w) {
-                        state.set_value(desired.clone(), w, cx);
-                    }
-                });
-            }
         }
     }
 
@@ -489,7 +416,7 @@ impl PanelView {
     }
 
     fn on_hide_panel(&mut self, _: &HidePanel, window: &mut Window, cx: &mut Context<Self>) {
-        let event = if active_surface(&self.app_state.panel).is_some() {
+        let event = if self.app_state.panel.opened_surface().is_some() {
             UiEvent::SurfaceBack
         } else {
             UiEvent::EscapePressed
@@ -832,7 +759,7 @@ impl Render for PanelView {
 
         // 结果区 + 结果/通知行：整体限制在 results_max_height 内并可纵向滚动，
         // 避免行数超过 ~7 时溢出/裁切。若存在活动 Surface，则内联渲染该 Surface 取代结果列表。
-        if let Some(surface) = active_surface(&self.app_state.panel).cloned() {
+        if self.app_state.panel.opened_surface().is_some() {
             // 交互失败的错误提示（红色）显示在 Surface 顶部。
             if let Some(err) = self.app_state.surface_error().map(str::to_owned) {
                 panel = panel.child(
@@ -958,49 +885,18 @@ impl Render for PanelView {
                         ),
                 );
             } else {
-                let session = self.app_state.panel.surface_session();
-                let host_tx = self.host_tx.clone();
-                let events: Arc<dyn Fn(SurfaceEventKind) + Send + Sync> = Arc::new(move |kind| {
-                    if let Some(session_id) = session {
-                        let _ = host_tx.send(UiToHost::SurfaceEvent { session_id, kind });
-                    }
-                });
-                // 可编辑控件来自缓存；缺失时 render 层退回只读样式。
-                let widgets = &self.widgets;
-                let input_widget = |spec: &InputWidgetSpec| {
-                    widgets.get(spec.id).map(|entity| {
-                        Input::new(entity)
-                            .appearance(false)
-                            .cleanable(true)
-                            .with_size(component::Size::Large)
-                            .w_full()
-                            .into_any_element()
-                    })
-                };
-                let rendered =
-                    render_surface_with_inputs(&surface, &surface_style, events, &input_widget);
+                // 没有原生工厂时不再回退声明式渲染：统一显示不可用提示。
                 panel = panel.child(
                     div()
-                        .id("flick-surface")
+                        .id("flick-surface-unavailable")
                         .w_full()
-                        // 与搜索框共用 13px 圆角与不透明底色，插件自绘内容
-                        // 不会再以直角贴住面板边缘。
+                        .min_h(px(120.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .rounded(px(self.metrics.radius_card))
-                        .overflow_hidden()
                         .bg(col(ui.panel_bg))
-                        .child(
-                            div()
-                                .id("flick-surface-scroll")
-                                .w_full()
-                                .max_h(px(self.metrics.results_max_height()))
-                                .overflow_y_scroll()
-                                .pt(px(self.metrics.content_gap))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                                )
-                                .child(rendered),
-                        ),
+                        .child(Label::new("页面不可用")),
                 );
             }
         } else {
@@ -1065,11 +961,7 @@ impl Render for PanelView {
                         .rounded(px(self.metrics.radius_row))
                         .bg(col(ui.surface))
                         .text_color(col(ui.text_muted));
-                    let label = open
-                        .content
-                        .title
-                        .clone()
-                        .unwrap_or_else(|| open.surface_id.clone());
+                    let label = open.surface_id.clone();
                     results = results.child(
                         row.flex()
                             .items_center()

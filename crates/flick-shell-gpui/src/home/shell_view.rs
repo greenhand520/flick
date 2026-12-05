@@ -9,7 +9,7 @@ use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::*;
 use crate::theme::{self};
 use crate::home::widgets::home_card;
-use flick_ui::render::col;
+use flick_ui::col;
 
 impl HomeWindowView {
     pub(crate) fn render_home(

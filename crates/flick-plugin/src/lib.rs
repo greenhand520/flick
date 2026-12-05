@@ -10,8 +10,7 @@ mod manifest;
 pub use contract::{
     ActionHandler, ActionSpec, CapabilityHandler, CapabilitySpec, Plugin, PluginLifecycle,
     PluginRegistrationError,
-    PluginRuntimeError, PluginUiFactory, SettingsProvider, SurfaceError, SurfaceHandler,
-    SurfaceSession,
+    PluginRuntimeError, PluginUiFactory, SettingsProvider, SurfaceSession,
 };
 pub use dependency::{DependencyResolution, resolve_dependencies};
 pub use manifest::validate_manifest;
@@ -27,6 +26,5 @@ pub use flick_domain::{
     OperatingSystem, PluginContext, PluginDependency, PluginKind, PluginManifest, PluginPaths,
     SearchProvider,
     open_url,
-    SettingDecl, SettingKind, SurfaceContent, SurfaceEventKind, SurfaceKind, SurfacePlacement,
-    SurfaceSessionId, UiSurfaceDecl,
+    SettingDecl, SettingKind, SurfaceKind, SurfacePlacement, SurfaceSessionId,
 };

@@ -6,7 +6,6 @@ use flick_domain::*;
 use flick_plugin::SettingsProvider;
 use flick_runtime::{
     ActionHandler, ActionRuntime, ActionSpec, Plugin, PluginLifecycle, PluginRuntimeError,
-    SurfaceError, SurfaceHandler, SurfaceSession,
 };
 use std::sync::{Arc, Mutex};
 
@@ -70,46 +69,6 @@ impl ActionHandler for Recorder {
     }
 }
 
-struct DemoSurface {
-    seen: Arc<Mutex<Vec<Seen>>>,
-}
-
-#[async_trait]
-impl SurfaceHandler for DemoSurface {
-    async fn on_event(
-        &self,
-        _session: &SurfaceSession,
-        _event: SurfaceEventKind,
-        c: PluginContext,
-    ) -> Result<SurfaceContent, SurfaceError> {
-        self.seen.lock().unwrap().push(Seen {
-            revision: c.settings().revision(),
-            plugin_id: c.plugin_id().to_string(),
-            enabled: c.settings().bool("enabled"),
-            secret: c.secret("api_token"),
-            theme: c.theme(),
-        });
-        Ok(SurfaceContent {
-            schema_version: SURFACE_SCHEMA_VERSION,
-            title: Some("ok".into()),
-            body: vec![],
-        })
-    }
-
-    async fn render(
-        &self,
-        _session: &SurfaceSession,
-        _params: &std::collections::BTreeMap<String, String>,
-        _ctx: PluginContext,
-    ) -> Result<SurfaceContent, SurfaceError> {
-        Ok(SurfaceContent {
-            schema_version: SURFACE_SCHEMA_VERSION,
-            title: Some("demo".into()),
-            body: vec![],
-        })
-    }
-}
-
 struct DemoLifecycle {
     seen: Arc<Mutex<Vec<Seen>>>,
 }
@@ -132,12 +91,12 @@ impl PluginLifecycle for DemoLifecycle {
     }
 }
 
-struct OpenSurfaceHandler {
+struct OpenSurfaceActionHandler {
     seen: Arc<Mutex<Vec<Seen>>>,
 }
 
 #[async_trait]
-impl ActionHandler for OpenSurfaceHandler {
+impl ActionHandler for OpenSurfaceActionHandler {
     async fn invoke(
         &self,
         _r: ActionRequest,
@@ -172,17 +131,8 @@ impl Plugin for DemoPlugin {
             permissions: vec![],
             plugin_dependencies: vec![],
             settings: vec![],
-            surfaces: vec![UiSurfaceDecl {
-                id: "info".into(),
-                title: "Info".into(),
-                kind: SurfaceKind::Panel,
-                default_placement: SurfacePlacement::BelowSearchBox,
-                needs_search: false,
-                search_placeholder: None,
-            }],
             supported_os: vec![],
             supported_architectures: vec![],
-            needs_search: false,
         
             capabilities: vec![],
             capability_dependencies: vec![],
@@ -210,7 +160,7 @@ impl Plugin for DemoPlugin {
                     vec![],
                     ConcurrencyPolicy::Parallel,
                 ),
-                handler: Arc::new(OpenSurfaceHandler {
+                handler: Arc::new(OpenSurfaceActionHandler {
                     seen: Arc::clone(&self.seen),
                 }),
             },
@@ -219,12 +169,6 @@ impl Plugin for DemoPlugin {
 
     fn lifecycle(&self) -> Option<Arc<dyn PluginLifecycle>> {
         Some(Arc::new(DemoLifecycle {
-            seen: Arc::clone(&self.seen),
-        }))
-    }
-
-    fn surface_handler(&self) -> Option<Arc<dyn SurfaceHandler>> {
-        Some(Arc::new(DemoSurface {
             seen: Arc::clone(&self.seen),
         }))
     }
@@ -342,27 +286,16 @@ async fn invoke_without_provider_gets_empty_snapshot() {
 }
 
 #[tokio::test]
-async fn lifecycle_activate_and_surface_event_see_snapshot() {
+async fn lifecycle_activate_sees_snapshot() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let rt = setup(Arc::clone(&seen)).await;
     rt.set_settings_provider(Arc::new(FakeProvider::default()));
     rt.activate_all_plugins().await;
     assert_eq!(seen.lock().unwrap()[0].revision, 9);
 
-    // 打开 Surface 后转发一次事件。
+    // 打开 Surface 时执行上下文仍应看到设置快照。
     let outcome = rt.invoke(request("demo.settings.open")).await;
-    let InvokeOutcome::SurfaceOpened(open) = outcome else {
-        panic!("expected open surface, got {outcome:?}");
-    };
-    let session_id = open.session_id;
-    rt.surface_event(
-        session_id,
-        SurfaceEventKind::Click {
-            node_id: "node".into(),
-        },
-    )
-    .await
-    .unwrap();
+    assert!(matches!(outcome, InvokeOutcome::SurfaceOpened(_)));
     let seen = seen.lock().unwrap();
     let last = seen.last().unwrap();
     assert_eq!(last.revision, 9);

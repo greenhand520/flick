@@ -73,10 +73,8 @@ fn test_plugin(id: &str, name: &str, actions: &[(&str, &str)]) -> TestPlugin {
             permissions: vec![],
             plugin_dependencies: vec![],
             settings: vec![],
-            surfaces: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
-            needs_search: false,
             capabilities: vec![],
             capability_dependencies: vec![],
         },
@@ -499,17 +497,6 @@ impl flick_application::RuntimePort for StubPort {
         self.0.cancel(invocation_id).await
     }
 
-    async fn surface_event(
-        &self,
-        session: SurfaceSessionId,
-        kind: SurfaceEventKind,
-    ) -> Result<SurfaceReply, String> {
-        // `ActionRuntime::surface_event` 返回 `SurfaceError`，端口约定是字符串。
-        self.0
-            .surface_event(session, kind)
-            .await
-            .map_err(|e| e.message)
-    }
 
     async fn surface_closed(&self, session: SurfaceSessionId) {
         self.0.surface_closed(session).await;
@@ -696,10 +683,8 @@ async fn dependency_failed_plugin_is_only_in_failure_section() {
             requirement: DependencyRequirement::Required,
         }],
         settings: vec![],
-        surfaces: vec![],
         supported_os: vec![],
         supported_architectures: vec![],
-        needs_search: false,
         capabilities: vec![],
         capability_dependencies: vec![],
     };

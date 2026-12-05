@@ -289,44 +289,6 @@ pub(super) fn split_title_by_range(
     Some((before, matched, after))
 }
 
-/// Surface 内一个可编辑文本节点的值快照（用于建立/同步控件）。
-pub(crate) struct InputSpec {
-    pub id: String,
-    pub value: String,
-    pub placeholder: Option<String>,
-}
-
-/// 递归收集 Surface 节点中的 Input/TextArea（含 Section/Row/Column 子节点）。
-pub(crate) fn collect_inputs(nodes: &[SurfaceNode], out: &mut Vec<InputSpec>) {
-    for node in nodes {
-        match node {
-            SurfaceNode::Input {
-                id,
-                value,
-                placeholder,
-            } => out.push(InputSpec {
-                id: id.clone(),
-                value: value.clone(),
-                placeholder: placeholder.clone(),
-            }),
-            SurfaceNode::TextArea {
-                id,
-                value,
-                placeholder,
-                ..
-            } => out.push(InputSpec {
-                id: id.clone(),
-                value: value.clone(),
-                placeholder: placeholder.clone(),
-            }),
-            SurfaceNode::Section { children, .. }
-            | SurfaceNode::Row { children, .. }
-            | SurfaceNode::Column { children, .. } => collect_inputs(children, out),
-            _ => {}
-        }
-    }
-}
-
 /// 最近使用方块的标题：直接用 Action 标题，不再用插件名。
 pub(super) fn recent_tile_title(entry: &flick_domain::RecentEntry) -> String {
     entry.title.clone()
@@ -371,11 +333,6 @@ mod tests {
         let open = SurfaceOpen {
             surface_id: "s".into(),
             session_id: flick_domain::SurfaceSessionId::new(),
-            content: flick_domain::SurfaceContent {
-                schema_version: flick_domain::SURFACE_SCHEMA_VERSION,
-                title: None,
-                body: Vec::new(),
-            },
             needs_search: true,
             plugin_id: None,
             params: std::collections::BTreeMap::new(),

@@ -33,17 +33,8 @@ fn plugin_manifest_roundtrips_via_json() {
             secret: false,
             unit: None,
         }],
-        surfaces: vec![UiSurfaceDecl {
-            id: "main".into(),
-            title: "Notes".into(),
-            kind: SurfaceKind::Panel,
-            default_placement: SurfacePlacement::BelowSearchBox,
-            needs_search: false,
-            search_placeholder: None,
-        }],
         supported_os: vec![OperatingSystem::Linux, OperatingSystem::Windows],
         supported_architectures: vec![Architecture::X86_64],
-        needs_search: false,
     
         capabilities: vec![],
         capability_dependencies: vec![],
@@ -124,10 +115,8 @@ fn manifest_supports_platform_treats_empty_as_wildcard() {
         permissions: vec![],
         plugin_dependencies: vec![],
         settings: vec![],
-        surfaces: vec![],
         supported_os: vec![OperatingSystem::Linux],
         supported_architectures: vec![],
-        needs_search: false,
     
         capabilities: vec![],
         capability_dependencies: vec![],

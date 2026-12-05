@@ -2,7 +2,7 @@
 //!
 //! 纯逻辑，不依赖 UI 框架，可直接单测。
 
-use flick_domain::{HostToUi, SearchInputSnapshot, SurfaceContent, SurfaceSessionId, UiToHost};
+use flick_domain::{HostToUi, SearchInputSnapshot, SurfaceSessionId, UiToHost};
 
 /// 输入防抖窗口（毫秒）。仅决定何时发协议，不决定显示。
 pub const DEBOUNCE_MILLIS: u64 = 150;
@@ -37,7 +37,6 @@ pub enum UiEvent {
 pub struct DetachPayload {
     /// 来源 Surface 会话；缺失时只能打开无原生实现的快照窗口。
     pub session_id: Option<SurfaceSessionId>,
-    pub content: SurfaceContent,
     pub needs_search: bool,
     /// Surface 声明的搜索框占位文字；None 表示使用默认「搜索」。
     pub search_placeholder: Option<String>,
@@ -84,8 +83,8 @@ pub struct SurfaceFrameInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panel::tests::{enter_surface_session, state};
-    use flick_domain::{ActionId, SURFACE_SCHEMA_VERSION, SurfaceNode};
+    use crate::panel::tests::state;
+    use flick_domain::ActionId;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -168,21 +167,12 @@ mod tests {
         let none = s.update(UiEvent::DetachRequested);
         assert!(!none.iter().any(|e| matches!(e, Effect::Detach(_))));
 
-        // 有 Surface：产出一个 Detach，内容与会话一致。
-        let content = SurfaceContent {
-            schema_version: SURFACE_SCHEMA_VERSION,
-            title: Some("系统信息".into()),
-            body: vec![SurfaceNode::Heading {
-                id: None,
-                text: "系统信息".into(),
-            }],
-        };
+        // 有 Surface：产出一个 Detach，会话与搜索元数据一致。
         let session_id = SurfaceSessionId::new();
         s.panel.restore_surface(
             flick_domain::SurfaceOpen {
                 surface_id: "info".into(),
                 session_id,
-                content: content.clone(),
                 needs_search: true,
                 search_placeholder: Some("搜索插件…".into()),
                 plugin_id: None,
@@ -202,43 +192,12 @@ mod tests {
                 _ => None,
             })
             .expect("should produce Effect::Detach");
-        assert_eq!(payload.content, content);
         assert_eq!(payload.session_id, Some(session_id));
         assert!(payload.needs_search);
         assert_eq!(payload.search_placeholder.as_deref(), Some("搜索插件…"));
     }
 
 
-
-    #[test]
-    fn surface_failed_sets_error_and_input_clears_it() {
-        let mut s = state();
-        let session = SurfaceSessionId::new();
-        enter_surface_session(&mut s, session, true);
-
-        let effects = s.update(UiEvent::Host(HostToUi::SurfaceFailed {
-            session_id: session,
-            message: "boom".into(),
-        }));
-        assert!(effects.is_empty());
-        assert_eq!(s.surface_error(), Some("boom"));
-
-        s.update(UiEvent::InputChanged("next".into()));
-        assert_eq!(s.surface_error(), None);
-    }
-
-    #[test]
-    fn surface_failed_other_session_is_ignored() {
-        let mut s = state();
-        let session = SurfaceSessionId::new();
-        enter_surface_session(&mut s, session, true);
-
-        s.update(UiEvent::Host(HostToUi::SurfaceFailed {
-            session_id: SurfaceSessionId::new(),
-            message: "ignored".into(),
-        }));
-        assert_eq!(s.surface_error(), None);
-    }
 
     #[test]
     fn captured_snapshot_dispatches_input_captured_event() {

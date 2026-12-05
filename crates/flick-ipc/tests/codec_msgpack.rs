@@ -89,21 +89,15 @@ fn binary_payload_roundtrips() {
     assert_eq!(decoded, vec![0x00, 0xff, 0x80]);
 }
 
-/// 带 `kind` 标签的完整 Surface 结构经 MessagePack 往返后与原始值相等。
-/// 注意 `SurfaceNode` 使用 `#[serde(tag = "kind", rename_all = "snake_case")]`，
-/// 所以标签是小写下划线形式（`heading` / `key_value`）。
+/// 带 `kind` 标签的嵌套 JSON 结构经 MessagePack 往返后与原始值相等。
 #[test]
-fn full_surface_value_roundtrips_over_msgpack() {
+fn tagged_nested_value_roundtrips_over_msgpack() {
     let value = serde_json::json!({
-        "surface_id": "info",
-        "content": {
-            "schema_version": 1,
-            "title": "系统信息",
-            "body": [
-                { "kind": "heading", "text": "x" },
-                { "kind": "key_value", "key": "os", "value": "Linux" }
-            ]
-        }
+        "id": "info",
+        "body": [
+            { "kind": "heading", "text": "x" },
+            { "kind": "key_value", "key": "os", "value": "Linux" }
+        ]
     });
     let frame = encode(&value).unwrap();
     let back: serde_json::Value = decode(&frame[4..]).unwrap();

@@ -830,10 +830,8 @@ mod tests {
             permissions: vec![],
             plugin_dependencies: vec![],
             settings: vec![],
-            surfaces: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
-            needs_search: true,
             capabilities: vec![],
             capability_dependencies: vec![],
         };
@@ -862,10 +860,8 @@ mod tests {
             permissions: vec![],
             plugin_dependencies: vec![],
             settings: vec![],
-            surfaces: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
-            needs_search: true,
         
             capabilities: vec![],
             capability_dependencies: vec![],

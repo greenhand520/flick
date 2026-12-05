@@ -6,7 +6,7 @@ use flick_domain::catalog::PluginContributions;
 use flick_ui::native::{
     NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, NativeSurfaceRegistry,
 };
-use flick_ui::render::col;
+use flick_ui::col;
 use flick_ui::style::SurfaceStyle;
 use gpui_kit::component::label::Label;
 use gpui_kit::*;

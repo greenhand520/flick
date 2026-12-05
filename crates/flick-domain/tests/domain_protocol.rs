@@ -220,11 +220,6 @@ fn host_to_ui_round_trips() {
             open: flick_domain::SurfaceOpen {
                 surface_id: "detail".into(),
                 session_id: SurfaceSessionId::new(),
-                content: flick_domain::SurfaceContent {
-                    schema_version: flick_domain::SURFACE_SCHEMA_VERSION,
-                    title: None,
-                    body: Vec::new(),
-                },
                 needs_search: false,
                 plugin_id: Some("demo.plugin".into()),
                 params: [("id".to_string(), "42".to_string())].into_iter().collect(),
@@ -318,12 +313,4 @@ fn execution_results_event_carries_generation_and_items() {
         }
         other => panic!("expected ExecutionResults, got {other:?}"),
     }
-}
-
-#[test]
-fn surface_decl_defaults_for_search_fields() {
-    let json = r#"{"id":"s","title":"S","kind":"Panel","default_placement":"BelowSearchBox"}"#;
-    let decl: flick_domain::UiSurfaceDecl = serde_json::from_str(json).unwrap();
-    assert!(!decl.needs_search);
-    assert_eq!(decl.search_placeholder, None);
 }

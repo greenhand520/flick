@@ -55,10 +55,6 @@ pub enum PanelEvent {
         outcome: ActionOutcome,
     },
     RuntimeStatus(RuntimeStatus),
-    /// Surface 内容更新（来自宿主对 SurfaceEvent 的回应）。
-    SurfaceUpdated {
-        content: SurfaceContent,
-    },
 }
 
 /// [`PanelState`] 发出的出站命令。
@@ -352,7 +348,6 @@ impl PanelState {
                 self.runtime_status = status;
                 vec![]
             }
-            PanelEvent::SurfaceUpdated { content } => self.on_surface_updated(content),
         }
     }
 
@@ -385,20 +380,11 @@ impl PanelState {
             self.selection.set_total(0);
             self.last_outcome = None;
             self.opened_surface = None;
-            // 让宿主按当前输入重新查询，重建本会话的候选（快照与展示保持一致）。
+            // 原生 Surface 的搜索交互由外壳直接调用原生视图回调，不经过 presenter。
             if self.surface_search {
-                // `surface_search` 为真但会话为空时不发 SurfaceEvent（不硬造 id）。
-                if let Some(session_id) = self.surface_session {
-                    if !self.query.is_empty() {
-                        pending.push(PanelAction::SendToHost(UiToHost::SurfaceEvent {
-                            session_id,
-                            kind: flick_domain::SurfaceEventKind::SearchChanged {
-                                text: self.query.clone(),
-                            },
-                        }));
-                    }
-                }
-            } else if !self.input.text.is_empty()
+                return pending;
+            }
+            if !self.input.text.is_empty()
                 || !self.input.files.is_empty()
                 || self.input.image.is_some()
             {
@@ -608,16 +594,9 @@ impl PanelState {
             return vec![];
         }
 
+        // 原生 Surface 的搜索交互由外壳直接调用原生视图回调，不经过 presenter。
         if self.surface_search {
-            let Some(session) = self.surface_session else {
-                return vec![];
-            };
-            return vec![PanelAction::SendToHost(UiToHost::SurfaceEvent {
-                session_id: session,
-                kind: SurfaceEventKind::SearchChanged {
-                    text: self.pending_query.clone(),
-                },
-            })];
+            return vec![];
         }
 
         vec![PanelAction::SendToHost(UiToHost::QueryChanged {
@@ -646,17 +625,9 @@ impl PanelState {
                 target,
             })];
         }
+        // 原生 Surface 的搜索交互由外壳直接调用原生视图回调，不经过 presenter。
         if self.surface_search {
-            let Some(session) = self.surface_session else {
-                return vec![];
-            };
-            return vec![PanelAction::SendToHost(UiToHost::SurfaceEvent {
-                session_id: session,
-                kind: SurfaceEventKind::Submitted {
-                    node_id: "__search__".to_string(),
-                    text: self.query.clone(),
-                },
-            })];
+            return vec![];
         }
 
         let has_input =
@@ -805,17 +776,6 @@ impl PanelState {
         vec![]
     }
 
-    fn on_surface_updated(&mut self, content: SurfaceContent) -> Vec<PanelAction> {
-        if let Some(session) = self.surface_session {
-            if let Some(open) = self.opened_surface.as_mut() {
-                if open.session_id == session {
-                    open.content = content;
-                }
-            }
-        }
-        vec![]
-    }
-
     fn reset_expired_session(&mut self) {
         self.query.clear();
         self.input = SearchInputSnapshot::text(String::new(), InputSource::Manual);
@@ -846,27 +806,10 @@ mod tests {
 
     use flick_search::project_route_item;
 
-    fn make_content(text: &str) -> SurfaceContent {
-        SurfaceContent {
-            schema_version: 1,
-            title: None,
-            body: vec![SurfaceNode::Text {
-                id: None,
-                text: text.to_string(),
-                muted: false,
-            }],
-        }
-    }
-
-    fn open_surface(
-        session: SurfaceSessionId,
-        needs_search: bool,
-        text: &str,
-    ) -> SurfaceOpen {
+    fn open_surface(session: SurfaceSessionId, needs_search: bool) -> SurfaceOpen {
         SurfaceOpen {
             surface_id: "surface".into(),
             session_id: session,
-            content: make_content(text),
             needs_search,
             plugin_id: None,
             params: std::collections::BTreeMap::new(),
@@ -882,12 +825,12 @@ mod tests {
         st.active_invocation = Some(InvocationId::new());
         st.surface_session = Some(session);
         st.surface_search = true;
-        st.opened_surface = Some(open_surface(session, true, "old"));
+        st.opened_surface = Some(open_surface(session, true));
         st
     }
 
     #[test]
-    fn surface_input_keeps_results_and_flush_emits_search_changed() {
+    fn surface_input_keeps_results_and_flush_is_noop() {
         let session = SurfaceSessionId::new();
         let mut st = state_in_surface_search(session);
         let before_active = st.active_invocation;
@@ -906,13 +849,9 @@ mod tests {
 
         let revision = st.debounce_revision();
         let actions = st.update(PanelEvent::DebounceFlush { revision });
-        assert_eq!(
-            actions,
-            vec![PanelAction::SendToHost(UiToHost::SurfaceEvent {
-                session_id: session,
-                kind: SurfaceEventKind::SearchChanged { text: "abc".into() },
-            })]
-        );
+        // 原生 Surface 的搜索交互由外壳直接调用原生视图回调，presenter 不再转发。
+        assert!(actions.is_empty(), "surface debounce flush should be a noop");
+        assert!(st.surface_search());
     }
 
     #[test]
@@ -932,38 +871,15 @@ mod tests {
     }
 
     #[test]
-    fn surface_updated_replaces_open_surface_content() {
-        let session = SurfaceSessionId::new();
-        let mut st = state_in_surface_search(session);
-        let new_content = make_content("new");
-
-        let actions = st.update(PanelEvent::SurfaceUpdated {
-            content: new_content.clone(),
-        });
-        assert!(actions.is_empty());
-        let open = st.opened_surface.as_ref().expect("opened_surface present");
-        assert_eq!(open.content, new_content);
-        assert_eq!(open.session_id, session);
-        assert_eq!(st.surface_session(), Some(session));
-    }
-
-    #[test]
-    fn surface_submitted_sends_submitted_event() {
+    fn surface_submitted_is_noop_for_native_search() {
         let session = SurfaceSessionId::new();
         let mut st = state_in_surface_search(session);
         st.query = "hello".into();
 
         let actions = st.update(PanelEvent::Submitted);
-        assert_eq!(
-            actions,
-            vec![PanelAction::SendToHost(UiToHost::SurfaceEvent {
-                session_id: session,
-                kind: SurfaceEventKind::Submitted {
-                    node_id: "__search__".into(),
-                    text: "hello".into(),
-                },
-            })]
-        );
+        // 原生 Surface 的搜索提交由外壳直接调用原生视图回调，presenter 不再转发。
+        assert!(actions.is_empty(), "surface submitted should be a noop");
+        assert!(st.surface_search());
     }
 
     /// Execution 项按 Enter 必须发 `ExecutionActivated`，而不是把它当普通 Action Invoke。
@@ -1017,7 +933,7 @@ mod tests {
         st.active_invocation = Some(InvocationId::new());
 
         st.restore_surface(
-            open_surface(session, true, "x"),
+            open_surface(session, true),
             String::new(),
             true,
             Instant::now(),
@@ -1040,7 +956,7 @@ mod tests {
 
         st.active_invocation = Some(InvocationId::new());
         st.restore_surface(
-            open_surface(session, false, "x"),
+            open_surface(session, false),
             "echo".into(),
             false,
             Instant::now(),
@@ -1176,7 +1092,6 @@ mod tests {
         let open = SurfaceOpen {
             surface_id: "detail".into(),
             session_id: first,
-            content: make_content("detail"),
             needs_search: true,
             plugin_id: Some("demo".into()),
             params: Default::default(),
@@ -1204,7 +1119,7 @@ mod tests {
         let session = SurfaceSessionId::new();
 
         st.restore_surface(
-            open_surface(session, false, "plugin page"),
+            open_surface(session, false),
             "abc".into(),
             false,
             Instant::now(),
@@ -1233,7 +1148,7 @@ mod tests {
         let entered = Instant::now();
 
         st.restore_surface(
-            open_surface(session, false, "plugin page"),
+            open_surface(session, false),
             String::new(),
             false,
             entered,
