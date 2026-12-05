@@ -53,12 +53,13 @@ pub fn desired_size_with_limit(
     let attachments_h = attachment_height(panel);
     // 搜索视图四周统一使用 `padding_h`；Surface 与结果区都从输入行下方开始。
     let search_vpad = m.padding_h * 2.0;
-    // Surface 优先：原生视图占据结果区；由视图自身决定高度，这里给一个基础高度。
+    // Surface 优先：原生视图占据结果区。插件无法上报自身内容高度，因此这里
+    // 直接给满可用高度（视口上限与 `panel_max_height` 取小），由内层滚动容器
+    // 承担超出部分；否则矮窗口会把插件画面裁掉且无法滚动查看。
     if panel.opened_surface().is_some() {
-        let input_h = m.input_height;
-        let height = (input_h + m.content_gap + m.row_height * 3.0 + attachments_h + search_vpad)
-            .min(m.panel_max_height);
-        return (m.width, height.max(input_h + attachments_h + search_vpad));
+        let max_h = search_max.unwrap_or(m.panel_max_height);
+        let height = m.panel_max_height.min(max_h);
+        return (m.width, height.max(m.input_height + attachments_h + search_vpad));
     }
 
     let has_results = !(panel.routes.is_empty() && panel.last_outcome.is_none());
@@ -222,6 +223,19 @@ mod tests {
             shown, searchable,
             "input row height must not depend on needs_search"
         );
+    }
+
+    /// 原生 Surface 必须拿到全部可用高度：插件无法上报内容高度，
+    /// 矮窗口会把画面裁掉，且内层滚动容器也滚不到被裁掉的部分。
+    #[test]
+    fn surface_uses_full_available_height() {
+        let mut s = state();
+        open_surface(&mut s, true);
+        let m = Metrics::default();
+        let (_, h) = desired_size_with_limit(&s, &m, Some(444.0));
+        assert_eq!(h, 444.0, "surface should fill the viewport limit");
+        let (_, h) = desired_size(&s, &m);
+        assert_eq!(h, m.panel_max_height);
     }
 
     /// 「最近使用」可见性只取决于面板状态，与主页视图无关。

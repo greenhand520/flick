@@ -98,22 +98,6 @@ pub struct Metrics {
     pub padding_bottom: f32,
 }
 
-impl Metrics {
-    /// 结果区 / Surface 区的最大高度。
-    ///
-    /// 由面板总高减去输入行、内容间距与底部内边距计算得到，保证结果区底部
-    /// 不会被面板（`overflow_hidden`）裁掉。不再作为独立字段维护，避免两处
-    /// 数值不同步。
-    pub fn results_max_height(&self) -> f32 {
-        (self.panel_max_height
-            - self.input_height
-            - self.content_gap
-            - self.padding_bottom
-            - self.padding_h)
-            .max(0.0)
-    }
-}
-
 impl Default for Metrics {
     fn default() -> Self {
         Self {
