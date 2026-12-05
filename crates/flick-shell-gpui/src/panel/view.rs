@@ -8,7 +8,7 @@ use crate::panel::widgets::{
 };
 use crate::panel::Attachments;
 use crate::panel::{
-    DEBOUNCE_MILLIS, DetachPayload, desired_size_with_limit,
+    DEBOUNCE_MILLIS, DetachPayload, ViewportLimit, desired_size_within,
     recent_section_visible, surface_display,
 };
 use crate::panel::{Effect, UiEvent};
@@ -41,8 +41,6 @@ use tokio::sync::mpsc;
 pub struct PanelView {
     pub(crate) app_state: AppState,
     pub(crate) metrics: Metrics,
-    /// 创建窗口时的显示器逻辑高度；用于把搜索结果视图限制在屏幕内。
-    search_viewport_height: f32,
     input: Entity<InputState>,
     /// 当前搜索框占位文字；用于避免每帧重复 set_placeholder。
     search_placeholder: String,
@@ -86,6 +84,8 @@ pub struct PanelView {
     native: Option<(flick_domain::SurfaceSessionId, NativeSurface)>,
     /// 上一次推送给原生 Surface 的搜索文本。
     native_search: String,
+    /// 上一次记录过的面板高度，用于排查「Surface 打开后高度不对」。
+    last_panel_h: f32,
 }
 
 impl PanelView {
@@ -146,11 +146,9 @@ impl PanelView {
         app_state.panel.set_autoclear(config.autoclear);
         app_state.show_recent = config.show_recent;
         app_state.auto_paste = config.autopaste;
-        let search_viewport_height = f32::from(window.viewport_size().height);
         let mut view = Self {
             app_state,
             metrics: Metrics::default(),
-            search_viewport_height,
             input,
             search_placeholder: "搜索".to_string(),
             focus,
@@ -162,6 +160,7 @@ impl PanelView {
             home_tx,
             _subscriptions: vec![input_sub],
             native_search: String::new(),
+            last_panel_h: 0.0,
             _debounce: None,
             _clipboard_import: None,
             was_visible: false,
@@ -491,7 +490,7 @@ impl PanelView {
 }
 
 impl Render for PanelView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 隐藏态：不渲染任何东西（此时窗口通常已被 remove_window 销毁）。
         // 同时释放缓存的原生 Surface，避免其视图实体树随视图常驻内存。
         if !self.app_state.panel.visible {
@@ -529,17 +528,52 @@ impl Render for PanelView {
             });
 
         let (ui, _metrics) = theme::resolve(&self.app_state.theme);
-        let search_max = search_max_height(self.search_viewport_height);
-        let (_, target_h) =
-            desired_size_with_limit(&self.app_state, &self.metrics, Some(search_max));
+        // 视口每帧重新采样：面板窗口「先按默认尺寸建窗、再由合成器 configure 成整屏」，
+        // 建窗瞬间的 `viewport_size` 可能还是默认值。只采样一次会让插件声明的高度
+        // 被错误夹取——同一个 `sized(800, 605)` 有时生效、有时底边被裁掉。
+        let viewport = window.viewport_size();
+        let search_max = search_max_height(f32::from(viewport.height));
+        // 插件可声明比搜索框更宽/更矮的内嵌面板；上限跟着真实屏幕走。
+        let (target_w, target_h) = desired_size_within(
+            &self.app_state,
+            &self.metrics,
+            Some(ViewportLimit {
+                width: f32::from(viewport.width),
+                height: search_max,
+            }),
+        );
         // 窗口与面板等大（不再留 1px 透明边），避免出现一圈「透明边框」。
         let panel_h = target_h;
+        if (panel_h - self.last_panel_h).abs() > f32::EPSILON {
+            let surface = self
+                .app_state
+                .panel
+                .opened_surface()
+                .map(|open| open.surface_id.as_str())
+                .unwrap_or("<none>");
+            let declared = self
+                .app_state
+                .panel
+                .opened_surface()
+                .and_then(|open| open.geometry)
+                .and_then(|position| position.size())
+                .map(|size| size.height);
+            tracing::debug!(
+                panel_width = target_w,
+                panel_height = panel_h,
+                search_max,
+                surface,
+                declared_height = ?declared,
+                "面板尺寸已更新"
+            );
+            self.last_panel_h = panel_h;
+        }
 
         let mut panel = div()
             .id("flick-panel")
             .flex()
             .flex_col()
-            .w(px(self.metrics.width))
+            .w(px(target_w))
             .h(px(panel_h))
             .mt(px(crate::PANEL_TOP_MARGIN + self.panel_offset.1))
             .ml(px(self.panel_offset.0))
@@ -805,6 +839,9 @@ impl Render for PanelView {
                         let host_tx_close = self.host_tx.clone();
                         let host_tx_nav = self.host_tx.clone();
                         let host_tx_back = self.host_tx.clone();
+                        // 内嵌形态改的是面板卡片尺寸：写进 `AppState` 后由
+                        // `desired_size_within` 读取，再 `notify` 触发一次重排。
+                        let resize_weak = self.weak_self.clone();
                         let host = flick_ui::native::NativeSurfaceHost {
                             close: Rc::new(move |_cx| {
                                 if let Some(session_id) = host_session {
@@ -827,6 +864,13 @@ impl Render for PanelView {
                                     let _ = host_tx_back
                                         .send(UiToHost::SurfaceBack { from_session_id });
                                 }
+                            }),
+                            resize: Rc::new(move |cx, width, height| {
+                                let _ = resize_weak.update(cx, |this, cx| {
+                                    if this.app_state.set_surface_size((width, height)) {
+                                        cx.notify();
+                                    }
+                                });
                             }),
                         };
                         let theme_snapshot =
@@ -916,9 +960,7 @@ impl Render for PanelView {
                         .child(Label::new("正在执行…")),
                 );
             } else if has_results {
-                let results_max = (search_max_height(self.search_viewport_height)
-                    - self.metrics.input_height)
-                    .max(0.0);
+                let results_max = (search_max - self.metrics.input_height).max(0.0);
                 let mut results = div()
                     .id("flick-results")
                     .flex()
