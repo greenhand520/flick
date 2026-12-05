@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use crate::action::{ActionInput, ActionOutcome, Deadline};
 use crate::id::{ActionId, InvocationId, SurfaceSessionId};
 use crate::schema::{IconRef, InputSchema};
-use crate::surface::SurfaceContent;
 
 /// 调用目标：全系统只有两种稳定目标。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -140,15 +139,13 @@ pub struct InputPromptUi {
     pub placeholder: String,
 }
 
-/// 一次 Surface 打开的结果：新会话 id + 首帧内容 + 是否需要搜索框。
+/// 一次 Surface 打开的结果：新会话 id + 是否需要搜索框。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SurfaceOpen {
     /// 目标 Surface 的 id（在所属插件内唯一）。
     pub surface_id: String,
     /// 新建会话 id。
     pub session_id: SurfaceSessionId,
-    /// 首帧内容（由插件 `render` 生成）。
-    pub content: SurfaceContent,
     /// 该 Surface 是否需要宿主搜索框。
     pub needs_search: bool,
     /// 该 Surface 所属插件 id。
@@ -208,18 +205,12 @@ pub enum InvocationResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::surface::{SurfaceContent, SURFACE_SCHEMA_VERSION};
 
     #[test]
     fn surface_open_carries_origin_surface() {
         let open = SurfaceOpen {
             surface_id: "detail".to_string(),
             session_id: SurfaceSessionId::new(),
-            content: SurfaceContent {
-                schema_version: SURFACE_SCHEMA_VERSION,
-                title: None,
-                body: Vec::new(),
-            },
             needs_search: false,
             plugin_id: Some("demo.plugin".to_string()),
             params: BTreeMap::new(),

@@ -350,65 +350,24 @@ impl ApplicationCoordinator {
                 }
             }
 
-            // Surface 事件转发给运行时；结果作为 SurfaceUpdated 回送 UI，
-            // 失败则回送 SurfaceFailed（保留 UI 既有内容）。
-            UiToHost::SurfaceEvent { session_id, kind } => {
-                match self.runtime.surface_event(session_id, kind).await {
-                    Ok(flick_domain::SurfaceReply::Content(content)) => {
-                        self.sink.send(HostToUi::SurfaceUpdated {
-                            session_id,
-                            content,
-                        });
-                    }
-                    Ok(flick_domain::SurfaceReply::Navigate {
-                        plugin_id,
-                        surface_id,
-                        params,
-                    }) => {
-                        match self
-                            .runtime
-                            .open_surface_from(Some(session_id), plugin_id.as_str(), &surface_id, &params)
-                            .await
-                        {
-                            Ok(open) => self.sink.send(HostToUi::SurfaceOpened {
-                                from_session_id: Some(session_id),
-                                surface_id,
-                                open,
-                            }),
-                            Err(message) => self.sink.send(HostToUi::SurfaceFailed {
-                                session_id,
-                                message,
-                            }),
-                        }
-                    }
-                    Err(message) => {
-                        self.sink.send(HostToUi::SurfaceFailed {
-                            session_id,
-                            message,
-                        });
-                    }
-                }
-            }
             UiToHost::SurfaceNavigate {
                 from_session_id,
                 plugin_id,
                 surface_id,
                 params,
-            } => match self
-                .runtime
-                .open_surface_from(Some(from_session_id), plugin_id.as_str(), &surface_id, &params)
-                .await
-            {
-                Ok(open) => self.sink.send(HostToUi::SurfaceOpened {
-                    from_session_id: Some(from_session_id),
-                    surface_id,
-                    open,
-                }),
-                Err(message) => self.sink.send(HostToUi::SurfaceFailed {
-                    session_id: from_session_id,
-                    message,
-                }),
-            },
+            } => {
+                if let Ok(open) = self
+                    .runtime
+                    .open_surface_from(Some(from_session_id), plugin_id.as_str(), &surface_id, &params)
+                    .await
+                {
+                    self.sink.send(HostToUi::SurfaceOpened {
+                        from_session_id: Some(from_session_id),
+                        surface_id,
+                        open,
+                    });
+                }
+            }
             UiToHost::SurfaceBack { from_session_id } => {
                 self.sink.send(HostToUi::SurfaceBackRequested { from_session_id });
             }

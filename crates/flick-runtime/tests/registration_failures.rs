@@ -56,10 +56,8 @@ fn manifest(id: &str) -> PluginManifest {
         permissions: vec![],
         plugin_dependencies: vec![],
         settings: vec![],
-        surfaces: vec![],
         supported_os: vec![],
         supported_architectures: vec![],
-        needs_search: false,
         capabilities: vec![],
         capability_dependencies: vec![],
     }

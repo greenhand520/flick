@@ -118,10 +118,8 @@ mod tests {
                 })
                 .collect(),
             settings: vec![],
-            surfaces: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
-            needs_search: false,
         
             capabilities: vec![],
             capability_dependencies: vec![],

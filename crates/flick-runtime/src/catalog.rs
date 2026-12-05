@@ -122,10 +122,8 @@ mod tests {
             permissions: Vec::new(),
             plugin_dependencies: Vec::new(),
             settings: Vec::new(),
-            surfaces: Vec::new(),
             supported_os: Vec::new(),
             supported_architectures: Vec::new(),
-            needs_search: false,
             capabilities: Vec::new(),
             capability_dependencies: Vec::new(),
         }

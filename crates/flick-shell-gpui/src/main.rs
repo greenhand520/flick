@@ -123,23 +123,6 @@ async fn fake_host(
             UiToHost::SearchPanelClosed => {
                 eprintln!("[demo] search panel closed");
             }
-            UiToHost::SurfaceEvent { session_id, kind } => {
-                match runtime.surface_event(session_id, kind).await {
-                    Ok(SurfaceReply::Content(content)) => {
-                        let _ = host_tx.send(HostToUi::SurfaceUpdated {
-                            session_id,
-                            content,
-                        });
-                    }
-                    Ok(SurfaceReply::Navigate { .. }) => {}
-                    Err(err) => {
-                        let _ = host_tx.send(HostToUi::SurfaceFailed {
-                            session_id,
-                            message: err.message,
-                        });
-                    }
-                }
-            }
             UiToHost::SurfaceClosed { session_id } => {
                 runtime.surface_closed(session_id).await;
             }

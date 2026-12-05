@@ -2,10 +2,8 @@
 
 use crate::panel::search_layout::{build_result_sections, recent_section_height, sections_height};
 use crate::panel::state::AppState;
-use crate::panel::surface::active_surface;
 use crate::theme::Metrics;
 use flick_application::presenter::PanelState;
-use flick_ui::style::{SurfaceStyle, estimate_height};
 
 /// 附件 chip 行固定高度（文件/图片存在时占用）。
 pub const ATTACHMENT_ROW_HEIGHT: f32 = 24.0;
@@ -33,7 +31,7 @@ pub fn recent_section_visible(
 ) -> bool {
     show_recent
         && !recent.is_empty()
-        && active_surface(panel).is_none()
+        && panel.opened_surface().is_none()
         && panel.routes.is_empty()
         && panel.last_outcome.is_none()
 }
@@ -55,11 +53,10 @@ pub fn desired_size_with_limit(
     let attachments_h = attachment_height(panel);
     // 搜索视图四周统一使用 `padding_h`；Surface 与结果区都从输入行下方开始。
     let search_vpad = m.padding_h * 2.0;
-    // Surface 优先：内容即当前动作的输出视图，替换结果列表。
-    if let Some(surface) = active_surface(panel) {
-        let content_h = estimate_height(surface, &SurfaceStyle::default());
+    // Surface 优先：原生视图占据结果区；由视图自身决定高度，这里给一个基础高度。
+    if panel.opened_surface().is_some() {
         let input_h = m.input_height;
-        let height = (input_h + m.content_gap + content_h + attachments_h + search_vpad)
+        let height = (input_h + m.content_gap + m.row_height * 3.0 + attachments_h + search_vpad)
             .min(m.panel_max_height);
         return (m.width, height.max(input_h + attachments_h + search_vpad));
     }
@@ -115,7 +112,6 @@ mod tests {
             flick_domain::SurfaceOpen {
                 surface_id: "info".into(),
                 session_id: SurfaceSessionId::new(),
-                content: crate::panel::tests::test_surface("info"),
                 needs_search,
                 plugin_id: None,
                 params: std::collections::BTreeMap::new(),

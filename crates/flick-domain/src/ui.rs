@@ -8,7 +8,6 @@ use crate::id::{ActionId, InvocationId, QueryGeneration, SurfaceSessionId};
 use crate::input::SearchInputSnapshot;
 use crate::search::SearchResult;
 use crate::settings::{SettingKey, SettingValue};
-use crate::surface::{SurfaceContent, SurfaceEventKind};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -242,11 +241,6 @@ pub enum UiToHost {
     Cancel { invocation_id: InvocationId },
     /// 搜索面板被用户关闭。
     SearchPanelClosed,
-    /// 用户在 Surface 中产生了交互事件。
-    SurfaceEvent {
-        session_id: SurfaceSessionId,
-        kind: SurfaceEventKind,
-    },
     /// 用户关闭了某个 Surface 会话。
     SurfaceClosed { session_id: SurfaceSessionId },
     /// 从当前 Surface 导航到另一个 Surface。
@@ -359,16 +353,6 @@ pub enum HostToUi {
     ShowHome { tab: HomeTab },
     /// 隐藏搜索面板。
     HideSearchPanel,
-    /// Surface 内容因交互而更新。
-    SurfaceUpdated {
-        session_id: SurfaceSessionId,
-        content: SurfaceContent,
-    },
-    /// Surface 交互处理失败（保留旧内容，显示错误）。
-    SurfaceFailed {
-        session_id: SurfaceSessionId,
-        message: String,
-    },
     /// 宿主已打开一个（可能由 Surface 导航触发的）Surface。
     SurfaceOpened {
         /// 触发本次打开的上一个 Surface；None 表示搜索面板直接打开。

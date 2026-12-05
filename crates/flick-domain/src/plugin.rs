@@ -128,21 +128,6 @@ pub enum SurfacePlacement {
     DetachedWindow,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UiSurfaceDecl {
-    pub id: String,
-    pub title: String,
-    pub kind: SurfaceKind,
-    pub default_placement: SurfacePlacement,
-    /// 该 Surface 是否需要宿主搜索框（逐 Surface 声明，默认 false）。
-    /// 生效值为 `本字段 || PluginManifest::needs_search`。
-    #[serde(default)]
-    pub needs_search: bool,
-    /// 搜索框的灰色占位提示文字；`None` 时宿主回退为 `"搜索"`。
-    #[serde(default)]
-    pub search_placeholder: Option<String>,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginManifest {
     pub id: String,
@@ -162,15 +147,10 @@ pub struct PluginManifest {
     pub permissions: Vec<String>,
     pub plugin_dependencies: Vec<PluginDependency>,
     pub settings: Vec<SettingDecl>,
-    pub surfaces: Vec<UiSurfaceDecl>,
     /// 支持的操作系统；空列表表示"全部平台"（如纯逻辑插件）。
     pub supported_os: Vec<OperatingSystem>,
     /// 支持的处理器架构；空列表表示"全部架构"。
     pub supported_architectures: Vec<Architecture>,
-    /// 插件级搜索框默认值（兼容旧清单）。逐 Surface 声明建议改用
-    /// `UiSurfaceDecl::needs_search`；生效时二者取 OR。
-    #[serde(default)]
-    pub needs_search: bool,
     /// 该插件提供的能力（Capability，Phase 5）。
     #[serde(default)]
     pub capabilities: Vec<CapabilityDescriptor>,
@@ -209,26 +189,14 @@ mod tests {
             permissions: vec![],
             plugin_dependencies: vec![],
             settings: vec![],
-            surfaces: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
-            needs_search: true,
         
             capabilities: vec![],
             capability_dependencies: vec![],
         }
 
     
-    }
-
-    #[test]
-    fn needs_search_defaults_to_false_when_missing() {
-        let value = serde_json::to_value(sample()).unwrap();
-        let mut object = value.as_object().unwrap().clone();
-        object.remove("needs_search");
-        let back: PluginManifest =
-            serde_json::from_value(serde_json::Value::Object(object)).unwrap();
-        assert!(!back.needs_search);
     }
 
     #[test]
@@ -244,11 +212,10 @@ mod tests {
     }
 
     #[test]
-    fn needs_search_round_trips() {
+    fn manifest_round_trips() {
         let m = sample();
         let json = serde_json::to_string(&m).unwrap();
         let back: PluginManifest = serde_json::from_str(&json).unwrap();
-        assert!(back.needs_search);
         assert_eq!(m, back);
     }
 }

@@ -136,13 +136,6 @@ mod tests {
         async fn cancel(&self, _invocation_id: InvocationId) -> bool {
             false
         }
-        async fn surface_event(
-            &self,
-            _session: SurfaceSessionId,
-            _kind: SurfaceEventKind,
-        ) -> Result<SurfaceReply, String> {
-            Err("unsupported".into())
-        }
         async fn surface_closed(&self, _session: SurfaceSessionId) {}
     }
 

@@ -7,7 +7,7 @@ use gpui_kit::component::label::Label;
 use gpui_kit::{Context, *};
 use crate::theme::{self, BUTTON_RADIUS};
 use crate::home::widgets::{home_card, legend, stat_card};
-use flick_ui::render::col;
+use flick_ui::col;
 
 
 impl HomeWindowView {

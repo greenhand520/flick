@@ -10,8 +10,7 @@ use async_trait::async_trait;
 use flick_domain::settings::ConfigSnapshot;
 use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionInput, ActionOutcome, ActionRequest,
-    ExecutionEventKind, PluginContext, PluginManifest, SearchProvider, SurfaceContent,
-    SurfaceEventKind, SurfaceReply, SurfaceSessionId,
+    ExecutionEventKind, PluginContext, PluginManifest, SearchProvider, SurfaceSessionId,
 };
 
 /// 每个注册的 Action 所实现的 trait。
@@ -77,57 +76,6 @@ pub struct ActionSpec {
 /// 插件可提供 UI 的工厂（Plan 2 填充；本步为占位 trait，保证签名稳定）。
 pub trait PluginUiFactory: Send + Sync {}
 
-/// Surface 交互处理器：接收控件事件并返回新的内容。
-///
-/// 与 [`ActionHandler`] 一样使用 `async_trait` 以保持对象安全。
-#[async_trait]
-pub trait SurfaceHandler: Send + Sync {
-    /// 处理一次 Surface 交互事件，返回更新后的内容。
-    ///
-    /// `ctx` 携带调用入口固定的设置快照（本插件命名空间）。
-    async fn on_event(
-        &self,
-        session: &SurfaceSession,
-        event: SurfaceEventKind,
-        ctx: PluginContext,
-    ) -> Result<SurfaceContent, SurfaceError>;
-
-    /// 处理 Surface 事件并返回“内容更新”或“导航”两种回复。
-    ///
-    /// 默认实现把 `on_event` 的内容包装成 `SurfaceReply::Content`，因此既有插件
-    /// 不实现此方法也能工作；需要导航的插件覆盖此方法即可。
-    async fn on_event_reply(
-        &self,
-        session: &SurfaceSession,
-        event: SurfaceEventKind,
-        ctx: PluginContext,
-    ) -> Result<SurfaceReply, SurfaceError> {
-        self.on_event(session, event, ctx)
-            .await
-            .map(SurfaceReply::Content)
-    }
-
-    /// 直接打开 Surface 时生成首帧内容（`InvocationTarget::Surface` 路径）。
-    ///
-    /// 默认不支持直接打开；需要被直接打开的插件（如插件页）覆盖此方法。
-    async fn render(
-        &self,
-        _session: &SurfaceSession,
-        _params: &std::collections::BTreeMap<String, String>,
-        _ctx: PluginContext,
-    ) -> Result<SurfaceContent, SurfaceError> {
-        Err(SurfaceError {
-            message: "surface 不支持直接打开".into(),
-        })
-    }
-
-    /// Surface 会话打开时的可选钩子。
-    async fn on_open(&self, _session: &SurfaceSession) {}
-
-    /// Surface 会话关闭时的可选钩子。
-    async fn on_close(&self, _session: &SurfaceSession) {}
-}
-
 /// 一个能力声明与执行处理器的组合（由插件在 `Plugin::capabilities` 返回）。
 pub struct CapabilitySpec {
     /// 能力声明。
@@ -178,12 +126,6 @@ impl SurfaceSession {
     }
 }
 
-/// Surface 交互错误（可携带给 UI 展示的消息）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SurfaceError {
-    pub message: String,
-}
-
 /// 可选的生命周期钩子；未提供时视为 Resident（静态在进程内）。
 #[async_trait]
 pub trait PluginLifecycle: Send + Sync {
@@ -195,26 +137,14 @@ pub trait PluginLifecycle: Send + Sync {
     }
 }
 
-/// 插件 = manifest（元数据）+ actions（动作集）+ 可选的 Surface 处理器/搜索来源。
+/// 插件 = manifest（元数据）+ actions（动作集）+ 可选的搜索来源/能力。
 ///
-/// # Surface 的注册模型
+/// # Surface 的原生注册模型
 ///
-/// Surface 由 [`Self::manifest`] 返回的 `surfaces` 声明，再由
-/// [`Self::surface_handlers`] 提供「`surface_id` → 处理器」落盘到注册表；
-/// 注册时会用 `manifest().surfaces` 过滤，只接受已声明的 `surface_id`。
-/// 默认实现把 [`Self::surface_handler`] 应用到所有声明的 Surface（旧插件零改动）；
-/// 需要「一 Surface 一处理器」的插件覆盖 [`Self::surface_handlers`] 即可。
-///
-/// # 为什么原生（自绘 GPUI）Surface 工厂不在本 trait 里
-///
-/// 原生工厂的类型 `Arc<dyn flick_ui::native::NativeSurfaceFactory>` 定义在
-/// `flick-ui`（需启用 `gpui` feature）；而本 crate 是**纯契约层**：不依赖
-/// `tokio`，也不依赖 `gpui` / `flick-ui`。因此原生工厂**不能**作为
-/// [`Self::surface_handlers`] 的一部分返回，否则契约层会反向依赖 UI 层。
-///
-/// 原生工厂改由 `plugins/plugins.toml` 的 `native = true` 开关控制：
-/// `cargo xtask plugins sync` 会在**桥接 crate**里生成 `native_factories()`，
-/// 由宿主注入 `NativeSurfaceRegistry`（见 `plugin-bridges/flick-plugin-register`）。
+/// 插件契约层不再声明 Surface 内容树，也不再提供声明式渲染处理器。
+/// 原生自绘 Surface 的工厂由桥接 crate / 宿主在 `flick-ui` 的
+/// `NativeSurfaceRegistry` 中按 `(plugin_id, surface_id)` 注册；宿主只保存
+/// 原生工厂与元数据，运行时通过 `open_surface_from` 创建会话。
 /// 这样 UI 依赖只落在桥接层，契约层保持干净。
 pub trait Plugin: Send + Sync {
     fn manifest(&self) -> PluginManifest;
@@ -226,32 +156,10 @@ pub trait Plugin: Send + Sync {
     fn ui(&self) -> Option<&dyn PluginUiFactory> {
         None
     }
-    /// 该插件的 Surface 交互处理器；默认不提供。
-    fn surface_handler(&self) -> Option<Arc<dyn SurfaceHandler>> {
-        None
-    }
 
     /// 该插件提供的能力（Phase 5）；默认无。
     fn capabilities(&self) -> Vec<CapabilitySpec> {
         Vec::new()
-    }
-
-    /// 按「Surface id → 处理器」提供该插件的全部 Surface。
-    ///
-    /// 默认把 [`Self::surface_handler`] 应用到 manifest 声明的所有 Surface
-    /// （保持旧插件零改动）；需要为不同 Surface 提供不同行为的插件覆盖本方法。
-    ///
-    /// 注意：这里只包含**声明式**渲染处理器；原生工厂不在此列，原因见 trait 级文档。
-    fn surface_handlers(&self) -> Vec<(String, Arc<dyn SurfaceHandler>)> {
-        match self.surface_handler() {
-            Some(handler) => self
-                .manifest()
-                .surfaces
-                .into_iter()
-                .map(|surface| (surface.id, handler.clone()))
-                .collect(),
-            None => Vec::new(),
-        }
     }
 
     /// 该插件提供的动态搜索来源；默认无。

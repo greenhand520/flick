@@ -51,16 +51,6 @@ impl RuntimePort for TestRuntimeAdapter {
     async fn cancel(&self, invocation_id: InvocationId) -> bool {
         self.runtime.cancel(invocation_id).await
     }
-    async fn surface_event(
-        &self,
-        session: SurfaceSessionId,
-        kind: SurfaceEventKind,
-    ) -> Result<SurfaceReply, String> {
-        self.runtime
-            .surface_event(session, kind)
-            .await
-            .map_err(|e| e.message)
-    }
     async fn surface_closed(&self, session: SurfaceSessionId) {
         self.runtime.surface_closed(session).await;
     }
@@ -127,7 +117,6 @@ impl IpcDispatcher for TestDispatcher {
                         return IpcResult::Ok(serde_json::json!({
                             "surface_id": open.surface_id,
                             "session_id": open.session_id,
-                            "content": open.content,
                         }));
                     }
                 };

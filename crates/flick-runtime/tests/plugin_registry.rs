@@ -57,10 +57,8 @@ fn manifest(id: &str) -> PluginManifest {
         permissions: vec![],
         plugin_dependencies: vec![],
         settings: vec![],
-        surfaces: vec![],
         supported_os: vec![],
         supported_architectures: vec![],
-        needs_search: false,
 
         capabilities: vec![],
         capability_dependencies: vec![],
@@ -267,61 +265,6 @@ fn register_plugin_rejects_duplicate_setting_key() {
         PluginRegistrationError::DuplicateSettingKey { key } => assert_eq!(key, "k"),
         e => panic!("expected duplicate setting key, got {e:?}"),
     }
-}
-
-#[test]
-fn register_plugin_rejects_duplicate_surface_id() {
-    let mut reg = ActionRegistry::default();
-    let mut m = manifest("demo.plugin");
-    let surface = UiSurfaceDecl {
-        id: "info".into(),
-        title: "Info".into(),
-        kind: SurfaceKind::Panel,
-        default_placement: SurfacePlacement::BelowSearchBox,
-        needs_search: false,
-        search_placeholder: None,
-    };
-    m.surfaces = vec![surface.clone(), surface];
-    let p = P {
-        m,
-        a: vec![spec("demo.plugin.run")],
-    };
-    match reg.register_plugin(&p).unwrap_err() {
-        PluginRegistrationError::SurfaceIdCollision { surface_id } => {
-            assert_eq!(surface_id, "info")
-        }
-        e => panic!("expected surface id collision, got {e:?}"),
-    }
-}
-
-#[test]
-fn register_plugin_allows_same_surface_id_across_plugins() {
-    // Surface id 只在插件内部唯一；不同插件可各自声明同名 Surface，
-    // 导航时用 `(plugin_id, surface_id)` 精确解析（见 surface_registry 的跨插件用例）。
-    let mut reg = ActionRegistry::default();
-    let surface = UiSurfaceDecl {
-        id: "info".into(),
-        title: "Info".into(),
-        kind: SurfaceKind::Panel,
-        default_placement: SurfacePlacement::BelowSearchBox,
-        needs_search: false,
-        search_placeholder: None,
-    };
-    let mut first = manifest("demo.one");
-    first.surfaces = vec![surface.clone()];
-    reg.register_plugin(&P {
-        m: first,
-        a: vec![spec("demo.one.run")],
-    })
-    .expect("first plugin should register");
-
-    let mut second = manifest("demo.two");
-    second.surfaces = vec![surface];
-    reg.register_plugin(&P {
-        m: second,
-        a: vec![spec("demo.two.run")],
-    })
-    .expect("second plugin with the same surface id should also register");
 }
 
 #[tokio::test]

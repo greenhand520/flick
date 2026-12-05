@@ -73,16 +73,6 @@ impl RuntimePort for RuntimeAdapter {
     async fn cancel(&self, invocation_id: InvocationId) -> bool {
         self.runtime.cancel(invocation_id).await
     }
-    async fn surface_event(
-        &self,
-        session: SurfaceSessionId,
-        kind: SurfaceEventKind,
-    ) -> Result<flick_domain::SurfaceReply, String> {
-        self.runtime
-            .surface_event(session, kind)
-            .await
-            .map_err(|e| e.message)
-    }
     async fn open_surface(
         &self,
         plugin_id: &str,
@@ -1018,7 +1008,6 @@ fn ipc_result_from_invocation(result: InvocationResult) -> IpcResult {
         InvocationResult::SurfaceOpened(open) => IpcResult::Ok(serde_json::json!({
             "surface_id": open.surface_id,
             "session_id": open.session_id,
-            "content": open.content,
         })),
         InvocationResult::TargetNotFound { target } => IpcResult::Error {
             code: IpcErrorCode::ActionNotFound,
@@ -1146,12 +1135,6 @@ pub fn spawn_headless_event_worker(
                         info!("UI: Invocation {invocation_id} completed");
                     }
                     Some(HostToUi::RuntimeStatus(status)) => info!("UI: Runtime status: {status:?}"),
-                    Some(HostToUi::SurfaceUpdated { session_id, .. }) => {
-                        info!("UI: Surface {session_id} updated")
-                    }
-                    Some(HostToUi::SurfaceFailed { session_id, message }) => {
-                        info!("UI: Surface {session_id} failed: {message}")
-                    }
                     Some(HostToUi::SurfaceOpened {
                         from_session_id,
                         surface_id,

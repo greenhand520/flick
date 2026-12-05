@@ -99,8 +99,7 @@ mod tests {
 
     use async_trait::async_trait;
     use flick_domain::{
-        ActionId, ActionInput, ActionOutcome, Deadline, InvocationId, RouteItem, SurfaceContent,
-        SurfaceEventKind, SurfaceReply, SurfaceSessionId,
+        ActionId, ActionInput, ActionOutcome, Deadline, InvocationId, RouteItem, SurfaceSessionId,
     };
 
     /// 只关心 `invoke` 的测试替身，其它端口方法给最小实现。
@@ -145,14 +144,6 @@ mod tests {
 
         async fn cancel(&self, _invocation_id: InvocationId) -> bool {
             false
-        }
-
-        async fn surface_event(
-            &self,
-            _session: SurfaceSessionId,
-            _kind: SurfaceEventKind,
-        ) -> Result<SurfaceReply, String> {
-            Err("not implemented".to_string())
         }
 
         async fn open_surface(
@@ -229,11 +220,6 @@ mod tests {
         let runtime = Arc::new(FakeRuntime::with_surface(Ok(flick_domain::SurfaceOpen {
             surface_id: "flick.plugin.page".into(),
             session_id,
-            content: SurfaceContent {
-                schema_version: 1,
-                title: Some("插件页".into()),
-                body: Vec::new(),
-            },
             needs_search: false,
             plugin_id: None,
             params: std::collections::BTreeMap::new(),

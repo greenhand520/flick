@@ -34,12 +34,8 @@ struct FakeRuntime {
     invocations: Arc<Mutex<Vec<ActionRequest>>>,
     /// 记录每一次 `cancel` 调用以供断言。
     cancellations: Arc<Mutex<Vec<InvocationId>>>,
-    /// `surface_event` 的返回值。
-    surface_event_result: Mutex<Result<SurfaceReply, String>>,
     /// `open_surface` 的返回值。
     open_surface_result: Mutex<Result<SurfaceOpen, String>>,
-    /// 记录每一次 `surface_event` 调用。
-    surface_events: Arc<Mutex<Vec<(SurfaceSessionId, SurfaceEventKind)>>>,
     /// 记录每一次 `surface_closed` 调用。
     surface_closed: Arc<Mutex<Vec<SurfaceSessionId>>>,
     /// 记录每一次 `open_surface_from` 的来源参数。
@@ -58,19 +54,9 @@ impl FakeRuntime {
             invoke_delay: Duration::ZERO,
             invocations: Arc::new(Mutex::new(Vec::new())),
             cancellations: Arc::new(Mutex::new(Vec::new())),
-            surface_event_result: Mutex::new(Ok(SurfaceReply::Content(SurfaceContent {
-                schema_version: 1,
-                title: None,
-                body: Vec::new(),
-            }))),
             open_surface_result: Mutex::new(Ok(SurfaceOpen {
                 surface_id: "demo.surface".into(),
                 session_id: SurfaceSessionId::new(),
-                content: SurfaceContent {
-                    schema_version: 1,
-                    title: None,
-                    body: Vec::new(),
-                },
                 needs_search: false,
                 plugin_id: None,
                 params: BTreeMap::new(),
@@ -78,7 +64,6 @@ impl FakeRuntime {
                 from_surface_id: None,
                 search_placeholder: None,
             })),
-            surface_events: Arc::new(Mutex::new(Vec::new())),
             surface_closed: Arc::new(Mutex::new(Vec::new())),
             open_surface_origins: Arc::new(Mutex::new(Vec::new())),
             plugin_results: Mutex::new(Vec::new()),
@@ -137,15 +122,6 @@ impl RuntimePort for FakeRuntime {
         true
     }
 
-    async fn surface_event(
-        &self,
-        session: SurfaceSessionId,
-        kind: SurfaceEventKind,
-    ) -> Result<SurfaceReply, String> {
-        self.surface_events.lock().unwrap().push((session, kind));
-        self.surface_event_result.lock().unwrap().clone()
-    }
-
     async fn open_surface(
         &self,
         _plugin_id: &str,
@@ -192,24 +168,6 @@ impl HostEventSink for FakeSink {
     fn send(&self, event: HostToUi) {
         self.events.lock().unwrap().push(event);
     }
-}
-
-/// 构造一个 `surface_event` 返回固定回复的协调器，并返回事件接收端。
-fn coordinator_with_surface_reply(
-    reply: SurfaceReply,
-) -> (
-    ApplicationCoordinator,
-    Arc<Mutex<Vec<HostToUi>>>,
-    Arc<FakeRuntime>,
-) {
-    let runtime = Arc::new(FakeRuntime::new());
-    *runtime.surface_event_result.lock().unwrap() = Ok(reply);
-    let (sink, events) = FakeSink::new();
-    (
-        ApplicationCoordinator::new(runtime.clone(), Arc::new(sink)),
-        events,
-        runtime,
-    )
 }
 
 // ─── 辅助函数 ─────────────────────────────────────────────────────────────────
@@ -502,11 +460,6 @@ async fn invoke_action_opening_surface_emits_surface_opened() {
     *runtime.invoke_outcome.lock().unwrap() = InvokeOutcome::SurfaceOpened(SurfaceOpen {
         surface_id: "demo.detail".into(),
         session_id: session,
-        content: SurfaceContent {
-            schema_version: 1,
-            title: Some("Detail".into()),
-            body: Vec::new(),
-        },
         needs_search: true,
         plugin_id: Some("demo".into()),
         params: BTreeMap::new(),
@@ -828,21 +781,17 @@ fn toggle_emits_show_then_hide_without_stopping_runtime() {
 // ─── Surface 导航测试 ───────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn surface_event_navigate_opens_target_and_returns_surface_opened() {
-    let (coordinator, events, runtime) = coordinator_with_surface_reply(
-        SurfaceReply::Navigate {
+async fn surface_navigate_opens_target_and_returns_surface_opened() {
+    let runtime = Arc::new(FakeRuntime::new());
+    let (sink, events) = FakeSink::new();
+    let coordinator = ApplicationCoordinator::new(runtime.clone(), Arc::new(sink));
+    let source = SurfaceSessionId::new();
+    coordinator
+        .handle_ui(UiToHost::SurfaceNavigate {
+            from_session_id: source,
             plugin_id: "demo.plugin".into(),
             surface_id: "detail".into(),
             params: [("id".into(), "42".into())].into_iter().collect(),
-        },
-    );
-    let source = SurfaceSessionId::new();
-    coordinator
-        .handle_ui(UiToHost::SurfaceEvent {
-            session_id: source,
-            kind: SurfaceEventKind::Click {
-                node_id: "open".into(),
-            },
         })
         .await;
     let emitted = events.lock().unwrap();
@@ -859,7 +808,6 @@ async fn surface_event_navigate_opens_target_and_returns_surface_opened() {
         }
         other => panic!("expected SurfaceOpened, got {other:?}"),
     }
-    assert_eq!(runtime.surface_events.lock().unwrap().len(), 1);
     assert_eq!(
         *runtime.open_surface_origins.lock().unwrap(),
         vec![Some(source)],
@@ -869,13 +817,9 @@ async fn surface_event_navigate_opens_target_and_returns_surface_opened() {
 
 #[tokio::test]
 async fn surface_back_emits_back_requested() {
-    let (coordinator, events, _runtime) = coordinator_with_surface_reply(SurfaceReply::Content(
-        SurfaceContent {
-            schema_version: SURFACE_SCHEMA_VERSION,
-            title: None,
-            body: vec![],
-        },
-    ));
+    let runtime = Arc::new(FakeRuntime::new());
+    let (sink, events) = FakeSink::new();
+    let coordinator = ApplicationCoordinator::new(runtime, Arc::new(sink));
     let from = SurfaceSessionId::new();
     coordinator
         .handle_ui(UiToHost::SurfaceBack {
@@ -888,81 +832,6 @@ async fn surface_back_emits_back_requested() {
         emitted[0],
         HostToUi::SurfaceBackRequested { from_session_id } if from_session_id == from
     ));
-}
-
-// ─── Surface 转发测试 ───────────────────────────────────────────────────────
-
-#[tokio::test]
-async fn surface_event_forwards_to_runtime_and_emits_updated() {
-    let runtime = Arc::new(FakeRuntime::new());
-    let session = SurfaceSessionId::new();
-    let content = SurfaceContent {
-        schema_version: 1,
-        title: Some("标题".into()),
-        body: Vec::new(),
-    };
-    *runtime.surface_event_result.lock().unwrap() = Ok(SurfaceReply::Content(content.clone()));
-    let recorded = runtime.surface_events.clone();
-    let (sink, events) = FakeSink::new();
-    let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
-
-    coord
-        .handle_ui(UiToHost::SurfaceEvent {
-            session_id: session,
-            kind: SurfaceEventKind::Click {
-                node_id: "btn".into(),
-            },
-        })
-        .await;
-
-    {
-        let rec = recorded.lock().unwrap();
-        assert_eq!(rec.len(), 1);
-        assert_eq!(rec[0].0, session);
-        assert!(matches!(&rec[0].1, SurfaceEventKind::Click { node_id } if node_id == "btn"));
-    }
-
-    let emitted = events.lock().unwrap();
-    assert_eq!(emitted.len(), 1);
-    match &emitted[0] {
-        HostToUi::SurfaceUpdated {
-            session_id,
-            content: got,
-        } => {
-            assert_eq!(*session_id, session);
-            assert_eq!(*got, content);
-        }
-        other => panic!("expected SurfaceUpdated, got {other:?}"),
-    }
-}
-
-#[tokio::test]
-async fn surface_event_error_emits_surface_failed() {
-    let runtime = Arc::new(FakeRuntime::new());
-    let session = SurfaceSessionId::new();
-    *runtime.surface_event_result.lock().unwrap() = Err("boom".into());
-    let (sink, events) = FakeSink::new();
-    let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
-
-    coord
-        .handle_ui(UiToHost::SurfaceEvent {
-            session_id: session,
-            kind: SurfaceEventKind::SearchChanged { text: "x".into() },
-        })
-        .await;
-
-    let emitted = events.lock().unwrap();
-    assert_eq!(emitted.len(), 1);
-    match &emitted[0] {
-        HostToUi::SurfaceFailed {
-            session_id,
-            message,
-        } => {
-            assert_eq!(*session_id, session);
-            assert_eq!(message, "boom");
-        }
-        other => panic!("expected SurfaceFailed, got {other:?}"),
-    }
 }
 
 #[tokio::test]
@@ -1051,14 +920,6 @@ impl RuntimePort for ExecutionRuntime {
 
     async fn cancel(&self, _invocation_id: InvocationId) -> bool {
         false
-    }
-
-    async fn surface_event(
-        &self,
-        _session: SurfaceSessionId,
-        _kind: SurfaceEventKind,
-    ) -> Result<SurfaceReply, String> {
-        Err("unused".into())
     }
 
     async fn surface_closed(&self, _session: SurfaceSessionId) {}
@@ -1259,14 +1120,6 @@ impl RuntimePort for SlowSearchRuntime {
 
     async fn cancel(&self, _invocation_id: InvocationId) -> bool {
         false
-    }
-
-    async fn surface_event(
-        &self,
-        _session: SurfaceSessionId,
-        _kind: SurfaceEventKind,
-    ) -> Result<SurfaceReply, String> {
-        Err("unused".into())
     }
 
     async fn surface_closed(&self, _session: SurfaceSessionId) {}

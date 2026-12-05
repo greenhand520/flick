@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use flick_domain::{
     ActionId, ActionInput, ActionOutcome, ActionRequest, DependencyStatus, ExecutionEventKind,
     HostToUi, InputContext, InputFacet, InputType, InvocationId, QueryGeneration, RouteItem,
-    SurfaceEventKind, SurfaceReply, SurfaceSessionId,
+    SurfaceSessionId,
 };
 
 /// 对 Flick Runtime 的路由与调用能力的抽象。
@@ -92,16 +92,6 @@ pub trait RuntimePort: Send + Sync {
     /// 如果找到了该调用并已发出取消信号，则返回 `true`；
     /// 如果它已完成或未知，则返回 `false`。
     async fn cancel(&self, invocation_id: InvocationId) -> bool;
-
-    /// 向一个 Surface 会话投递控件事件，返回更新后的内容。
-    ///
-    /// 错误以可展示的字符串返回（由实现把 `SurfaceError` 的 `message`
-    /// 映射过来）。
-    async fn surface_event(
-        &self,
-        session: SurfaceSessionId,
-        kind: SurfaceEventKind,
-    ) -> Result<SurfaceReply, String>;
 
     /// 直接打开一个 Surface（`InvocationTarget::Surface`）。
     ///

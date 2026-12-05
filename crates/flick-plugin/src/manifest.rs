@@ -35,15 +35,6 @@ pub fn validate_manifest(
             });
         }
     }
-    // surface id 在同一插件内必须唯一。
-    let mut seen_surfaces = HashSet::new();
-    for surface in &manifest.surfaces {
-        if !seen_surfaces.insert(surface.id.as_str()) {
-            return Err(PluginRegistrationError::SurfaceIdCollision {
-                surface_id: surface.id.clone(),
-            });
-        }
-    }
     if actions.is_empty() {
         return Err(PluginRegistrationError::NoActions);
     }
@@ -126,10 +117,8 @@ mod tests {
             permissions: vec![],
             plugin_dependencies: vec![],
             settings: vec![],
-            surfaces: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
-            needs_search: false,
 
             capabilities: vec![],
             capability_dependencies: vec![],

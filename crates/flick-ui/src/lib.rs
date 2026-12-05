@@ -8,7 +8,6 @@ pub mod style;
 pub mod native;
 
 #[cfg(feature = "gpui")]
-pub mod render;
+pub use native::col;
 
-pub use flick_domain::surface::*;
-pub use style::{SurfaceStyle, estimate_height};
+pub use style::SurfaceStyle;

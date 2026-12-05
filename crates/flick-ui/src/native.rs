@@ -6,7 +6,18 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::{AnyView, App};
+use gpui_kit::{AnyView, App, Rgba};
+
+/// 把 `(r,g,b,a)` 四元组转换为 gpui `Rgba`（供外壳与原生视图共用）。
+pub fn col(color: impl Into<(u8, u8, u8, u8)>) -> Rgba {
+    let (r, g, b, a) = color.into();
+    Rgba {
+        r: r as f32 / 255.0,
+        g: g as f32 / 255.0,
+        b: b as f32 / 255.0,
+        a: a as f32 / 255.0,
+    }
+}
 
 use crate::style::SurfaceStyle;
 use flick_domain::catalog::PluginCatalog;

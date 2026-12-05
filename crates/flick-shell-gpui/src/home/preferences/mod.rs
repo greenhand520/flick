@@ -13,7 +13,7 @@ use crate::theme::{self, BUTTON_RADIUS};
 use crate::home::widgets::{
     home_card, setting_value_from_text, setting_variant_label, stepped_value,
 };
-use flick_ui::render::col;
+use flick_ui::col;
 
 impl HomeWindowView {
     pub(crate) fn render_home_preferences(

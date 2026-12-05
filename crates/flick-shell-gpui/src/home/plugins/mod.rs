@@ -4,7 +4,7 @@ use crate::home::page::{HOME_ROW_HEIGHT, format_size};
 use gpui_kit::component::label::Label;
 use gpui_kit::*;
 use crate::theme::{self};
-use flick_ui::render::col;
+use flick_ui::col;
 
 
 impl HomeWindowView {

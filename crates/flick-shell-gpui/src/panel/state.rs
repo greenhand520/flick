@@ -1,4 +1,4 @@
-use crate::panel::{DetachPayload, SurfaceFrameInfo, active_surface, plugin_icon_bytes};
+use crate::panel::{DetachPayload, SurfaceFrameInfo, plugin_icon_bytes};
 use crate::panel::{Effect, UiEvent};
 use flick_application::{PanelAction, PanelEvent, PanelState};
 use flick_domain::{ActionOutcome, HostToUi, UiToHost};
@@ -159,28 +159,6 @@ impl AppState {
                         return Vec::new();
                     }
                     HostToUi::RuntimeStatus(status) => PanelEvent::RuntimeStatus(status),
-                    HostToUi::SurfaceUpdated {
-                        session_id,
-                        content,
-                    } => {
-                        // 仅当更新属于面板当前会话时才进入面板状态；
-                        // 分离窗口的更新由 lib.rs 的窗口泵处理。
-                        if self.panel.surface_session() == Some(session_id) {
-                            self.surface_error = None;
-                            PanelEvent::SurfaceUpdated { content }
-                        } else {
-                            return Vec::new();
-                        }
-                    }
-                    HostToUi::SurfaceFailed {
-                        session_id,
-                        message,
-                    } => {
-                        if self.panel.surface_session() == Some(session_id) {
-                            self.surface_error = Some(message);
-                        }
-                        return Vec::new();
-                    }
                     // 主题/上限变更由 lib.rs 的窗口泵统一应用；这里仅同步本地状态，
                     // 保证单独驱动 `AppState::update` 时行为一致。
                     HostToUi::ThemeChanged { theme } => {
@@ -266,22 +244,18 @@ impl AppState {
             UiEvent::WindowClosed => self.apply_panel_event(PanelEvent::WindowClosed),
             UiEvent::DetachRequested => {
                 if let Some(open) = self.panel.opened_surface() {
-                    let renderable = !open.content.body.is_empty() || open.content.title.is_some();
                     let session_id = self.panel.surface_session().or(Some(open.session_id));
                     if let Some(session_id) = session_id {
-                        if renderable {
-                            return vec![Effect::Detach(DetachPayload {
-                                session_id: Some(session_id),
-                                content: open.content.clone(),
-                                needs_search: open.needs_search,
-                                search_placeholder: open.search_placeholder.clone(),
-                                plugin_id: open.plugin_id.clone(),
-                                surface_id: open.surface_id.clone(),
-                                params: open.params.clone(),
-                                from_plugin_id: open.from_plugin_id.clone(),
-                                from_surface_id: open.from_surface_id.clone(),
-                            })];
-                        }
+                        return vec![Effect::Detach(DetachPayload {
+                            session_id: Some(session_id),
+                            needs_search: open.needs_search,
+                            search_placeholder: open.search_placeholder.clone(),
+                            plugin_id: open.plugin_id.clone(),
+                            surface_id: open.surface_id.clone(),
+                            params: open.params.clone(),
+                            from_plugin_id: open.from_plugin_id.clone(),
+                            from_surface_id: open.from_surface_id.clone(),
+                        })];
                     }
                 }
                 Vec::new()
@@ -305,7 +279,7 @@ impl AppState {
 ///
 /// 统一搜索框之后输入框始终占位，只在不可搜索的 Surface 上禁用。
 pub fn search_disabled(state: &AppState) -> bool {
-    match active_surface(&state.panel) {
+    match state.panel.opened_surface() {
         Some(_) => !state.panel.surface_search(),
         None => false,
     }
@@ -314,8 +288,6 @@ pub fn search_disabled(state: &AppState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panel::tests::test_surface;
-    use flick_domain::{SURFACE_SCHEMA_VERSION, SurfaceContent, SurfaceNode};
 
     fn state() -> AppState {
         AppState::new(flick_domain::theme::ThemeSnapshot::builtin(
@@ -328,14 +300,6 @@ mod tests {
         flick_domain::SurfaceOpen {
             surface_id: "info".into(),
             session_id: flick_domain::SurfaceSessionId::new(),
-            content: SurfaceContent {
-                schema_version: SURFACE_SCHEMA_VERSION,
-                title: None,
-                body: vec![SurfaceNode::Heading {
-                    id: None,
-                    text: "系统信息".into(),
-                }],
-            },
             needs_search,
             plugin_id: None,
             params: std::collections::BTreeMap::new(),
@@ -399,7 +363,6 @@ mod tests {
             flick_domain::SurfaceOpen {
                 surface_id: "first".into(),
                 session_id: from,
-                content: test_surface("first"),
                 needs_search: false,
                 plugin_id: Some("demo".into()),
                 params: Default::default(),
@@ -416,7 +379,6 @@ mod tests {
             flick_domain::SurfaceOpen {
                 surface_id: "second".into(),
                 session_id: flick_domain::SurfaceSessionId::new(),
-                content: test_surface("second"),
                 needs_search: false,
                 plugin_id: Some("demo".into()),
                 params: Default::default(),

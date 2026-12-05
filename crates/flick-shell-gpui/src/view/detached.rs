@@ -1,23 +1,20 @@
 //! Ctrl+D 分离出来的 Surface 独立窗口视图。
 //!
-//! 内容为分离那一刻的 `SurfaceContent` 快照；不订阅 daemon 事件、不跟随后续搜索。
+//! 内容为原生 Surface 视图；不订阅 daemon 事件、不跟随后续搜索。
 //! 窗口的创建与销毁由 `lib.rs` 的应用级事件泵统一管理：本视图只负责渲染，并在
 //! Esc 时通过 `close_tx` 请求泵在窗口更新帧之外 `remove_window`。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use flick_domain::{
-    SurfaceContent, SurfaceEventKind, SurfaceSessionId, UiToHost, WindowControlStyle,
-};
+use flick_domain::{SurfaceSessionId, UiToHost, WindowControlStyle};
 use flick_ui::native::{
     NativeSurface, NativeSurfaceHost, NativeSurfaceInit, NativeSurfaceRegistry,
 };
-use flick_ui::render::{InputWidgetSpec, col, render_surface_with_inputs};
-use flick_ui::style::{SurfaceStyle, estimate_height};
-use gpui_kit::component::Sizable;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use flick_ui::col;
+use flick_ui::style::SurfaceStyle;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::label::Label;
 
 use gpui_kit::*;
@@ -26,7 +23,6 @@ use crate::panel::plugin_icon_bytes;
 use crate::theme;
 use crate::view::title_bar::{SearchSlot, TitleBar, TitleBarActions, TitleIcon};
 use super::CloseDetached;
-use crate::panel::collect_inputs;
 use crate::window_controls;
 
 /// 独立窗口逻辑宽度（与搜索面板一致，统一取 `theme::PANEL_WIDTH`）。
@@ -53,22 +49,19 @@ pub(crate) fn surface_style(theme: &flick_domain::theme::ThemeSnapshot) -> Surfa
     SurfaceStyle::from_theme(theme)
 }
 
-/// 由 Surface 内容与样式计算独立窗口尺寸（宽, 高）。
+/// 由是否有搜索框计算独立窗口尺寸（宽, 高）。
 ///
+/// 原生 Surface 自绘内容，宿主不再估算内容高度；这里给一个默认高度，窗口可手动缩放。
 /// 内容上方始终保留一条顶栏：有搜索框时与面板搜索行同高，否则用
 /// `DETACHED_TITLEBAR_HEIGHT`。
-pub fn detached_size(
-    content: &SurfaceContent,
-    style: &SurfaceStyle,
-    needs_search: bool,
-) -> (f32, f32) {
-    let mut content_h = estimate_height(content, style);
-    content_h += if needs_search {
+pub fn detached_size(needs_search: bool) -> (f32, f32) {
+    let title_h = if needs_search {
         crate::PANEL_INPUT_HEIGHT
     } else {
         DETACHED_TITLEBAR_HEIGHT
     };
-    let h = (content_h + DETACHED_PAD_V * 2.0).clamp(DETACHED_MIN_HEIGHT, DETACHED_MAX_HEIGHT);
+    let h = (title_h + 360.0 + DETACHED_PAD_V * 2.0)
+        .clamp(DETACHED_MIN_HEIGHT, DETACHED_MAX_HEIGHT);
     (DETACHED_WIDTH, h)
 }
 
@@ -76,19 +69,17 @@ pub fn detached_size(
 ///
 /// 基准位置与搜索面板同源（水平居中；`y = origin_y + PANEL_TOP_MARGIN +
 /// PANEL_INPUT_HEIGHT + 24`），叠加 `cascade_offset(index)`。随后把窗口**完整**夹进
-/// 显示器：高度先按可用高度截断，x 夹到 `[ox, ox+screen_w-w]`、y 夹到
-/// `[oy, oy+screen_h-h]`。若「基准 + 尺寸」在夹取前就已经越界，按设计规范回落到
-/// `(ox+40, oy+120)` 再夹一次。纯函数，便于单测。
+/// 显示器：高度先按屏高截断，再逐轴夹取 x/y，保证窗口完整可见且只移动最小距离
+/// （固定默认高度在小屏上会贴底）。纯函数，便于单测。
 pub fn detached_bounds(
-    content: &SurfaceContent,
     theme: &flick_domain::theme::ThemeSnapshot,
     display: (f32, f32, f32, f32),
     index: usize,
     needs_search: bool,
 ) -> (f32, f32, f32, f32) {
     let (ox, oy, screen_w, screen_h) = display;
-    let style = surface_style(theme);
-    let (w, h) = detached_size(content, &style, needs_search);
+    let _ = theme;
+    let (w, h) = detached_size(needs_search);
     let (dx, dy) = cascade_offset(index);
 
     let base_x = ox + (screen_w - w) / 2.0;
@@ -108,19 +99,11 @@ pub fn detached_bounds(
     let unclamped_x = base_x + dx;
     let unclamped_y = base_y + dy;
 
-    // 基准 + 尺寸越界 → 回落到规范位置；否则沿用基准。之后统一夹一次。
-    let overflows = unclamped_x < x_min
-        || unclamped_x + w > ox + screen_w
-        || unclamped_y < y_min
-        || unclamped_y + h > oy + screen_h;
-    let (candidate_x, candidate_y) = if overflows {
-        (ox + 40.0, oy + 120.0)
-    } else {
-        (unclamped_x, unclamped_y)
-    };
-
-    let x = clamp(candidate_x, x_min, x_max);
-    let y = clamp(candidate_y, y_min, y_max);
+    // 逐轴夹取即可：固定默认高度在 1366x768 这类小屏上必然越过底边，若沿用
+    // 「整体回落到 (ox+40, oy+120)」会把水平居中一起丢掉。夹取只移动最小距离，
+    // 且窗口始终完整落在屏内。
+    let x = clamp(unclamped_x, x_min, x_max);
+    let y = clamp(unclamped_y, y_min, y_max);
     (x, y, w, h)
 }
 
@@ -132,7 +115,6 @@ pub fn cascade_offset(index: usize) -> (f32, f32) {
 
 /// 独立 Surface 窗口视图。
 pub struct DetachedSurfaceView {
-    content: SurfaceContent,
     session_id: SurfaceSessionId,
     needs_search: bool,
     /// Surface 声明的搜索框占位文字；`None` 时用 "搜索"。
@@ -149,16 +131,14 @@ pub struct DetachedSurfaceView {
     /// 插件原生 Surface；存在时优先于声明式内容渲染。
     native: Option<NativeSurface>,
     focus: FocusHandle,
-    /// 搜索框（仅 `needs_search` 时建立），其 Change → SearchChanged，
-    /// Enter → Submitted{node_id:"__search__"}。
+    /// 搜索框（仅 `needs_search` 时建立），其 Change/Enter 回调到原生视图。
     search_input: Option<Entity<InputState>>,
+    /// 搜索框订阅句柄，随视图存活。
+    _widget_subs: Vec<Subscription>,
     /// 回送控件/搜索/关闭事件到宿主运行时。
     surface_tx: mpsc::UnboundedSender<UiToHost>,
     /// 请求应用级泵销毁本窗口。
     close_tx: mpsc::UnboundedSender<AnyWindowHandle>,
-    /// Surface 内可编辑 Input/TextArea 的控件缓存，按节点 id 复用。
-    widgets: HashMap<String, Entity<InputState>>,
-    _widget_subs: Vec<Subscription>,
     /// 交互失败的错误提示（红色文本）。
     error: Option<String>,
 }
@@ -166,8 +146,7 @@ pub struct DetachedSurfaceView {
 impl DetachedSurfaceView {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        content: SurfaceContent,
-        session_id: SurfaceSessionId,
+            session_id: SurfaceSessionId,
         needs_search: bool,
         search_placeholder: Option<String>,
         window_controls: WindowControlStyle,
@@ -193,21 +172,29 @@ impl DetachedSurfaceView {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
             let sub = cx.subscribe_in(&input, window, |this, state, event, _window, cx| {
                 let text = state.read(cx).value().to_string();
-                let kind = match event {
+                match event {
                     InputEvent::Change => {
-                        Some(SurfaceEventKind::SearchChanged { text: text.clone() })
+                        if let Some(native) = this.native.as_ref() {
+                            if let Some(push) = &native.push_search {
+                                push(cx, &text);
+                            }
+                        }
                     }
-                    InputEvent::PressEnter { .. } => Some(SurfaceEventKind::Submitted {
-                        node_id: "__search__".into(),
-                        text: text.clone(),
-                    }),
-                    _ => None,
-                };
-                if let Some(kind) = kind {
-                    let _ = this.surface_tx.send(UiToHost::SurfaceEvent {
-                        session_id: this.session_id,
-                        kind,
-                    });
+                    InputEvent::PressEnter { .. } => {
+                        let submit = this
+                            .native
+                            .as_ref()
+                            .and_then(|n| n.on_search_submit.as_ref())
+                            .map(|f| f as *const _ as usize);
+                        if let Some(_) = submit {
+                            if let Some(native) = this.native.as_ref() {
+                                if let Some(callback) = &native.on_search_submit {
+                                    callback(cx);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             });
             widget_subs.push(sub);
@@ -264,8 +251,7 @@ impl DetachedSurfaceView {
                 })
         });
 
-        let mut view = Self {
-            content,
+        let view = Self {
             session_id,
             needs_search,
             search_placeholder,
@@ -276,89 +262,17 @@ impl DetachedSurfaceView {
             native,
             focus,
             search_input,
+            _widget_subs: widget_subs,
             surface_tx,
             close_tx,
-            widgets: HashMap::new(),
-            _widget_subs: widget_subs,
             error: None,
         };
-        view.sync_widgets(window, cx);
         if let Some(input) = view.search_input.clone() {
             window.focus(&input.focus_handle(cx), cx);
         } else {
             window.focus(&view.focus, cx);
         }
         view
-    }
-
-    /// 为当前 Surface 的 Input/TextArea 建立（或复用）可编辑控件并同步值。
-    fn sync_widgets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut specs = Vec::new();
-        collect_inputs(&self.content.body, &mut specs);
-        for spec in specs {
-            if !self.widgets.contains_key(&spec.id) {
-                let placeholder = spec.placeholder.clone();
-                let entity = cx.new(|cx| {
-                    let mut state = InputState::new(window, cx);
-                    if let Some(p) = &placeholder {
-                        state = state.placeholder(p.clone());
-                    }
-                    state
-                });
-                self.widgets.insert(spec.id.clone(), entity.clone());
-                let node_id = spec.id.clone();
-                let sub =
-                    cx.subscribe_in(&entity, window, move |this, state, event, _window, cx| {
-                        let text = state.read(cx).value().to_string();
-                        let kind = match event {
-                            InputEvent::Change => Some(SurfaceEventKind::TextChanged {
-                                node_id: node_id.clone(),
-                                text: text.clone(),
-                            }),
-                            InputEvent::PressEnter { .. } => Some(SurfaceEventKind::Submitted {
-                                node_id: node_id.clone(),
-                                text: text.clone(),
-                            }),
-                            _ => None,
-                        };
-                        if let Some(kind) = kind {
-                            let _ = this.surface_tx.send(UiToHost::SurfaceEvent {
-                                session_id: this.session_id,
-                                kind,
-                            });
-                        }
-                    });
-                self._widget_subs.push(sub);
-            }
-            if let Some(entity) = self.widgets.get(&spec.id).cloned() {
-                let desired = spec.value.clone();
-                let w = &mut *window;
-                entity.update(cx, |state, cx| {
-                    if !state.focus_handle(cx).is_focused(w) {
-                        state.set_value(desired.clone(), w, cx);
-                    }
-                });
-            }
-        }
-    }
-
-    /// 宿主推送的新内容：更新快照、清除错误、重建/同步可编辑控件并重绘。
-    pub fn set_content(
-        &mut self,
-        content: SurfaceContent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.content = content;
-        self.error = None;
-        self.sync_widgets(window, cx);
-        cx.notify();
-    }
-
-    /// 宿主报告的交互失败：记录错误信息并重绘（内容保持不变）。
-    pub fn set_error(&mut self, message: String, cx: &mut Context<Self>) {
-        self.error = Some(message);
-        cx.notify();
     }
 
     /// 主题广播：更新配色并请求重绘。
@@ -395,7 +309,6 @@ impl DetachedSurfaceView {
 impl Render for DetachedSurfaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (ui, metrics) = theme::resolve(&self.theme);
-        let style = surface_style(&self.theme);
 
         let error_row = self.error.clone().map(|message| {
             div()
@@ -404,31 +317,18 @@ impl Render for DetachedSurfaceView {
                 .child(Label::new(message))
         });
 
-        // 主体：原生 Surface 与声明式内容统一放进同一面板，保证顶栏常驻。
+        // 主体：原生 Surface 视图；缺失时统一显示不可用占位。
         let body: AnyElement = if let Some(native) = self.native.as_ref() {
             native.view.clone().into_any_element()
         } else {
-            // Surface 交互节点的事件回送（session_id 固定为本窗口会话）。
-            let session = self.session_id;
-            let surface_tx = self.surface_tx.clone();
-            let events: Arc<dyn Fn(SurfaceEventKind) + Send + Sync> = Arc::new(move |kind| {
-                let _ = surface_tx.send(UiToHost::SurfaceEvent {
-                    session_id: session,
-                    kind,
-                });
-            });
-            let widgets = &self.widgets;
-            let input_widget = |spec: &InputWidgetSpec| {
-                widgets.get(spec.id).map(|entity| {
-                    Input::new(entity)
-                        .appearance(false)
-                        .cleanable(true)
-                        .with_size(component::Size::Large)
-                        .w_full()
-                        .into_any_element()
-                })
-            };
-            render_surface_with_inputs(&self.content, &style, events, &input_widget)
+            div()
+                .id("flick-surface-unavailable")
+                .w_full()
+                .min_h(px(120.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Label::new("页面不可用"))
                 .into_any_element()
         };
 
@@ -534,28 +434,20 @@ mod tests {
     // 作用域，令内置 `#[test]` 解析到 gpui 宏而递归爆栈（与 crate 根 `theme_config_tests`
     // 同因）。只显式引入被测项。
     use super::{
-        DETACHED_MAX_HEIGHT, DETACHED_MIN_HEIGHT, DETACHED_PAD_V, DETACHED_TITLEBAR_HEIGHT,
-        DETACHED_WIDTH, cascade_offset, detached_bounds, detached_size, surface_style,
+        DETACHED_MAX_HEIGHT, DETACHED_MIN_HEIGHT, DETACHED_TITLEBAR_HEIGHT,
+        DETACHED_WIDTH, cascade_offset, detached_bounds, detached_size,
     };
     use crate::theme::ThemeMode;
 
     fn theme(mode: ThemeMode) -> flick_domain::theme::ThemeSnapshot {
         flick_domain::theme::ThemeSnapshot::builtin(mode.into())
     }
-    use flick_domain::{SURFACE_SCHEMA_VERSION, SurfaceContent, SurfaceNode};
-    use flick_ui::style::SurfaceStyle;
-    use flick_ui::style::estimate_height;
     use crate::panel::DetachPayload;
 
     #[test]
     fn detached_payload_round_trip_keeps_surface_id() {
         let payload = DetachPayload {
             session_id: None,
-            content: SurfaceContent {
-                schema_version: SURFACE_SCHEMA_VERSION,
-                title: None,
-                body: Vec::new(),
-            },
             needs_search: false,
             search_placeholder: None,
             plugin_id: Some("demo".into()),
@@ -570,118 +462,43 @@ mod tests {
     /// 1366x768 显示器：`(x, y, w, h)`。
     const DISPLAY_1366X768: (f32, f32, f32, f32) = (0.0, 0.0, 1366.0, 768.0);
 
-    fn content(nodes: Vec<SurfaceNode>) -> SurfaceContent {
-        SurfaceContent {
-            schema_version: SURFACE_SCHEMA_VERSION,
-            title: None,
-            body: nodes,
-        }
-    }
-
     #[test]
     fn detached_size_always_includes_titlebar() {
-        let style = surface_style(&theme(ThemeMode::Dark));
-        let content = SurfaceContent {
-            schema_version: SURFACE_SCHEMA_VERSION,
-            title: None,
-            body: vec![SurfaceNode::Text {
-                id: None,
-                text: "x".into(),
-                muted: false,
-            }],
-        };
-        let (_, with_search) = detached_size(&content, &style, true);
-        let (_, without_search) = detached_size(&content, &style, false);
-        let content_h = estimate_height(&content, &style) + DETACHED_PAD_V * 2.0;
+        let (_, with_search) = detached_size(true);
+        let (_, without_search) = detached_size(false);
         assert_eq!(
             with_search,
-            (content_h + crate::PANEL_INPUT_HEIGHT).clamp(DETACHED_MIN_HEIGHT, DETACHED_MAX_HEIGHT)
-        );
-        assert_eq!(
-            without_search,
-            (content_h + DETACHED_TITLEBAR_HEIGHT).clamp(DETACHED_MIN_HEIGHT, DETACHED_MAX_HEIGHT)
+            without_search + crate::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT
         );
     }
 
     #[test]
     fn detached_size_clamps_to_min_and_max() {
-        let style = SurfaceStyle::default();
-        let (w, h) = detached_size(&content(vec![]), &style, false);
+        let (w, h) = detached_size(false);
         assert_eq!(w, DETACHED_WIDTH);
-        assert_eq!(h, DETACHED_MIN_HEIGHT);
-
-        let many: Vec<SurfaceNode> = (0..200)
-            .map(|i| SurfaceNode::Text {
-                id: None,
-                text: format!("line {i}"),
-                muted: false,
-            })
-            .collect();
-        let (_w, h2) = detached_size(&content(many), &style, false);
-        assert_eq!(h2, DETACHED_MAX_HEIGHT);
+        assert!(h >= DETACHED_MIN_HEIGHT && h <= DETACHED_MAX_HEIGHT);
     }
 
-    fn medium_content() -> SurfaceContent {
-        let nodes: Vec<SurfaceNode> = (0..10)
-            .map(|i| SurfaceNode::Text {
-                id: None,
-                text: format!("line {i}"),
-                muted: false,
-            })
-            .collect();
-        content(nodes)
-    }
-
+    /// 固定默认高度在 1366x768 上越过底边：水平仍居中，垂直贴底夹入屏内。
     #[test]
-    fn detached_size_search_row_replaces_titlebar_height() {
-        let style = SurfaceStyle::default();
-        let c = medium_content();
-        let (_, without) = detached_size(&c, &style, false);
-        let (_, with) = detached_size(&c, &style, true);
-        assert!(without > DETACHED_MIN_HEIGHT && without < DETACHED_MAX_HEIGHT);
-        assert_eq!(
-            with,
-            without + crate::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT
-        );
-    }
-
-    /// 正常（小）内容 + index 0：窗口居中、`y = oy + 208`，不应被改动。
-    #[test]
-    fn detached_bounds_normal_case_stays_put() {
-        let one = vec![SurfaceNode::Heading {
-            id: None,
-            text: "系统信息".into(),
-        }];
+    fn detached_bounds_normal_case_stays_centered() {
         let (x, y, w, h) = detached_bounds(
-            &content(one),
             &theme(ThemeMode::Dark),
             DISPLAY_1366X768,
             0,
             false,
         );
         assert_eq!(w, DETACHED_WIDTH);
-        assert_eq!(h, DETACHED_MIN_HEIGHT); // 小内容被夹到最小高度
-        // 水平居中：(1366 - 666) / 2 = 350。
+        // 水平居中：(1366 - 800) / 2 = 283。
         assert_eq!(x, (1366.0 - DETACHED_WIDTH) / 2.0);
-        // y = 0 + PANEL_TOP_MARGIN + PANEL_INPUT_HEIGHT + 24，未越界，保留基准。
-        assert_eq!(
-            y,
-            crate::PANEL_TOP_MARGIN + crate::PANEL_INPUT_HEIGHT + 24.0
-        );
+        // 基准 y = 300 + 64 + 24 = 388，加上默认高度后越过底边，向上夹到贴底。
+        assert_eq!(y, DISPLAY_1366X768.3 - h);
     }
 
-    /// 超高内容在 1366x768 上：高度与 y 被夹取，窗口整体落在屏内（y + h <= 屏高）。
+    /// 高窗口在 1366x768 上：高度与 y 被夹取，窗口整体落在屏内（y + h <= 屏高）。
     #[test]
-    fn detached_bounds_tall_content_clamps_y_and_height_to_fit() {
-        let many: Vec<SurfaceNode> = (0..200)
-            .map(|i| SurfaceNode::Text {
-                id: None,
-                text: format!("line {i}"),
-                muted: false,
-            })
-            .collect();
+    fn detached_bounds_clamps_y_and_height_to_fit() {
         let (x, y, w, h) = detached_bounds(
-            &content(many),
             &theme(ThemeMode::Dark),
             DISPLAY_1366X768,
             0,
@@ -701,7 +518,7 @@ mod tests {
         // 800 宽：居中基准 x=(800-666)/2=67，index 7 级联 +168 => 越右缘。
         let display = (0.0f32, 0.0f32, 800.0f32, 600.0f32);
         let (x, y, w, h) =
-            detached_bounds(&content(vec![]), &theme(ThemeMode::Dark), display, 7, false);
+            detached_bounds(&theme(ThemeMode::Dark), display, 7, false);
         assert_eq!(w, DETACHED_WIDTH);
         assert!(x >= 0.0, "x {x} < left edge");
         assert!(x + w <= 800.0, "window right {} exceeds 800", x + w);
@@ -718,14 +535,12 @@ mod tests {
     #[test]
     fn detached_bounds_search_row_replaces_titlebar_height() {
         let without = detached_bounds(
-            &medium_content(),
             &theme(ThemeMode::Dark),
             DISPLAY_1366X768,
             0,
             false,
         );
         let with = detached_bounds(
-            &medium_content(),
             &theme(ThemeMode::Dark),
             DISPLAY_1366X768,
             0,
