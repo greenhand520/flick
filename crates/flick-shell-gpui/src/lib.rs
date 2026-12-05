@@ -191,8 +191,9 @@ pub(crate) fn ensure_home_window(
             size(px(monitor.width as f32), px(monitor.height as f32)),
         ),
         None => app
-            .primary_display()
-            .or_else(|| app.displays().into_iter().next())
+            .displays()
+            .into_iter()
+            .next()
             .map(|display| display.bounds())
             .unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(800.0)))),
     };
@@ -425,7 +426,7 @@ fn show_search_panel(
 /// 参考 `awari` 的做法：窗口尺寸固定为显示器大小，结果增减只改变内部卡片高度，
 /// 从不 `window.resize`（Wayland 下 resize 会引发输入法/键盘焦点抖动，表现为
 /// Delete/Backspace 误隐藏）。Wayland 优先用 layer-shell overlay；不支持时回退
-/// 普通全屏透明窗口（仅 Wayland/X11 后端，不做特殊平台补丁）。
+/// 普通全屏透明窗口（纯 Wayland 实现，不做特殊平台补丁）。
 fn open_panel_window(
     app: &mut App,
     host_tx: mpsc::UnboundedSender<UiToHost>,
@@ -437,14 +438,11 @@ fn open_panel_window(
     config: ShellConfig,
     native_surfaces: std::sync::Arc<flick_ui::native::NativeSurfaceRegistry>,
 ) -> Result<AnyWindowHandle, String> {
-    // GNOME/Wayland 下 `primary_display()` 在窗口创建前可能返回 None；此时退回
-    // `displays()` 的第一块显示器，否则窗口会退化成 1280×800，四周露出一大片
-    // 透明区域（用户看到的“大的透明背景/边框”）。真正建窗时若 layer-shell 不可用，
-    // 回退路径会改用鼠标所在屏的精确矩形（见 `fallback_panel_window_bounds`）。
-    let bounds = match app
-        .primary_display()
-        .or_else(|| app.displays().into_iter().next())
-    {
+    // `primary_display()` 在 Wayland 后端恒为 `None`，只能取 `displays()` 的第一块
+    // 显示器，否则窗口会退化成 1280×800，四周露出一大片透明区域（用户看到的
+    // “大的透明背景/边框”）。真正建窗时若 layer-shell 不可用，回退路径会改用鼠标
+    // 所在屏的精确矩形（见 `fallback_panel_window_bounds`）。
+    let bounds = match app.displays().into_iter().next() {
         Some(display) => display.bounds(),
         None => Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(800.0))),
     };
@@ -564,7 +562,7 @@ fn open_panel_window(
 
 /// 无 layer-shell 回退窗口的尺寸：优先「鼠标所在屏」的精确逻辑矩形，
 /// 探测失败时退化为最大化（落在工作区）。探测要读 Mutter `DisplayConfig`
-/// 与 XWayland 指针，失败一律回退，不影响开窗。
+/// 与合成器侧光标位置，失败一律回退，不影响开窗。
 fn fallback_panel_window_bounds(bounds: Bounds<Pixels>) -> WindowBounds {
     match flick_adapters_linux::screen::pointer_monitor() {
         Some(monitor) => {
@@ -585,6 +583,83 @@ fn fallback_panel_window_bounds(bounds: Bounds<Pixels>) -> WindowBounds {
             tracing::debug!("display probe unavailable; falling back to maximized window");
             WindowBounds::Maximized(bounds)
         }
+    }
+}
+
+/// 独立 Surface 窗口的尺寸上限与屏内定位参考。
+///
+/// Wayland 的 `xdg_toplevel` 没有「窗口属于哪块输出」的协议：`WindowOptions::display_id`
+/// 在 gpui 的 Wayland 后端只传给 layer-shell 分支（`WaylandSurfaceState::new`），普通
+/// 窗口分支完全忽略它，落点由合成器决定（GNOME/Mutter 按指针所在屏放置）。
+/// 因此这里解析出的显示器只用于两件事：**尺寸上限**与**屏内居中/贴光标的换算**。
+struct SurfaceDisplay {
+    bounds: Option<(f32, f32, f32, f32)>,
+    cursor: Option<(f32, f32)>,
+}
+
+/// 解析独立 Surface 窗口的参考显示器与光标位置。
+///
+/// 参考屏就是**窗口实际会落在的那块屏**：Wayland 的 `xdg_toplevel` 没有「窗口属于
+/// 哪块输出」的协议，`WindowOptions::display_id` 只对 layer-shell 生效，GNOME/Mutter
+/// 把新窗口居中到指针所在屏。因此这里以光标所在屏为准；插件声明的显示器原点只在
+/// 探测不到光标时作为回退，再回退主屏。声明值决定的是**尺寸上限与屏内偏移的参考
+/// 系**，不决定落点（见 [`flick_domain::SurfacePosition`] 的 Wayland 限制说明）。
+///
+/// 显示器矩形取 `screen` 模块的**逻辑像素**探测结果：gpui 的 Wayland 后端按整数
+/// 缩放换算 `Display::bounds()`，分数缩放下会算小，而 `screen` 直接读 Mutter
+/// `DisplayConfig`。探测不到时退回 gpui 枚举出的第一块屏（`primary_display()`
+/// 在 Wayland 后端恒为 `None`，不能作为主屏来源）。
+fn resolve_surface_display(
+    app: &mut App,
+    geometry: Option<flick_domain::SurfacePosition>,
+) -> SurfaceDisplay {
+    use flick_adapters_linux::screen;
+    use flick_domain::SurfacePosition;
+
+    let cursor = screen::cursor_position().map(|(x, y)| (x as f32, y as f32));
+    let declared = geometry.and_then(SurfacePosition::monitor_origin);
+    let monitor = screen::pointer_monitor()
+        .or_else(|| {
+            declared.and_then(|(x, y)| screen::monitor_with_origin(f64::from(x), f64::from(y)))
+        })
+        .or_else(screen::primary_monitor);
+    if let Some(monitor) = monitor {
+        tracing::debug!(
+            name = %monitor.name,
+            x = monitor.x,
+            y = monitor.y,
+            width = monitor.width,
+            height = monitor.height,
+            cursor = ?cursor,
+            "独立 Surface 窗口按参考显示器计算尺寸"
+        );
+        return SurfaceDisplay {
+            bounds: Some((
+                monitor.x as f32,
+                monitor.y as f32,
+                monitor.width as f32,
+                monitor.height as f32,
+            )),
+            cursor,
+        };
+    }
+    match app.displays().into_iter().next() {
+        Some(display) => {
+            let bounds = display.bounds();
+            SurfaceDisplay {
+                bounds: Some((
+                    f32::from(bounds.origin.x),
+                    f32::from(bounds.origin.y),
+                    f32::from(bounds.size.width),
+                    f32::from(bounds.size.height),
+                )),
+                cursor,
+            }
+        }
+        None => SurfaceDisplay {
+            bounds: None,
+            cursor,
+        },
     }
 }
 
@@ -613,28 +688,20 @@ fn open_detached_window(
     let Some(session_id) = session_id else {
         return Err("detached surface requires a session".to_string());
     };
-    // 位置与尺寸统一由纯函数 `detached_bounds` 计算：尺寸优先取插件声明的几何，
-    // 位置仍是基准居中 + 级联，并夹进显示器（越界时夹取而非回落到固定点），
-    // 避免高窗口底边/级联把窗推到屏幕外。
-    let (x, y, w, h) = match app.primary_display() {
+    // 位置与尺寸统一由纯函数 `detached_bounds` 计算：先按插件声明的
+    // `SurfacePosition` 选显示器，再在屏内定位（`Cursor` 贴光标、其余居中 + 级联），
+    // 最后逐轴夹进显示器，保证窗口完整可见。
+    //
+    // 坐标由合成器决定：`display_id` 在 Wayland 后端对普通窗口无效，bounds 原点
+    // 只用于屏内居中/贴光标的换算，合成器可能拒不采纳。
+    let target = resolve_surface_display(app, geometry);
+    let (x, y, w, h) = match target.bounds {
         Some(display) => {
-            let db = display.bounds();
-            detached::detached_bounds(
-                &theme,
-                (
-                    f32::from(db.origin.x),
-                    f32::from(db.origin.y),
-                    f32::from(db.size.width),
-                    f32::from(db.size.height),
-                ),
-                index,
-                needs_search,
-                geometry.as_ref(),
-            )
+            detached::detached_bounds(display, target.cursor, index, needs_search, geometry)
         }
         None => {
-            // 无显示器信息：退化为默认位置 + 默认尺寸（不做 clamp）。
-            let (w, h) = detached::detached_size(needs_search, geometry.as_ref());
+            // 无显示器信息：退化为默认位置 + 默认尺寸（按常见分辨率夹取）。
+            let (w, h) = detached::detached_size(needs_search, geometry, 1920.0, 1080.0);
             (0.0, PANEL_TOP_MARGIN + PANEL_INPUT_HEIGHT + 24.0, w, h)
         }
     };
