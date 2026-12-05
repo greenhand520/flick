@@ -51,7 +51,7 @@ pub struct DetachPayload {
     /// 来源 Surface id。
     pub from_surface_id: Option<String>,
     /// 插件声明的窗口几何（尺寸/位置）；None 表示使用宿主默认值。
-    pub geometry: Option<flick_domain::SurfaceGeometry>,
+    pub geometry: Option<flick_domain::SurfacePosition>,
 }
 
 /// app 层要求视图层执行的效果。
