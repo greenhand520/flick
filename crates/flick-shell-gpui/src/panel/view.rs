@@ -757,8 +757,8 @@ impl Render for PanelView {
             ..SurfaceStyle::default()
         };
 
-        // 结果区 + 结果/通知行：整体限制在 results_max_height 内并可纵向滚动，
-        // 避免行数超过 ~7 时溢出/裁切。若存在活动 Surface，则内联渲染该 Surface 取代结果列表。
+        // 若存在活动 Surface，则内联渲染该 Surface 取代结果列表：面板高度已由
+        // `desired_size` 按视口给足，Surface 区再 `flex_1` 占满剩余高度并自行滚动。
         if self.app_state.panel.opened_surface().is_some() {
             // 交互失败的错误提示（红色）显示在 Surface 顶部。
             if let Some(err) = self.app_state.surface_error().map(str::to_owned) {
@@ -865,6 +865,10 @@ impl Render for PanelView {
                     div()
                         .id("flick-native-surface")
                         .w_full()
+                        // 占满搜索行以下剩余高度（面板高度已由 `desired_size` 给足），
+                        // 否则固定 `max_h` 会让内容被面板 `overflow_hidden` 裁掉。
+                        .flex_1()
+                        .min_h(px(0.0))
                         // 插件自绘区域与搜索框共用圆角，并统一底色，
                         // 避免插件内部不透明背景在圆角处露出直角。
                         .rounded(px(self.metrics.radius_card))
@@ -874,7 +878,7 @@ impl Render for PanelView {
                             div()
                                 .id("flick-native-surface-scroll")
                                 .w_full()
-                                .max_h(px(self.metrics.results_max_height()))
+                                .h_full()
                                 .overflow_y_scroll()
                                 .pt(px(self.metrics.content_gap))
                                 .on_mouse_down(
