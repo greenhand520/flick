@@ -71,6 +71,17 @@ pub struct NativeSurfaceHost {
     /// 只在**内容几何变化时**调用（例如布局完成后比较新旧值），宿主也会做
     /// 「值没变就早退」的保护；不要在 `render` 里无条件调用，重复请求会引发
     /// 无意义的窗口重排。
+    ///  host.resize 的调用时机有两种：插件可以在 create 里立即调（探针就是这么做的），
+    /// 也可以在自身 render 里调。这两种时机宿主都处在「借用中」：
+    //
+    //  - 独立窗：DetachedSurfaceView::new / render 都跑在窗口的 update 栈里。
+    // cx.update_window(handle, …) 最终走 App::update_window_erased（gpui-pre-0.3.14/src/app.rs:3361-3382）：
+    //    cx.windows.get_mut(window_id).and_then(Option::take) —— 窗口已被取出在栈上，这里拿到 None，
+    // 闭包根本不执行，最后 result.context("window not found")（:2460-2474）返回 Err。
+    // let _ = 把它吞掉 → 插件请求了尺寸，窗口纹丝不动，且无任何报错。
+    //  - 内嵌面板：weak.update(cx, …) 走 EntityMap::update，实体正被租用时会
+    // double_lease_panic("update", …)（gpui-pre-0.3.14/src/app/entity_map.rs:192、:311-312，
+    // 消息 cannot update {type} while it is already being updated）。那是 panic，不是静默失败。
     pub resize: Rc<dyn Fn(&mut App, Option<(f32, f32)>, Option<(f32, f32)>)>,
 }
 
