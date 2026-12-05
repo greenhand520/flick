@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// 当前协议版本。线格式变更时递增。
-pub const IPC_PROTOCOL_VERSION: u16 = 6;
+pub const IPC_PROTOCOL_VERSION: u16 = 7;
 
 // ─── 信封 ─────────────────────────────────────────────────────────────────────
 
@@ -38,14 +38,43 @@ pub enum IpcCommand {
     /// 通过 ID 触发特定动作，并带有可选的文本输入。
     ///
     /// 兼容入口：等价于构造一个 Action 目标的 [`IpcCommand::Invoke`]。
-    Trigger { action_id: String, text: String },
+    Trigger {
+        action_id: String,
+        text: String,
+        /// 动作打开 Surface 时是否把窗口显示出来。
+        ///
+        /// 缺省为 `false`，旧客户端不带该字段时行为不变。
+        #[serde(default)]
+        window: bool,
+        /// 只取动作产出的数据，不打开窗口。
+        ///
+        /// 与 `window` 同时为 `true` 时以 `window` 为准（窗口照开，
+        /// 数据随响应返回），即「数据 + 窗口」。
+        #[serde(default)]
+        data_only: bool,
+    },
     /// 执行一次统一调用（Action 或 Surface 目标）。
     ///
     /// 协议 v6 起 CLI 与搜索面板共用同一目标模型，由守护进程的
     /// `InvocationService` 翻译为具体执行路径。
     Invoke {
-        /// 调用目标：Action（含输入）或 Surface（含参数）。
+        /// 调用目标：Action（含输入与声明字段）或 Surface（含参数）。
         target: flick_domain::InvocationTarget,
+        /// 目标打开 Surface 时是否把窗口显示出来。
+        ///
+        /// 缺省为 `false`：调用只回传结果，不动 UI（脚本/自动化取数据）。
+        /// 为 `true` 时守护进程先唤起面板，再把打开的 Surface 投递过去，
+        /// 因此 `flick invoke --action ... --window` 能纯命令行调试插件窗口。
+        /// 旧客户端不带该字段时按 `false` 处理，协议版本无需变化。
+        #[serde(default)]
+        window: bool,
+        /// 只取动作产出的数据，不打开窗口。
+        ///
+        /// 动作返回 `ActionOutcome::OpenSurface` 时原样回传
+        /// （`surface_id` 与 `params`），但不创建 Surface 会话、不渲染。
+        /// 与 `window` 同时为 `true` 时以 `window` 为准。
+        #[serde(default)]
+        data_only: bool,
     },
     /// 查询守护进程状态。
     Status,
@@ -99,8 +128,12 @@ pub enum IpcCommand {
 // ─── 结果 ─────────────────────────────────────────────────────────────────────
 
 /// 分派一条 IPC 命令的结果。
+///
+/// 采用「相邻标记」（`{"result": "ok", "value": ...}`）而不是内部标记：
+/// 内部标记下 `Ok` 的载荷只能是 map，MessagePack 无法编码数组载荷
+/// （`search`、`Data` 返回列表时会直接编码失败）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "result", rename_all = "snake_case")]
+#[serde(tag = "result", content = "value", rename_all = "snake_case")]
 pub enum IpcResult {
     Ok(serde_json::Value),
     Error { code: IpcErrorCode, message: String },

@@ -47,12 +47,30 @@ pub fn build_request(command: IpcCommand) -> IpcRequestEnvelope {
 ///
 /// 标识符非法时返回可读错误，由调用方决定退出码。
 pub fn action_invocation(action_id: &str, text: &str) -> Result<IpcCommand, String> {
-    let id = flick_domain::ActionId::new(action_id).map_err(|error| error.user_message())?;
+    invoke_command(Some(action_id), None, None, text, &[], false, false)
+}
+
+/// 构造一次 `Invoke` 命令：Action（带文本与声明字段）或 Surface（带参数）。
+///
+/// 输出模式由两个开关组合：
+/// - 都不给：只执行，结果只回给调用方（动作要开窗口时窗口照开但不投递 UI）；
+/// - `window`：守护进程先唤起面板，再把打开的 Surface 投递过去，
+///   因此可以纯命令行调试插件窗口；
+/// - `data_only`：只取动作产出的数据（`OpenSurface.params`），不建会话、不渲染；
+/// - 两个都给：以 `window` 为准，窗口照开，数据随响应一起返回。
+pub fn invoke_command(
+    action: Option<&str>,
+    surface: Option<&str>,
+    plugin_id: Option<&str>,
+    text: &str,
+    params: &[(String, String)],
+    window: bool,
+    data_only: bool,
+) -> Result<IpcCommand, String> {
     Ok(IpcCommand::Invoke {
-        target: flick_domain::InvocationTarget::action_with_input(
-            id,
-            flick_domain::ActionInput::plain_text(text),
-        ),
+        target: invoke_target(action, surface, plugin_id, text, params)?,
+        window,
+        data_only,
     })
 }
 
@@ -66,20 +84,46 @@ pub fn hotkey_target(
     plugin_id: Option<&str>,
     text: &str,
 ) -> Result<flick_domain::InvocationTarget, String> {
+    invoke_target(action, surface, plugin_id, text, &[])
+}
+
+/// 构造调用目标：Action 携带文本输入，Surface 携带插件参数。
+pub fn invoke_target(
+    action: Option<&str>,
+    surface: Option<&str>,
+    plugin_id: Option<&str>,
+    text: &str,
+    params: &[(String, String)],
+) -> Result<flick_domain::InvocationTarget, String> {
     match (action, surface) {
         (Some(action), None) => {
             let id = flick_domain::ActionId::new(action).map_err(|error| error.user_message())?;
-            Ok(flick_domain::InvocationTarget::action_with_input(
-                id,
-                flick_domain::ActionInput::plain_text(text),
-            ))
+            // `--param` 在这里是动作 `input_schema` 声明的字段值，
+            // 与搜索框文本并行传给插件；未声明 schema 的动作会忽略它。
+            let input = flick_domain::ActionInput::plain_text(text)
+                .with_fields(params.iter().cloned().collect());
+            Ok(flick_domain::InvocationTarget::action_with_input(id, input))
         }
         (None, Some(surface)) => match plugin_id {
-            Some(plugin_id) => Ok(flick_domain::InvocationTarget::surface(plugin_id, surface)),
+            Some(plugin_id) => Ok(flick_domain::InvocationTarget::surface_with_params(
+                plugin_id,
+                surface,
+                params.iter().cloned().collect(),
+            )),
             None => Err("--plugin-id is required when --surface is given".into()),
         },
         _ => Err("exactly one of --action or --surface is required".into()),
     }
+}
+
+/// 解析重复出现的 `--param key=value`。
+pub fn parse_params(raw: &[String]) -> Result<Vec<(String, String)>, String> {
+    raw.iter()
+        .map(|item| match item.split_once('=') {
+            Some((key, value)) if !key.is_empty() => Ok((key.to_string(), value.to_string())),
+            _ => Err(format!("--param expects key=value, got {item}")),
+        })
+        .collect()
 }
 
 /// 把 `SearchResult` 数组渲染成人读表格。

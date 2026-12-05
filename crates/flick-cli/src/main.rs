@@ -32,17 +32,40 @@ enum Command {
         /// 要调用的动作标识符
         action_id: String,
         /// 动作的文本输入
-        #[arg(long)]
+        #[arg(long, default_value = "")]
         text: String,
+        /// 动作打开 Surface 时是否显示窗口
+        #[arg(long)]
+        window: bool,
+        /// 只取动作产出的数据，不打开窗口
+        #[arg(long)]
+        data_only: bool,
     },
     /// 执行一次统一调用（协议 v6：携带 InvocationTarget）
     Invoke {
-        /// 要调用的动作标识符
+        /// 要调用的动作标识符（与 --surface 二选一）
+        #[arg(long, conflicts_with = "surface")]
+        action: Option<String>,
+        /// 要打开的 Surface 标识符（需要 --plugin-id）
+        #[arg(long, requires = "plugin_id")]
+        surface: Option<String>,
+        /// Surface 所属插件 id
         #[arg(long)]
-        action: String,
+        plugin_id: Option<String>,
         /// 动作的文本输入
         #[arg(long, default_value = "")]
         text: String,
+        /// 参数，形如 `--param key=value`，可重复。
+        ///
+        /// 对 Action 是动作 `input_schema` 声明的字段值；对 Surface 是插件参数。
+        #[arg(long = "param", value_name = "KEY=VALUE")]
+        param: Vec<String>,
+        /// Surface 打开后显示窗口（默认只回传结果，不动 UI）
+        #[arg(long)]
+        window: bool,
+        /// 只取动作产出的数据，不打开窗口（与 --window 同时给时以 --window 为准）
+        #[arg(long, conflicts_with = "surface")]
+        data_only: bool,
     },
     /// 搜索动作与插件（默认表格，--json 输出结构化结果）
     Search {
@@ -170,9 +193,24 @@ fn render_result(
     format_result(result, json_output)
 }
 
-/// 构造 Action 目标的 `Invoke` 命令；标识符非法时以非零码退出。
-fn action_invocation(action_id: &str, text: String) -> IpcCommand {
-    match flick_cli::action_invocation(action_id, &text) {
+/// 解析 `--param` 并构造 `Invoke`；`--param` 非法时以非零码退出。
+fn invoke_command(
+    action: Option<&str>,
+    surface: Option<&str>,
+    plugin_id: Option<&str>,
+    text: &str,
+    param: &[String],
+    window: bool,
+    data_only: bool,
+) -> IpcCommand {
+    let params = match flick_cli::parse_params(param) {
+        Ok(params) => params,
+        Err(message) => {
+            eprintln!("Error: {message}");
+            process::exit(1);
+        }
+    };
+    match flick_cli::invoke_command(action, surface, plugin_id, text, &params, window, data_only) {
         Ok(command) => command,
         Err(message) => {
             eprintln!("Error: {message}");
@@ -200,8 +238,29 @@ async fn main() {
 
     let command = match cli.command {
         Command::Toggle => IpcCommand::Toggle,
-        Command::Trigger { action_id, text } => action_invocation(&action_id, text),
-        Command::Invoke { action, text } => action_invocation(&action, text),
+        Command::Trigger {
+            action_id,
+            text,
+            window,
+            data_only,
+        } => invoke_command(Some(&action_id), None, None, &text, &[], window, data_only),
+        Command::Invoke {
+            action,
+            surface,
+            plugin_id,
+            text,
+            param,
+            window,
+            data_only,
+        } => invoke_command(
+            action.as_deref(),
+            surface.as_deref(),
+            plugin_id.as_deref(),
+            &text,
+            &param,
+            window,
+            data_only,
+        ),
         Command::Search { query } => IpcCommand::Search { query },
         Command::Status => IpcCommand::Status,
         Command::Doctor => IpcCommand::Doctor,

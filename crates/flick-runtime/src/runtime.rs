@@ -841,6 +841,15 @@ impl ActionRuntime {
         flick_domain::InvokeOutcome::Completed(outcome)
     }
 
+    /// 只取动作结果，不打开窗口。
+    ///
+    /// 与 [`Self::invoke`] 的区别：动作返回 `ActionOutcome::OpenSurface` 时
+    /// 原样回传（含 `surface_id` 与 `params`），不创建 Surface 会话、不渲染。
+    /// 命令行/脚本要用动作产出的数据（`params`）而不要窗口时走这条路。
+    pub async fn invoke_data_only(&self, request: ActionRequest) -> flick_domain::InvokeOutcome {
+        flick_domain::InvokeOutcome::Completed(self.core().invoke(request, None).await)
+    }
+
     /// 解析并执行一次能力调用（Phase 5）。
     ///
     /// 门禁顺序：能力存在 → 主版本兼容 → `plugin_callable` → 调用方已声明依赖
@@ -1089,7 +1098,10 @@ impl InvocationCore {
         };
         // 注册表的读锁在此处释放
         if accepts_no_input && request.input.kind != InputType::None {
-            request.input = ActionInput::none();
+            // 只清掉搜索框文本；`fields` 是动作 schema 声明的参数
+            // （CLI 的 `--param`），与输入类型无关，必须保留。
+            let fields = std::mem::take(&mut request.input.fields);
+            request.input = ActionInput::none().with_fields(fields);
         }
 
         // ── 2. 准备取消令牌并生成任务 ───────────────────
@@ -1615,6 +1627,7 @@ mod path_input_tests {
                         }]
                     })
                     .unwrap_or_default(),
+                fields: std::collections::BTreeMap::new(),
             },
             source: ActionSource::Ui,
             deadline: Deadline::from_secs(5),
@@ -1770,6 +1783,56 @@ mod concurrency_tests {
                 handler: Arc::clone(&self.handler),
             }]
         }
+    }
+
+    /// 记录收到的输入，用来验证归一化不会丢掉 schema 字段。
+    struct RecordingHandler {
+        seen: Arc<std::sync::Mutex<Vec<ActionInput>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl ActionHandler for RecordingHandler {
+        async fn invoke(
+            &self,
+            request: ActionRequest,
+            _ctx: PluginContext,
+        ) -> Result<ActionOutcome, ActionError> {
+            self.seen.lock().unwrap().push(request.input.clone());
+            Ok(ActionOutcome::Notice {
+                message: "recorded".into(),
+            })
+        }
+    }
+
+    /// `supported_inputs == [None]` 的动作会丢掉搜索框文本，
+    /// 但 `--param` 传进来的 schema 字段必须保留。
+    #[tokio::test]
+    async fn no_input_normalization_keeps_schema_fields() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let plugin = PolicyPlugin {
+            id: "flick.test.noinput",
+            action_id: "flick.test.noinput.v1.run",
+            concurrency: ConcurrencyPolicy::Parallel,
+            handler: Arc::new(RecordingHandler {
+                seen: Arc::clone(&seen),
+            }),
+        };
+        let runtime = ActionRuntime::default();
+        runtime.register_plugin(&plugin).await.unwrap();
+
+        let mut request = request("flick.test.noinput.v1.run", ActionSource::Cli);
+        request.input = ActionInput::plain_text("ignored").with_fields(
+            [("city".to_string(), "上海".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        runtime.invoke(request).await;
+
+        let recorded = seen.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].kind, InputType::None);
+        assert!(recorded[0].text.is_empty());
+        assert_eq!(recorded[0].field("city"), Some("上海"));
     }
 
     /// 构造一个指向给定动作的调用请求。

@@ -70,6 +70,9 @@ impl RuntimePort for RuntimeAdapter {
     async fn invoke(&self, request: ActionRequest) -> flick_domain::InvokeOutcome {
         self.runtime.invoke(request).await
     }
+    async fn invoke_data_only(&self, request: ActionRequest) -> flick_domain::InvokeOutcome {
+        self.runtime.invoke_data_only(request).await
+    }
     async fn cancel(&self, invocation_id: InvocationId) -> bool {
         self.runtime.cancel(invocation_id).await
     }
@@ -300,6 +303,8 @@ pub struct DaemonIpcDispatcher {
     pub portal: Option<Arc<PortalShortcutAdapter>>,
     /// 快捷键绑定服务；`None` 表示未启用。
     pub hotkeys: Option<Arc<HotkeyService>>,
+    /// 把 UI 事件投递给界面（CLI 的 `--window` 需要它唤起面板）。
+    pub host_event_tx: mpsc::UnboundedSender<HostToUi>,
     /// 快捷键持久化存储。
     pub hotkey_store: Option<Arc<HotkeyStore>>,
     pub socket_path: PathBuf,
@@ -314,8 +319,17 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                 self.coordinator.toggle_search_panel();
                 IpcResult::Ok(serde_json::json!({ "toggled": true }))
             }
-            IpcCommand::Invoke { target } => self.invoke_cli(target).await,
-            IpcCommand::Trigger { action_id, text } => {
+            IpcCommand::Invoke {
+                target,
+                window,
+                data_only,
+            } => self.invoke_cli(target, window, data_only).await,
+            IpcCommand::Trigger {
+                action_id,
+                text,
+                window,
+                data_only,
+            } => {
                 let action_id = match ActionId::new(&action_id) {
                     Ok(id) => id,
                     Err(e) => {
@@ -325,10 +339,14 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                         };
                     }
                 };
-                self.invoke_cli(InvocationTarget::action_with_input(
-                    action_id,
-                    ActionInput::plain_text(&text),
-                ))
+                self.invoke_cli(
+                    InvocationTarget::action_with_input(
+                        action_id,
+                        ActionInput::plain_text(&text),
+                    ),
+                    window,
+                    data_only,
+                )
                 .await
             }
             IpcCommand::Status => IpcResult::Ok(serde_json::json!({ "daemon_status": "running" })),
@@ -634,14 +652,45 @@ impl DaemonIpcDispatcher {
         .await;
     }
     /// 以 CLI 来源执行一次统一调用，并把结果映射为 IPC 结果。
-    async fn invoke_cli(&self, target: InvocationTarget) -> IpcResult {
+    ///
+    /// `window` 为 `true` 且目标打开了 Surface 时，先把面板窗口唤出来
+    /// （没有就新建），再把 `SurfaceOpened` 投递给外壳，于是纯命令行也能
+    /// 看到插件窗口。为 `false` 时只回传结果，不动 UI。
+    ///
+    /// `data_only` 为 `true`（且未要求窗口）时走
+    /// [`InvocationService::invoke_data_only`]：动作要开的 Surface 不建会话，
+    /// `ActionOutcome::OpenSurface` 的 `params` 原样随响应返回，供脚本取数。
+    async fn invoke_cli(
+        &self,
+        target: InvocationTarget,
+        window: bool,
+        data_only: bool,
+    ) -> IpcResult {
         let request = InvocationRequest {
             invocation_id: InvocationId::new(),
             target,
             source: InvocationSource::Cli,
             deadline: Deadline::from_secs(30),
         };
-        ipc_result_from_invocation(self.invocation.invoke(request).await)
+        // `--window` 要的是窗口，数据顺带回传；只有明确只要数据时才跳过建窗。
+        let result = if data_only && !window {
+            self.invocation.invoke_data_only(request).await
+        } else {
+            self.invocation.invoke(request).await
+        };
+        if window {
+            if let InvocationResult::SurfaceOpened(open) = &result {
+                let _ = self.host_event_tx.send(HostToUi::ShowSearchPanel {
+                    activation_token: None,
+                });
+                let _ = self.host_event_tx.send(HostToUi::SurfaceOpened {
+                    from_session_id: None,
+                    surface_id: open.surface_id.clone(),
+                    open: open.clone(),
+                });
+            }
+        }
+        ipc_result_from_invocation(result)
     }
 
     /// 汇总所有已注册插件的依赖状态，供 `flick doctor` 输出。
@@ -991,9 +1040,10 @@ fn action_outcome_to_ipc(outcome: ActionOutcome) -> IpcResult {
         ActionOutcome::File(file) => {
             IpcResult::Ok(serde_json::to_value(&file).unwrap_or(serde_json::Value::Null))
         }
-        ActionOutcome::OpenSurface { surface_id, .. } => {
-            IpcResult::Ok(serde_json::json!({ "surface_id": surface_id }))
-        }
+        ActionOutcome::OpenSurface { surface_id, params } => IpcResult::Ok(serde_json::json!({
+            "surface_id": surface_id,
+            "params": params,
+        })),
         ActionOutcome::NeedsInput { placeholder, .. } => IpcResult::Error {
             code: IpcErrorCode::NeedsInput,
             message: format!("缺少输入：{placeholder}"),
@@ -1008,6 +1058,9 @@ fn ipc_result_from_invocation(result: InvocationResult) -> IpcResult {
         InvocationResult::SurfaceOpened(open) => IpcResult::Ok(serde_json::json!({
             "surface_id": open.surface_id,
             "session_id": open.session_id,
+            // `params` 就是动作开窗口时携带的数据（`ActionOutcome::OpenSurface` 的
+            // 参数），命令行调试时可直接读它，无需再看窗口。
+            "params": open.params,
         })),
         InvocationResult::TargetNotFound { target } => IpcResult::Error {
             code: IpcErrorCode::ActionNotFound,
@@ -1039,7 +1092,7 @@ pub fn create_ipc_dispatcher(
     runtime: Arc<ActionRuntime>,
     settings: Option<Arc<SettingsService>>,
     coordinator: Arc<ApplicationCoordinator>,
-    _host_event_tx: mpsc::UnboundedSender<HostToUi>,
+    host_event_tx: mpsc::UnboundedSender<HostToUi>,
     intent_tx: mpsc::UnboundedSender<UiIntent>,
     portal: Option<Arc<PortalShortcutAdapter>>,
     hotkeys: Option<Arc<HotkeyService>>,
@@ -1055,6 +1108,7 @@ pub fn create_ipc_dispatcher(
         settings,
         coordinator,
         intent_tx,
+        host_event_tx,
         portal,
         hotkeys,
         hotkey_store,

@@ -90,6 +90,12 @@ pub struct ActionInput {
     /// 多文件/文件夹输入；`text` 仍保留首个 file:// URI。
     #[serde(default)]
     pub files: Vec<FileInput>,
+    /// 按动作 `input_schema` 声明传入的字段值（如 CLI 的 `--param key=value`）。
+    ///
+    /// 与 `text` 并行：`text` 是搜索框的原始输入，这里放结构化参数。
+    /// 未声明 schema 的动作可以忽略它。
+    #[serde(default)]
+    pub fields: std::collections::BTreeMap<String, String>,
 }
 
 impl ActionInput {
@@ -99,6 +105,7 @@ impl ActionInput {
             text: text.into(),
             image: None,
             files: Vec::new(),
+            fields: std::collections::BTreeMap::new(),
         }
     }
 
@@ -112,6 +119,7 @@ impl ActionInput {
                 bytes,
             }),
             files: Vec::new(),
+            fields: std::collections::BTreeMap::new(),
         }
     }
 
@@ -122,7 +130,19 @@ impl ActionInput {
             text: String::new(),
             image: None,
             files: Vec::new(),
+            fields: std::collections::BTreeMap::new(),
         }
+    }
+
+    /// 附带按 `input_schema` 声明传入的字段值。
+    pub fn with_fields(mut self, fields: std::collections::BTreeMap<String, String>) -> Self {
+        self.fields = fields;
+        self
+    }
+
+    /// 读取一个声明字段；未传时返回 `None`。
+    pub fn field(&self, name: &str) -> Option<&str> {
+        self.fields.get(name).map(String::as_str)
     }
 }
 

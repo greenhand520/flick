@@ -849,6 +849,7 @@ mod tests {
                     mime: None,
                 },
             ],
+            fields: std::collections::BTreeMap::new(),
         };
 
         let command = activation_command("firefox --new-window", &input).expect("command");
@@ -894,6 +895,7 @@ mod tests {
                     mime: None,
                 },
             ],
+            fields: std::collections::BTreeMap::new(),
         };
 
         let command = activation_command("firefox", &input).expect("command");

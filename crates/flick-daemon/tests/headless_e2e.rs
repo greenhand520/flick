@@ -94,7 +94,7 @@ impl IpcDispatcher for TestDispatcher {
                 self.coordinator.handle_intent(UiIntent::HideSearchPanel);
                 IpcResult::Ok(serde_json::json!({"hide": true}))
             }
-            IpcCommand::Trigger { action_id, text } => {
+            IpcCommand::Trigger { action_id, text, .. } => {
                 let action_id = match ActionId::new(&action_id) {
                     Ok(id) => id,
                     Err(e) => {
@@ -266,6 +266,8 @@ async fn e2e_plugin_page_trigger_returns_surface() {
         IpcCommand::Trigger {
             action_id: "flick.builtin.plugin_page.v1.open".into(),
             text: "flick.builtin.apps".into(),
+            window: false,
+            data_only: false,
         },
     )
     .await;
@@ -289,6 +291,8 @@ async fn e2e_unknown_action_returns_error() {
         IpcCommand::Trigger {
             action_id: "nonexistent.action".into(),
             text: "".into(),
+            window: false,
+            data_only: false,
         },
     )
     .await;

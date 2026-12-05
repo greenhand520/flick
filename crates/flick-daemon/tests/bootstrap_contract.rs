@@ -187,6 +187,7 @@ async fn build_dispatcher_with_lifecycle(
     let (coordinator, runtime, events) = build_test_stack().await;
     let runtime = Arc::new(TestRuntimeAdapter { runtime }) as Arc<dyn RuntimePort>;
     let (intent_tx, _intent_rx) = mpsc::unbounded_channel();
+    let (host_event_tx, _host_event_rx) = mpsc::unbounded_channel();
     (
         bootstrap::DaemonIpcDispatcher {
             invocation: flick_application::invocation::InvocationService::new(Arc::clone(&runtime)),
@@ -196,6 +197,7 @@ async fn build_dispatcher_with_lifecycle(
             intent_tx,
             portal,
             hotkeys: None,
+            host_event_tx,
             hotkey_store: None,
             socket_path: std::path::PathBuf::from("/tmp/flick-bootstrap-test.sock"),
             lifecycle,
@@ -618,6 +620,8 @@ async fn ipc_invoke_command_returns_data() {
                 ActionId::from_static("flick.builtin.apps.search"),
                 ActionInput::plain_text("hello"),
             ),
+            window: false,
+            data_only: false,
         })
         .await;
 
@@ -635,6 +639,8 @@ async fn ipc_trigger_command_is_equivalent_to_invoke() {
         .dispatch(IpcCommand::Trigger {
             action_id: "flick.builtin.apps.search".into(),
             text: "legacy".into(),
+            window: false,
+            data_only: false,
         })
         .await;
 
@@ -649,6 +655,7 @@ async fn hotkey_commands_manage_and_persist_bindings() {
     let (coordinator, runtime, _events) = build_test_stack().await;
     let runtime = Arc::new(TestRuntimeAdapter { runtime }) as Arc<dyn RuntimePort>;
     let (intent_tx, _intent_rx) = mpsc::unbounded_channel();
+    let (host_event_tx, _host_event_rx) = mpsc::unbounded_channel();
     let invocation = flick_application::invocation::InvocationService::new(Arc::clone(&runtime));
     let hotkeys = Arc::new(flick_application::HotkeyService::new(
         flick_application::invocation::InvocationService::new(Arc::clone(&runtime)),
@@ -666,6 +673,7 @@ async fn hotkey_commands_manage_and_persist_bindings() {
         intent_tx,
         portal: None,
         hotkeys: Some(Arc::clone(&hotkeys)),
+        host_event_tx,
         hotkey_store: Some(Arc::clone(&store)),
         socket_path: std::path::PathBuf::from("/tmp/flick-hotkeys-test.sock"),
         lifecycle: lifecycle::DaemonLifecycle::new(),
@@ -833,6 +841,7 @@ async fn busy_action_maps_to_busy_ipc_code() {
 
     let runtime = Arc::new(TestRuntimeAdapter { runtime }) as Arc<dyn RuntimePort>;
     let (intent_tx, _intent_rx) = mpsc::unbounded_channel();
+    let (host_event_tx, _host_event_rx) = mpsc::unbounded_channel();
     let dispatcher = bootstrap::DaemonIpcDispatcher {
         invocation: flick_application::invocation::InvocationService::new(Arc::clone(&runtime)),
         runtime,
@@ -841,6 +850,7 @@ async fn busy_action_maps_to_busy_ipc_code() {
         intent_tx,
         portal: None,
         hotkeys: None,
+        host_event_tx,
         hotkey_store: None,
         socket_path: std::path::PathBuf::from("/tmp/flick-busy-test.sock"),
         lifecycle: lifecycle::DaemonLifecycle::new(),
@@ -852,6 +862,8 @@ async fn busy_action_maps_to_busy_ipc_code() {
                 ActionId::from_static("flick.test.busy.v1.act"),
                 ActionInput::none(),
             ),
+            window: false,
+            data_only: false,
         })
         .await;
 

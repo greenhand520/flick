@@ -87,6 +87,15 @@ pub trait RuntimePort: Send + Sync {
     /// 应完成渲染并返回 `SurfaceOpened`。
     async fn invoke(&self, request: ActionRequest) -> flick_domain::InvokeOutcome;
 
+    /// 执行动作请求但**不打开窗口**。
+    ///
+    /// 动作返回 `ActionOutcome::OpenSurface` 时，实现方应原样回传
+    /// （保留 `surface_id` 与 `params`），不要创建 Surface 会话。
+    /// 默认实现回退到 [`RuntimePort::invoke`]，便于测试替身逐步迁移。
+    async fn invoke_data_only(&self, request: ActionRequest) -> flick_domain::InvokeOutcome {
+        self.invoke(request).await
+    }
+
     /// 尝试取消正在进行的调用。
     ///
     /// 如果找到了该调用并已发出取消信号，则返回 `true`；
