@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 flick-runtime = { path = "../../crates/flick-runtime" }
 flick-plugin = { path = "../../crates/flick-plugin" }
+flick-domain = { path = "../../crates/flick-domain" }
 tracing = { workspace = true }
 flick-ui = { path = "../../crates/flick-ui", features = ["gpui"], optional = true }
 # BEGIN GENERATED DEPS

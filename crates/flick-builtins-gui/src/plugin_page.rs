@@ -183,6 +183,13 @@ pub fn register(registry: &mut NativeSurfaceRegistry) {
     registry.register(
         "flick.builtin.plugin_page",
         flick_domain::catalog::PLUGIN_PAGE_SURFACE_ID,
+        flick_domain::NativeSurfaceMeta {
+            title: "插件页".into(),
+            kind: flick_domain::SurfaceKind::Panel,
+            placement: flick_domain::SurfacePlacement::BelowSearchBox,
+            needs_search: false,
+            search_placeholder: None,
+        },
         Arc::new(PluginPageFactory),
     );
 }
