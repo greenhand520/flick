@@ -25,10 +25,10 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{Icon, IconName, Sizable};
 use gpui_kit::{
-    AnyElement, AppContext, ClipboardItem, Context, Entity, ExternalPaths, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Task,
-    WeakEntity, Window, component, div, px,
+    AnyElement, App, AppContext, ClipboardItem, Context, Entity, ExternalPaths, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Render, StatefulInteractiveElement, Styled,
+    Subscription, Task, WeakEntity, Window, component, div, px,
 };
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -568,6 +568,13 @@ impl Render for PanelView {
             );
             self.last_panel_h = panel_h;
         }
+        // 插件给的是窗口内绝对坐标（相对窗口左上角）；用户拖动偏移叠加其上。
+        // 卡片用绝对定位：flex 居中与 `ml` 会互相影响，坐标会被放大/缩小。
+        let drag = self.panel_offset;
+        let position = self.app_state.current_surface_position();
+        let default_left = (f32::from(viewport.width) - target_w) / 2.0;
+        let left = position.map_or(default_left, |(x, _)| x) + drag.0;
+        let top = position.map_or(crate::PANEL_TOP_MARGIN, |(_, y)| y) + drag.1;
 
         let mut panel = div()
             .id("flick-panel")
@@ -575,8 +582,9 @@ impl Render for PanelView {
             .flex_col()
             .w(px(target_w))
             .h(px(panel_h))
-            .mt(px(crate::PANEL_TOP_MARGIN + self.panel_offset.1))
-            .ml(px(self.panel_offset.0))
+            .absolute()
+            .left(px(left))
+            .top(px(top))
             .flex_none()
             .overflow_hidden()
             .track_focus(&self.focus)
@@ -839,9 +847,18 @@ impl Render for PanelView {
                         let host_tx_close = self.host_tx.clone();
                         let host_tx_nav = self.host_tx.clone();
                         let host_tx_back = self.host_tx.clone();
-                        // 内嵌形态改的是面板卡片尺寸：写进 `AppState` 后由
-                        // `desired_size_within` 读取，再 `notify` 触发一次重排。
+                        // 内嵌形态的位置/尺寸都写进 `AppState`：位置把卡片放到
+                        // 插件要求的左上角（拖动偏移仍单独累加），尺寸由
+                        // `desired_size_within` 读取；任一变化都触发重排。
                         let resize_weak = self.weak_self.clone();
+                        let resize: Rc<dyn Fn(&mut App, Option<(f32, f32)>, Option<(f32, f32)>)> =
+                            Rc::new(move |cx, position, size| {
+                                let _ = resize_weak.update(cx, |this, cx| {
+                                    if this.app_state.set_surface_geometry(position, size) {
+                                        cx.notify();
+                                    }
+                                });
+                            });
                         let host = flick_ui::native::NativeSurfaceHost {
                             close: Rc::new(move |_cx| {
                                 if let Some(session_id) = host_session {
@@ -865,13 +882,7 @@ impl Render for PanelView {
                                         .send(UiToHost::SurfaceBack { from_session_id });
                                 }
                             }),
-                            resize: Rc::new(move |cx, width, height| {
-                                let _ = resize_weak.update(cx, |this, cx| {
-                                    if this.app_state.set_surface_size((width, height)) {
-                                        cx.notify();
-                                    }
-                                });
-                            }),
+                            resize,
                         };
                         let theme_snapshot =
                             flick_domain::theme::ThemeSnapshot::builtin(self.app_state.theme.mode);
