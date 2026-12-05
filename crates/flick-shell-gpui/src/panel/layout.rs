@@ -118,6 +118,7 @@ mod tests {
                 from_plugin_id: None,
                 from_surface_id: None,
                 search_placeholder: None,
+                geometry: None,
             },
             String::new(),
             needs_search,

@@ -50,6 +50,8 @@ pub struct DetachPayload {
     pub from_plugin_id: Option<String>,
     /// 来源 Surface id。
     pub from_surface_id: Option<String>,
+    /// 插件声明的窗口几何（尺寸/位置）；None 表示使用宿主默认值。
+    pub geometry: Option<flick_domain::SurfaceGeometry>,
 }
 
 /// app 层要求视图层执行的效果。
@@ -179,6 +181,7 @@ mod tests {
                 params: std::collections::BTreeMap::new(),
                 from_plugin_id: None,
                 from_surface_id: None,
+                geometry: None,
             },
             String::new(),
             true,

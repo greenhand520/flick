@@ -226,6 +226,7 @@ mod tests {
             from_plugin_id: None,
             from_surface_id: None,
             search_placeholder: None,
+            geometry: None,
         })));
         let service = InvocationService::new(runtime);
         let request = InvocationRequest {

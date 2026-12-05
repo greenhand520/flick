@@ -816,6 +816,7 @@ mod tests {
             from_plugin_id: None,
             from_surface_id: None,
             search_placeholder: None,
+            geometry: None,
         }
     }
 
@@ -1098,6 +1099,7 @@ mod tests {
             from_plugin_id: None,
             from_surface_id: None,
             search_placeholder: None,
+            geometry: None,
         };
         st.restore_surface(open.clone(), "query".into(), true, Instant::now());
         assert_eq!(st.surface_session(), Some(first));

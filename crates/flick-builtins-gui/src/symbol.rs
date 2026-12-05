@@ -981,6 +981,7 @@ pub fn register(registry: &mut NativeSurfaceRegistry) {
             placement: flick_domain::SurfacePlacement::BelowSearchBox,
             needs_search: false,
             search_placeholder: None,
+            geometry: None,
         },
         Arc::new(EmojiFactory),
     );
@@ -993,6 +994,7 @@ pub fn register(registry: &mut NativeSurfaceRegistry) {
             placement: flick_domain::SurfacePlacement::BelowSearchBox,
             needs_search: false,
             search_placeholder: None,
+            geometry: None,
         },
         Arc::new(SymbolFactory),
     );

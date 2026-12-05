@@ -63,6 +63,7 @@ impl FakeRuntime {
                 from_plugin_id: None,
                 from_surface_id: None,
                 search_placeholder: None,
+                geometry: None,
             })),
             surface_closed: Arc::new(Mutex::new(Vec::new())),
             open_surface_origins: Arc::new(Mutex::new(Vec::new())),
@@ -466,6 +467,7 @@ async fn invoke_action_opening_surface_emits_surface_opened() {
         from_plugin_id: None,
         from_surface_id: None,
         search_placeholder: None,
+        geometry: None,
     });
     let (sink, events) = FakeSink::new();
     let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));

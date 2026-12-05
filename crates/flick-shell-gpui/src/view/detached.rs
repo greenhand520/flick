@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use flick_domain::{SurfaceSessionId, UiToHost, WindowControlStyle};
+use flick_domain::{
+    SurfaceGeometry, SurfaceSessionId, SurfaceSize, UiToHost, WindowControlStyle,
+};
 use flick_ui::native::{
     NativeSurface, NativeSurfaceHost, NativeSurfaceInit, NativeSurfaceRegistry,
 };
@@ -31,6 +33,12 @@ pub const DETACHED_WIDTH: f32 = theme::PANEL_WIDTH;
 pub const DETACHED_MIN_HEIGHT: f32 = 160.0;
 /// 独立窗口最大高度（超出内容滚动）。
 pub const DETACHED_MAX_HEIGHT: f32 = 720.0;
+/// 独立窗口最小宽度。
+pub const DETACHED_MIN_WIDTH: f32 = 320.0;
+/// 独立窗口最大宽度。
+pub const DETACHED_MAX_WIDTH: f32 = 1200.0;
+/// 除顶栏与上下内边距之外，内容区至少保留的高度。
+pub const DETACHED_MIN_CONTENT_HEIGHT: f32 = 200.0;
 /// 卡片上下内边距。
 pub const DETACHED_PAD_V: f32 = 16.0;
 /// 级联错开步长。
@@ -49,37 +57,53 @@ pub(crate) fn surface_style(theme: &flick_domain::theme::ThemeSnapshot) -> Surfa
     SurfaceStyle::from_theme(theme)
 }
 
-/// 由是否有搜索框计算独立窗口尺寸（宽, 高）。
+/// 由是否有搜索框与插件声明的几何计算独立窗口尺寸（宽, 高）。
 ///
-/// 原生 Surface 自绘内容，宿主不再估算内容高度；这里给一个默认高度，窗口可手动缩放。
+/// 原生 Surface 自绘内容，宿主不再估算内容高度；未声明尺寸时给一个默认高度，
+/// 窗口可手动缩放。声明了 `geometry.size` 时按插件要求取值，再夹进
+/// `[DETACHED_MIN_WIDTH, DETACHED_MAX_WIDTH] × [DETACHED_MIN_HEIGHT, DETACHED_MAX_HEIGHT]`，
+/// 避免插件给出无法使用（甚至为负）的尺寸。
 /// 内容上方始终保留一条顶栏：有搜索框时与面板搜索行同高，否则用
-/// `DETACHED_TITLEBAR_HEIGHT`。
-pub fn detached_size(needs_search: bool) -> (f32, f32) {
+/// `DETACHED_TITLEBAR_HEIGHT`；高度不足时以顶栏 + 最小内容区为准。
+pub fn detached_size(needs_search: bool, geometry: Option<&SurfaceGeometry>) -> (f32, f32) {
     let title_h = if needs_search {
         crate::PANEL_INPUT_HEIGHT
     } else {
         DETACHED_TITLEBAR_HEIGHT
     };
-    let h = (title_h + 360.0 + DETACHED_PAD_V * 2.0)
+    let min_h = title_h + DETACHED_MIN_CONTENT_HEIGHT + DETACHED_PAD_V * 2.0;
+    let default_h = (title_h + 360.0 + DETACHED_PAD_V * 2.0)
         .clamp(DETACHED_MIN_HEIGHT, DETACHED_MAX_HEIGHT);
-    (DETACHED_WIDTH, h)
+    match geometry.and_then(|geometry| geometry.size) {
+        Some(size) => {
+            let size = size.clamp(
+                SurfaceSize::new(DETACHED_MIN_WIDTH, DETACHED_MIN_HEIGHT),
+                SurfaceSize::new(DETACHED_MAX_WIDTH, DETACHED_MAX_HEIGHT),
+            );
+            (size.width, size.height.max(min_h).min(DETACHED_MAX_HEIGHT))
+        }
+        None => (DETACHED_WIDTH, default_h),
+    }
 }
 
 /// 计算独立窗口在给定显示器内的最终 bounds `(x, y, w, h)`。
 ///
 /// 基准位置与搜索面板同源（水平居中；`y = origin_y + PANEL_TOP_MARGIN +
-/// PANEL_INPUT_HEIGHT + 24`），叠加 `cascade_offset(index)`。随后把窗口**完整**夹进
-/// 显示器：高度先按屏高截断，再逐轴夹取 x/y，保证窗口完整可见且只移动最小距离
-/// （固定默认高度在小屏上会贴底）。纯函数，便于单测。
+/// PANEL_INPUT_HEIGHT + 24`），尺寸来自 `geometry.size`（见 [`detached_size`]）。
+///
+/// 之后叠加 `cascade_offset(index)`，再把窗口**完整**夹进显示器：高度先按屏高
+/// 截断，再逐轴夹取 x/y，保证窗口完整可见且只移动最小距离（固定默认高度在
+/// 小屏上会贴底）。纯函数，便于单测。
 pub fn detached_bounds(
     theme: &flick_domain::theme::ThemeSnapshot,
     display: (f32, f32, f32, f32),
     index: usize,
     needs_search: bool,
+    geometry: Option<&SurfaceGeometry>,
 ) -> (f32, f32, f32, f32) {
     let (ox, oy, screen_w, screen_h) = display;
     let _ = theme;
-    let (w, h) = detached_size(needs_search);
+    let (w, h) = detached_size(needs_search, geometry);
     let (dx, dy) = cascade_offset(index);
 
     let base_x = ox + (screen_w - w) / 2.0;
@@ -434,10 +458,12 @@ mod tests {
     // 作用域，令内置 `#[test]` 解析到 gpui 宏而递归爆栈（与 crate 根 `theme_config_tests`
     // 同因）。只显式引入被测项。
     use super::{
-        DETACHED_MAX_HEIGHT, DETACHED_MIN_HEIGHT, DETACHED_TITLEBAR_HEIGHT,
-        DETACHED_WIDTH, cascade_offset, detached_bounds, detached_size,
+        DETACHED_MAX_HEIGHT, DETACHED_MIN_CONTENT_HEIGHT, DETACHED_MIN_HEIGHT,
+        DETACHED_MIN_WIDTH, DETACHED_PAD_V, DETACHED_TITLEBAR_HEIGHT, DETACHED_WIDTH,
+        cascade_offset, detached_bounds, detached_size,
     };
     use crate::theme::ThemeMode;
+    use flick_domain::{SurfaceGeometry, SurfacePosition, SurfaceSize};
 
     fn theme(mode: ThemeMode) -> flick_domain::theme::ThemeSnapshot {
         flick_domain::theme::ThemeSnapshot::builtin(mode.into())
@@ -455,6 +481,7 @@ mod tests {
             params: Default::default(),
             from_plugin_id: None,
             from_surface_id: None,
+            geometry: None,
         };
         assert_eq!(payload.surface_id, "page");
     }
@@ -464,8 +491,8 @@ mod tests {
 
     #[test]
     fn detached_size_always_includes_titlebar() {
-        let (_, with_search) = detached_size(true);
-        let (_, without_search) = detached_size(false);
+        let (_, with_search) = detached_size(true, None);
+        let (_, without_search) = detached_size(false, None);
         assert_eq!(
             with_search,
             without_search + crate::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT
@@ -474,7 +501,7 @@ mod tests {
 
     #[test]
     fn detached_size_clamps_to_min_and_max() {
-        let (w, h) = detached_size(false);
+        let (w, h) = detached_size(false, None);
         assert_eq!(w, DETACHED_WIDTH);
         assert!(h >= DETACHED_MIN_HEIGHT && h <= DETACHED_MAX_HEIGHT);
     }
@@ -487,6 +514,7 @@ mod tests {
             DISPLAY_1366X768,
             0,
             false,
+            None,
         );
         assert_eq!(w, DETACHED_WIDTH);
         // 水平居中：(1366 - 800) / 2 = 283。
@@ -503,6 +531,7 @@ mod tests {
             DISPLAY_1366X768,
             0,
             false,
+            None,
         );
         assert_eq!(w, DETACHED_WIDTH);
         assert!(h <= DETACHED_MAX_HEIGHT);
@@ -518,7 +547,7 @@ mod tests {
         // 800 宽：居中基准 x=(800-666)/2=67，index 7 级联 +168 => 越右缘。
         let display = (0.0f32, 0.0f32, 800.0f32, 600.0f32);
         let (x, y, w, h) =
-            detached_bounds(&theme(ThemeMode::Dark), display, 7, false);
+            detached_bounds(&theme(ThemeMode::Dark), display, 7, false, None);
         assert_eq!(w, DETACHED_WIDTH);
         assert!(x >= 0.0, "x {x} < left edge");
         assert!(x + w <= 800.0, "window right {} exceeds 800", x + w);
@@ -532,6 +561,34 @@ mod tests {
         assert_eq!(cascade_offset(8), (0.0, 0.0));
     }
 
+    /// 插件声明尺寸：宽度/高度按声明值，低于最小值时夹到最小值。
+    #[test]
+    fn detached_size_honours_declared_geometry() {
+        let geometry = SurfaceGeometry {
+            position: SurfacePosition::CursorMonitor,
+            size: Some(SurfaceSize::new(520.0, 300.0)),
+            offset: None,
+        };
+        let (w, h) = detached_size(false, Some(&geometry));
+        assert_eq!(w, 520.0);
+        assert_eq!(h, 300.0);
+
+        // 过小的声明值被夹到最小可显示尺寸（顶栏 + 最小内容区）。
+        let tiny = SurfaceGeometry {
+            position: SurfacePosition::CursorMonitor,
+            size: Some(SurfaceSize::new(10.0, 10.0)),
+            offset: None,
+        };
+        let (w, h) = detached_size(false, Some(&tiny));
+        assert_eq!(w, DETACHED_MIN_WIDTH);
+        assert_eq!(
+            h,
+            DETACHED_TITLEBAR_HEIGHT + DETACHED_MIN_CONTENT_HEIGHT + DETACHED_PAD_V * 2.0
+        );
+    }
+
+
+
     #[test]
     fn detached_bounds_search_row_replaces_titlebar_height() {
         let without = detached_bounds(
@@ -539,12 +596,14 @@ mod tests {
             DISPLAY_1366X768,
             0,
             false,
+            None,
         );
         let with = detached_bounds(
             &theme(ThemeMode::Dark),
             DISPLAY_1366X768,
             0,
             true,
+            None,
         );
         assert_eq!(
             with.3,
