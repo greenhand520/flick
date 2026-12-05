@@ -82,9 +82,9 @@ pub struct NativeSurfaceMeta {
     pub needs_search: bool,
     /// 搜索框占位提示；`None` 时宿主回退为 `"搜索"`。
     pub search_placeholder: Option<String>,
-    /// 打开时请求的窗口几何（仅独立窗口生效）；`None` 用宿主默认布局。
+    /// 打开时请求的窗口尺寸与位置；`None` 时由宿主按默认布局决定。
     #[serde(default)]
-    pub geometry: Option<crate::plugin::SurfaceGeometry>,
+    pub geometry: Option<crate::plugin::SurfacePosition>,
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::action::{ActionInput, ActionOutcome, Deadline};
 use crate::id::{ActionId, InvocationId, SurfaceSessionId};
-use crate::plugin::SurfaceGeometry;
+use crate::plugin::SurfacePosition;
 use crate::schema::{IconRef, InputSchema};
 
 /// 调用目标：全系统只有两种稳定目标。
@@ -162,9 +162,9 @@ pub struct SurfaceOpen {
     /// 该 Surface 搜索框的占位提示；`None` 时宿主回退为 `"搜索"`。
     #[serde(default)]
     pub search_placeholder: Option<String>,
-    /// 插件请求的窗口几何（尺寸/位置）；`None` 时宿主使用默认布局。
+    /// 插件请求的窗口尺寸与位置；`None` 时宿主使用默认布局。
     #[serde(default)]
-    pub geometry: Option<SurfaceGeometry>,
+    pub geometry: Option<SurfacePosition>,
 }
 
 /// 一次动作调用的结果：普通完成，或打开了一个 Surface。
