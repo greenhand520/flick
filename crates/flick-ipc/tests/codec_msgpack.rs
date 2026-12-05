@@ -12,6 +12,8 @@ fn envelope_roundtrips_over_msgpack() {
         command: IpcCommand::Trigger {
             action_id: "flick.builtin.echo.v1.echo".into(),
             text: "hi".into(),
+            window: false,
+            data_only: false,
         },
     };
     let bytes = encode(&env).unwrap();
@@ -139,8 +141,11 @@ fn settings_commands_roundtrip_over_msgpack() {
 }
 
 #[test]
-fn protocol_version_is_six() {
-    assert_eq!(IPC_PROTOCOL_VERSION, 6, "Invoke 目标属于协议 v6");
+fn protocol_version_is_seven() {
+    assert_eq!(
+        IPC_PROTOCOL_VERSION, 7,
+        "v7 把 IpcResult 改为相邻标记，数组载荷才能编码"
+    );
 }
 
 #[test]
@@ -150,6 +155,8 @@ fn invoke_action_target_roundtrips() {
             flick_domain::ActionId::from_static("flick.builtin.echo.v1.echo"),
             flick_domain::ActionInput::plain_text("hi"),
         ),
+        window: false,
+        data_only: false,
     };
     let env = IpcRequestEnvelope {
         protocol_version: IPC_PROTOCOL_VERSION,
@@ -159,7 +166,7 @@ fn invoke_action_target_roundtrips() {
     let bytes = encode(&env).unwrap();
     let back: IpcRequestEnvelope = decode(&bytes[4..]).unwrap();
     match back.command {
-        IpcCommand::Invoke { target } => {
+        IpcCommand::Invoke { target, .. } => {
             assert_eq!(
                 target.action_id().map(|id| id.as_str()),
                 Some("flick.builtin.echo.v1.echo")
@@ -180,6 +187,8 @@ fn invoke_surface_target_roundtrips() {
                 "fire".to_string(),
             )]),
         },
+        window: false,
+        data_only: false,
     };
     let env = IpcRequestEnvelope {
         protocol_version: IPC_PROTOCOL_VERSION,
@@ -189,7 +198,7 @@ fn invoke_surface_target_roundtrips() {
     let bytes = encode(&env).unwrap();
     let back: IpcRequestEnvelope = decode(&bytes[4..]).unwrap();
     match back.command {
-        IpcCommand::Invoke { target } => {
+        IpcCommand::Invoke { target, .. } => {
             assert_eq!(target.surface_id(), Some("flick.builtin.apps.library"));
         }
         other => panic!("unexpected {other:?}"),

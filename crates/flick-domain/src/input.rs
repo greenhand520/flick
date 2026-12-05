@@ -122,6 +122,7 @@ impl SearchInputSnapshot {
                     text: file.uri.clone(),
                     image: None,
                     files: self.files.clone(),
+                    fields: std::collections::BTreeMap::new(),
                 },
                 _ => ActionInput {
                     kind: InputType::Files,
@@ -131,6 +132,7 @@ impl SearchInputSnapshot {
                         .map(|file| file.uri.clone())
                         .unwrap_or_default(),
                     image: None,
+                    fields: std::collections::BTreeMap::new(),
                     files: self.files.clone(),
                 },
             },
@@ -139,6 +141,7 @@ impl SearchInputSnapshot {
                     kind: InputType::ClipboardImage,
                     text: String::new(),
                     image: Some(image.clone()),
+                    fields: std::collections::BTreeMap::new(),
                     files: Vec::new(),
                 },
                 None => ActionInput::none(),

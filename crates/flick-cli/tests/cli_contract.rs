@@ -100,9 +100,11 @@ fn build_request_trigger_has_action_and_text() {
     let req = build_request(IpcCommand::Trigger {
         action_id: "flick.builtin.echo.v1.echo".into(),
         text: "hello".into(),
+        window: false,
+        data_only: false,
     });
     match &req.command {
-        IpcCommand::Trigger { action_id, text } => {
+        IpcCommand::Trigger { action_id, text, .. } => {
             assert_eq!(action_id, "flick.builtin.echo.v1.echo");
             assert_eq!(text, "hello");
         }
@@ -310,6 +312,8 @@ async fn trigger_echo_sends_correct_command_to_server() {
     let request = build_request(IpcCommand::Trigger {
         action_id: "flick.builtin.echo.v1.echo".into(),
         text: "hello".into(),
+        window: false,
+        data_only: false,
     });
     let result = try_connect_and_send(&path, &request).await;
 
@@ -324,7 +328,7 @@ async fn trigger_echo_sends_correct_command_to_server() {
     let cmds = dispatcher.received_commands();
     assert_eq!(cmds.len(), 1);
     match &cmds[0] {
-        IpcCommand::Trigger { action_id, text } => {
+        IpcCommand::Trigger { action_id, text, .. } => {
             assert_eq!(action_id, "flick.builtin.echo.v1.echo");
             assert_eq!(text, "hello");
         }
@@ -349,6 +353,8 @@ async fn unknown_action_returns_structured_error() {
     let request = build_request(IpcCommand::Trigger {
         action_id: "nonexistent".into(),
         text: "".into(),
+        window: false,
+        data_only: false,
     });
     let result = try_connect_and_send(&path, &request).await;
 
@@ -483,14 +489,90 @@ fn action_invocation_builds_invoke_target() {
     let command =
         flick_cli::action_invocation("flick.builtin.echo.v1.echo", "hi").expect("合法标识符");
     match command {
-        IpcCommand::Invoke { target } => {
+        IpcCommand::Invoke { target, window, data_only } => {
             assert_eq!(
                 target.action_id().map(|id| id.as_str()),
                 Some("flick.builtin.echo.v1.echo")
             );
+            assert!(!window);
+            assert!(!data_only);
         }
         other => panic!("expected Invoke, got {other:?}"),
     }
+}
+
+#[test]
+fn invoke_command_carries_schema_fields_and_flags() {
+    let params = vec![
+        ("city".to_string(), "上海".to_string()),
+        ("unit".to_string(), "metric".to_string()),
+    ];
+    let command = flick_cli::invoke_command(
+        Some("flick.builtin.echo.v1.echo"),
+        None,
+        None,
+        "hi",
+        &params,
+        true,
+        false,
+    )
+    .expect("action target");
+    match command {
+        IpcCommand::Invoke {
+            target,
+            window,
+            data_only,
+        } => {
+            assert!(window);
+            assert!(!data_only);
+            match target {
+                flick_domain::InvocationTarget::Action { input, .. } => {
+                    assert_eq!(input.field("city"), Some("上海"));
+                    assert_eq!(input.field("unit"), Some("metric"));
+                    assert_eq!(input.text, "hi");
+                }
+                other => panic!("expected Action target, got {other:?}"),
+            }
+        }
+        other => panic!("expected Invoke, got {other:?}"),
+    }
+}
+
+#[test]
+fn invoke_command_marks_data_only() {
+    let command = flick_cli::invoke_command(
+        Some("flick.builtin.echo.v1.echo"),
+        None,
+        None,
+        "",
+        &[],
+        false,
+        true,
+    )
+    .expect("action target");
+    match command {
+        IpcCommand::Invoke {
+            window, data_only, ..
+        } => {
+            assert!(!window);
+            assert!(data_only);
+        }
+        other => panic!("expected Invoke, got {other:?}"),
+    }
+}
+
+#[test]
+fn parse_params_reads_repeated_key_value_pairs() {
+    let raw = vec!["a=1".to_string(), "b=x=y".to_string()];
+    assert_eq!(
+        flick_cli::parse_params(&raw).expect("合法参数"),
+        vec![
+            ("a".to_string(), "1".to_string()),
+            ("b".to_string(), "x=y".to_string())
+        ]
+    );
+    assert!(flick_cli::parse_params(&["novalue".to_string()]).is_err());
+    assert!(flick_cli::parse_params(&["=1".to_string()]).is_err());
 }
 
 #[test]

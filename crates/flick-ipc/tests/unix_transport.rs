@@ -19,7 +19,7 @@ struct EchoDispatcher;
 impl IpcDispatcher for EchoDispatcher {
     async fn dispatch(&self, command: IpcCommand) -> IpcResult {
         match command {
-            IpcCommand::Trigger { action_id, text } => IpcResult::ok(serde_json::json!({
+            IpcCommand::Trigger { action_id, text, .. } => IpcResult::ok(serde_json::json!({
                 "action_id": action_id,
                 "text": text,
             })),
@@ -67,6 +67,8 @@ async fn response_keeps_request_id_for_trigger() {
         IpcCommand::Trigger {
             action_id: "test.action".into(),
             text: "hello".into(),
+            window: false,
+            data_only: false,
         },
         IPC_PROTOCOL_VERSION,
     );
