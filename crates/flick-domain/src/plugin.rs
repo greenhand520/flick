@@ -155,51 +155,68 @@ impl SurfaceSize {
     }
 }
 
-/// Surface 打开时请求的窗口位置。
+/// Surface 尺寸下限（逻辑像素）：宽高都不得小于该值。
+pub const SURFACE_MIN_SIDE: f32 = 200.0;
+
+/// Surface 打开时请求的窗口位置、尺寸与偏移。
 ///
-/// 位置用「参考点 + 对齐方式」表达，而不是绝对坐标——Wayland 的
-/// `xdg_toplevel` 不允许客户端指定坐标（由合成器决定），因此这里只表达意图，
-/// 宿主换算成当前后端能做到的最接近结果。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// 一个枚举同时表达「参考点」与「宽高」，避免调用方在多个平行 `Option`
+/// 之间对齐：每个变体的第一个参数是参考点，第二个是 `(宽, 高)`。两者都可
+/// 省略，省略时取该模式的默认值（默认显示器 / 宿主默认尺寸）。
+///
+/// - `Cursor(偏移, 宽高)`：左上角贴住光标再加偏移；参考点是光标。
+/// - `CursorMonitor(显示器原点, 宽高)`：居中于光标所在屏；原点只在探测不到光标时
+///   作为回退参考。
+/// - `PrimaryMonitor(显示器原点, 宽高)`：语义同 `CursorMonitor` —— 客户端无法要求
+///   落屏，声明主屏的窗口在 GNOME 下仍会出现在指针所在屏；保留该变体是为了将来
+///   接入合成器扩展后能表达「主屏」，当前唯一差别是回退时优先用主屏原点。
+///
+/// # Wayland 限制
+///
+/// `xdg_toplevel` 没有「窗口属于哪块输出」的协议字段，客户端也无法指定绝对
+/// 坐标：新窗口落在哪块屏由合成器决定（GNOME/Mutter 按指针所在屏放置）。因此
+/// 本枚举在 Wayland 下决定的是**尺寸上限与屏内偏移的参考系**，不保证落点。
+/// 宿主若要精确落屏，只能靠合成器扩展（GNOME Shell 扩展）；layer-shell 在
+/// GNOME 下不可用（不提供 `zwlr_layer_shell_v1`）。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum SurfacePosition {
-    /// 左上角对齐光标位置（X11 精确生效；Wayland 降级为光标所在屏居中）。
-    #[default]
-    Cursor,
-    /// 居中于光标所在的那块显示器。
-    CursorMonitor,
-    /// 居中于主显示器。
-    PrimaryMonitor,
+    /// 左上角对齐光标位置，叠加偏移。
+    Cursor(Option<(f32, f32)>, Option<(f32, f32)>),
+    /// 居中于光标所在的那块显示器（默认）。
+    CursorMonitor(Option<(f32, f32)>, Option<(f32, f32)>),
+    /// 主显示器；Wayland 下无法强制落屏，见上面的限制说明。
+    PrimaryMonitor(Option<(f32, f32)>, Option<(f32, f32)>),
 }
 
-/// Surface 请求的窗口几何：位置 + 可选尺寸 + 相对参考点的像素偏移。
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-pub struct SurfaceGeometry {
-    /// 参考位置。
-    pub position: SurfacePosition,
-    /// 期望尺寸；`None` 表示沿用宿主默认大小。
-    #[serde(default)]
-    pub size: Option<SurfaceSize>,
-    /// 相对参考点的像素偏移（`position = Cursor` 时生效）。
-    #[serde(default)]
-    pub offset: Option<(f32, f32)>,
-}
-
-impl SurfaceGeometry {
-    /// 只指定尺寸（位置沿用光标所在屏居中）。
+impl SurfacePosition {
+    /// 只声明尺寸：位置沿用光标所在屏居中。
     pub fn sized(width: f32, height: f32) -> Self {
-        Self {
-            position: SurfacePosition::CursorMonitor,
-            size: Some(SurfaceSize::new(width, height)),
-            offset: None,
+        Self::CursorMonitor(None, Some((width, height)))
+    }
+
+    /// 请求的尺寸；`None` 表示沿用宿主默认大小。
+    pub fn size(self) -> Option<SurfaceSize> {
+        let (_, size) = match self {
+            Self::Cursor(offset, size)
+            | Self::CursorMonitor(offset, size)
+            | Self::PrimaryMonitor(offset, size) => (offset, size),
+        };
+        size.map(|(width, height)| SurfaceSize::new(width, height))
+    }
+
+    /// 贴光标时的偏移；其余模式没有偏移概念。
+    pub fn cursor_offset(self) -> Option<(f32, f32)> {
+        match self {
+            Self::Cursor(offset, _) => offset,
+            _ => None,
         }
     }
 
-    /// 只指定位置（尺寸沿用宿主默认值）。
-    pub fn at(position: SurfacePosition) -> Self {
-        Self {
-            position,
-            size: None,
-            offset: None,
+    /// 目标显示器的逻辑原点；`Cursor` 以光标为参考点，没有显示器原点。
+    pub fn monitor_origin(self) -> Option<(f32, f32)> {
+        match self {
+            Self::CursorMonitor(origin, _) | Self::PrimaryMonitor(origin, _) => origin,
+            Self::Cursor(..) => None,
         }
     }
 }
@@ -245,7 +262,6 @@ impl PluginManifest {
             self.supported_architectures.is_empty() || self.supported_architectures.contains(&arch);
         os_ok && arch_ok
     }
-
 }
 
 #[cfg(test)]
@@ -267,12 +283,9 @@ mod tests {
             settings: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
-        
             capabilities: vec![],
             capability_dependencies: vec![],
         }
-
-    
     }
 
     #[test]
@@ -293,5 +306,45 @@ mod tests {
         let json = serde_json::to_string(&m).unwrap();
         let back: PluginManifest = serde_json::from_str(&json).unwrap();
         assert_eq!(m, back);
+    }
+
+    /// 三个变体都把「参考点 + 宽高」放在同样的两个槽位，读取函数不因变体而异。
+    #[test]
+    fn surface_position_exposes_size_and_reference() {
+        let sized = SurfacePosition::sized(640.0, 420.0);
+        assert_eq!(
+            sized.size().map(|s| (s.width, s.height)),
+            Some((640.0, 420.0))
+        );
+        assert_eq!(sized.cursor_offset(), None);
+        assert_eq!(sized.monitor_origin(), None);
+
+        let at_cursor = SurfacePosition::Cursor(Some((12.0, 8.0)), Some((520.0, 300.0)));
+        assert_eq!(at_cursor.cursor_offset(), Some((12.0, 8.0)));
+        assert_eq!(at_cursor.monitor_origin(), None);
+        assert_eq!(at_cursor.size().map(|s| s.height), Some(300.0));
+
+        let on_primary = SurfacePosition::PrimaryMonitor(Some((0.0, 0.0)), None);
+        assert_eq!(on_primary.monitor_origin(), Some((0.0, 0.0)));
+        assert_eq!(on_primary.cursor_offset(), None);
+        assert!(on_primary.size().is_none(), "未声明尺寸时应沿用宿主默认值");
+    }
+
+    /// 省略尺寸不等于 0：宿主必须能区分「没声明」与「声明成 0 后被夹到下限」。
+    #[test]
+    fn surface_position_round_trips_through_serde() {
+        let declared = SurfacePosition::Cursor(Some((5.0, 6.0)), Some((700.0, 500.0)));
+        let json = serde_json::to_string(&declared).unwrap();
+        assert_eq!(
+            serde_json::from_str::<SurfacePosition>(&json).unwrap(),
+            declared
+        );
+
+        let omitted = SurfacePosition::CursorMonitor(None, None);
+        let json = serde_json::to_string(&omitted).unwrap();
+        assert_eq!(
+            serde_json::from_str::<SurfacePosition>(&json).unwrap(),
+            omitted
+        );
     }
 }
