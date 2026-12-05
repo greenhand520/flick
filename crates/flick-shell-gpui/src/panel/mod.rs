@@ -38,8 +38,8 @@ mod tests;
 
 pub use events::{DEBOUNCE_MILLIS, DetachPayload, Effect, SurfaceFrameInfo, UiEvent};
 pub use layout::{
-    ATTACHMENT_IMAGE_HEIGHT, ATTACHMENT_ROW_HEIGHT, desired_size, desired_size_with_limit,
-    recent_section_visible,
+    ATTACHMENT_IMAGE_HEIGHT, ATTACHMENT_ROW_HEIGHT, ViewportLimit, desired_size,
+    desired_size_with_limit, desired_size_within, recent_section_visible,
 };
 pub use state::AppState;
 pub(crate) use surface::{plugin_icon_bytes, surface_display};

@@ -23,6 +23,11 @@ pub struct AppState {
     pub icon_cache: HashMap<String, Option<Arc<[u8]>>>,
     /// Surface 导航返回栈；栈顶是当前 Surface 的上一帧。
     pub surface_stack: Vec<SurfaceFrameInfo>,
+    /// 插件运行时请求的面板尺寸 `(会话, (宽, 高))`。
+    ///
+    /// 与注册期的尺寸声明并存：会话匹配时以此为准（插件按自身内容
+    /// 计算出的尺寸），会话一变就自动失效——返回搜索框时因此天然恢复默认尺寸。
+    pub surface_size: Option<(flick_domain::SurfaceSessionId, (f32, f32))>,
 }
 
 impl AppState {
@@ -36,12 +41,36 @@ impl AppState {
             recent: Vec::new(),
             icon_cache: HashMap::new(),
             surface_stack: Vec::new(),
+            surface_size: None,
         }
     }
 
     /// 当前面板的 Surface 交互错误消息（若有）。
     pub fn surface_error(&self) -> Option<&str> {
         self.surface_error.as_deref()
+    }
+
+    /// 记录插件运行时请求的尺寸（仅对当前 Surface 会话有效）。
+    ///
+    /// 值相同时不改动也不通知，避免 `render` 期间的重复请求引发无谓重排。
+    pub fn set_surface_size(&mut self, size: (f32, f32)) -> bool {
+        let Some(session) = self.panel.surface_session() else {
+            return false;
+        };
+        if self.surface_size == Some((session, size)) {
+            return false;
+        }
+        self.surface_size = Some((session, size));
+        true
+    }
+
+    /// 当前 Surface 会话的运行态尺寸（会话不匹配时视为没有）。
+    pub fn current_surface_size(&self) -> Option<(f32, f32)> {
+        let session = self.panel.surface_session()?;
+        match self.surface_size {
+            Some((recorded, size)) if recorded == session => Some(size),
+            _ => None,
+        }
     }
 
     /// 把当前 Surface 压入返回栈，并切换到新打开的 Surface。

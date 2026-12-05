@@ -36,31 +36,84 @@ pub fn recent_section_visible(
         && panel.last_outcome.is_none()
 }
 
-/// 由内容计算逻辑窗口尺寸（宽, 高）。
+/// 面板可用视口上限（逻辑像素）。
 ///
-/// 用 `None` 的视口上限时退回 `panel_max_height`，供旧测试与 Surface 路径使用。
-pub fn desired_size(state: &AppState, m: &Metrics) -> (f32, f32) {
-    desired_size_with_limit(state, m, None)
+/// 由窗口真实尺寸换算：`height` 是搜索框以下可用的高度，`width` 是整块屏宽度。
+/// 面板自身渲染不跟着视口走（它是固定尺寸的卡片），但**插件声明的尺寸**必须被
+/// 它夹住，否则会出现「窗口比屏幕还大」。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewportLimit {
+    pub width: f32,
+    pub height: f32,
 }
 
-/// 由内容计算逻辑窗口尺寸，并允许搜索视图按真实视口收紧最大高度。
-pub fn desired_size_with_limit(
+/// 由内容计算逻辑窗口尺寸（宽, 高）。
+///
+/// 不带视口约束：Surface 声明多少就取多少（仅做下限夹取），供纯函数单测使用。
+pub fn desired_size(state: &AppState, m: &Metrics) -> (f32, f32) {
+    let panel = &state.panel;
+    let attachments_h = attachment_height(panel);
+    let search_vpad = m.padding_h * 2.0;
+    if let Some(open) = panel.opened_surface() {
+        let declared = state
+            .current_surface_size()
+            .or_else(|| open.geometry.and_then(|position| position.size()).map(|s| (s.width, s.height)));
+        let width = declared.map_or(m.width, |(width, _)| width);
+        // Surface 高度不受 `panel_max_height`（搜索结果的内容上限）约束：
+        // 插件声明多高就给多高，屏幕夹取交给调用方与内层滚动容器。
+        let height = declared.map_or(m.panel_max_height, |(_, height)| height);
+        return (
+            width.max(flick_domain::SURFACE_MIN_SIDE),
+            height.max(m.input_height + attachments_h + search_vpad),
+        );
+    }
+    content_size(state, m, None)
+}
+
+/// 由内容计算逻辑窗口尺寸，并按真实视口收紧（高度）与放开（宽度）。
+///
+/// 搜索视图恒为 `m.width`；Surface 可以声明更宽/更窄的窗口，此时面板卡片
+/// 跟着变宽（`PanelView` 的根节点是水平居中的，无需额外对齐处理）。
+pub fn desired_size_within(
     state: &AppState,
     m: &Metrics,
-    search_max: Option<f32>,
+    limit: Option<ViewportLimit>,
 ) -> (f32, f32) {
     let panel = &state.panel;
     let attachments_h = attachment_height(panel);
-    // 搜索视图四周统一使用 `padding_h`；Surface 与结果区都从输入行下方开始。
     let search_vpad = m.padding_h * 2.0;
-    // Surface 优先：原生视图占据结果区。插件无法上报自身内容高度，因此这里
-    // 直接给满可用高度（视口上限与 `panel_max_height` 取小），由内层滚动容器
-    // 承担超出部分；否则矮窗口会把插件画面裁掉且无法滚动查看。
-    if panel.opened_surface().is_some() {
-        let max_h = search_max.unwrap_or(m.panel_max_height);
-        let height = m.panel_max_height.min(max_h);
-        return (m.width, height.max(m.input_height + attachments_h + search_vpad));
+    let is_surface = panel.opened_surface().is_some();
+    let viewport_h = limit.map_or(f32::INFINITY, |limit| limit.height);
+    let max_h = if is_surface {
+        viewport_h
+    } else {
+        viewport_h.min(m.panel_max_height)
+    };
+    // Surface 优先：原生视图占据结果区。插件声明的尺寸按视口夹取；**未声明**
+    // 尺寸时回退到面板内容上限（`panel_max_height`），不撑满视口——否则没声明
+    // 尺寸的插件（如 IP 信息）会比搜索面板高出几百像素，看起来像尺寸失效。
+    if let Some(open) = panel.opened_surface() {
+        let declared = state
+            .current_surface_size()
+            .or_else(|| open.geometry.and_then(|position| position.size()).map(|s| (s.width, s.height)));
+        let max_w = limit.map_or(f32::INFINITY, |limit| limit.width);
+        let width = declared
+            .map_or(m.width, |(width, _)| width)
+            .clamp(flick_domain::SURFACE_MIN_SIDE.min(max_w), max_w);
+        let height = declared.map_or(m.panel_max_height.min(max_h), |(_, height)| height.min(max_h));
+        return (
+            width.max(flick_domain::SURFACE_MIN_SIDE),
+            height.max(m.input_height + attachments_h + search_vpad),
+        );
     }
+    content_size(state, m, Some(max_h))
+}
+
+/// 搜索结果视图的尺寸（宽度恒为 `m.width`）。
+fn content_size(state: &AppState, m: &Metrics, max_h: Option<f32>) -> (f32, f32) {
+    let panel = &state.panel;
+    let attachments_h = attachment_height(panel);
+    let search_vpad = m.padding_h * 2.0;
 
     let has_results = !(panel.routes.is_empty() && panel.last_outcome.is_none());
     let sections = build_result_sections(&panel.routes);
@@ -80,11 +133,30 @@ pub fn desired_size_with_limit(
         0.0
     };
     let gap = if results_h > 0.0 { m.content_gap } else { 0.0 };
-    let max_h = search_max.unwrap_or(m.panel_max_height);
+    let max_h = max_h.unwrap_or(m.panel_max_height);
     let height =
         (m.input_height + recent_h + gap + results_h + attachments_h + search_vpad).min(max_h);
     let minimum = (m.input_height + recent_h + attachments_h + search_vpad).min(max_h);
     (m.width, height.max(minimum))
+}
+
+/// 兼容入口：只按高度上限收紧。
+pub fn desired_size_with_limit(
+    state: &AppState,
+    m: &Metrics,
+    search_max: Option<f32>,
+) -> (f32, f32) {
+    match search_max {
+        Some(height) => desired_size_within(
+            state,
+            m,
+            Some(ViewportLimit {
+                width: f32::INFINITY,
+                height,
+            }),
+        ),
+        None => desired_size(state, m),
+    }
 }
 
 #[cfg(test)]
@@ -109,6 +181,14 @@ mod tests {
 
     /// 直接进入 Surface 会话（`restore_surface` 会记录 `surface_search`）。
     fn open_surface(s: &mut AppState, needs_search: bool) {
+        open_surface_with(s, needs_search, None);
+    }
+
+    fn open_surface_with(
+        s: &mut AppState,
+        needs_search: bool,
+        geometry: Option<flick_domain::SurfacePosition>,
+    ) {
         s.panel.restore_surface(
             flick_domain::SurfaceOpen {
                 surface_id: "info".into(),
@@ -119,7 +199,7 @@ mod tests {
                 from_plugin_id: None,
                 from_surface_id: None,
                 search_placeholder: None,
-                geometry: None,
+                geometry,
             },
             String::new(),
             needs_search,
@@ -225,17 +305,115 @@ mod tests {
         );
     }
 
-    /// 原生 Surface 必须拿到全部可用高度：插件无法上报内容高度，
-    /// 矮窗口会把画面裁掉，且内层滚动容器也滚不到被裁掉的部分。
+    /// 未声明尺寸的原生 Surface 回退到面板内容上限（`panel_max_height`），
+    /// 视口更矮时按视口夹取——不能撑满视口，否则比搜索面板高出一大截。
     #[test]
-    fn surface_uses_full_available_height() {
+    fn undeclared_surface_falls_back_to_panel_max_height() {
         let mut s = state();
         open_surface(&mut s, true);
         let m = Metrics::default();
         let (_, h) = desired_size_with_limit(&s, &m, Some(444.0));
-        assert_eq!(h, 444.0, "surface should fill the viewport limit");
+        assert_eq!(h, 444.0, "viewport shorter than the cap wins");
+        let (_, h) = desired_size_with_limit(&s, &m, Some(900.0));
+        assert_eq!(h, m.panel_max_height, "taller viewport keeps the cap");
         let (_, h) = desired_size(&s, &m);
         assert_eq!(h, m.panel_max_height);
+    }
+
+    /// 内嵌 Surface 可以声明比搜索框更宽的窗口；高度收窄，宽度按声明值
+    /// （仍夹在 `SURFACE_MIN_SIDE` 与屏幕宽度之间）。
+    #[test]
+    fn embedded_surface_honours_declared_size() {
+        let mut s = state();
+        open_surface_with(
+            &mut s,
+            true,
+            Some(flick_domain::SurfacePosition::sized(520.0, 300.0)),
+        );
+        let m = Metrics::default();
+        let (w, h) = desired_size_with_limit(&s, &m, Some(444.0));
+        assert_eq!(w, 520.0, "embedded surface follows the declared width");
+        assert_eq!(h, 300.0);
+        // 超过视口上限时按上限夹取。
+        let (_, h) = desired_size_with_limit(&s, &m, Some(200.0));
+        assert_eq!(h, 200.0);
+        // 未声明尺寸时与搜索框同宽、高度回退到 `panel_max_height`。
+        open_surface(&mut s, true);
+        let (w, h) = desired_size_with_limit(&s, &m, Some(444.0));
+        assert_eq!((w, h), (m.width, 444.0));
+    }
+
+    /// 声明值低于下限（200）时被夹到 200；宽度超过屏幕时夹到屏幕宽。
+    #[test]
+    fn embedded_surface_size_is_clamped_to_floor_and_screen() {
+        let m = Metrics::default();
+        let mut s = state();
+        open_surface_with(&mut s, true, Some(flick_domain::SurfacePosition::sized(10.0, 10.0)));
+        let (w, _) = desired_size_within(
+            &s,
+            &m,
+            Some(ViewportLimit {
+                width: 1280.0,
+                height: 600.0,
+            }),
+        );
+        assert_eq!(w, flick_domain::SURFACE_MIN_SIDE);
+
+        open_surface_with(
+            &mut s,
+            true,
+            Some(flick_domain::SurfacePosition::sized(5000.0, 300.0)),
+        );
+        let (w, _) = desired_size_within(
+            &s,
+            &m,
+            Some(ViewportLimit {
+                width: 1280.0,
+                height: 600.0,
+            }),
+        );
+        assert_eq!(w, 1280.0);
+    }
+
+    /// 运行态尺寸优先于注册期声明值；Surface 关闭后立刻回到搜索框尺寸。
+    #[test]
+    fn runtime_surface_size_overrides_declared_and_resets_on_close() {
+        let m = Metrics::default();
+        let mut s = state();
+        open_surface_with(
+            &mut s,
+            true,
+            Some(flick_domain::SurfacePosition::sized(520.0, 300.0)),
+        );
+        assert_eq!(desired_size(&s, &m).0, 520.0);
+
+        // 插件按自身内容请求更大尺寸：面板立刻跟随。
+        assert!(s.set_surface_size((880.0, 560.0)));
+        let (w, h) = desired_size_within(
+            &s,
+            &m,
+            Some(ViewportLimit {
+                width: 1280.0,
+                height: 600.0,
+            }),
+        );
+        assert_eq!((w, h), (880.0, 560.0));
+
+        // 同值重复请求不再触发重排。
+        assert!(!s.set_surface_size((880.0, 560.0)));
+
+        // 返回搜索框：Surface 会话消失，尺寸回到搜索面板默认值。
+        s.panel.update(flick_application::PanelEvent::SurfaceBack);
+        assert_eq!(s.current_surface_size(), None);
+        let (w, _) = desired_size_within(
+            &s,
+            &m,
+            Some(ViewportLimit {
+                width: 1280.0,
+                height: 600.0,
+            }),
+        );
+        assert_eq!(w, m.width);
     }
 
     /// 「最近使用」可见性只取决于面板状态，与主页视图无关。
