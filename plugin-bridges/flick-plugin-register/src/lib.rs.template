@@ -16,10 +16,16 @@ pub async fn register_all(runtime: &ActionRuntime) -> usize {
     registered
 }
 
-/// 注册插件声明的原生 GPUI Surface 工厂（需要 `native` feature）。
+/// 注册桥接生成的原生 GPUI Surface 工厂（需要 `native` feature）。
+///
+/// 返回 `(plugin_id, surface_id, meta)` 供宿主同步到运行时目录快照。
 #[cfg(feature = "native")]
-pub fn register_native(registry: &mut flick_ui::native::NativeSurfaceRegistry) {
+pub fn register_native(
+    registry: &mut flick_ui::native::NativeSurfaceRegistry,
+) -> Vec<(String, String, flick_domain::NativeSurfaceMeta)> {
     let _ = registry;
+    let mut metadata = Vec::new();
     // BEGIN GENERATED NATIVE
 // END GENERATED NATIVE
+    metadata
 }

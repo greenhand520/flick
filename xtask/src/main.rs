@@ -119,8 +119,13 @@ pub fn bridge_manifest(
     native: bool,
 ) -> String {
     let native_dep = if native {
+        let flick_domain_dir = flick_plugin_dir
+            .parent()
+            .unwrap_or(flick_plugin_dir)
+            .join("flick-domain");
         format!(
-            "flick-ui = {{ path = {:?}, features = [\"gpui\"] }}\n",
+            "flick-domain = {{ path = {:?} }}\nflick-ui = {{ path = {:?}, features = [\"gpui\"] }}\n",
+            flick_domain_dir.display().to_string(),
             flick_ui_dir.display().to_string()
         )
     } else {
@@ -150,7 +155,7 @@ pub fn bridge_lib(plugin_name: &str, dependency_name: &str, types: &[String], na
     let ident = dependency_name.replace('-', "_");
     let native_fn = if native {
         format!(
-            "\n/// 插件声明的原生 Surface 工厂（由插件 crate 的 `native_factories` 提供）。\npub fn native_factories() -> Vec<(String, String, std::sync::Arc<dyn flick_ui::native::NativeSurfaceFactory>)> {{\n    {ident}::native_factories()\n}}\n"
+            "\n/// 插件声明的原生 Surface 工厂与元数据（由插件 crate 的 `native_factories` 提供）。\npub fn native_factories() -> Vec<(String, String, flick_domain::NativeSurfaceMeta, std::sync::Arc<dyn flick_ui::native::NativeSurfaceFactory>)> {{\n    {ident}::native_factories()\n}}\n"
         )
     } else {
         String::new()
@@ -484,7 +489,7 @@ fn rewrite_aggregator(workspace: &Path, packages: &[(String, bool)]) -> Result<(
         ));
         if *native {
             native_body.push_str(&format!(
-                "    for (plugin_id, surface_id, factory) in {ident}::native_factories() {{\n        registry.register(&plugin_id, &surface_id, factory);\n    }}\n"
+                "    for (plugin_id, surface_id, meta, factory) in {ident}::native_factories() {{\n        metadata.push((plugin_id.clone(), surface_id.clone(), meta.clone()));\n        registry.register(&plugin_id, &surface_id, meta, factory);\n    }}\n"
             ));
         }
     }

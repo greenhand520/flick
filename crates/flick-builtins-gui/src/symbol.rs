@@ -972,8 +972,30 @@ impl NativeSurfaceFactory for SymbolFactory {
 
 /// 向宿主注册本插件的原生视图工厂。
 pub fn register(registry: &mut NativeSurfaceRegistry) {
-    registry.register(PLUGIN_ID, EMOJI_SURFACE_ID, Arc::new(EmojiFactory));
-    registry.register(PLUGIN_ID, SYMBOL_SURFACE_ID, Arc::new(SymbolFactory));
+    registry.register(
+        PLUGIN_ID,
+        EMOJI_SURFACE_ID,
+        flick_domain::NativeSurfaceMeta {
+            title: "Emoji".into(),
+            kind: flick_domain::SurfaceKind::Panel,
+            placement: flick_domain::SurfacePlacement::BelowSearchBox,
+            needs_search: false,
+            search_placeholder: None,
+        },
+        Arc::new(EmojiFactory),
+    );
+    registry.register(
+        PLUGIN_ID,
+        SYMBOL_SURFACE_ID,
+        flick_domain::NativeSurfaceMeta {
+            title: "特殊符号".into(),
+            kind: flick_domain::SurfaceKind::Panel,
+            placement: flick_domain::SurfacePlacement::BelowSearchBox,
+            needs_search: false,
+            search_placeholder: None,
+        },
+        Arc::new(SymbolFactory),
+    );
 }
 
 #[cfg(test)]
