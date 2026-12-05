@@ -305,11 +305,16 @@ impl DetachedSurfaceView {
                                 ),
                                 flick_domain::SurfaceSize::new(max_w, max_h),
                             );
-                            let _ = cx.update_window(resize_handle, |_, window, _| {
-                                window.resize(gpui_kit::size(
-                                    gpui_kit::px(size.width),
-                                    gpui_kit::px(size.height),
-                                ));
+                            // 插件可能在自身 `render` 内请求尺寸，此时窗口正被借用；
+                            // 推迟到本轮 effect 再调 `resize`，否则 `update_window`
+                            // 只会拿到 "window not found" 而静默失败。
+                            cx.defer(move |cx| {
+                                let _ = cx.update_window(resize_handle, |_, window, _| {
+                                    window.resize(gpui_kit::size(
+                                        gpui_kit::px(size.width),
+                                        gpui_kit::px(size.height),
+                                    ));
+                                });
                             });
                         }),
                     };
