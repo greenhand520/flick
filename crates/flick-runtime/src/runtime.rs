@@ -182,6 +182,9 @@ pub struct ActionRuntime {
     paths: Arc<dyn PluginPaths>,
     /// 插件目录快照；注册与依赖解析后刷新，供插件页动作读取单个插件贡献。
     catalog: Arc<std::sync::RwLock<Arc<crate::catalog::CatalogSnapshot>>>,
+    /// 原生 Surface 元数据快照；由注册方注入，供目录快照重建使用。
+    native_surface_meta:
+        Arc<std::sync::RwLock<HashMap<(String, String), flick_domain::NativeSurfaceMeta>>>,
     /// 宿主当前主题；新建插件上下文时复制。
     theme: std::sync::RwLock<flick_domain::ThemeMode>,
     /// 可选插件数据存储；注入后每个上下文都会携带。
@@ -235,6 +238,7 @@ impl ActionRuntime {
             catalog: Arc::new(std::sync::RwLock::new(Arc::new(
                 crate::catalog::CatalogSnapshot::default(),
             ))),
+            native_surface_meta: Arc::new(std::sync::RwLock::new(HashMap::new())),
             theme: std::sync::RwLock::new(flick_domain::ThemeMode::Dark),
             plugin_data: std::sync::RwLock::new(None),
             registration_failures: std::sync::Mutex::new(Vec::new()),
@@ -269,6 +273,45 @@ impl ActionRuntime {
             .read()
             .map(|theme| *theme)
             .unwrap_or(flick_domain::ThemeMode::Dark)
+    }
+
+    /// 注入原生 Surface 元数据并刷新插件目录快照。
+    ///
+    /// 声明式 UI 删除后，Surface 展示信息由原生注册表提供；这里保存宿主侧快照，
+    /// 供后续 `refresh_catalog` 重建目录。
+    pub fn set_native_surface_metadata(
+        &self,
+        entries: Vec<(String, String, flick_domain::NativeSurfaceMeta)>,
+    ) {
+        {
+            let mut guard = self
+                .native_surface_meta
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.clear();
+            for (plugin_id, surface_id, meta) in entries {
+                guard.insert((plugin_id, surface_id), meta);
+            }
+        }
+        if let Ok(registry) = self.registry.try_read() {
+            self.refresh_catalog(&registry);
+        }
+    }
+
+    /// 按 `(plugin_id, surface_id)` 读取原生 Surface 元数据。
+    pub fn native_surface_meta(
+        &self,
+        plugin_id: &str,
+        surface_id: &str,
+    ) -> Option<flick_domain::NativeSurfaceMeta> {
+        self.native_surface_meta
+            .read()
+            .ok()
+            .and_then(|guard| {
+                guard
+                    .get(&(plugin_id.to_string(), surface_id.to_string()))
+                    .cloned()
+            })
     }
 
     /// 注入插件数据存储；随后新建的插件上下文都会携带它。
@@ -437,7 +480,26 @@ impl ActionRuntime {
 
     /// 用最新注册表刷新插件目录快照。
     fn refresh_catalog(&self, registry: &ActionRegistry) {
-        let snapshot = registry.catalog_snapshot();
+        let surfaces: Vec<(String, flick_domain::SurfaceDescriptor)> = self
+            .native_surface_meta
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .map(|((plugin_id, surface_id), meta)| {
+                (
+                    plugin_id.clone(),
+                    flick_domain::SurfaceDescriptor {
+                        id: surface_id.clone(),
+                        plugin_id: plugin_id.clone(),
+                        title: meta.title.clone(),
+                        kind: meta.kind,
+                        placement: meta.placement,
+                        searches: meta.needs_search,
+                    },
+                )
+            })
+            .collect();
+        let snapshot = registry.catalog_snapshot(surfaces);
         *self.catalog.write().unwrap() = snapshot;
     }
 
@@ -2075,5 +2137,36 @@ mod plugin_data_store_tests {
         let store = Arc::new(MemoryPluginDataStore::default());
         runtime.set_plugin_data_store(store);
         assert!(runtime.plugin_data_store().is_some(), "注入后应能读回存储");
+    }
+}
+
+#[cfg(test)]
+mod native_surface_meta_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn native_surface_metadata_is_stored() {
+        let runtime = ActionRuntime::new(
+            Arc::new(flick_domain::HostInfo::default()),
+            Arc::new(flick_domain::NoopPaths),
+        );
+
+        runtime.set_native_surface_metadata(vec![(
+            "demo.plugin".into(),
+            "demo.panel".into(),
+            flick_domain::NativeSurfaceMeta {
+                title: "Demo Panel".into(),
+                kind: flick_domain::SurfaceKind::Panel,
+                placement: flick_domain::SurfacePlacement::BelowSearchBox,
+                needs_search: true,
+                search_placeholder: Some("输入关键词".into()),
+            },
+        )]);
+
+        let meta = runtime
+            .native_surface_meta("demo.plugin", "demo.panel")
+            .expect("metadata should be stored");
+        assert_eq!(meta.title, "Demo Panel");
+        assert!(meta.needs_search);
     }
 }
