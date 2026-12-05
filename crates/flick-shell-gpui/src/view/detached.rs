@@ -285,7 +285,18 @@ impl DetachedSurfaceView {
                                     surface_tx_back.send(UiToHost::SurfaceBack { from_session_id });
                             }
                         }),
-                        resize: Rc::new(move |cx, width, height| {
+                        resize: Rc::new(move |cx, position, size| {
+                            if position.is_some() {
+                                // Wayland 没有「客户端指定 toplevel 坐标」的协议，
+                                // 位置请求在独立窗口形态下无从落实，只能记日志。
+                                tracing::debug!(
+                                    ?position,
+                                    "独立 Surface 窗口无法应用位置请求（Wayland 限制）"
+                                );
+                            }
+                            let Some((width, height)) = size else {
+                                return;
+                            };
                             let (max_w, max_h) = max_surface_side();
                             let size = flick_domain::SurfaceSize::new(width, height).clamp(
                                 flick_domain::SurfaceSize::new(
