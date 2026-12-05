@@ -29,6 +29,7 @@ impl CatalogSnapshot {
         manifests: impl Iterator<Item = &'a PluginManifest>,
         actions: impl Iterator<Item = (&'a str, &'a ActionDescriptor)>,
         providers: impl Iterator<Item = (&'a str, &'a SearchProviderDescriptor)>,
+        surfaces: Vec<(String, SurfaceDescriptor)>,
     ) -> Self {
         let mut entries = BTreeMap::new();
         for manifest in manifests {
@@ -41,20 +42,9 @@ impl CatalogSnapshot {
                     author: manifest.author.clone(),
                     icon: manifest.icon.clone(),
                     actions: Vec::new(),
-                    // 由下面的 providers 循环填充。
+                    // 由下面的 surfaces 循环填充。
                     providers: Vec::new(),
-                    surfaces: manifest
-                        .surfaces
-                        .iter()
-                        .map(|decl| SurfaceDescriptor {
-                            id: decl.id.clone(),
-                            plugin_id: manifest.id.clone(),
-                            title: decl.title.clone(),
-                            kind: decl.kind,
-                            placement: decl.default_placement,
-                            searches: decl.needs_search || manifest.needs_search,
-                        })
-                        .collect(),
+                    surfaces: Vec::new(),
                 },
             );
         }
@@ -66,6 +56,11 @@ impl CatalogSnapshot {
         for (plugin_id, descriptor) in providers {
             if let Some(entry) = entries.get_mut(plugin_id) {
                 entry.providers.push(descriptor.clone());
+            }
+        }
+        for (plugin_id, descriptor) in surfaces {
+            if let Some(entry) = entries.get_mut(&plugin_id) {
+                entry.surfaces.push(descriptor);
             }
         }
         Self { entries }
@@ -156,6 +151,7 @@ mod tests {
             manifests.iter(),
             std::iter::empty::<(&str, &ActionDescriptor)>(),
             providers.iter().map(|(owner, descriptor)| (*owner, descriptor)),
+            Vec::new(),
         );
 
         let demo = snapshot.contributions("demo.plugin").expect("demo present");
@@ -164,5 +160,34 @@ mod tests {
 
         let other = snapshot.contributions("other.plugin").expect("other present");
         assert!(other.providers.is_empty());
+    }
+
+    #[test]
+    fn catalog_surfaces_come_from_native_registry() {
+        let manifests = vec![manifest("demo.plugin")];
+        let actions: Vec<(&str, flick_domain::ActionDescriptor)> = Vec::new();
+        let providers: Vec<(&str, flick_domain::SearchProviderDescriptor)> = Vec::new();
+        let surfaces = vec![(
+            "demo.plugin".to_string(),
+            SurfaceDescriptor {
+                id: "demo.panel".into(),
+                plugin_id: "demo.plugin".into(),
+                title: "Demo Panel".into(),
+                kind: flick_domain::SurfaceKind::Panel,
+                placement: flick_domain::SurfacePlacement::BelowSearchBox,
+                searches: true,
+            },
+        )];
+
+        let snapshot = CatalogSnapshot::build(
+            manifests.iter(),
+            actions.iter().map(|(id, action)| (*id, action)),
+            providers.iter().map(|(id, provider)| (*id, provider)),
+            surfaces,
+        );
+
+        let entry = snapshot.contributions("demo.plugin").expect("entry should exist");
+        assert_eq!(entry.surfaces.len(), 1);
+        assert_eq!(entry.surfaces[0].id, "demo.panel");
     }
 }
