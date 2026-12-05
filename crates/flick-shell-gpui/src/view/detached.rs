@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use flick_domain::{
-    SurfaceGeometry, SurfaceSessionId, SurfaceSize, UiToHost, WindowControlStyle,
+    SurfacePosition, SurfaceSessionId, UiToHost, WindowControlStyle,
 };
 use flick_ui::native::{
     NativeSurface, NativeSurfaceHost, NativeSurfaceInit, NativeSurfaceRegistry,
@@ -27,18 +27,21 @@ use crate::view::title_bar::{SearchSlot, TitleBar, TitleBarActions, TitleIcon};
 use super::CloseDetached;
 use crate::window_controls;
 
+/// 独立窗口可请求的最大边长。
+///
+/// 取**光标所在显示器**的逻辑尺寸（探测失败退回主屏，再失败用 1920×1080）：
+/// 插件按自身内容算出的尺寸再大，也不该超过它实际显示的那块屏。
+pub(crate) fn max_surface_side() -> (f32, f32) {
+    let monitor = flick_adapters_linux::screen::pointer_monitor()
+        .or_else(flick_adapters_linux::screen::primary_monitor);
+    match monitor {
+        Some(monitor) => (monitor.width as f32, monitor.height as f32),
+        None => (1920.0, 1080.0),
+    }
+}
+
 /// 独立窗口逻辑宽度（与搜索面板一致，统一取 `theme::PANEL_WIDTH`）。
 pub const DETACHED_WIDTH: f32 = theme::PANEL_WIDTH;
-/// 独立窗口最小高度。
-pub const DETACHED_MIN_HEIGHT: f32 = 160.0;
-/// 独立窗口最大高度（超出内容滚动）。
-pub const DETACHED_MAX_HEIGHT: f32 = 720.0;
-/// 独立窗口最小宽度。
-pub const DETACHED_MIN_WIDTH: f32 = 320.0;
-/// 独立窗口最大宽度。
-pub const DETACHED_MAX_WIDTH: f32 = 1200.0;
-/// 除顶栏与上下内边距之外，内容区至少保留的高度。
-pub const DETACHED_MIN_CONTENT_HEIGHT: f32 = 200.0;
 /// 卡片上下内边距。
 pub const DETACHED_PAD_V: f32 = 16.0;
 /// 级联错开步长。
@@ -57,78 +60,99 @@ pub(crate) fn surface_style(theme: &flick_domain::theme::ThemeSnapshot) -> Surfa
     SurfaceStyle::from_theme(theme)
 }
 
-/// 由是否有搜索框与插件声明的几何计算独立窗口尺寸（宽, 高）。
+/// 独立窗口最小边长；宽高都不得小于它（与内嵌面板共用同一常量）。
+pub const DETACHED_MIN_SIDE: f32 = flick_domain::SURFACE_MIN_SIDE;
+
+/// 由是否有搜索框与插件声明的几何计算独立窗口尺寸 `(宽, 高)`。
 ///
-/// 原生 Surface 自绘内容，宿主不再估算内容高度；未声明尺寸时给一个默认高度，
-/// 窗口可手动缩放。声明了 `geometry.size` 时按插件要求取值，再夹进
-/// `[DETACHED_MIN_WIDTH, DETACHED_MAX_WIDTH] × [DETACHED_MIN_HEIGHT, DETACHED_MAX_HEIGHT]`，
-/// 避免插件给出无法使用（甚至为负）的尺寸。
-/// 内容上方始终保留一条顶栏：有搜索框时与面板搜索行同高，否则用
-/// `DETACHED_TITLEBAR_HEIGHT`；高度不足时以顶栏 + 最小内容区为准。
-pub fn detached_size(needs_search: bool, geometry: Option<&SurfaceGeometry>) -> (f32, f32) {
+/// 上界由目标显示器尺寸决定（`screen_w` / `screen_h`），下界统一为
+/// [`DETACHED_MIN_SIDE`]——插件给出负数或极小值也不会退化成不可用窗口。
+///
+/// 未声明尺寸时**与内嵌面板共用同一套高度来源**：内嵌面板内容区
+/// 高度 + 顶栏 + 上下内边距，避免同一个 Surface 在两种形态下高度不同。
+pub fn detached_size(
+    needs_search: bool,
+    geometry: Option<SurfacePosition>,
+    screen_w: f32,
+    screen_h: f32,
+) -> (f32, f32) {
     let title_h = if needs_search {
         crate::PANEL_INPUT_HEIGHT
     } else {
         DETACHED_TITLEBAR_HEIGHT
     };
-    let min_h = title_h + DETACHED_MIN_CONTENT_HEIGHT + DETACHED_PAD_V * 2.0;
-    let default_h = (title_h + 360.0 + DETACHED_PAD_V * 2.0)
-        .clamp(DETACHED_MIN_HEIGHT, DETACHED_MAX_HEIGHT);
-    match geometry.and_then(|geometry| geometry.size) {
-        Some(size) => {
-            let size = size.clamp(
-                SurfaceSize::new(DETACHED_MIN_WIDTH, DETACHED_MIN_HEIGHT),
-                SurfaceSize::new(DETACHED_MAX_WIDTH, DETACHED_MAX_HEIGHT),
-            );
-            (size.width, size.height.max(min_h).min(DETACHED_MAX_HEIGHT))
-        }
+    // 内嵌面板的内容区高度：面板总高减去搜索行、间距与上下内边距。
+    let metrics = crate::theme::Metrics::default();
+    let embedded_content_h = (metrics.panel_max_height
+        - metrics.input_height
+        - metrics.content_gap
+        - metrics.padding_bottom
+        - metrics.padding_h)
+        .max(0.0);
+    let default_h = title_h + embedded_content_h + DETACHED_PAD_V * 2.0;
+
+    let (w, h) = match geometry.and_then(SurfacePosition::size) {
+        Some(size) => (size.width, size.height),
         None => (DETACHED_WIDTH, default_h),
-    }
+    };
+    // 上界不能低于下界，否则 `clamp` 会 panic。
+    let max_w = screen_w.max(DETACHED_MIN_SIDE);
+    let max_h = screen_h.max(DETACHED_MIN_SIDE);
+    (
+        w.clamp(DETACHED_MIN_SIDE, max_w),
+        h.clamp(DETACHED_MIN_SIDE, max_h),
+    )
 }
 
-/// 计算独立窗口在给定显示器内的最终 bounds `(x, y, w, h)`。
+/// 计算独立窗口在目标显示器内的最终 bounds `(x, y, w, h)`。
 ///
-/// 基准位置与搜索面板同源（水平居中；`y = origin_y + PANEL_TOP_MARGIN +
-/// PANEL_INPUT_HEIGHT + 24`），尺寸来自 `geometry.size`（见 [`detached_size`]）。
+/// `display` 是**已解析好的目标显示器**矩形。选屏由调用方按
+/// [`SurfacePosition`] 的显示器原点决定。
 ///
-/// 之后叠加 `cascade_offset(index)`，再把窗口**完整**夹进显示器：高度先按屏高
-/// 截断，再逐轴夹取 x/y，保证窗口完整可见且只移动最小距离（固定默认高度在
-/// 小屏上会贴底）。纯函数，便于单测。
+/// 位置规则：
+/// - [`SurfacePosition::Cursor`]：左上角贴住 `cursor`，再叠加声明的偏移；
+///   拿不到光标时退回该屏居中。
+/// - [`SurfacePosition::CursorMonitor`] / [`SurfacePosition::PrimaryMonitor`]：
+///   居中于 `display`，再叠加 `cascade_offset(index)` 错开同屏多窗口。
+///
+/// Wayland 客户端无法直接指定窗口坐标，插件想挪动窗口只能靠「选哪块屏 + 屏内
+/// 偏移」表达；无论哪种模式，最终都逐轴夹进显示器，保证窗口完整可见。
 pub fn detached_bounds(
-    theme: &flick_domain::theme::ThemeSnapshot,
     display: (f32, f32, f32, f32),
+    cursor: Option<(f32, f32)>,
     index: usize,
     needs_search: bool,
-    geometry: Option<&SurfaceGeometry>,
+    geometry: Option<SurfacePosition>,
 ) -> (f32, f32, f32, f32) {
     let (ox, oy, screen_w, screen_h) = display;
-    let _ = theme;
-    let (w, h) = detached_size(needs_search, geometry);
-    let (dx, dy) = cascade_offset(index);
+    let (w, h) = detached_size(needs_search, geometry, screen_w, screen_h);
 
-    let base_x = ox + (screen_w - w) / 2.0;
-    let base_y = oy + crate::PANEL_TOP_MARGIN + crate::PANEL_INPUT_HEIGHT + 24.0;
+    let (dx, dy) = geometry
+        .and_then(SurfacePosition::cursor_offset)
+        .unwrap_or((0.0, 0.0));
 
-    // 高度不得超过显示器可用高度（保证窗口完整可见）。
-    let h = h.min(screen_h);
-
-    let x_min = ox;
-    let x_max = ox + screen_w - w;
-    let y_min = oy;
-    let y_max = oy + screen_h - h;
+    // 默认（未声明几何）与 `SurfacePosition::CursorMonitor` 同为「屏内居中」，
+    // 只有显式写 `Cursor` 才贴光标；拿不到光标时同样退回居中。
+    let at_cursor = matches!(geometry, Some(SurfacePosition::Cursor(..)));
+    let (base_x, base_y) = match (at_cursor, cursor) {
+        (true, Some((cx, cy))) => (cx + dx, cy + dy),
+        _ => {
+            let (cx, cy) = cascade_offset(index);
+            (
+                ox + (screen_w - w) / 2.0 + dx + cx,
+                oy + (screen_h - h) / 2.0 + dy + cy,
+            )
+        }
+    };
 
     // 夹取到 `[lo, hi]`；若可用区间为负（显示器比窗口还小），退化为贴住 lo。
     let clamp = |v: f32, lo: f32, hi: f32| if hi < lo { lo } else { v.max(lo).min(hi) };
-
-    let unclamped_x = base_x + dx;
-    let unclamped_y = base_y + dy;
-
-    // 逐轴夹取即可：固定默认高度在 1366x768 这类小屏上必然越过底边，若沿用
-    // 「整体回落到 (ox+40, oy+120)」会把水平居中一起丢掉。夹取只移动最小距离，
-    // 且窗口始终完整落在屏内。
-    let x = clamp(unclamped_x, x_min, x_max);
-    let y = clamp(unclamped_y, y_min, y_max);
-    (x, y, w, h)
+    (
+        clamp(base_x, ox, ox + screen_w - w),
+        clamp(base_y, oy, oy + screen_h - h),
+        w,
+        h,
+    )
 }
 
 /// 第 `index` 个独立窗口相对基准位置的级联偏移。
@@ -235,6 +259,9 @@ impl DetachedSurfaceView {
                     let surface_tx_close = surface_tx.clone();
                     let surface_tx_nav = surface_tx.clone();
                     let surface_tx_back = surface_tx.clone();
+                    // 独立窗口的尺寸请求直接改窗口大小；夹取交给 gpui 的平台层，
+                    // 这里只做「不为负、不小于 200」的兜底。
+                    let resize_handle = window.window_handle();
                     let host = NativeSurfaceHost {
                         close: Rc::new(move |_cx| {
                             if let Some(session_id) = host_session {
@@ -257,6 +284,22 @@ impl DetachedSurfaceView {
                                 let _ =
                                     surface_tx_back.send(UiToHost::SurfaceBack { from_session_id });
                             }
+                        }),
+                        resize: Rc::new(move |cx, width, height| {
+                            let (max_w, max_h) = max_surface_side();
+                            let size = flick_domain::SurfaceSize::new(width, height).clamp(
+                                flick_domain::SurfaceSize::new(
+                                    flick_domain::SURFACE_MIN_SIDE,
+                                    flick_domain::SURFACE_MIN_SIDE,
+                                ),
+                                flick_domain::SurfaceSize::new(max_w, max_h),
+                            );
+                            let _ = cx.update_window(resize_handle, |_, window, _| {
+                                window.resize(gpui_kit::size(
+                                    gpui_kit::px(size.width),
+                                    gpui_kit::px(size.height),
+                                ));
+                            });
                         }),
                     };
                     let style = surface_style(&theme);
@@ -458,16 +501,11 @@ mod tests {
     // 作用域，令内置 `#[test]` 解析到 gpui 宏而递归爆栈（与 crate 根 `theme_config_tests`
     // 同因）。只显式引入被测项。
     use super::{
-        DETACHED_MAX_HEIGHT, DETACHED_MIN_CONTENT_HEIGHT, DETACHED_MIN_HEIGHT,
-        DETACHED_MIN_WIDTH, DETACHED_PAD_V, DETACHED_TITLEBAR_HEIGHT, DETACHED_WIDTH,
+        DETACHED_MIN_SIDE, DETACHED_PAD_V, DETACHED_TITLEBAR_HEIGHT, DETACHED_WIDTH,
         cascade_offset, detached_bounds, detached_size,
     };
-    use crate::theme::ThemeMode;
-    use flick_domain::{SurfaceGeometry, SurfacePosition, SurfaceSize};
+    use flick_domain::SurfacePosition;
 
-    fn theme(mode: ThemeMode) -> flick_domain::theme::ThemeSnapshot {
-        flick_domain::theme::ThemeSnapshot::builtin(mode.into())
-    }
     use crate::panel::DetachPayload;
 
     #[test]
@@ -491,63 +529,92 @@ mod tests {
 
     #[test]
     fn detached_size_always_includes_titlebar() {
-        let (_, with_search) = detached_size(true, None);
-        let (_, without_search) = detached_size(false, None);
+        let (_, with_search) = detached_size(true, None, 1366.0, 768.0);
+        let (_, without_search) = detached_size(false, None, 1366.0, 768.0);
         assert_eq!(
             with_search,
             without_search + crate::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT
         );
     }
 
+    /// 未声明几何时，独立窗口与内嵌面板的内容区必须等高：
+    /// 同一个 Surface 在两种形态下不应出现「切到独立窗口就变矮」。
     #[test]
-    fn detached_size_clamps_to_min_and_max() {
-        let (w, h) = detached_size(false, None);
-        assert_eq!(w, DETACHED_WIDTH);
-        assert!(h >= DETACHED_MIN_HEIGHT && h <= DETACHED_MAX_HEIGHT);
+    fn detached_size_matches_embedded_content_height() {
+        let m = crate::theme::Metrics::default();
+        let embedded =
+            m.panel_max_height - m.input_height - m.content_gap - m.padding_bottom - m.padding_h;
+        let (_, detached) = detached_size(false, None, 4096.0, 2160.0);
+        let detached_content = detached - DETACHED_TITLEBAR_HEIGHT - DETACHED_PAD_V * 2.0;
+        assert_eq!(detached_content, embedded);
     }
 
-    /// 固定默认高度在 1366x768 上越过底边：水平仍居中，垂直贴底夹入屏内。
     #[test]
-    fn detached_bounds_normal_case_stays_centered() {
+    fn detached_size_uses_defaults_without_geometry() {
+        let (w, h) = detached_size(false, None, 1366.0, 768.0);
+        assert_eq!(w, DETACHED_WIDTH);
+        assert!(h >= DETACHED_MIN_SIDE && h <= 768.0);
+    }
+
+    /// 尺寸上下界都跟着显示器走：小屏夹进屏内，超大声明值也不超过屏。
+    #[test]
+    fn detached_size_clamps_to_min_side_and_screen() {
+        let huge = SurfacePosition::sized(5000.0, 5000.0);
+        let (w, h) = detached_size(false, Some(huge), 1366.0, 768.0);
+        assert_eq!((w, h), (1366.0, 768.0));
+
+        // 显示器比下界还小时，结果是下界本身（`clamp` 不会 panic）。
+        let (w, h) = detached_size(false, None, 100.0, 100.0);
+        assert_eq!((w, h), (DETACHED_MIN_SIDE, DETACHED_MIN_SIDE));
+    }
+
+    /// 未声明位置：居中于给定显示器（`CursorMonitor` 是默认）。
+    #[test]
+    fn detached_bounds_centers_on_display_by_default() {
+        let (x, y, w, h) = detached_bounds(DISPLAY_1366X768, Some((10.0, 10.0)), 0, false, None);
+        assert_eq!(w, DETACHED_WIDTH);
+        assert_eq!(x, (1366.0 - w) / 2.0);
+        assert_eq!(y, (768.0 - h) / 2.0);
+    }
+
+    /// 光标位置：左上角贴光标，越界时夹进屏内。
+    #[test]
+    fn detached_bounds_follows_cursor_when_requested() {
+        let at_cursor = SurfacePosition::Cursor(Some((12.0, 8.0)), Some((520.0, 300.0)));
         let (x, y, w, h) = detached_bounds(
-            &theme(ThemeMode::Dark),
             DISPLAY_1366X768,
+            Some((100.0, 200.0)),
             0,
             false,
-            None,
+            Some(at_cursor),
         );
-        assert_eq!(w, DETACHED_WIDTH);
-        // 水平居中：(1366 - 800) / 2 = 283。
-        assert_eq!(x, (1366.0 - DETACHED_WIDTH) / 2.0);
-        // 基准 y = 300 + 64 + 24 = 388，加上默认高度后越过底边，向上夹到贴底。
-        assert_eq!(y, DISPLAY_1366X768.3 - h);
-    }
+        assert_eq!((w, h), (520.0, 300.0));
+        assert_eq!((x, y), (112.0, 208.0));
 
-    /// 高窗口在 1366x768 上：高度与 y 被夹取，窗口整体落在屏内（y + h <= 屏高）。
-    #[test]
-    fn detached_bounds_clamps_y_and_height_to_fit() {
-        let (x, y, w, h) = detached_bounds(
-            &theme(ThemeMode::Dark),
+        // 靠近右下角：窗口被夹回屏内，不会越界。
+        let (x, y, ..) = detached_bounds(
             DISPLAY_1366X768,
+            Some((1300.0, 700.0)),
             0,
             false,
-            None,
+            Some(at_cursor),
         );
-        assert_eq!(w, DETACHED_WIDTH);
-        assert!(h <= DETACHED_MAX_HEIGHT);
-        assert!(h <= 768.0);
-        assert!(y >= 0.0);
-        assert!(y + h <= 768.0, "window bottom {} exceeds screen", y + h);
-        assert!(x >= 0.0 && x + w <= 1366.0);
+        assert!(x + w <= 1366.0 && y + h <= 768.0);
     }
 
-    /// 级联偏移把窗口推向右缘时：x 被夹回，窗口完整落在屏内。
+    /// 声明 `Cursor` 但拿不到光标：退回居中，而不是掉到 (0, 0)。
+    #[test]
+    fn detached_bounds_falls_back_to_center_without_cursor() {
+        let at_cursor = SurfacePosition::Cursor(None, None);
+        let (x, y, ..) = detached_bounds(DISPLAY_1366X768, None, 0, false, Some(at_cursor));
+        assert!(x > 0.0 && y > 0.0);
+    }
+
     #[test]
     fn detached_bounds_cascade_near_right_edge_clamps_x() {
         // 800 宽：居中基准 x=(800-666)/2=67，index 7 级联 +168 => 越右缘。
         let display = (0.0f32, 0.0f32, 800.0f32, 600.0f32);
-        let (x, y, w, h) =
-            detached_bounds(&theme(ThemeMode::Dark), display, 7, false, None);
+        let (x, y, w, h) = detached_bounds(display, None, 7, false, None);
         assert_eq!(w, DETACHED_WIDTH);
         assert!(x >= 0.0, "x {x} < left edge");
         assert!(x + w <= 800.0, "window right {} exceeds 800", x + w);
@@ -561,50 +628,22 @@ mod tests {
         assert_eq!(cascade_offset(8), (0.0, 0.0));
     }
 
-    /// 插件声明尺寸：宽度/高度按声明值，低于最小值时夹到最小值。
+    /// 插件声明尺寸：宽度/高度按声明值，低于 200 的声明值夹到 200。
     #[test]
     fn detached_size_honours_declared_geometry() {
-        let geometry = SurfaceGeometry {
-            position: SurfacePosition::CursorMonitor,
-            size: Some(SurfaceSize::new(520.0, 300.0)),
-            offset: None,
-        };
-        let (w, h) = detached_size(false, Some(&geometry));
-        assert_eq!(w, 520.0);
-        assert_eq!(h, 300.0);
+        let geometry = SurfacePosition::sized(520.0, 300.0);
+        let (w, h) = detached_size(false, Some(geometry), 1366.0, 768.0);
+        assert_eq!((w, h), (520.0, 300.0));
 
-        // 过小的声明值被夹到最小可显示尺寸（顶栏 + 最小内容区）。
-        let tiny = SurfaceGeometry {
-            position: SurfacePosition::CursorMonitor,
-            size: Some(SurfaceSize::new(10.0, 10.0)),
-            offset: None,
-        };
-        let (w, h) = detached_size(false, Some(&tiny));
-        assert_eq!(w, DETACHED_MIN_WIDTH);
-        assert_eq!(
-            h,
-            DETACHED_TITLEBAR_HEIGHT + DETACHED_MIN_CONTENT_HEIGHT + DETACHED_PAD_V * 2.0
-        );
+        let tiny = SurfacePosition::sized(10.0, 10.0);
+        let (w, h) = detached_size(false, Some(tiny), 1366.0, 768.0);
+        assert_eq!((w, h), (DETACHED_MIN_SIDE, DETACHED_MIN_SIDE));
     }
-
-
 
     #[test]
     fn detached_bounds_search_row_replaces_titlebar_height() {
-        let without = detached_bounds(
-            &theme(ThemeMode::Dark),
-            DISPLAY_1366X768,
-            0,
-            false,
-            None,
-        );
-        let with = detached_bounds(
-            &theme(ThemeMode::Dark),
-            DISPLAY_1366X768,
-            0,
-            true,
-            None,
-        );
+        let without = detached_bounds(DISPLAY_1366X768, None, 0, false, None);
+        let with = detached_bounds(DISPLAY_1366X768, None, 0, true, None);
         assert_eq!(
             with.3,
             without.3 + crate::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT
