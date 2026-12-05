@@ -66,6 +66,24 @@ pub struct SurfaceDescriptor {
     pub searches: bool,
 }
 
+/// 原生 Surface 的宿主侧元数据。
+///
+/// 声明式 UI 删除后，Surface 标题、形态、位置与搜索配置均由原生注册项提供，
+/// 不再来自插件 manifest。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NativeSurfaceMeta {
+    /// 展示标题。
+    pub title: String,
+    /// Surface 形态。
+    pub kind: SurfaceKind,
+    /// 默认宿主位置。
+    pub placement: SurfacePlacement,
+    /// 是否需要宿主搜索框。
+    pub needs_search: bool,
+    /// 搜索框占位提示；`None` 时宿主回退为 `"搜索"`。
+    pub search_placeholder: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

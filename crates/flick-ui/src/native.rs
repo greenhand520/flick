@@ -10,6 +10,7 @@ use gpui_kit::{AnyView, App};
 
 use crate::style::SurfaceStyle;
 use flick_domain::catalog::PluginCatalog;
+use flick_domain::{NativeSurfaceMeta, SurfaceDescriptor};
 
 /// 创建原生 Surface 时的只读上下文。
 pub struct NativeSurfaceInit<'a> {
@@ -47,7 +48,7 @@ pub struct NativeSurfaceHost {
     pub back: Rc<dyn Fn(&mut App)>,
 }
 
-/// 创建结果：视图实体 + 可选的搜索文本推送入口。
+/// 创建结果：视图实体与可选的搜索/主题回调。
 pub struct NativeSurface {
     /// 插件自己的 gpui 实体（实现了 `Render`）。
     pub view: AnyView,
@@ -58,20 +59,26 @@ pub struct NativeSurface {
     /// 新主题回调；存在时优先于 `apply_theme`。
     pub apply_theme_snapshot:
         Option<Box<dyn Fn(&mut App, &flick_domain::theme::ThemeSnapshot, &SurfaceStyle)>>,
+    /// 宿主搜索框按下 Enter 时调用；插件自行决定提交行为。
+    pub on_search_submit: Option<Box<dyn Fn(&mut App)>>,
 }
 
 impl NativeSurface {
-    /// 创建一个不带主题回调的原生 Surface。
-    pub fn new(
-        view: AnyView,
-        push_search: Option<Box<dyn Fn(&mut App, &str)>>,
-    ) -> Self {
+    /// 创建一个不带主题/提交回调的原生 Surface。
+    pub fn new(view: AnyView, push_search: Option<Box<dyn Fn(&mut App, &str)>>) -> Self {
         Self {
             view,
             push_search,
             apply_theme: None,
             apply_theme_snapshot: None,
+            on_search_submit: None,
         }
+    }
+
+    /// 设置搜索提交回调。
+    pub fn with_search_submit(mut self, callback: Box<dyn Fn(&mut App)>) -> Self {
+        self.on_search_submit = Some(callback);
+        self
     }
 }
 
@@ -81,11 +88,19 @@ pub trait NativeSurfaceFactory: Send + Sync {
     fn create(&self, init: NativeSurfaceInit<'_>, cx: &mut App) -> NativeSurface;
 }
 
-/// `(plugin_id, surface_id)` 到工厂的注册表。
+/// 原生 Surface 注册项：宿主侧元数据 + 插件视图工厂。
+pub struct NativeSurfaceEntry {
+    /// 宿主侧元数据。
+    pub meta: NativeSurfaceMeta,
+    /// 创建插件视图的工厂。
+    pub factory: Arc<dyn NativeSurfaceFactory>,
+}
+
+/// `(plugin_id, surface_id)` 到原生注册项的注册表。
 #[derive(Default)]
 pub struct NativeSurfaceRegistry {
     /// 注册项；同键后者覆盖前者。
-    entries: HashMap<(String, String), Arc<dyn NativeSurfaceFactory>>,
+    entries: HashMap<(String, String), NativeSurfaceEntry>,
 }
 
 impl NativeSurfaceRegistry {
@@ -94,22 +109,51 @@ impl NativeSurfaceRegistry {
         Self::default()
     }
 
-    /// 注册一个原生工厂。
+    /// 注册一个原生工厂及其元数据。
     pub fn register(
         &mut self,
         plugin_id: &str,
         surface_id: &str,
+        meta: NativeSurfaceMeta,
         factory: Arc<dyn NativeSurfaceFactory>,
     ) {
-        self.entries
-            .insert((plugin_id.to_string(), surface_id.to_string()), factory);
+        self.entries.insert(
+            (plugin_id.to_string(), surface_id.to_string()),
+            NativeSurfaceEntry { meta, factory },
+        );
     }
 
     /// 按插件 id 与 Surface id 查找工厂。
     pub fn lookup(&self, plugin_id: &str, surface_id: &str) -> Option<Arc<dyn NativeSurfaceFactory>> {
         self.entries
             .get(&(plugin_id.to_string(), surface_id.to_string()))
-            .cloned()
+            .map(|entry| Arc::clone(&entry.factory))
+    }
+
+    /// 按插件 id 与 Surface id 查找完整注册项。
+    pub fn lookup_entry(&self, plugin_id: &str, surface_id: &str) -> Option<&NativeSurfaceEntry> {
+        self.entries
+            .get(&(plugin_id.to_string(), surface_id.to_string()))
+    }
+
+    /// 导出目录所需的 Surface 描述；第一元是归属插件 id。
+    pub fn descriptors(&self) -> Vec<(String, SurfaceDescriptor)> {
+        self.entries
+            .iter()
+            .map(|((plugin_id, surface_id), entry)| {
+                (
+                    plugin_id.clone(),
+                    SurfaceDescriptor {
+                        id: surface_id.clone(),
+                        plugin_id: plugin_id.clone(),
+                        title: entry.meta.title.clone(),
+                        kind: entry.meta.kind,
+                        placement: entry.meta.placement,
+                        searches: entry.meta.needs_search,
+                    },
+                )
+            })
+            .collect()
     }
 
     /// 是否没有任何注册项。
@@ -135,6 +179,16 @@ mod tests {
         }
     }
 
+    fn meta(title: &str, needs_search: bool) -> NativeSurfaceMeta {
+        NativeSurfaceMeta {
+            title: title.into(),
+            kind: flick_domain::SurfaceKind::Panel,
+            placement: flick_domain::SurfacePlacement::BelowSearchBox,
+            needs_search,
+            search_placeholder: None,
+        }
+    }
+
     #[test]
     fn register_then_lookup_returns_factory() {
         let mut registry = NativeSurfaceRegistry::new();
@@ -142,6 +196,7 @@ mod tests {
         registry.register(
             "flick.builtin.plugin_page",
             "flick.plugin.page",
+            meta("插件页", false),
             Arc::new(PanicFactory),
         );
         assert!(!registry.is_empty());
@@ -155,8 +210,41 @@ mod tests {
     #[test]
     fn same_key_registration_overwrites() {
         let mut registry = NativeSurfaceRegistry::new();
-        registry.register("p", "s", Arc::new(PanicFactory));
-        registry.register("p", "s", Arc::new(PanicFactory));
+        registry.register("p", "s", meta("First", false), Arc::new(PanicFactory));
+        registry.register("p", "s", meta("Second", false), Arc::new(PanicFactory));
         assert_eq!(registry.len(), 1);
+        assert_eq!(
+            registry
+                .lookup_entry("p", "s")
+                .expect("entry should exist")
+                .meta
+                .title,
+            "Second"
+        );
+    }
+
+    #[test]
+    fn registry_descriptors_come_from_native_metadata() {
+        let mut registry = NativeSurfaceRegistry::new();
+        registry.register(
+            "demo.plugin",
+            "demo.panel",
+            NativeSurfaceMeta {
+                title: "Demo Panel".into(),
+                kind: flick_domain::SurfaceKind::Panel,
+                placement: flick_domain::SurfacePlacement::BelowSearchBox,
+                needs_search: true,
+                search_placeholder: Some("输入关键词".into()),
+            },
+            Arc::new(PanicFactory),
+        );
+
+        let descriptors = registry.descriptors();
+        assert_eq!(descriptors.len(), 1);
+        let (plugin_id, descriptor) = &descriptors[0];
+        assert_eq!(plugin_id, "demo.plugin");
+        assert_eq!(descriptor.id, "demo.panel");
+        assert_eq!(descriptor.title, "Demo Panel");
+        assert!(descriptor.searches);
     }
 }
