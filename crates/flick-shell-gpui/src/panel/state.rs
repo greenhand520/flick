@@ -255,6 +255,7 @@ impl AppState {
                             params: open.params.clone(),
                             from_plugin_id: open.from_plugin_id.clone(),
                             from_surface_id: open.from_surface_id.clone(),
+                            geometry: open.geometry,
                         })];
                     }
                 }
@@ -306,6 +307,7 @@ mod tests {
             from_plugin_id: None,
             from_surface_id: None,
             search_placeholder: None,
+            geometry: None,
         }
     }
 
@@ -369,6 +371,7 @@ mod tests {
                 from_plugin_id: None,
                 from_surface_id: None,
                 search_placeholder: None,
+                geometry: None,
             },
             String::new(),
             false,
@@ -385,6 +388,7 @@ mod tests {
                 from_plugin_id: None,
                 from_surface_id: None,
                 search_placeholder: None,
+                geometry: None,
             },
         );
         assert_eq!(state.surface_stack.len(), 1);

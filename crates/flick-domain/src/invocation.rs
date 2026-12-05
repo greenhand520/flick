@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::action::{ActionInput, ActionOutcome, Deadline};
 use crate::id::{ActionId, InvocationId, SurfaceSessionId};
+use crate::plugin::SurfaceGeometry;
 use crate::schema::{IconRef, InputSchema};
 
 /// 调用目标：全系统只有两种稳定目标。
@@ -161,6 +162,9 @@ pub struct SurfaceOpen {
     /// 该 Surface 搜索框的占位提示；`None` 时宿主回退为 `"搜索"`。
     #[serde(default)]
     pub search_placeholder: Option<String>,
+    /// 插件请求的窗口几何（尺寸/位置）；`None` 时宿主使用默认布局。
+    #[serde(default)]
+    pub geometry: Option<SurfaceGeometry>,
 }
 
 /// 一次动作调用的结果：普通完成，或打开了一个 Surface。
@@ -217,6 +221,7 @@ mod tests {
             from_plugin_id: Some("demo.plugin".to_string()),
             from_surface_id: Some("info".to_string()),
             search_placeholder: None,
+            geometry: None,
         };
         let json = serde_json::to_string(&open).expect("serialize");
         let back: SurfaceOpen = serde_json::from_str(&json).expect("deserialize");

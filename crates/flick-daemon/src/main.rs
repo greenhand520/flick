@@ -234,6 +234,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                     placement: descriptor.placement,
                                     needs_search: descriptor.searches,
                                     search_placeholder: None,
+                                    geometry: None,
                                 },
                             )
                         })

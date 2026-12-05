@@ -143,6 +143,7 @@ pub(crate) fn detach_payload_from_surface(open: flick_domain::SurfaceOpen) -> De
         params: open.params,
         from_plugin_id: open.from_plugin_id,
         from_surface_id: open.from_surface_id,
+        geometry: open.geometry,
     }
 }
 
@@ -607,12 +608,14 @@ fn open_detached_window(
         from_plugin_id,
         from_surface_id,
         search_placeholder,
+        geometry,
     } = payload;
     let Some(session_id) = session_id else {
         return Err("detached surface requires a session".to_string());
     };
-    // 位置与尺寸统一由纯函数 `detached_bounds` 计算：基准居中 + 级联，并夹进显示器
-    // （越界时回落到规范位置），避免高窗口底边/级联把窗推到屏幕外。
+    // 位置与尺寸统一由纯函数 `detached_bounds` 计算：尺寸优先取插件声明的几何，
+    // 位置仍是基准居中 + 级联，并夹进显示器（越界时夹取而非回落到固定点），
+    // 避免高窗口底边/级联把窗推到屏幕外。
     let (x, y, w, h) = match app.primary_display() {
         Some(display) => {
             let db = display.bounds();
@@ -626,11 +629,12 @@ fn open_detached_window(
                 ),
                 index,
                 needs_search,
+                geometry.as_ref(),
             )
         }
         None => {
             // 无显示器信息：退化为默认位置 + 默认尺寸（不做 clamp）。
-            let (w, h) = detached::detached_size(needs_search);
+            let (w, h) = detached::detached_size(needs_search, geometry.as_ref());
             (0.0, PANEL_TOP_MARGIN + PANEL_INPUT_HEIGHT + 24.0, w, h)
         }
     };
@@ -1223,6 +1227,7 @@ mod tests {
             from_plugin_id: None,
             from_surface_id: None,
             search_placeholder: None,
+            geometry: None,
         }
     }
 

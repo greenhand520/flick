@@ -67,6 +67,7 @@ fn meta(title: &str, needs_search: bool) -> NativeSurfaceMeta {
         placement: SurfacePlacement::BelowSearchBox,
         needs_search,
         search_placeholder: None,
+        geometry: None,
     }
 }
 

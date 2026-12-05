@@ -70,7 +70,7 @@ pub struct SurfaceDescriptor {
 ///
 /// 声明式 UI 删除后，Surface 标题、形态、位置与搜索配置均由原生注册项提供，
 /// 不再来自插件 manifest。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NativeSurfaceMeta {
     /// 展示标题。
     pub title: String,
@@ -82,6 +82,9 @@ pub struct NativeSurfaceMeta {
     pub needs_search: bool,
     /// 搜索框占位提示；`None` 时宿主回退为 `"搜索"`。
     pub search_placeholder: Option<String>,
+    /// 打开时请求的窗口几何（仅独立窗口生效）；`None` 用宿主默认布局。
+    #[serde(default)]
+    pub geometry: Option<crate::plugin::SurfaceGeometry>,
 }
 
 #[cfg(test)]

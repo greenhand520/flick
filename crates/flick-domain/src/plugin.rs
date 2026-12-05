@@ -128,6 +128,82 @@ pub enum SurfacePlacement {
     DetachedWindow,
 }
 
+/// Surface 打开时请求的窗口尺寸（逻辑像素）。
+///
+/// 只有宿主把 Surface 放进**独立窗口**（`SurfacePlacement::DetachedWindow`，
+/// 或用户在面板里 `Ctrl+D` 分离）时才生效；内嵌在搜索面板里时由面板统一决定大小。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SurfaceSize {
+    /// 期望宽度（逻辑像素）。
+    pub width: f32,
+    /// 期望高度（逻辑像素）。
+    pub height: f32,
+}
+
+impl SurfaceSize {
+    /// 便捷构造。
+    pub fn new(width: f32, height: f32) -> Self {
+        Self { width, height }
+    }
+
+    /// 把尺寸夹进 `[min, max]`；`min > max` 时以 `max` 为准，保证结果非退化。
+    pub fn clamp(self, min: SurfaceSize, max: SurfaceSize) -> Self {
+        Self {
+            width: self.width.clamp(min.width.min(max.width), max.width),
+            height: self.height.clamp(min.height.min(max.height), max.height),
+        }
+    }
+}
+
+/// Surface 打开时请求的窗口位置。
+///
+/// 位置用「参考点 + 对齐方式」表达，而不是绝对坐标——Wayland 的
+/// `xdg_toplevel` 不允许客户端指定坐标（由合成器决定），因此这里只表达意图，
+/// 宿主换算成当前后端能做到的最接近结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SurfacePosition {
+    /// 左上角对齐光标位置（X11 精确生效；Wayland 降级为光标所在屏居中）。
+    #[default]
+    Cursor,
+    /// 居中于光标所在的那块显示器。
+    CursorMonitor,
+    /// 居中于主显示器。
+    PrimaryMonitor,
+}
+
+/// Surface 请求的窗口几何：位置 + 可选尺寸 + 相对参考点的像素偏移。
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct SurfaceGeometry {
+    /// 参考位置。
+    pub position: SurfacePosition,
+    /// 期望尺寸；`None` 表示沿用宿主默认大小。
+    #[serde(default)]
+    pub size: Option<SurfaceSize>,
+    /// 相对参考点的像素偏移（`position = Cursor` 时生效）。
+    #[serde(default)]
+    pub offset: Option<(f32, f32)>,
+}
+
+impl SurfaceGeometry {
+    /// 只指定尺寸（位置沿用光标所在屏居中）。
+    pub fn sized(width: f32, height: f32) -> Self {
+        Self {
+            position: SurfacePosition::CursorMonitor,
+            size: Some(SurfaceSize::new(width, height)),
+            offset: None,
+        }
+    }
+
+    /// 只指定位置（尺寸沿用宿主默认值）。
+    pub fn at(position: SurfacePosition) -> Self {
+        Self {
+            position,
+            size: None,
+            offset: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginManifest {
     pub id: String,

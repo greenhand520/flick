@@ -226,6 +226,7 @@ fn host_to_ui_round_trips() {
                 from_plugin_id: None,
                 from_surface_id: None,
                 search_placeholder: Some("搜索文件…".into()),
+                geometry: None,
             },
         },
         HostToUi::SurfaceBackRequested {

@@ -938,7 +938,7 @@ impl ActionRuntime {
             }
             None => (None, None),
         };
-        let (plugin_id, needs_search, search_placeholder, display_name, display_icon) = {
+        let (plugin_id, needs_search, search_placeholder, geometry, display_name, display_icon) = {
             let reg = self.registry.read().await;
             let plugin_id = plugin_id.to_string();
             // 展示插件：插件页展示 `params["plugin_id"]` 指向的目标插件，
@@ -955,10 +955,21 @@ impl ActionRuntime {
             // search 标记来自宿主注册的原生 Surface 元数据。
             let meta = self.native_surface_meta(&plugin_id, surface_id);
             let needs_search = meta.as_ref().map(|m| m.needs_search).unwrap_or(false);
-            let search_placeholder = meta.and_then(|m| m.search_placeholder.clone());
+            let search_placeholder = meta
+                .as_ref()
+                .and_then(|m| m.search_placeholder.clone());
+            // 窗口几何由插件在注册原生 Surface 时声明，随元数据一路带到外壳。
+            let geometry = meta.and_then(|m| m.geometry);
             let display_name = manifest.map(|m| m.name.clone());
             let display_icon = manifest.and_then(|m| m.icon.clone());
-            (plugin_id, needs_search, search_placeholder, display_name, display_icon)
+            (
+                plugin_id,
+                needs_search,
+                search_placeholder,
+                geometry,
+                display_name,
+                display_icon,
+            )
         };
         let session_id = SurfaceSessionId::new();
         let mut effective_params = params.clone();
@@ -989,6 +1000,7 @@ impl ActionRuntime {
             from_plugin_id,
             from_surface_id,
             search_placeholder,
+            geometry,
         })
     }
 
@@ -2093,6 +2105,7 @@ mod native_surface_meta_tests {
                 placement: flick_domain::SurfacePlacement::BelowSearchBox,
                 needs_search: true,
                 search_placeholder: Some("输入关键词".into()),
+                geometry: None,
             },
         )]);
 

@@ -197,6 +197,7 @@ mod tests {
             placement: flick_domain::SurfacePlacement::BelowSearchBox,
             needs_search,
             search_placeholder: None,
+            geometry: None,
         }
     }
 
@@ -246,6 +247,7 @@ mod tests {
                 placement: flick_domain::SurfacePlacement::BelowSearchBox,
                 needs_search: true,
                 search_placeholder: Some("输入关键词".into()),
+                geometry: None,
             },
             Arc::new(PanicFactory),
         );

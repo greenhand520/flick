@@ -40,6 +40,7 @@ fn detach_payload_carries_surface_identity() {
         params: Default::default(),
         from_plugin_id: None,
         from_surface_id: None,
+        geometry: None,
     };
     assert_eq!(payload.surface_id, "page");
     assert_eq!(payload.plugin_id.as_deref(), Some("demo"));
