@@ -26,7 +26,6 @@ pub struct ActionDescriptor {
     pub supported_inputs: Vec<InputType>,
     /// 仅 `InputType::File` 有效；小写、不带点。
     pub file_extensions: Vec<String>,
-    pub output_types: Vec<OutputType>,
     pub visibility: ActionVisibility,
     /// 动作额外声明的权限；实际生效权限 = 插件权限 ∪ 动作权限。
     #[serde(default)]
@@ -50,7 +49,6 @@ impl ActionDescriptor {
             // 空列表表示该动作接受全部输入类型；具体过滤由 Runtime 的 route_input 完成。
             supported_inputs: Vec::new(),
             file_extensions: Vec::new(),
-            output_types: vec![OutputType::Data],
             visibility: ActionVisibility::Public,
             permissions: Vec::new(),
         }
@@ -182,19 +180,6 @@ pub enum InputType {
     ClipboardImage,
     /// 没有输入类型（动作不接受输入）
     None,
-}
-
-/// 动作产出的结果类型。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-pub enum OutputType {
-    #[default]
-    Data,
-    Text,
-    Notice,
-    Url,
-    File,
-    Surface,
-    Error,
 }
 
 /// 指向文件的引用（仅接受 `file://` URI）。

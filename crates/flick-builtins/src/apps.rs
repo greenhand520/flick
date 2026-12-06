@@ -509,7 +509,6 @@ impl Plugin for AppsPlugin {
         );
         descriptor.version = "1.0.0".into();
         descriptor.supported_inputs = vec![InputType::PlainText];
-        descriptor.output_types = vec![OutputType::Data];
         // 应用列表改由动态 Provider 提供；该 Action 只保留 `execution_event`
         // 作为激活入口，避免同一应用同时以 Action 执行项与 Provider 结果出现。
         descriptor.search_invocable = false;

@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionOutcome, ActionRequest, ConcurrencyPolicy,
-    InputType, OutputType, PluginContext, PluginKind, PluginManifest, PluginProfile,
+    InputType, PluginContext, PluginKind, PluginManifest, PluginProfile,
 };
 use flick_runtime::{ActionHandler, ActionSpec, Plugin};
 
@@ -85,7 +85,6 @@ pub fn emoji_descriptor() -> ActionDescriptor {
         ConcurrencyPolicy::Parallel,
     );
     descriptor.supported_inputs = vec![InputType::None];
-    descriptor.output_types = vec![OutputType::Surface];
     descriptor
 }
 
@@ -104,7 +103,6 @@ pub fn symbol_descriptor() -> ActionDescriptor {
         ConcurrencyPolicy::Parallel,
     );
     descriptor.supported_inputs = vec![InputType::None];
-    descriptor.output_types = vec![OutputType::Surface];
     descriptor
 }
 
