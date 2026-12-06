@@ -266,7 +266,6 @@ async fn e2e_plugin_page_trigger_returns_surface() {
         IpcCommand::Trigger {
             action_id: "flick.builtin.plugin_page.v1.open".into(),
             text: "flick.builtin.apps".into(),
-            window: false,
             data_only: false,
         },
     )
@@ -291,7 +290,6 @@ async fn e2e_unknown_action_returns_error() {
         IpcCommand::Trigger {
             action_id: "nonexistent.action".into(),
             text: "".into(),
-            window: false,
             data_only: false,
         },
     )

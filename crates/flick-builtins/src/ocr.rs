@@ -103,7 +103,6 @@ fn descriptor() -> CapabilityDescriptor {
         title: "图片文字识别".into(),
         description: "识别剪贴板图片中的文字，返回纯文本。".into(),
         input_schema: InputSchema::empty(),
-        output_schema: InputSchema::empty(),
         plugin_callable: true,
     }
 }

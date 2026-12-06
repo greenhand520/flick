@@ -12,7 +12,6 @@ fn envelope_roundtrips_over_msgpack() {
         command: IpcCommand::Trigger {
             action_id: "flick.builtin.echo.v1.echo".into(),
             text: "hi".into(),
-            window: false,
             data_only: false,
         },
     };
@@ -155,7 +154,6 @@ fn invoke_action_target_roundtrips() {
             flick_domain::ActionId::from_static("flick.builtin.echo.v1.echo"),
             flick_domain::ActionInput::plain_text("hi"),
         ),
-        window: false,
         data_only: false,
     };
     let env = IpcRequestEnvelope {
@@ -187,7 +185,6 @@ fn invoke_surface_target_roundtrips() {
                 "fire".to_string(),
             )]),
         },
-        window: false,
         data_only: false,
     };
     let env = IpcRequestEnvelope {

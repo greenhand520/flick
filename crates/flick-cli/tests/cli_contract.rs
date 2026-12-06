@@ -100,7 +100,6 @@ fn build_request_trigger_has_action_and_text() {
     let req = build_request(IpcCommand::Trigger {
         action_id: "flick.builtin.echo.v1.echo".into(),
         text: "hello".into(),
-        window: false,
         data_only: false,
     });
     match &req.command {
@@ -312,7 +311,6 @@ async fn trigger_echo_sends_correct_command_to_server() {
     let request = build_request(IpcCommand::Trigger {
         action_id: "flick.builtin.echo.v1.echo".into(),
         text: "hello".into(),
-        window: false,
         data_only: false,
     });
     let result = try_connect_and_send(&path, &request).await;
@@ -353,7 +351,6 @@ async fn unknown_action_returns_structured_error() {
     let request = build_request(IpcCommand::Trigger {
         action_id: "nonexistent".into(),
         text: "".into(),
-        window: false,
         data_only: false,
     });
     let result = try_connect_and_send(&path, &request).await;
@@ -489,12 +486,11 @@ fn action_invocation_builds_invoke_target() {
     let command =
         flick_cli::action_invocation("flick.builtin.echo.v1.echo", "hi").expect("合法标识符");
     match command {
-        IpcCommand::Invoke { target, window, data_only } => {
+        IpcCommand::Invoke { target, data_only } => {
             assert_eq!(
                 target.action_id().map(|id| id.as_str()),
                 Some("flick.builtin.echo.v1.echo")
             );
-            assert!(!window);
             assert!(!data_only);
         }
         other => panic!("expected Invoke, got {other:?}"),
@@ -513,17 +509,11 @@ fn invoke_command_carries_schema_fields_and_flags() {
         None,
         "hi",
         &params,
-        true,
         false,
     )
     .expect("action target");
     match command {
-        IpcCommand::Invoke {
-            target,
-            window,
-            data_only,
-        } => {
-            assert!(window);
+        IpcCommand::Invoke { target, data_only } => {
             assert!(!data_only);
             match target {
                 flick_domain::InvocationTarget::Action { input, .. } => {
@@ -546,15 +536,11 @@ fn invoke_command_marks_data_only() {
         None,
         "",
         &[],
-        false,
         true,
     )
     .expect("action target");
     match command {
-        IpcCommand::Invoke {
-            window, data_only, ..
-        } => {
-            assert!(!window);
+        IpcCommand::Invoke { data_only, .. } => {
             assert!(data_only);
         }
         other => panic!("expected Invoke, got {other:?}"),

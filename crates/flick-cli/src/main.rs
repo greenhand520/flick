@@ -34,10 +34,7 @@ enum Command {
         /// 动作的文本输入
         #[arg(long, default_value = "")]
         text: String,
-        /// 动作打开 Surface 时是否显示窗口
-        #[arg(long)]
-        window: bool,
-        /// 只取动作产出的数据，不打开窗口
+        /// 只取动作产出的数据，不弹窗口
         #[arg(long)]
         data_only: bool,
     },
@@ -60,10 +57,10 @@ enum Command {
         /// 对 Action 是动作 `input_schema` 声明的字段值；对 Surface 是插件参数。
         #[arg(long = "param", value_name = "KEY=VALUE")]
         param: Vec<String>,
-        /// Surface 打开后显示窗口（默认只回传结果，不动 UI）
-        #[arg(long)]
-        window: bool,
-        /// 只取动作产出的数据，不打开窗口（与 --window 同时给时以 --window 为准）
+        /// 只取动作产出的数据，不弹窗口。
+        ///
+        /// 缺省是完整调用：动作要开窗口时会把插件窗口显示出来，响应同时带
+        /// `session_id`/`plugin_id`/`surface_id` 与动作数据。
         #[arg(long, conflicts_with = "surface")]
         data_only: bool,
     },
@@ -200,7 +197,6 @@ fn invoke_command(
     plugin_id: Option<&str>,
     text: &str,
     param: &[String],
-    window: bool,
     data_only: bool,
 ) -> IpcCommand {
     let params = match flick_cli::parse_params(param) {
@@ -210,7 +206,7 @@ fn invoke_command(
             process::exit(1);
         }
     };
-    match flick_cli::invoke_command(action, surface, plugin_id, text, &params, window, data_only) {
+    match flick_cli::invoke_command(action, surface, plugin_id, text, &params, data_only) {
         Ok(command) => command,
         Err(message) => {
             eprintln!("Error: {message}");
@@ -241,16 +237,14 @@ async fn main() {
         Command::Trigger {
             action_id,
             text,
-            window,
             data_only,
-        } => invoke_command(Some(&action_id), None, None, &text, &[], window, data_only),
+        } => invoke_command(Some(&action_id), None, None, &text, &[], data_only),
         Command::Invoke {
             action,
             surface,
             plugin_id,
             text,
             param,
-            window,
             data_only,
         } => invoke_command(
             action.as_deref(),
@@ -258,7 +252,6 @@ async fn main() {
             plugin_id.as_deref(),
             &text,
             &param,
-            window,
             data_only,
         ),
         Command::Search { query } => IpcCommand::Search { query },

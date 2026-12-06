@@ -620,7 +620,6 @@ async fn ipc_invoke_command_returns_data() {
                 ActionId::from_static("flick.builtin.apps.search"),
                 ActionInput::plain_text("hello"),
             ),
-            window: false,
             data_only: false,
         })
         .await;
@@ -639,7 +638,6 @@ async fn ipc_trigger_command_is_equivalent_to_invoke() {
         .dispatch(IpcCommand::Trigger {
             action_id: "flick.builtin.apps.search".into(),
             text: "legacy".into(),
-            window: false,
             data_only: false,
         })
         .await;
@@ -862,7 +860,6 @@ async fn busy_action_maps_to_busy_ipc_code() {
                 ActionId::from_static("flick.test.busy.v1.act"),
                 ActionInput::none(),
             ),
-            window: false,
             data_only: false,
         })
         .await;

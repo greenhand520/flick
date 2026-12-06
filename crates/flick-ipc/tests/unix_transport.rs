@@ -67,7 +67,6 @@ async fn response_keeps_request_id_for_trigger() {
         IpcCommand::Trigger {
             action_id: "test.action".into(),
             text: "hello".into(),
-            window: false,
             data_only: false,
         },
         IPC_PROTOCOL_VERSION,

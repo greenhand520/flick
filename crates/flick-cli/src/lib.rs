@@ -43,33 +43,31 @@ pub fn build_request(command: IpcCommand) -> IpcRequestEnvelope {
     }
 }
 
-/// 构造一个 Action 目标的 `Invoke` 命令（协议 v6）。
+/// 构造一个 Action 目标的 `Invoke` 命令（协议 v7）。
 ///
-/// 标识符非法时返回可读错误，由调用方决定退出码。
+/// 标识符非法时返回可读错误，由调用方决定退出码。默认是完整调用：
+/// 动作要开窗口时守护进程会把窗口显示出来，数据随响应一起返回。
 pub fn action_invocation(action_id: &str, text: &str) -> Result<IpcCommand, String> {
-    invoke_command(Some(action_id), None, None, text, &[], false, false)
+    invoke_command(Some(action_id), None, None, text, &[], false)
 }
 
 /// 构造一次 `Invoke` 命令：Action（带文本与声明字段）或 Surface（带参数）。
 ///
-/// 输出模式由两个开关组合：
-/// - 都不给：只执行，结果只回给调用方（动作要开窗口时窗口照开但不投递 UI）；
-/// - `window`：守护进程先唤起面板，再把打开的 Surface 投递过去，
-///   因此可以纯命令行调试插件窗口；
-/// - `data_only`：只取动作产出的数据（`OpenSurface.params`），不建会话、不渲染；
-/// - 两个都给：以 `window` 为准，窗口照开，数据随响应一起返回。
+/// - `data_only = false`：完整调用。动作要开窗口时守护进程先唤起面板，
+///   再把打开的 Surface 投递过去，于是纯命令行也能看到插件窗口，响应同时
+///   带着 `session_id`/`plugin_id`/`surface_id` 与动作数据。
+/// - `data_only = true`：只取数据。Surface 会话照建（标识仍返回），但窗口
+///   不会出现在屏幕上，供脚本读 `params` 或动作返回值。
 pub fn invoke_command(
     action: Option<&str>,
     surface: Option<&str>,
     plugin_id: Option<&str>,
     text: &str,
     params: &[(String, String)],
-    window: bool,
     data_only: bool,
 ) -> Result<IpcCommand, String> {
     Ok(IpcCommand::Invoke {
         target: invoke_target(action, surface, plugin_id, text, params)?,
-        window,
         data_only,
     })
 }

@@ -70,9 +70,6 @@ impl RuntimePort for RuntimeAdapter {
     async fn invoke(&self, request: ActionRequest) -> flick_domain::InvokeOutcome {
         self.runtime.invoke(request).await
     }
-    async fn invoke_data_only(&self, request: ActionRequest) -> flick_domain::InvokeOutcome {
-        self.runtime.invoke_data_only(request).await
-    }
     async fn cancel(&self, invocation_id: InvocationId) -> bool {
         self.runtime.cancel(invocation_id).await
     }
@@ -303,7 +300,7 @@ pub struct DaemonIpcDispatcher {
     pub portal: Option<Arc<PortalShortcutAdapter>>,
     /// 快捷键绑定服务；`None` 表示未启用。
     pub hotkeys: Option<Arc<HotkeyService>>,
-    /// 把 UI 事件投递给界面（CLI 的 `--window` 需要它唤起面板）。
+    /// 把 UI 事件投递给界面（CLI 完整调用时用它唤起面板并投递打开的表面）。
     pub host_event_tx: mpsc::UnboundedSender<HostToUi>,
     /// 快捷键持久化存储。
     pub hotkey_store: Option<Arc<HotkeyStore>>,
@@ -650,28 +647,20 @@ impl DaemonIpcDispatcher {
     /// 唤出来（没有就新建），再把 `SurfaceOpened` 投递给外壳，于是纯命令行
     /// 也能看到插件窗口。
     ///
-    /// `data_only` 为 `true`（且未要求窗口）时走
-    /// [`InvocationService::invoke_data_only`]：动作要开的 Surface 不建会话，
-    /// `ActionOutcome::OpenSurface` 的 `params` 原样随响应返回，供脚本取数。
-    async fn invoke_cli(
-        &self,
-        target: InvocationTarget,
-        window: bool,
-        data_only: bool,
-    ) -> IpcResult {
+    /// `data_only` 为 `true` 时不投递 UI：动作要开的 Surface 照样建会话，
+    /// 响应里带着 `session_id`/`plugin_id`/`surface_id` 与动作数据，只是窗口
+    /// 不会出现在屏幕上，供脚本取数。
+    async fn invoke_cli(&self, target: InvocationTarget, data_only: bool) -> IpcResult {
         let request = InvocationRequest {
             invocation_id: InvocationId::new(),
             target,
             source: InvocationSource::Cli,
             deadline: Deadline::from_secs(30),
         };
-        // `--window` 要的是窗口，数据顺带回传；只有明确只要数据时才跳过建窗。
-        let result = if data_only && !window {
-            self.invocation.invoke_data_only(request).await
-        } else {
-            self.invocation.invoke(request).await
-        };
-        if window {
+        // 一律走完整调用：动作要开窗口时运行时会建会话，`data_only` 只是决定
+        // 要不要把窗口投递给外壳，会话标识照样随结果返回。
+        let result = self.invocation.invoke(request).await;
+        if !data_only {
             if let InvocationResult::SurfaceOpened(open) = &result {
                 let _ = self.host_event_tx.send(HostToUi::ShowSearchPanel {
                     activation_token: None,
