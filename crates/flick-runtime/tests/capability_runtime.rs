@@ -93,7 +93,6 @@ fn descriptor(id: &str, major: u32, plugin_callable: bool) -> CapabilityDescript
         title: "Echo".into(),
         description: "echo text".into(),
         input_schema: InputSchema::default(),
-        output_schema: InputSchema::default(),
         plugin_callable,
     }
 }

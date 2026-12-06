@@ -81,8 +81,6 @@ pub struct CapabilityDescriptor {
     pub description: String,
     /// 输入结构；宿主据此校验。
     pub input_schema: InputSchema,
-    /// 输出结构（v1 仅文档用途）。
-    pub output_schema: InputSchema,
     /// 是否允许其它插件调用；false 表示只给宿主或自身使用。
     pub plugin_callable: bool,
 }
