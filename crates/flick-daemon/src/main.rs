@@ -280,15 +280,18 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                     Arc::clone(&usage),
                 ));
 
-                // 观察型 sink：每次面板唤出 / 调用完成都刷新「最近使用」一行。
+                // 观察型 sink：每次面板唤出 / 调用完成都刷新「最近使用」一行；
+                // 最外层把动作结果里的 `Notice` 转成桌面通知。
                 let sink: Arc<dyn flick_application::HostEventSink> =
-                    Arc::new(bootstrap::RecentRefreshingSink::new(
-                        Arc::new(bootstrap::ChannelEventSink {
-                            tx: host_event_tx.clone(),
-                        }),
-                        Arc::clone(&home_service),
-                        host_event_tx.clone(),
-                    ));
+                    Arc::new(bootstrap::NotifyingSink::new(Arc::new(
+                        bootstrap::RecentRefreshingSink::new(
+                            Arc::new(bootstrap::ChannelEventSink {
+                                tx: host_event_tx.clone(),
+                            }),
+                            Arc::clone(&home_service),
+                            host_event_tx.clone(),
+                        ),
+                    )));
 
                 let coordinator = Arc::new(ApplicationCoordinator::new_with_usage(
                     Arc::clone(&runtime_port),
@@ -368,7 +371,8 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                     tokio::spawn(async move {
                                         let event =
                                             service.invoke_action(invocation_id, action_id, input).await;
-                                        let _ = tx.send(event);
+                                        // 主页条目也可能返回 `Notice`：交给统一出口发系统通知。
+                                        crate::bootstrap::send_host_event(&tx, event);
                                     });
                                 }
                                 // 设置写入统一走 `HomeService`：它与主页快照共用
@@ -469,6 +473,10 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                         )
                                         .await;
                                     });
+                                }
+                                // 插件在 Surface 运行期请求的通知：统一走系统通知。
+                                Some(UiToHost::Notice { message }) => {
+                                    crate::bootstrap::notify_message(&message);
                                 }
                                 Some(command) => ui_coordinator.handle_ui(command).await,
                                 None => break,

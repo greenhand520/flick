@@ -378,6 +378,9 @@ impl ApplicationCoordinator {
             // 主题持久化由宿主外壳在投递到协调器之前拦截；协调器不关心主题。
             UiToHost::SetTheme { .. } => {}
 
+            // 桌面通知由守护进程的 ui_worker 直接转交系统通知服务。
+            UiToHost::Notice { .. } => {}
+
             // 主页消息由守护进程的 ui_worker 直接处理，协调器不需要参与；
             // 这里显式列出来保持 match 穷尽。
             UiToHost::HomeRequest { .. }

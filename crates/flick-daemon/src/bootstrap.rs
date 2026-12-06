@@ -189,6 +189,62 @@ impl RecentRefreshingSink {
     }
 }
 
+/// 把一条宿主事件里的 `ActionOutcome::Notice` 转成桌面通知，其它事件不动。
+///
+/// 通知是宿主的副作用，不该由外壳渲染：面板、主页、独立窗口都只显示
+/// 内容，`Notice` 一律走系统通知中心。
+pub fn notify_outcome(event: &HostToUi) {
+    let HostToUi::InvocationCompleted {
+        outcome: ActionOutcome::Notice { message },
+        ..
+    } = event
+    else {
+        return;
+    };
+    notify_message(message);
+}
+
+/// 直接发一条系统通知（调用方已确认这是给人看的提示）。
+///
+/// D-Bus 调用是阻塞的，离开异步执行器；失败只记日志。
+pub fn notify_message(message: &str) {
+    let message = message.to_string();
+    tokio::task::spawn_blocking(move || {
+        flick_adapters_linux::notification::notify(&message);
+    });
+}
+
+/// 向外壳投递一条事件，顺带处理 `Notice` 通知。
+///
+/// 动作结果有三条投递路径（协调器 sink、[`DaemonIpcDispatcher::invoke_cli`]、
+/// 主页 `InvokeAction`），后两条直接写通道，所以通知也在这里统一做。
+pub fn send_host_event(tx: &mpsc::UnboundedSender<HostToUi>, event: HostToUi) {
+    notify_outcome(&event);
+    let _ = tx.send(event);
+}
+
+/// 在任意 sink 外套一层：投递前把 `Notice` 转成系统通知。
+///
+/// 协调器通过 [`HostEventSink`] 发事件，`send_host_event` 管不到它。
+pub struct NotifyingSink {
+    /// 真正的下游 sink。
+    inner: Arc<dyn HostEventSink>,
+}
+
+impl NotifyingSink {
+    /// 构造。
+    pub fn new(inner: Arc<dyn HostEventSink>) -> Self {
+        Self { inner }
+    }
+}
+
+impl HostEventSink for NotifyingSink {
+    fn send(&self, event: HostToUi) {
+        notify_outcome(&event);
+        self.inner.send(event);
+    }
+}
+
 impl HostEventSink for RecentRefreshingSink {
     fn send(&self, event: HostToUi) {
         // 面板唤出必须强制重发：窗口每次都是新建的，不能依赖 `last` 去重。
@@ -660,6 +716,10 @@ impl DaemonIpcDispatcher {
         // 一律走完整调用：动作要开窗口时运行时会建会话，`data_only` 只是决定
         // 要不要把窗口投递给外壳，会话标识照样随结果返回。
         let result = self.invocation.invoke(request).await;
+        // CLI 结果直接走 IPC 响应，不经过 sink，通知在这里补。
+        if let InvocationResult::Completed(ActionOutcome::Notice { message }) = &result {
+            notify_message(message);
+        }
         if !data_only {
             if let InvocationResult::SurfaceOpened(open) = &result {
                 let _ = self.host_event_tx.send(HostToUi::ShowSearchPanel {

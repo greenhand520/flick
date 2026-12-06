@@ -847,6 +847,7 @@ impl Render for PanelView {
                         let host_tx_close = self.host_tx.clone();
                         let host_tx_nav = self.host_tx.clone();
                         let host_tx_back = self.host_tx.clone();
+                        let host_tx_notice = self.host_tx.clone();
                         // 内嵌形态的位置/尺寸都写进 `AppState`：位置把卡片放到
                         // 插件要求的左上角（拖动偏移仍单独累加），尺寸由
                         // `desired_size_within` 读取；任一变化都触发重排。
@@ -888,6 +889,15 @@ impl Render for PanelView {
                                 }
                             }),
                             resize,
+                            notice: Rc::new(move |cx, message| {
+                                // 插件可能在 `render` 内弹提示，此时面板实体与窗口都在
+                                // 借用中；推迟到本轮 effect 再投递，避免重入。
+                                let tx = host_tx_notice.clone();
+                                let message = message.to_string();
+                                cx.defer(move |_cx| {
+                                    let _ = tx.send(UiToHost::Notice { message });
+                                });
+                            }),
                         };
                         let theme_snapshot =
                             flick_domain::theme::ThemeSnapshot::builtin(self.app_state.theme.mode);
@@ -1039,7 +1049,27 @@ impl Render for PanelView {
                             )
                             .child(div().child(Label::new(label))),
                     );
-                } else if let Some(outcome) = &self.app_state.panel.last_outcome {
+                } else if let Some(text) = self
+                    .app_state
+                    .panel
+                    .last_outcome
+                    .as_ref()
+                    .and_then(|outcome| match outcome {
+                        ActionOutcome::Data(value) => Some(format!("Result: {value}")),
+                        // 通知由宿主发系统通知，面板里不再占一行。
+                        ActionOutcome::Notice { .. } => None,
+                        ActionOutcome::Error(error) => Some(format!("Error: {error}")),
+                        ActionOutcome::Text(text) => Some(text.clone()),
+                        ActionOutcome::Url(url) => Some(url.clone()),
+                        ActionOutcome::File(file) => Some(file.display_name.clone()),
+                        ActionOutcome::OpenSurface { .. } => {
+                            unreachable!("OpenSurface 已由 opened_surface 分支处理")
+                        }
+                        ActionOutcome::NeedsInput { placeholder, .. } => {
+                            Some(format!("需要输入：{placeholder}"))
+                        }
+                    })
+                {
                     let row = div()
                         .w_full()
                         .px_3()
@@ -1047,20 +1077,6 @@ impl Render for PanelView {
                         .rounded(px(self.metrics.radius_row))
                         .bg(col(ui.surface))
                         .text_color(col(ui.text_muted));
-                    let text = match outcome {
-                        ActionOutcome::Data(value) => format!("Result: {value}"),
-                        ActionOutcome::Notice { message } => format!("Notice: {message}"),
-                        ActionOutcome::Error(error) => format!("Error: {error}"),
-                        ActionOutcome::Text(text) => text.clone(),
-                        ActionOutcome::Url(url) => url.clone(),
-                        ActionOutcome::File(file) => file.display_name.clone(),
-                        ActionOutcome::OpenSurface { .. } => {
-                            unreachable!("OpenSurface 已由 opened_surface 分支处理")
-                        }
-                        ActionOutcome::NeedsInput { placeholder, .. } => {
-                            format!("需要输入：{placeholder}")
-                        }
-                    };
                     results = results.child(row.child(Label::new(text)));
                 }
 

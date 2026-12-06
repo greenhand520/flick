@@ -177,6 +177,9 @@ fn ui_to_host_round_trips() {
         UiToHost::ImportTheme {
             path: "/tmp/x.flick_theme".into(),
         },
+        UiToHost::Notice {
+            message: "已复制".into(),
+        },
     ];
     for msg in messages {
         let json = serde_json::to_string(&msg).unwrap();

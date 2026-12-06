@@ -5,6 +5,7 @@ pub mod diagnostics;
 pub mod flick_icon;
 pub mod gpu;
 pub mod host_info;
+pub mod notification;
 pub mod portal;
 pub mod portal_client;
 pub mod portal_identity;

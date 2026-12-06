@@ -259,6 +259,7 @@ impl DetachedSurfaceView {
                     let surface_tx_close = surface_tx.clone();
                     let surface_tx_nav = surface_tx.clone();
                     let surface_tx_back = surface_tx.clone();
+                    let surface_tx_notice = surface_tx.clone();
                     // 独立窗口的尺寸请求直接改窗口大小；夹取交给 gpui 的平台层，
                     // 这里只做「不为负、不小于 200」的兜底。
                     let resize_handle = window.window_handle();
@@ -315,6 +316,15 @@ impl DetachedSurfaceView {
                                         gpui_kit::px(size.height),
                                     ));
                                 });
+                            });
+                        }),
+                        notice: Rc::new(move |cx, message| {
+                            // 插件只要发通知，真正的投递方是守护进程；这里只把文本
+                            // 转成命令，同样推迟到本轮 effect，避免借用窗口时重入。
+                            let tx = surface_tx_notice.clone();
+                            let message = message.to_string();
+                            cx.defer(move |_cx| {
+                                let _ = tx.send(UiToHost::Notice { message });
                             });
                         }),
                     };

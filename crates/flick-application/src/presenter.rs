@@ -772,7 +772,11 @@ impl PanelState {
         self.surface_session = None;
         self.surface_search = false;
 
-        self.last_outcome = Some(outcome);
+        // `Notice` 由守护进程转成系统通知，面板不显示；若留在 `last_outcome`，
+        // 布局会按「有结果」预留一行高度却渲染不出内容。
+        if !matches!(outcome, ActionOutcome::Notice { .. }) {
+            self.last_outcome = Some(outcome);
+        }
         vec![]
     }
 

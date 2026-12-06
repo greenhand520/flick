@@ -1410,9 +1410,8 @@ fn execution_route_items(
         }
         ActionOutcome::Data(value) => push(value.clone(), value.to_string(), 0),
         ActionOutcome::Text(text) => push(serde_json::Value::String(text.clone()), text, 0),
-        ActionOutcome::Notice { message } => {
-            push(serde_json::Value::String(message.clone()), message, 0)
-        }
+        // 通知改由宿主发系统通知，不再在搜索结果里占一行。
+        ActionOutcome::Notice { .. } => {}
         ActionOutcome::Url(url) => push(serde_json::Value::String(url.clone()), url, 0),
         ActionOutcome::File(file) => push(
             serde_json::to_value(file).unwrap_or_default(),

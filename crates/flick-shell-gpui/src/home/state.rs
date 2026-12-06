@@ -250,7 +250,8 @@ pub(crate) enum HomeEffect {
 /// 把动作结果转成主页上的一行提示；无需提示的结果返回 `None`。
 pub(crate) fn outcome_notice(outcome: &ActionOutcome) -> Option<String> {
     match outcome {
-        ActionOutcome::Notice { message } => Some(message.clone()),
+        // 通知由守护进程转成系统通知，主页不再显示。
+        ActionOutcome::Notice { .. } => None,
         ActionOutcome::Text(text) => Some(text.clone()),
         ActionOutcome::Url(url) => Some(format!("已打开 {url}")),
         ActionOutcome::File(file) => Some(format!("已处理 {}", file.display_name)),

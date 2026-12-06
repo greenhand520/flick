@@ -311,6 +311,14 @@ pub enum UiToHost {
         /// `true` = 释放全部全局绑定；`false` = 按当前配置重新绑定。
         suspended: bool,
     },
+    /// 插件在 Surface 运行期请求发一条桌面通知。
+    ///
+    /// 由守护进程转成 `org.freedesktop.Notifications` 的 `Notify`；外壳自己
+    /// 不画通知条。
+    Notice {
+        /// 通知正文。
+        message: String,
+    },
 }
 
 // ─── Host → UI 消息 ──────────────────────────────────────────────────────

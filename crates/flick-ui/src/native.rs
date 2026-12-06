@@ -54,7 +54,7 @@ pub struct NativeSurfaceHost {
     ///
     /// `plugin_id` 为目标 Surface 所属插件 id（必填），宿主按
     /// `(plugin_id, surface_id)` 精确解析。
-    pub navigate: Rc<dyn Fn(&mut App, &str, &str, std::collections::BTreeMap<String, String>)>,
+    pub navigate: Rc<dyn Fn(&mut App, &str, &str, BTreeMap<String, String>)>,
     /// 返回上一级。
     pub back: Rc<dyn Fn(&mut App)>,
     /// 按自身内容请求窗口位置与尺寸：`(cx, 位置, 尺寸)`，单位逻辑像素。
@@ -83,6 +83,13 @@ pub struct NativeSurfaceHost {
     // double_lease_panic("update", …)（gpui-pre-0.3.14/src/app/entity_map.rs:192、:311-312，
     // 消息 cannot update {type} while it is already being updated）。那是 panic，不是静默失败。
     pub resize: Rc<dyn Fn(&mut App, Option<(f32, f32)>, Option<(f32, f32)>)>,
+    /// 发一条桌面通知：`(cx, 正文)`。
+    ///
+    /// 宿主转交桌面通知服务（`org.freedesktop.Notifications`），不走面板内
+    /// 提示条。通知中心不可用时只记日志，调用方无需处理失败。可在任何时机
+    /// 调用（创建期、事件回调、`render` 中由用户交互触发），宿主内部会推迟到
+    /// 本轮 effect 再投递，避免在借用窗口/实体时重入。
+    pub notice: Rc<dyn Fn(&mut App, &str)>,
 }
 
 /// 创建结果：视图实体与可选的搜索/主题回调。
