@@ -319,15 +319,12 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                 self.coordinator.toggle_search_panel();
                 IpcResult::Ok(serde_json::json!({ "toggled": true }))
             }
-            IpcCommand::Invoke {
-                target,
-                window,
-                data_only,
-            } => self.invoke_cli(target, window, data_only).await,
+            IpcCommand::Invoke { target, data_only } => {
+                self.invoke_cli(target, data_only).await
+            }
             IpcCommand::Trigger {
                 action_id,
                 text,
-                window,
                 data_only,
             } => {
                 let action_id = match ActionId::new(&action_id) {
@@ -340,11 +337,7 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                     }
                 };
                 self.invoke_cli(
-                    InvocationTarget::action_with_input(
-                        action_id,
-                        ActionInput::plain_text(&text),
-                    ),
-                    window,
+                    InvocationTarget::action_with_input(action_id, ActionInput::plain_text(&text)),
                     data_only,
                 )
                 .await
@@ -653,9 +646,9 @@ impl DaemonIpcDispatcher {
     }
     /// 以 CLI 来源执行一次统一调用，并把结果映射为 IPC 结果。
     ///
-    /// `window` 为 `true` 且目标打开了 Surface 时，先把面板窗口唤出来
-    /// （没有就新建），再把 `SurfaceOpened` 投递给外壳，于是纯命令行也能
-    /// 看到插件窗口。为 `false` 时只回传结果，不动 UI。
+    /// 完整调用（`data_only = false`）且目标打开了 Surface 时，先把面板窗口
+    /// 唤出来（没有就新建），再把 `SurfaceOpened` 投递给外壳，于是纯命令行
+    /// 也能看到插件窗口。
     ///
     /// `data_only` 为 `true`（且未要求窗口）时走
     /// [`InvocationService::invoke_data_only`]：动作要开的 Surface 不建会话，
@@ -1058,6 +1051,7 @@ fn ipc_result_from_invocation(result: InvocationResult) -> IpcResult {
         InvocationResult::SurfaceOpened(open) => IpcResult::Ok(serde_json::json!({
             "surface_id": open.surface_id,
             "session_id": open.session_id,
+            "plugin_id": open.plugin_id,
             // `params` 就是动作开窗口时携带的数据（`ActionOutcome::OpenSurface` 的
             // 参数），命令行调试时可直接读它，无需再看窗口。
             "params": open.params,

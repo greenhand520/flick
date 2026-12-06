@@ -41,15 +41,10 @@ pub enum IpcCommand {
     Trigger {
         action_id: String,
         text: String,
-        /// 动作打开 Surface 时是否把窗口显示出来。
+        /// 只取动作产出的数据，不弹窗口。
         ///
-        /// 缺省为 `false`，旧客户端不带该字段时行为不变。
-        #[serde(default)]
-        window: bool,
-        /// 只取动作产出的数据，不打开窗口。
-        ///
-        /// 与 `window` 同时为 `true` 时以 `window` 为准（窗口照开，
-        /// 数据随响应返回），即「数据 + 窗口」。
+        /// 缺省为 `false`：完整调用——执行动作，动作要开窗口时把窗口显示出来，
+        /// 响应同时携带动作返回值与会话信息。
         #[serde(default)]
         data_only: bool,
     },
@@ -60,19 +55,15 @@ pub enum IpcCommand {
     Invoke {
         /// 调用目标：Action（含输入与声明字段）或 Surface（含参数）。
         target: flick_domain::InvocationTarget,
-        /// 目标打开 Surface 时是否把窗口显示出来。
+        /// 只取动作产出的数据，不弹窗口。
         ///
-        /// 缺省为 `false`：调用只回传结果，不动 UI（脚本/自动化取数据）。
-        /// 为 `true` 时守护进程先唤起面板，再把打开的 Surface 投递过去，
-        /// 因此 `flick invoke --action ... --window` 能纯命令行调试插件窗口。
-        /// 旧客户端不带该字段时按 `false` 处理，协议版本无需变化。
-        #[serde(default)]
-        window: bool,
-        /// 只取动作产出的数据，不打开窗口。
+        /// 缺省为 `false`：完整调用——执行动作；动作返回
+        /// `ActionOutcome::OpenSurface` 时守护进程先唤起面板，再把打开的窗口
+        /// 投递过去，响应同时携带动作返回值与 `session_id`/`plugin_id`/
+        /// `surface_id`。因此 `flick invoke --action ...` 就能纯命令行调试插件窗口。
         ///
-        /// 动作返回 `ActionOutcome::OpenSurface` 时原样回传
-        /// （`surface_id` 与 `params`），但不创建 Surface 会话、不渲染。
-        /// 与 `window` 同时为 `true` 时以 `window` 为准。
+        /// 为 `true` 时仍会创建 Surface 会话（拿到会话标识），但不投递 UI、
+        /// 不弹窗口，响应只回数据与会话信息。旧客户端不带该字段时按完整调用处理。
         #[serde(default)]
         data_only: bool,
     },

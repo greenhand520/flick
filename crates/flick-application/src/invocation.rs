@@ -44,21 +44,16 @@ impl InvocationService {
     ///
     /// Action 目标翻译成 `ActionRequest` 交给 `RuntimePort::invoke`；
     /// Surface 目标交给 `RuntimePort::open_surface` 打开会话。
-    pub async fn invoke(&self, request: InvocationRequest) -> InvocationResult {
-        self.dispatch(request, false).await
-    }
-
-    /// 执行一次调用，但只取动作产出的数据。
     ///
-    /// `InvocationTarget::Action` 且动作返回 `ActionOutcome::OpenSurface` 时，
-    /// 结果保持 `Completed(OpenSurface { surface_id, params })`：`params` 就是
-    /// 本该送进窗口的数据，调用方（如 CLI）可直接读取而无需打开窗口。
-    /// Surface 目标不受影响，仍会打开窗口——目标是 Surface 就是明确要窗口。
-    pub async fn invoke_data_only(&self, request: InvocationRequest) -> InvocationResult {
-        self.dispatch(request, true).await
+    /// 动作返回 `ActionOutcome::OpenSurface` 时，运行时已建好会话，结果以
+    /// `InvocationResult::SurfaceOpened` 返回（含 `session_id`/`plugin_id`/
+    /// `surface_id` 与 `params`）。是否把窗口投递给外壳由调用方决定，
+    /// CLI 的 `--data-only` 就是「拿到全部信息但不投递 UI」。
+    pub async fn invoke(&self, request: InvocationRequest) -> InvocationResult {
+        self.dispatch(request).await
     }
 
-    async fn dispatch(&self, request: InvocationRequest, data_only: bool) -> InvocationResult {
+    async fn dispatch(&self, request: InvocationRequest) -> InvocationResult {
         match &request.target {
             InvocationTarget::Action { action_id, input } => {
                 let action_request = ActionRequest {
@@ -68,11 +63,7 @@ impl InvocationService {
                     source: action_source_for(&request.source),
                     deadline: request.deadline,
                 };
-                let outcome = if data_only {
-                    self.runtime.invoke_data_only(action_request).await
-                } else {
-                    self.runtime.invoke(action_request).await
-                };
+                let outcome = self.runtime.invoke(action_request).await;
                 match outcome {
                     // 动作请求打开 Surface：运行时已渲染完成，直接透传。
                     flick_domain::InvokeOutcome::SurfaceOpened(open) => {
@@ -126,8 +117,6 @@ mod tests {
         requests: Mutex<Vec<ActionRequest>>,
         /// 预置的 Surface 打开结果。
         surface: Mutex<Option<Result<flick_domain::SurfaceOpen, String>>>,
-        /// 记录走「只取数据」路径的次数。
-        data_only_calls: Mutex<usize>,
     }
 
     impl FakeRuntime {
@@ -135,7 +124,6 @@ mod tests {
             Self {
                 requests: Mutex::new(Vec::new()),
                 surface: Mutex::new(None),
-                data_only_calls: Mutex::new(0),
             }
         }
     }
@@ -146,7 +134,6 @@ mod tests {
             Self {
                 requests: Mutex::new(Vec::new()),
                 surface: Mutex::new(Some(open)),
-                data_only_calls: Mutex::new(0),
             }
         }
     }
@@ -159,21 +146,13 @@ mod tests {
 
         async fn invoke(&self, request: ActionRequest) -> flick_domain::InvokeOutcome {
             self.requests.lock().unwrap().push(request);
+            // 真实运行时会把 `ActionOutcome::OpenSurface` 变成会话并回
+            // `SurfaceOpened`；预置了 Surface 的替身照此模拟。
+            if let Some(Ok(open)) = self.surface.lock().unwrap().take() {
+                return flick_domain::InvokeOutcome::SurfaceOpened(open);
+            }
             flick_domain::InvokeOutcome::Completed(ActionOutcome::Notice {
                 message: "done".to_string(),
-            })
-        }
-
-        /// 真实运行时会把 `OpenSurface` 转成会话；这里只回传动作结果，
-        /// 用于验证「只取数据」路径不经过 `open_surface`。
-        async fn invoke_data_only(&self, request: ActionRequest) -> flick_domain::InvokeOutcome {
-            *self.data_only_calls.lock().unwrap() += 1;
-            self.requests.lock().unwrap().push(request);
-            flick_domain::InvokeOutcome::Completed(ActionOutcome::OpenSurface {
-                surface_id: "emoji".to_string(),
-                params: [("query".to_string(), "smile".to_string())]
-                    .into_iter()
-                    .collect(),
             })
         }
 
@@ -234,23 +213,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn data_only_returns_surface_params_without_opening() {
-        let runtime = Arc::new(FakeRuntime::new());
+    async fn surface_open_carries_session_and_plugin() {
+        let open = flick_domain::SurfaceOpen {
+            surface_id: "emoji".to_string(),
+            session_id: SurfaceSessionId::new(),
+            needs_search: false,
+            plugin_id: Some("flick.builtin.symbol".to_string()),
+            params: [("query".to_string(), "smile".to_string())]
+                .into_iter()
+                .collect(),
+            from_plugin_id: None,
+            from_surface_id: None,
+            search_placeholder: None,
+            geometry: None,
+        };
+        let expected_session = open.session_id;
+        let runtime = Arc::new(FakeRuntime::with_surface(Ok(open)));
         let service = InvocationService::new(runtime.clone());
-        let result = service
-            .invoke_data_only(action_request(InvocationSource::Cli))
-            .await;
 
+        // 动作开窗口：运行时建好会话后结果里就带着 session/plugin/surface。
+        let result = service.invoke(action_request(InvocationSource::Cli)).await;
         match result {
-            InvocationResult::Completed(ActionOutcome::OpenSurface { surface_id, params }) => {
-                assert_eq!(surface_id, "emoji");
-                assert_eq!(params.get("query").map(String::as_str), Some("smile"));
+            InvocationResult::SurfaceOpened(open) => {
+                assert_eq!(open.surface_id, "emoji");
+                assert_eq!(open.session_id, expected_session);
+                assert_eq!(open.plugin_id.as_deref(), Some("flick.builtin.symbol"));
+                assert_eq!(open.params.get("query").map(String::as_str), Some("smile"));
             }
-            other => panic!("expected Completed(OpenSurface), got {other:?}"),
+            other => panic!("expected SurfaceOpened, got {other:?}"),
         }
-        // 走的是不建会话的路径：`open_surface` 未被消费（预置结果仍在）。
-        assert_eq!(*runtime.data_only_calls.lock().unwrap(), 1);
-        assert!(runtime.surface.lock().unwrap().is_none());
     }
 
     #[tokio::test]

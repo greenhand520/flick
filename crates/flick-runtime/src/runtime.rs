@@ -841,15 +841,6 @@ impl ActionRuntime {
         flick_domain::InvokeOutcome::Completed(outcome)
     }
 
-    /// 只取动作结果，不打开窗口。
-    ///
-    /// 与 [`Self::invoke`] 的区别：动作返回 `ActionOutcome::OpenSurface` 时
-    /// 原样回传（含 `surface_id` 与 `params`），不创建 Surface 会话、不渲染。
-    /// 命令行/脚本要用动作产出的数据（`params`）而不要窗口时走这条路。
-    pub async fn invoke_data_only(&self, request: ActionRequest) -> flick_domain::InvokeOutcome {
-        flick_domain::InvokeOutcome::Completed(self.core().invoke(request, None).await)
-    }
-
     /// 解析并执行一次能力调用（Phase 5）。
     ///
     /// 门禁顺序：能力存在 → 主版本兼容 → `plugin_callable` → 调用方已声明依赖
