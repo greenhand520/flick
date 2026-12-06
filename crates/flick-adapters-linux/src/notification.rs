@@ -8,9 +8,6 @@ use std::collections::HashMap;
 
 use zbus::zvariant::Value;
 
-/// 通知里显示的应用名。
-const APP_NAME: &str = "Flick";
-
 /// 自动消失时间（毫秒）。
 const EXPIRE_TIMEOUT_MS: i32 = 5000;
 
@@ -20,7 +17,7 @@ const EXPIRE_TIMEOUT_MS: i32 = 5000;
 /// [`flick_domain::APP_ID`]——`portal_identity::ensure_icons` 会把同名的 PNG
 /// 装进 `hicolor`，通知服务按图标名就能取到。
 pub fn notify(body: &str) -> bool {
-    match send(APP_NAME, body) {
+    match send(flick_domain::APP_NAME, body) {
         Ok(()) => true,
         Err(error) => {
             tracing::warn!(%error, %body, "failed to post desktop notification");
@@ -39,7 +36,7 @@ fn send(summary: &str, body: &str) -> zbus::Result<()> {
         Some("org.freedesktop.Notifications"),
         "Notify",
         &(
-            APP_NAME,
+            flick_domain::APP_NAME,
             0u32,
             flick_domain::APP_ID,
             summary,

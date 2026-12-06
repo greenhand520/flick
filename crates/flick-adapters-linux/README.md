@@ -38,7 +38,7 @@ Flick 的 Linux 平台适配器 crate：封装 xdg-desktop-portal 的 GlobalShor
 
 | 项 | 值 / 说明 | 出处 |
 | --- | --- | --- |
-| 默认应用 ID | `io.github.greenhand520.Flick`（来自 `flick_domain::APP_ID`） | [portal_identity.rs:26](src/portal_identity.rs#L26)、`flick-domain/src/lib.rs:24` |
+| 默认应用 ID | `io.github.flick`（来自 `flick_domain::APP_ID`） | [portal_identity.rs:26](src/portal_identity.rs#L26)、`flick-domain/src/lib.rs:24` |
 | 图标尺寸 | `[16, 22, 24, 32, 48, 64, 96, 128, 256, 512]` | [portal_identity.rs:44](src/portal_identity.rs#L44) |
 | 搜索快捷键 ID | `show-search` | [session.rs:78](src/session.rs#L78) |
 | 默认触发键 | `Super+Space` | [session.rs:86](src/session.rs#L86) |

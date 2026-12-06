@@ -14,7 +14,7 @@ Flick 运行时的核心领域类型 crate：定义 UI、CLI、Runtime、IPC 与
 | `tokio-util` | `ActionContext::cancellation` 的 `CancellationToken` |
 | `tokio` / `rmp-serde`（dev） | 异步测试与 MessagePack 往返测试 |
 
-依赖声明见 [Cargo.toml:6](Cargo.toml#L6)。crate 常量 `APP_ID = "io.github.greenhand520.Flick"`（[lib.rs:24](src/lib.rs#L24)）同时用作 portal app id、`.desktop` 文件名与 GPUI 窗口 `app_id`，三者必须一致。
+依赖声明见 [Cargo.toml:6](Cargo.toml#L6)。crate 常量 `APP_ID = "io.github.flick"`（[lib.rs:24](src/lib.rs#L24)）同时用作 portal app id、`.desktop` 文件名与 GPUI 窗口 `app_id`，三者必须一致。
 
 ## 为什么设计这个 crate
 

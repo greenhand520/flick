@@ -19,18 +19,14 @@ use std::{
 
 use crate::session::ShortcutError;
 use ashpd::AppID;
-
-
-/// 固定的 app id；必须与写出的 `<app_id>.desktop` 文件名一致。
-/// 直接使用代码常量（与 `flick_domain::APP_ID` 同源），不读取环境变量。
-pub const DEFAULT_APP_ID: &str = flick_domain::APP_ID;
+use flick_domain::APP_ID;
 
 /// 返回固定的 app id（直接使用 [`flick_domain::APP_ID`]，不读取环境变量）。
 ///
 /// 它同时决定写出的 `<app_id>.desktop` 文件名与图标名，三者必须一致，
 /// 否则 GIO 解析不到入口、通知与任务栏也取不到图标。
 pub fn resolve_app_id() -> String {
-    DEFAULT_APP_ID.to_owned()
+    APP_ID.to_owned()
 }
 
 fn data_home() -> PathBuf {
@@ -219,8 +215,8 @@ mod tests {
 
     #[test]
     fn default_app_id_is_reverse_dns() {
-        assert!(DEFAULT_APP_ID.contains('.'));
-        assert!(AppID::from_str(DEFAULT_APP_ID).is_ok());
+        assert!(APP_ID.contains('.'));
+        assert!(AppID::from_str(APP_ID).is_ok());
     }
 
     #[test]
@@ -239,7 +235,7 @@ mod tests {
         let base = env::temp_dir().join(format!("flick-icon-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
 
-        let paths = ensure_icons_into(&base, "io.github.flick.Flick").expect("Icon generation should succeed.");
+        let paths = ensure_icons_into(&base, "io.github.flick").expect("Icon generation should succeed.");
         assert_eq!(paths.len(), ICON_SIZES.len());
 
         const PNG_SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
@@ -251,7 +247,7 @@ mod tests {
                     .join("icons/hicolor")
                     .join(format!("{size}x{size}"))
                     .join("apps")
-                    .join("io.github.flick.Flick.png")
+                    .join("io.github.flick.png")
             );
             let bytes = fs::read(path).expect("Read PNG");
             assert!(bytes.len() > 8);
