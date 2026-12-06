@@ -16,7 +16,7 @@ const EXPIRE_TIMEOUT_MS: i32 = 5000;
 
 /// 发一条桌面通知，返回是否递交成功。
 ///
-/// 标题固定为 [`APP_NAME`]，正文即动作给的提示；图标沿用
+/// 标题固定为 [`flick_domain::APP_NAME`]，正文即动作给的提示；图标沿用
 /// [`flick_domain::APP_ID`]——`portal_identity::ensure_icons` 会把同名的 PNG
 /// 装进 `hicolor`，通知服务按图标名就能取到。
 pub fn notify(body: &str) -> bool {

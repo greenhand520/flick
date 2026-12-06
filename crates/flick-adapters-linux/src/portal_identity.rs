@@ -17,15 +17,18 @@ use std::{
     str::FromStr,
 };
 
+use crate::session::ShortcutError;
 use ashpd::AppID;
 
-use crate::session::ShortcutError;
 
 /// 固定的 app id；必须与写出的 `<app_id>.desktop` 文件名一致。
 /// 直接使用代码常量（与 `flick_domain::APP_ID` 同源），不读取环境变量。
 pub const DEFAULT_APP_ID: &str = flick_domain::APP_ID;
 
-/// 返回固定的 app id（直接使用代码中的 [`DEFAULT_APP_ID`]，不读取环境变量）。
+/// 返回固定的 app id（直接使用 [`flick_domain::APP_ID`]，不读取环境变量）。
+///
+/// 它同时决定写出的 `<app_id>.desktop` 文件名与图标名，三者必须一致，
+/// 否则 GIO 解析不到入口、通知与任务栏也取不到图标。
 pub fn resolve_app_id() -> String {
     DEFAULT_APP_ID.to_owned()
 }
@@ -46,9 +49,27 @@ pub const ICON_SIZES: &[u32] = &[16, 22, 24, 32, 48, 64, 96, 128, 256, 512];
 /// 把内置 SVG 光栅化为多尺寸 PNG，写入
 /// `$XDG_DATA_HOME/icons/hicolor/<N>x<N>/apps/<app_id>.png`。
 ///
+/// 写完会删除失效的 `icon-theme.cache`：GTK 只在缓存比主题目录新时才重扫
+/// 目录，而新增的 PNG 落在已存在的子目录里，不会更新 `hicolor/` 自身的
+/// mtime，于是新图标名会被旧缓存挡住（详见 [`invalidate_icon_cache`]）。
+///
 /// 返回写出的文件路径列表；任一尺寸失败即返回错误（由调用方告警后继续）。
 pub fn ensure_icons(app_id: &str) -> io::Result<Vec<PathBuf>> {
     ensure_icons_into(&data_home(), app_id)
+}
+
+/// 删掉 `icons/hicolor/icon-theme.cache`，让 GTK 下次扫描目录时重建。
+///
+/// 缓存存在时 GTK 直接按缓存里的图标名索引，不会发现新写进去的 PNG；缓存
+/// 又只在 `hicolor/` 目录本身被修改时才被认为过期。我们的写入发生在
+/// `<N>x<N>/apps/` 子目录里，所以必须显式作废。
+fn invalidate_icon_cache(data_home: &Path) -> io::Result<()> {
+    let cache = data_home.join("icons").join("hicolor").join("icon-theme.cache");
+    match fs::remove_file(&cache) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 fn ensure_icons_into(data_home: &Path, app_id: &str) -> io::Result<Vec<PathBuf>> {
@@ -83,7 +104,7 @@ fn ensure_icons_into(data_home: &Path, app_id: &str) -> io::Result<Vec<PathBuf>>
             .map_err(|error| io::Error::other(format!("Writing {} failed: {error}", path.display())))?;
         written.push(path);
     }
-
+    invalidate_icon_cache(data_home)?;
     Ok(written)
 }
 
@@ -91,13 +112,21 @@ fn ensure_icons_into(data_home: &Path, app_id: &str) -> io::Result<Vec<PathBuf>>
 ///
 /// 使用运行时绝对路径（`std::env::current_exe`）而不是依赖 PATH，这样即使
 /// 二进制被移动，GIO 也能解析该入口，`Register` 才不会报 "App info not found"。
+///
+/// 条目**不带** `NoDisplay`：GNOME 会跳过 `NoDisplay=true` 的条目，应用列表里
+/// 就看不到 Flick。这里刻意让它可见，用户可以从概览直接启动。
 pub fn ensure_desktop_entry(app_id: &str) -> io::Result<PathBuf> {
-    let dir = data_home().join("applications");
-    fs::create_dir_all(&dir)?;
     let exec = env::current_exe()?.display().to_string();
+    ensure_desktop_entry_into(&data_home(), app_id, &exec)
+}
+
+fn ensure_desktop_entry_into(data_home: &Path, app_id: &str, exec: &str) -> io::Result<PathBuf> {
+    let dir = data_home.join("applications");
+    fs::create_dir_all(&dir)?;
     let content = format!(
         "[Desktop Entry]\nType=Application\nName=Flick\nComment=Flick launcher daemon\n\
-         Icon={app_id}\nExec={exec} --foreground\nTerminal=false\nNoDisplay=true\nCategories=Utility;\n"
+         Icon={app_id}\nExec={exec} --foreground\nTerminal=false\nCategories=Utility;\n\
+         StartupNotify=false\n"
     );
     let path = dir.join(format!("{app_id}.desktop"));
     fs::write(&path, content)?;
@@ -242,6 +271,43 @@ mod tests {
                 path.display()
             );
         }
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ensure_icons_drops_stale_icon_cache() {
+        let base = env::temp_dir().join(format!("flick-icon-cache-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let cache = base.join("icons").join("hicolor").join("icon-theme.cache");
+        fs::create_dir_all(cache.parent().expect("cache parent")).expect("Create hicolor");
+        fs::write(&cache, b"stale").expect("Write stale cache");
+
+        ensure_icons_into(&base, "io.github.flick").expect("Icon generation should succeed.");
+        assert!(!cache.exists(), "旧的 icon-theme.cache 必须被删除，否则 GTK 看不到新图标");
+
+        // 缓存不存在时重复调用不应报错。
+        ensure_icons_into(&base, "io.github.flick").expect("Second run should tolerate a missing cache");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn desktop_entry_is_visible_in_app_lists() {
+        let base = env::temp_dir().join(format!("flick-desktop-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+
+        let path = ensure_desktop_entry_into(&base, "io.github.flick", "/usr/bin/flick-daemon")
+            .expect("Desktop entry should be written");
+        let content = fs::read_to_string(&path).expect("Read desktop entry");
+
+        assert!(
+            !content.contains("NoDisplay="),
+            "NoDisplay 会让 GNOME 跳过该条目，应用列表里看不到 Flick：\n{content}"
+        );
+        assert!(content.contains("Icon=io.github.flick"));
+        assert!(content.contains("Exec=/usr/bin/flick-daemon --foreground"));
+        assert!(content.contains("Type=Application"));
+        assert!(content.contains("Name=Flick"));
 
         let _ = fs::remove_dir_all(&base);
     }
