@@ -93,6 +93,13 @@ pub struct NativeSurfaceHost {
     /// 调用（创建期、事件回调、`render` 中由用户交互触发），宿主内部会推迟到
     /// 本轮 effect 再投递，避免在借用窗口/实体时重入。
     pub notice: Rc<dyn Fn(&mut App, &str)>,
+    /// 运行期修改宿主搜索框的占位文字：`(cx, 占位文字)`。
+    ///
+    /// Surface 声明里的 `search_placeholder` 只在注册时确定；插件若要在运行
+    /// 期跟随内容变化（例如切换了内部标签页），用这个回调。可在任何时机调用
+    /// （创建期、事件回调、`render` 中由用户交互触发），宿主内部会推迟到本轮
+    /// effect 再写入输入控件，避免在借用窗口/实体时重入。
+    pub set_search_placeholder: Rc<dyn Fn(&mut App, &str)>,
 }
 
 /// 创建结果：视图实体与可选的搜索/主题回调。

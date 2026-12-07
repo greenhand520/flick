@@ -641,9 +641,9 @@ impl Render for PanelView {
         // 主页已拆分为独立窗口，这里始终渲染搜索框。
         let search_disabled = search_disabled(&self.app_state);
         let surface_identity = surface_display(&self.app_state.panel);
-        // 搜索图标尺寸固定，按钮与输入框等高。
+        // 搜索图标尺寸固定，按钮与输入框等高；搜索模式内兼作提交按钮
+        // （点击 = 提交当前文本），其余情况打开主页。
         let search_icon_size = 32.0;
-        // 打开主页的入口：放在输入框右侧尾部，不再占据行首、也不再给输入框留对称空白。
         let search_icon_button = div()
             .id("flick-search-icon")
             .h(px(self.metrics.input_height))
@@ -657,8 +657,12 @@ impl Render for PanelView {
             .hover(|style| style.bg(col(ui.hover_bg)))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    this.dispatch(UiEvent::OpenHome, window, cx);
+                cx.listener(move |this, _, window, cx| {
+                    if this.app_state.panel.search_mode().is_some() {
+                        this.dispatch(UiEvent::Submitted, window, cx);
+                    } else {
+                        this.dispatch(UiEvent::OpenHome, window, cx);
+                    }
                     cx.stop_propagation();
                 }),
             )
@@ -707,46 +711,64 @@ impl Render for PanelView {
             .items_center()
             .gap(px(6.0))
             .flex_none();
-        // 打开中的 Surface：行首是插件身份按钮与关闭按钮。
-        if let Some((name, icon)) = surface_identity {
-            let mut button = div()
-                .id("flick-surface-plugin")
+        // 输入框左侧的「作用域身份区」：搜索模式（动作缺参补参）优先，其次是
+        // 打开中的 Surface。图标都来自插件注册时声明的 `PluginManifest.icon`
+        //（经 `icon_cache` 解析），没有图标就退化为文字。点击 = 退出当前作用域。
+        let identity: Option<(String, Option<String>, UiEvent)> =
+            if let Some(mode) = self.app_state.panel.search_mode() {
+                Some((
+                    mode.label.clone(),
+                    mode.plugin_icon.clone(),
+                    UiEvent::ExitSearchMode,
+                ))
+            } else if let Some((name, icon)) = surface_identity {
+                Some((name, icon, UiEvent::CloseSurface))
+            } else {
+                None
+            };
+        if let Some((name, icon, exit_event)) = identity {
+            let bytes = icon
+                .as_deref()
+                .and_then(|key| self.app_state.icon_cache.get(key).cloned().flatten());
+            let mut identity_chip = div()
+                .id("flick-scope-identity")
                 .h(px(28.0))
                 .flex_none()
                 .flex()
                 .items_center()
-                .justify_center()
+                .gap(px(4.0))
                 .rounded(px(6.0))
                 .cursor_pointer()
                 .hover(|style| style.bg(col(ui.hover_bg)))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        this.dispatch(UiEvent::SurfaceBack, window, cx);
+                    cx.listener(move |this, _, window, cx| {
+                        this.dispatch(exit_event.clone(), window, cx);
                         cx.stop_propagation();
                     }),
                 );
-            let bytes = icon
-                .as_deref()
-                .and_then(|key| self.app_state.icon_cache.get(key).cloned().flatten());
-            button = match bytes {
-                Some(bytes) => button.w(px(28.0)).child(
-                    Icon::new(IconName::Search)
-                        .data(bytes.as_ref())
-                        .with_size(component::Size::Small)
-                        .text_color(col(ui.text_muted)),
-                ),
-                None => button.px(px(10.0)).child(
+            identity_chip = match bytes {
+                // 有插件图标：只画图标。
+                Some(bytes) => identity_chip
+                    .w(px(28.0))
+                    .justify_center()
+                    .child(render_svg_image(bytes.as_ref(), 16.0)),
+                // 无图标：画作用域名称文字。
+                None => identity_chip.px(px(10.0)).child(
                     Label::new(name)
-                        // 与搜索输入框占位文字保持一致。
-                        .text_size(px(16.0))
+                        .text_size(px(14.0))
                         .text_color(col(ui.text))
                         .truncate(),
                 ),
             };
-            row = row.child(button);
-            // 关闭按钮放在左侧插件按钮与输入框之间：放在输入框右侧
-            // 容易和输入框内置的清空「×」混淆。
+            row = row.child(identity_chip);
+            // 关闭按钮放在身份区与输入框之间：放在输入框右侧容易和输入框
+            // 内置的清空「×」混淆；Surface 模式下也承担「返回上一级」。
+            let close_event = if self.app_state.panel.search_mode().is_some() {
+                UiEvent::ExitSearchMode
+            } else {
+                UiEvent::CloseSurface
+            };
             row = row.child(
                 div()
                     .id("flick-surface-close")
@@ -761,8 +783,8 @@ impl Render for PanelView {
                     .hover(|style| style.bg(col(ui.hover_bg)))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            this.dispatch(UiEvent::CloseSurface, window, cx);
+                        cx.listener(move |this, _, window, cx| {
+                            this.dispatch(close_event.clone(), window, cx);
                             cx.stop_propagation();
                         }),
                     )
@@ -772,42 +794,6 @@ impl Render for PanelView {
                             .text_color(col(ui.text_muted)),
                     ),
             );
-        }
-        // 搜索模式（动作缺参）：输入框左侧显示作用域图标与名称，点击退出补参。
-        if let Some(mode) = self.app_state.panel.search_mode() {
-            let icon = mode
-                .plugin_icon
-                .as_ref()
-                .and_then(|key| self.app_state.icon_cache.get(key).cloned().flatten());
-            let mut chip = div()
-                .id("flick-search-mode")
-                .h(px(28.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .px(px(8.0))
-                .rounded(px(6.0))
-                .bg(col(ui.surface))
-                .cursor_pointer()
-                .hover(|style| style.bg(col(ui.hover_bg)))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        this.dispatch(UiEvent::ExitSearchMode, window, cx);
-                        cx.stop_propagation();
-                    }),
-                );
-            if let Some(bytes) = icon {
-                chip = chip.child(render_svg_image(bytes.as_ref(), 16.0));
-            }
-            chip = chip.child(
-                Label::new(mode.label.clone())
-                    .text_size(px(14.0))
-                    .text_color(col(ui.text))
-                    .truncate(),
-            );
-            row = row.child(chip);
         }
         // 输入框占满剩余宽度（不再为居中留出对称空白），首页入口图标跟在它后面。
         row = row.child(div().flex_1().min_w(px(0.0)).child(input));
@@ -908,6 +894,9 @@ impl Render for PanelView {
                         // 插件可能在自身 `render`/`create` 内请求几何，此时面板实体
                         // 正被借用，直接 `update` 会 panic，因此推迟到本轮 effect。
                         let resize_weak = self.weak_self.clone();
+                        // 占位文字落到输入控件（独立实体）上，捕获它的句柄；
+                        // defer 回调里经 `with_window(input.entity_id())` 找窗口。
+                        let input_entity = self.input.clone();
                         let resize: Rc<dyn Fn(&mut App, Option<(f32, f32)>, Option<(f32, f32)>)> =
                             Rc::new(move |cx, position, size| {
                                 let weak = resize_weak.clone();
@@ -950,6 +939,22 @@ impl Render for PanelView {
                                 let message = message.to_string();
                                 cx.defer(move |_cx| {
                                     let _ = tx.send(UiToHost::Notice { message });
+                                });
+                            }),
+                            set_search_placeholder: Rc::new(move |cx, placeholder| {
+                                // 与 notice 同理：插件可能在 `render` 内调用，
+                                // 推迟到本轮 effect 再写输入控件，避免在借用
+                                // 面板实体时重入。输入控件是独立实体，其
+                                // `EntityId` 唯一对应面板窗口，经
+                                // `with_window` 拿到 `&mut Window`。
+                                let input = input_entity.clone();
+                                let placeholder = placeholder.to_string();
+                                cx.defer(move |cx| {
+                                    cx.with_window(input.entity_id(), |window, cx| {
+                                        input.update(cx, |state, cx| {
+                                            state.set_placeholder(placeholder, window, cx);
+                                        });
+                                    });
                                 });
                             }),
                         };

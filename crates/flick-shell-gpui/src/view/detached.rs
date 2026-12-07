@@ -253,6 +253,10 @@ impl DetachedSurfaceView {
             None
         };
 
+        // 占位文字回调要更新上面的搜索输入框，独立窗口的句柄在这里一并捕获。
+        let input_for_placeholder = search_input.clone();
+        let window_handle = window.window_handle();
+
         let native = plugin_id.as_deref().and_then(|plugin_id| {
             native_surfaces
                 .lookup(plugin_id, &surface_id)
@@ -327,6 +331,22 @@ impl DetachedSurfaceView {
                             let message = message.to_string();
                             cx.defer(move |_cx| {
                                 let _ = tx.send(UiToHost::Notice { message });
+                            });
+                        }),
+                        set_search_placeholder: Rc::new(move |cx, placeholder| {
+                            // 占位文字落到本窗口的搜索输入框；插件可能在
+                            // `render` 内调用，推迟到本轮 effect 再写，避免
+                            // 借用窗口时重入。
+                            let input = input_for_placeholder.clone();
+                            let placeholder = placeholder.to_string();
+                            cx.defer(move |cx| {
+                                let _ = cx.update_window(window_handle, |_, window, cx| {
+                                    if let Some(input) = input.as_ref() {
+                                        input.update(cx, |state, cx| {
+                                            state.set_placeholder(placeholder, window, cx);
+                                        });
+                                    }
+                                });
                             });
                         }),
                     };
