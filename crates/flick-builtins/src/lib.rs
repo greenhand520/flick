@@ -1,11 +1,10 @@
 //! `flick-builtins` —— 随 Flick 一起提供的内置动作。
 //!
-//! 内置插件：**apps**（应用搜索）、**symbol**、**plugin_page**（插件页）、
-//! **web_search**（网页搜索）与 **ocr**。
+//! 内置插件：**apps**（应用搜索）、**symbol**、**web_search**（网页搜索）与
+//! **ocr**。
 
 pub mod apps;
 pub mod ocr;
-pub mod plugin_page;
 pub mod symbol;
 pub mod web_search;
 
@@ -13,7 +12,6 @@ use crate::apps::AppsPlugin;
 use flick_runtime::{ActionRuntime, Plugin, PluginRegistrationError};
 
 use crate::ocr::OcrPlugin;
-use crate::plugin_page::PluginPagePlugin;
 use crate::symbol::SymbolPlugin;
 pub use web_search::{WEB_SEARCH_OPEN_ACTION_ID, WebSearchPlugin, WebSearchProvider};
 
@@ -37,10 +35,9 @@ pub async fn register_builtin(runtime: &ActionRuntime) {
     // 把 `Err(..)` 直接丢弃，所以这里必须显式 `match`，否则只会打印
     // 成功插件的 `()`，反而吃掉真正的错误。
     let apps = AppsPlugin::default();
-    let plugins: [&dyn Plugin; 5] = [
+    let plugins: [&dyn Plugin; 4] = [
         &apps,
         &SymbolPlugin,
-        &PluginPagePlugin,
         &WebSearchPlugin,
         &OcrPlugin,
     ];

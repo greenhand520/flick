@@ -938,19 +938,11 @@ impl ActionRuntime {
             }
             None => (None, None),
         };
-        let (plugin_id, needs_search, search_placeholder, geometry, display_name, display_icon) = {
+        let (plugin_id, needs_search, search_placeholder, geometry, plugin_name, plugin_icon) = {
             let reg = self.registry.read().await;
             let plugin_id = plugin_id.to_string();
-            // 展示插件：插件页展示 `params["plugin_id"]` 指向的目标插件，
-            // 其它 Surface 展示所属插件。
-            let display_id = if surface_id == flick_domain::PLUGIN_PAGE_SURFACE_ID {
-                params
-                    .get("plugin_id")
-                    .cloned()
-                    .unwrap_or_else(|| plugin_id.clone())
-            } else {
-                plugin_id.clone()
-            };
+            // Surface 的展示信息（名称、图标）取自所属插件。
+            let display_id = plugin_id.clone();
             let manifest = reg.manifest(&display_id);
             // search 标记来自宿主注册的原生 Surface 元数据。
             let meta = self.native_surface_meta(&plugin_id, surface_id);
@@ -960,23 +952,23 @@ impl ActionRuntime {
                 .and_then(|m| m.search_placeholder.clone());
             // 窗口几何由插件在注册原生 Surface 时声明，随元数据一路带到外壳。
             let geometry = meta.and_then(|m| m.geometry);
-            let display_name = manifest.map(|m| m.name.clone());
-            let display_icon = manifest.and_then(|m| m.icon.clone());
+            let plugin_name = manifest.map(|m| m.name.clone());
+            let plugin_icon = manifest.and_then(|m| m.icon.clone());
             (
                 plugin_id,
                 needs_search,
                 search_placeholder,
                 geometry,
-                display_name,
-                display_icon,
+                plugin_name,
+                plugin_icon,
             )
         };
         let session_id = SurfaceSessionId::new();
         let mut effective_params = params.clone();
-        if let Some(name) = display_name {
+        if let Some(name) = plugin_name {
             effective_params.insert("__flick.plugin_name".into(), name);
         }
-        if let Some(icon) = display_icon {
+        if let Some(icon) = plugin_icon {
             effective_params.insert("__flick.plugin_icon".into(), icon);
         }
         let session = SurfaceSession {
@@ -1195,82 +1187,15 @@ impl InvocationCore {
 }
 
 impl ActionRuntime {
-    /// 检索插件本身，产出两行结果：打开插件页 / 浏览插件动作。
+    /// 派发命中的动态 Provider（按触发词过滤，如网页搜索）。
     ///
-    /// 两行都是普通 Action 目标（输入为插件 id），复用已有的
-    /// Action → `OpenSurface` 通路，不需要额外的 Surface 打开接口。
-    pub async fn search_plugins(&self, context: &InputContext) -> Vec<flick_domain::SearchResult> {
-        let matches = self.registry.read().await.search_plugins(context);
-        let mut plugin_results: Vec<flick_domain::SearchResult> = matches
-            .into_iter()
-            .flat_map(|plugin| {
-                let plugin_id = plugin.plugin_id.clone();
-                let icon = plugin.icon.as_deref().map(|value| {
-                    if value.trim_start().starts_with("<svg") {
-                        flick_domain::IconRef::Svg(value.to_string())
-                    } else {
-                        flick_domain::IconRef::Path(value.to_string())
-                    }
-                });
-                let highlight =
-                    plugin
-                        .matched_range
-                        .map(|(start, end)| flick_domain::SearchHighlight {
-                            field: plugin.matched_field,
-                            start,
-                            end,
-                        });
-                [
-                    flick_domain::SearchResult {
-                        id: format!("plugin:{plugin_id}:open"),
-                        title: plugin.name.clone(),
-                        subtitle: Some("插件 · 查看贡献".to_string()),
-                        icon: icon.clone(),
-                        score: plugin.score,
-                        target: flick_domain::InvocationTarget::surface_with_params(
-                            "flick.builtin.plugin_page",
-                            flick_domain::PLUGIN_PAGE_SURFACE_ID,
-                            [
-                                ("plugin_id".to_string(), plugin_id.clone()),
-                                ("mode".to_string(), "page".to_string()),
-                            ]
-                            .into_iter()
-                            .collect(),
-                        ),
-                        group: Some("插件".to_string()),
-                        highlight: highlight.clone(),
-                        execution: None,
-                        facet: None,
-                        source: None,
-                    },
-                    flick_domain::SearchResult {
-                        id: format!("plugin:{plugin_id}:browse"),
-                        title: format!("{} · 浏览动作", plugin.name),
-                        subtitle: Some("插件 · 仅看该插件的动作".to_string()),
-                        icon: icon.clone(),
-                        score: plugin.score - 0.001,
-                        target: flick_domain::InvocationTarget::surface_with_params(
-                            "flick.builtin.plugin_page",
-                            flick_domain::PLUGIN_PAGE_SURFACE_ID,
-                            [
-                                ("plugin_id".to_string(), plugin_id.clone()),
-                                ("mode".to_string(), "browse".to_string()),
-                            ]
-                            .into_iter()
-                            .collect(),
-                        ),
-                        group: Some("插件".to_string()),
-                        highlight,
-                        execution: None,
-                        facet: None,
-                        source: None,
-                    },
-                ]
-            })
-            .collect();
-
-        // 动态 Provider：按触发词匹配后并发执行，结果追加在插件行之后。
-        //
+    /// 插件本身不再是搜索结果：插件页 Surface 已删除，插件清单改由主页的
+    /// 「我的插件」页展示，单个插件的贡献仍可经
+    /// [`ActionRuntime::catalog_snapshot`] 读到。
+    pub async fn search_providers(
+        &self,
+        context: &InputContext,
+    ) -> Vec<flick_domain::SearchResult> {
         // 四个安全点：①并发（总耗时约等于最慢那个）；②每个任务 150ms 硬超时；
         // ③单任务 panic/超时只让自己缺席（`join_next` 的 `Err` 被跳过）；
         // ④结果按 `descriptor.max_results` 截断，数量不受插件控制。
@@ -1289,6 +1214,7 @@ impl ActionRuntime {
             ));
             rank_a.cmp(&rank_b).then_with(|| a.id.cmp(&b.id))
         });
+        let mut rows: Vec<flick_domain::SearchResult> = Vec::new();
         if !providers.is_empty() {
             let mut set = tokio::task::JoinSet::new();
             for (order, provider) in providers.into_iter().enumerate() {
@@ -1331,11 +1257,11 @@ impl ActionRuntime {
                 }
             }
             collected.sort_by_key(|(order, _)| *order);
-            for (_, mut rows) in collected {
-                plugin_results.append(&mut rows);
+            for (_, mut batch) in collected {
+                rows.append(&mut batch);
             }
         }
-        plugin_results
+        rows
     }
 }
 

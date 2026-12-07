@@ -83,7 +83,7 @@ async fn apps_are_exposed_as_search_provider_with_application_section() {
 
     let snapshot = SearchInputSnapshot::text("true".to_string(), InputSource::Manual);
     let context = InputContext::from_snapshot(QueryGeneration::INITIAL, &snapshot);
-    let items = runtime.search_plugins(&context).await;
+    let items = runtime.search_providers(&context).await;
     let app = items
         .iter()
         .find(|item| item.title == "TrueApp")
@@ -125,7 +125,7 @@ async fn apps_execution_item_activates_through_runtime() {
 
     let snapshot = SearchInputSnapshot::text("true".to_string(), InputSource::Manual);
     let context = InputContext::from_snapshot(QueryGeneration::INITIAL, &snapshot);
-    let items = runtime.search_plugins(&context).await;
+    let items = runtime.search_providers(&context).await;
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].title, "TrueApp");
     let execution = items[0].execution.as_ref().expect("execution item");

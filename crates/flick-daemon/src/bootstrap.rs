@@ -50,8 +50,8 @@ impl RuntimePort for RuntimeAdapter {
     ) -> Vec<RouteItem> {
         self.runtime.search_invoke(generation, input).await
     }
-    async fn search_plugins(&self, context: &InputContext) -> Vec<SearchResult> {
-        self.runtime.search_plugins(context).await
+    async fn search_providers(&self, context: &InputContext) -> Vec<SearchResult> {
+        self.runtime.search_providers(context).await
     }
     fn set_usage_store(&self, store: Arc<dyn UsageStore>) {
         self.runtime.set_usage_store(store);
@@ -490,7 +490,7 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
             IpcCommand::Search { query } => {
                 let snapshot = SearchInputSnapshot::text(query, InputSource::Manual);
                 let context = InputContext::from_snapshot(QueryGeneration::INITIAL, &snapshot);
-                let mut results = self.runtime.search_plugins(&context).await;
+                let mut results = self.runtime.search_providers(&context).await;
                 let routes = self.runtime.route_input(&context).await;
                 results.extend(routes.iter().map(flick_search::project_route_item));
                 match serde_json::to_value(results) {

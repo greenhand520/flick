@@ -256,30 +256,6 @@ async fn e2e_status_reports_running() {
 }
 
 #[tokio::test]
-async fn e2e_plugin_page_trigger_returns_surface() {
-    let tmpdir = TempDir::new().unwrap();
-    let (path, _) = spawn_headless_daemon(&tmpdir).await;
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-
-    let resp = send_ipc(
-        &path,
-        IpcCommand::Trigger {
-            action_id: "flick.builtin.plugin_page.v1.open".into(),
-            text: "flick.builtin.apps".into(),
-            data_only: false,
-        },
-    )
-    .await;
-
-    match &resp.result {
-        IpcResult::Ok(val) => {
-            assert_eq!(val["surface_id"], "flick.plugin.page");
-        }
-        other => panic!("expected Ok with plugin page surface, got {other:?}"),
-    }
-}
-
-#[tokio::test]
 async fn e2e_unknown_action_returns_error() {
     let tmpdir = TempDir::new().unwrap();
     let (path, _) = spawn_headless_daemon(&tmpdir).await;

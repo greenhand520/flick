@@ -27,7 +27,7 @@ use flick_domain::{NativeSurfaceMeta, SurfaceDescriptor};
 pub struct NativeSurfaceInit<'a> {
     /// 所属插件 id。
     pub plugin_id: &'a str,
-    /// Surface 声明的 id（如 `flick.plugin.page`）。
+    /// Surface 声明的 id（如 `demo.surface`）。
     pub surface_id: &'a str,
     /// 打开 Surface 时携带的参数（与 `SurfaceSession.params` 一致）。
     pub params: &'a BTreeMap<String, String>,
@@ -257,17 +257,17 @@ mod tests {
         let mut registry = NativeSurfaceRegistry::new();
         assert!(registry.is_empty());
         registry.register(
-            "flick.builtin.plugin_page",
-            "flick.plugin.page",
+            "demo.plugin",
+            "demo.surface",
             meta("插件页", false),
             Arc::new(PanicFactory),
         );
         assert!(!registry.is_empty());
         assert!(registry
-            .lookup("flick.builtin.plugin_page", "flick.plugin.page")
+            .lookup("demo.plugin", "demo.surface")
             .is_some());
-        assert!(registry.lookup("flick.builtin.plugin_page", "other").is_none());
-        assert!(registry.lookup("other", "flick.plugin.page").is_none());
+        assert!(registry.lookup("demo.plugin", "other").is_none());
+        assert!(registry.lookup("other", "demo.surface").is_none());
     }
 
     #[test]

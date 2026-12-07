@@ -250,7 +250,7 @@ mod tests {
         let service = InvocationService::new(runtime.clone());
         let request = InvocationRequest {
             invocation_id: InvocationId::new(),
-            target: InvocationTarget::surface("flick.builtin.plugin_page", "flick.plugin.page"),
+            target: InvocationTarget::surface("demo.plugin", "demo.surface"),
             source: InvocationSource::Search,
             deadline: Deadline::from_secs(30),
         };
@@ -264,7 +264,7 @@ mod tests {
     async fn surface_target_opens_session() {
         let session_id = SurfaceSessionId::new();
         let runtime = Arc::new(FakeRuntime::with_surface(Ok(flick_domain::SurfaceOpen {
-            surface_id: "flick.plugin.page".into(),
+            surface_id: "demo.surface".into(),
             session_id,
             needs_search: false,
             plugin_id: None,
@@ -277,7 +277,7 @@ mod tests {
         let service = InvocationService::new(runtime);
         let request = InvocationRequest {
             invocation_id: InvocationId::new(),
-            target: InvocationTarget::surface("flick.builtin.plugin_page", "flick.plugin.page"),
+            target: InvocationTarget::surface("demo.plugin", "demo.surface"),
             source: InvocationSource::Search,
             deadline: Deadline::from_secs(30),
         };

@@ -4,7 +4,7 @@
 
 ## 为什么拆成两个 crate
 
-同一个内置插件（如插件页、Emoji/符号面板）实际上有两套渲染：
+同一个内置插件（如 Emoji/符号面板）实际上有两套渲染：
 
 1. **声明式 Surface**：`SurfaceContent` + `SurfaceHandler`，任何宿主（含 headless / CLI / 测试）都能渲染，位于 `flick-builtins`；
 2. **原生 Surface**：直接用 GPUI 绘制，只有 GUI 宿主能用，位于本 crate。
@@ -30,7 +30,6 @@ flick-domain → flick-runtime → flick-builtins        （无 gpui / wgpu / to
 
 | 关注点 | `flick-builtins`（动作 + 声明式） | `flick-builtins-gui`（原生渲染） |
 | --- | --- | --- |
-| 插件页 | `src/plugin_page.rs`：Action、`PluginPageSurfaceHandler::render` | `src/plugin_page.rs`：`PluginPageFactory` |
 | Emoji / 特殊符号 | `src/symbol/`：Action、`SymbolSurfaceHandler` | `src/symbol.rs`：`EmojiFactory` / `SymbolFactory` |
 | 注册入口 | — | `src/lib.rs::register_native(registry)` |
 

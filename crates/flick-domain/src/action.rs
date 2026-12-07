@@ -593,14 +593,14 @@ mod tests {
     #[test]
     fn open_surface_with_params_keeps_params() {
         let outcome = ActionOutcome::open_surface_with_params(
-            "flick.plugin.page",
+            "demo.surface",
             [("plugin_id".to_string(), "demo".to_string())]
                 .into_iter()
                 .collect(),
         );
         match outcome {
             ActionOutcome::OpenSurface { surface_id, params } => {
-                assert_eq!(surface_id, "flick.plugin.page");
+                assert_eq!(surface_id, "demo.surface");
                 assert_eq!(params["plugin_id"], "demo");
             }
             other => panic!("unexpected {other:?}"),

@@ -40,8 +40,6 @@ struct FakeRuntime {
     surface_closed: Arc<Mutex<Vec<SurfaceSessionId>>>,
     /// 记录每一次 `open_surface_from` 的来源参数。
     open_surface_origins: Arc<Mutex<Vec<Option<SurfaceSessionId>>>>,
-    /// 插件行检索结果（原样并入 Routes）。
-    plugin_results: Mutex<Vec<SearchResult>>,
 }
 
 impl FakeRuntime {
@@ -67,7 +65,6 @@ impl FakeRuntime {
             })),
             surface_closed: Arc::new(Mutex::new(Vec::new())),
             open_surface_origins: Arc::new(Mutex::new(Vec::new())),
-            plugin_results: Mutex::new(Vec::new()),
         }
     }
 
@@ -106,8 +103,8 @@ impl RuntimePort for FakeRuntime {
         }
     }
 
-    async fn search_plugins(&self, _context: &InputContext) -> Vec<SearchResult> {
-        self.plugin_results.lock().unwrap().clone()
+    async fn search_providers(&self, _context: &InputContext) -> Vec<SearchResult> {
+        Vec::new()
     }
 
     async fn invoke(&self, request: ActionRequest) -> InvokeOutcome {
@@ -1165,69 +1162,6 @@ async fn newer_generation_cancels_in_flight_search() {
         )),
         "stale gen1 must not emit ExecutionResults"
     );
-}
-
-#[tokio::test]
-async fn plugin_rows_are_returned_before_action_rows_and_are_invocable() {
-    let mut routes = HashMap::new();
-    routes.insert(
-        "demo".to_string(),
-        (
-            vec![RouteItem::action(
-                ActionId::from_static("test.action.v1.run"),
-                "Run",
-                1.0,
-            )],
-            Duration::ZERO,
-        ),
-    );
-    let runtime = Arc::new(FakeRuntime::with_routes(routes));
-    let plugin_row = SearchResult {
-        id: "plugin:demo.plugin:open".to_string(),
-        title: "Demo".to_string(),
-        subtitle: Some("插件 · 查看贡献".to_string()),
-        icon: None,
-        score: 2.0,
-        target: InvocationTarget::action_with_input(
-            ActionId::from_static("flick.builtin.plugin_page.v1.open"),
-            ActionInput::plain_text("demo.plugin"),
-        ),
-        group: Some("插件".to_string()),
-        highlight: None,
-        execution: None,
-        facet: None,
-        source: None,
-    };
-    *runtime.plugin_results.lock().unwrap() = vec![plugin_row.clone()];
-    let invocations = runtime.invocations.clone();
-    let (sink, events) = FakeSink::new();
-    let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
-
-    coord
-        .handle_ui(text_query(QueryGeneration::INITIAL, "demo"))
-        .await;
-
-    let items = {
-        let emitted = events.lock().unwrap();
-        match &emitted[0] {
-            HostToUi::Routes { items, .. } => items.clone(),
-            other => panic!("expected Routes, got {other:?}"),
-        }
-    };
-    assert_eq!(items.len(), 2, "plugin row first, then action row");
-    assert_eq!(items[0].id, plugin_row.id);
-
-    // 插件行必须能通过候选身份校验并被调用。
-    coord
-        .handle_ui(UiToHost::Invoke {
-            generation: QueryGeneration::INITIAL,
-            result_id: plugin_row.id.clone(),
-            invocation_id: InvocationId::new(),
-            target: plugin_row.target.clone(),
-        })
-        .await;
-    wait_events(&events, 2).await;
-    assert_eq!(invocations.lock().unwrap().len(), 1);
 }
 
 /// 缺参动作：先回 NeedsInput，再用同一目标补参提交应被放行。

@@ -185,7 +185,7 @@ async fn plugin_providers_are_registered_and_searchable() {
         .await
         .expect("register plugin");
 
-    let rows = runtime.search_plugins(&context("hello")).await;
+    let rows = runtime.search_providers(&context("hello")).await;
     assert!(rows.iter().any(|row| row.id == "demo.provider:0"));
     assert!(rows.iter().any(|row| row.id == "demo.provider:1"));
 }
@@ -215,7 +215,7 @@ async fn duplicate_provider_id_rejects_second_plugin() {
     assert!(reason.contains("provider id already registered"), "reason: {reason}");
 
     // 前者仍可用：不留半注册状态。
-    let rows = runtime.search_plugins(&context("hello")).await;
+    let rows = runtime.search_providers(&context("hello")).await;
     assert!(rows.iter().any(|row| row.id == "shared.provider:0"));
 }
 
@@ -243,7 +243,7 @@ async fn provider_of_unavailable_plugin_is_unregistered() {
         contributions.providers.is_empty(),
         "不可用插件的 Provider 应被注销"
     );
-    let rows = runtime.search_plugins(&context("hello")).await;
+    let rows = runtime.search_providers(&context("hello")).await;
     assert!(!rows.iter().any(|row| row.id == "demo.provider:0"));
 }
 
@@ -266,7 +266,7 @@ async fn slow_provider_does_not_block_others() {
         .expect("register plugin");
 
     let started = std::time::Instant::now();
-    let rows = runtime.search_plugins(&context("hello")).await;
+    let rows = runtime.search_providers(&context("hello")).await;
     let elapsed = started.elapsed();
 
     // 串行实现是 ~1000ms；并发实现是 150ms 超时 + 调度开销。
@@ -294,7 +294,7 @@ async fn panicking_provider_does_not_break_others() {
         .await
         .expect("register plugin");
 
-    let rows = runtime.search_plugins(&context("hello")).await;
+    let rows = runtime.search_providers(&context("hello")).await;
     assert!(rows.iter().any(|row| row.id == "good.provider:0"));
     assert!(!rows.iter().any(|row| row.id == "bad.provider:0"));
 }
@@ -313,7 +313,7 @@ async fn provider_results_are_truncated_to_max_results() {
         .await
         .expect("register plugin");
 
-    let rows = runtime.search_plugins(&context("hello")).await;
+    let rows = runtime.search_providers(&context("hello")).await;
     let count = rows
         .iter()
         .filter(|row| row.id.starts_with("many.provider:"))
@@ -338,7 +338,7 @@ async fn provider_results_carry_source_and_grid_comes_before_list() {
         .await
         .expect("register plugin");
 
-    let rows = runtime.search_plugins(&context("hello")).await;
+    let rows = runtime.search_providers(&context("hello")).await;
     let provider_rows: Vec<_> = rows
         .iter()
         .filter(|row| row.source.is_some())
@@ -379,7 +379,7 @@ async fn provider_results_keep_provider_order_not_completion_order() {
         .await
         .expect("register plugin");
 
-    let rows = runtime.search_plugins(&context("hello")).await;
+    let rows = runtime.search_providers(&context("hello")).await;
     let ids: Vec<_> = rows
         .iter()
         .filter(|row| row.source.is_some())

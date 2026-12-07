@@ -133,11 +133,9 @@ flick-application :: ApplicationCoordinator
 
 ## 插件索引与动态 Provider
 
-### 插件本身也是搜索结果
+### 插件索引
 
-`PluginIndex`（[plugin_index.rs](src/plugin_index.rs)）对**插件**单独打分（插件名 40 / 关键词+标签 25 / 描述 0，无分类权重），产出 `PluginMatch`。插件命中**不会**把该插件的所有动作摊平展开——那是历史上「搜插件名却找不到插件」的原因；`MatchScope::PluginExpansion` 仅保留给未来的分组展开。
-
-插件数量是十几个量级，顺序扫描即可，不做倒排索引；同分按插件 id 升序。
+`PluginIndex`（[plugin_index.rs](src/plugin_index.rs)）只是插件 id → manifest 的注册表存储，供运行时做注册、依赖解析与目录快照。插件本身不再是搜索结果：插件页 Surface 已删除，插件清单由主页的「我的插件」页展示。
 
 ### SearchProvider
 
@@ -176,7 +174,7 @@ flick-application :: ApplicationCoordinator
 | [src/lib.rs](src/lib.rs) | 模块声明与公共 API 重导出 |
 | [src/score.rs](src/score.rs) | 匹配档位、字段匹配、拼音、质量分、分类权重、输入 facet 选择（约 1000 行，含大量单测） |
 | [src/rank.rs](src/rank.rs) | `RankCandidate` → `rank_candidates`：过滤非公开动作、打总分、确定性排序 |
-| [src/plugin_index.rs](src/plugin_index.rs) | `PluginIndex` / `PluginMatch`：插件级检索 |
+| [src/plugin_index.rs](src/plugin_index.rs) | `PluginIndex`：插件 id → manifest 注册表 |
 | [src/provider.rs](src/provider.rs) | `SearchProvider` trait 与 `ProviderRegistry`（触发词过滤） |
 | [src/merge.rs](src/merge.rs) | `merge_execution_batch`：执行项插入父项后 + 200 条上限 |
 | [src/result.rs](src/result.rs) | 投影成 `SearchResult` 与结果级合并 |

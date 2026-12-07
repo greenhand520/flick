@@ -47,10 +47,7 @@ pub use capability::{
     CapabilityDependency, CapabilityDescriptor, CapabilityError, CapabilityId, CapabilityRequest,
     CapabilityResponse, CapabilityVersion,
 };
-pub use catalog::{
-    PLUGIN_PAGE_BROWSE_ACTION_ID, PLUGIN_PAGE_OPEN_ACTION_ID, PLUGIN_PAGE_SURFACE_ID,
-    PluginCatalog, PluginContributions,
-};
+pub use catalog::{PluginCatalog, PluginContributions};
 pub use descriptor::{
     ActionMetadata, NativeSurfaceMeta, SearchProviderDescriptor, SurfaceDescriptor,
 };

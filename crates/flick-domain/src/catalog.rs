@@ -12,14 +12,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::descriptor::{ActionMetadata, SearchProviderDescriptor, SurfaceDescriptor};
 
-/// 插件页 Surface 的稳定 id。
-pub const PLUGIN_PAGE_SURFACE_ID: &str = "flick.plugin.page";
-
-/// 打开插件页的动作 id（输入为插件 id）。
-pub const PLUGIN_PAGE_OPEN_ACTION_ID: &str = "flick.builtin.plugin_page.v1.open";
-
-/// 在插件页内浏览该插件贡献的动作（输入为插件 id）。
-pub const PLUGIN_PAGE_BROWSE_ACTION_ID: &str = "flick.builtin.plugin_page.v1.browse";
 
 /// 单个插件的贡献快照。
 ///

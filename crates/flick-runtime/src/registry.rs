@@ -271,16 +271,7 @@ impl ActionRegistry {
         self.entries.get(id).map(|e| (&e.descriptor, &e.handler))
     }
 
-    /// 返回全部已注册插件的清单快照（按插件 id 升序）。
-    ///
-    /// 宿主据此把插件声明的设置项注册进设置系统。
-    /// 按查询上下文检索插件本身（插件行候选）。
-    pub fn search_plugins(
-        &self,
-        context: &flick_domain::InputContext,
-    ) -> Vec<flick_search::PluginMatch> {
-        self.plugins.search_plugins(context)
-    }
+    /// 取全部已注册插件的 manifest（按插件 id 升序），供快照与设置注册使用。
 
     /// 本次查询应参与的 Provider（按 id 升序，保证确定性）。
     pub fn providers_for_query(&self, context: &InputContext) -> Vec<Arc<dyn SearchProvider>> {

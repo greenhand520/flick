@@ -59,7 +59,7 @@ ActionRuntime::new(host_info, paths)          // runtime.rs:186
 5. **执行项交互**：[`execution_event()`](src/runtime.rs#L464) 把执行项上的激活等事件交给**父 Action** 的 handler，固定 **30s** 超时；未实现或出错返回 `None` 并记日志。
 6. **取消**：[`cancel()`](src/runtime.rs#L658) 只触发 `CancellationToken`（协作式）；超时/取消分支不会 `abort` handler 任务，任务被 detach 直到 handler 自己观察到令牌。
 7. **能力调用**：[`resolve_capability()`](src/runtime.rs#L508) 按顺序门禁：能力存在 → 调用方声明依赖 → major 版本兼容 → `plugin_callable` → 提供方插件未失效 → `tokio::time::timeout(30s)` 执行，失败映射为 `CapabilityError`。
-8. **插件检索**：[`search_plugins()`](src/runtime.rs#L871) 先取 `PluginIndex` 的插件命中（每个插件产出「查看贡献 / 浏览动作」两行），再追加命中触发词的动态 Provider 结果。
+8. **动态 Provider 检索**：[`search_providers()`](src/runtime.rs#L1198) 并发执行命中触发词的动态搜索来源（网页搜索、应用列表），按 Grid 优先、id 升序合并。插件本身不再是搜索结果。
 
 **线程 / 阻塞模型**：`tokio::spawn` + `tokio::select!` 异步编排；注册表读锁只在查找期间持有、不跨 `.await`；活动调用用 `tokio::sync::Mutex`，Surface 会话用 `RwLock`，宿主信息与插件目录构造时注入 `Arc`。能力与 Provider 注册表用 `std::sync::RwLock`，临界区内不做 I/O。
 
@@ -67,7 +67,7 @@ ActionRuntime::new(host_info, paths)          // runtime.rs:186
 
 - **核心状态**：[`ActionRuntime`](src/runtime.rs#L137) = `{ registry: Arc<RwLock<ActionRegistry>>, active: Arc<tokio::sync::Mutex<HashMap<InvocationId, ActiveEntry>>>, host_info, surface_sessions: Arc<RwLock<HashMap<SurfaceSessionId, SurfaceSessionState>>>, search_cancel: std::sync::Mutex<Option<(QueryGeneration, CancellationToken)>>, settings/secrets, paths, catalog: Arc<RwLock<Arc<CatalogSnapshot>>>, providers: Arc<RwLock<ProviderRegistry>> }`。[`InvocationCore`](src/runtime.rs#L163) 是可 `Clone` 的 `'static` 最小上下文，供 `JoinSet` 克隆。
 - **注册表**：[`ActionRegistry`](src/registry.rs#L32) 的 `entries` 按动作 id 索引，每条带 `plugin_id`；`manifests` 用 `BTreeMap` 保证依赖解析顺序确定；另有 `surface_handlers`（键为 `(plugin_id, surface_id)`）、`lifecycles`、`capabilities`、`dependency_status`、`unavailable`、`usage`。[`register_plugin()`](src/registry.rs#L114) 先经 `flick_plugin::validate_manifest` 全量校验并查 id 冲突，全部通过才写入（all-or-nothing）；[`register_action()`](src/registry.rs#L88) 供测试/嵌入场景挂单个动作（必要时补最小 manifest）；[`resolve_dependencies()`](src/registry.rs#L171) 委托 `flick_plugin::resolve_dependencies`，移除不可用插件的动作/handler/生命周期但**保留 manifest**（诊断需要区分「未安装」与「依赖不满足」），可重复调用（幂等）。
-- **插件目录**：[`CatalogSnapshot`](src/catalog.rs#L15) 是注册表的不可变快照（插件 → 贡献），注册/依赖解析后刷新，通过 `PluginContext::catalog` 暴露给插件页动作。按硬约束 C3，插件只能读到**指定插件**的贡献，不能枚举宿主已装插件。
+- **插件目录**：[`CatalogSnapshot`](src/catalog.rs#L15) 是注册表的不可变快照（插件 → 贡献），注册/依赖解析后刷新，通过 `PluginContext::catalog` 暴露给需要读取单个插件贡献的插件。按硬约束 C3，插件只能读到**指定插件**的贡献，不能枚举宿主已装插件。
 - **输入归一化**：[`normalize_path_input()`](src/runtime.rs#L63) 在调用入口只做一次 stat，把 `PathCandidate` 升级为 `File`；`SearchRoute` 跳过这一 I/O。`supported_inputs == [None]` 的动作不做归一化。
 - **活动调用清理**：[`ActiveGuard`](src/runtime.rs#L99) 的 `Drop` 先 `try_lock` 同步移除；锁被占用时退化到 `Handle::spawn` 异步清理，避免 Drop 中 `.await`。
 - **搜索评分**：全部在 `flick-search`。运行时只负责：按 `(plugin_id, action_id)` 稳定预排候选、注入 frecency（上限 180）、调用 `rank_candidates`、截断到 100。档位/字段/分类/拼音/合并规则见 [flick-search/README.md](../flick-search/README.md)。
@@ -88,7 +88,7 @@ ActionRuntime::new(host_info, paths)          // runtime.rs:186
 | `execution_event` | [runtime.rs:464](src/runtime.rs#L464) | 执行项事件（固定 30s 超时） |
 | `resolve_capability` | [runtime.rs:508](src/runtime.rs#L508) | 能力调用门禁（存在/依赖/版本/可调用/可用/30s） |
 | `open_surface` / `surface_event` / `surface_closed` | [runtime.rs:568](src/runtime.rs#L568)、[runtime.rs:612](src/runtime.rs#L612)、[runtime.rs:638](src/runtime.rs#L638) | Surface 会话开启与事件转发 |
-| `search_plugins` / `register_provider` | [runtime.rs:871](src/runtime.rs#L871)、[runtime.rs:953](src/runtime.rs#L953) | 插件行 + 动态 Provider |
+| `search_providers` / `register_provider` | [runtime.rs:1198](src/runtime.rs#L1198)、[runtime.rs:953](src/runtime.rs#L953) | 动态 Provider |
 | `InvocationHandle` | [invocation.rs:13](src/invocation.rs#L13) | 跟踪运行中调用：取消 / 等待 / `abort` |
 | `ActionRegistry` | [registry.rs:32](src/registry.rs#L32) | 注册表：动作 / 插件 / Surface / 生命周期 / 能力 / 依赖 / 使用统计 |
 | `register_plugin` / `resolve_dependencies` | [registry.rs:114](src/registry.rs#L114)、[registry.rs:171](src/registry.rs#L171) | 注册与依赖解析实现 |

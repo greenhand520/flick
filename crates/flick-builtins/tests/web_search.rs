@@ -9,7 +9,7 @@ async fn duck_trigger_produces_web_search_row() {
 
     let snapshot = SearchInputSnapshot::text("duck rust", InputSource::Manual);
     let context = InputContext::from_snapshot(QueryGeneration::INITIAL, &snapshot);
-    let rows = runtime.search_plugins(&context).await;
+    let rows = runtime.search_providers(&context).await;
     let web = rows
         .iter()
         .find(|row| row.id == "web:duckduckgo:search")
@@ -24,7 +24,7 @@ async fn non_trigger_query_has_no_provider_row() {
 
     let snapshot = SearchInputSnapshot::text("rust", InputSource::Manual);
     let context = InputContext::from_snapshot(QueryGeneration::INITIAL, &snapshot);
-    let rows = runtime.search_plugins(&context).await;
+    let rows = runtime.search_providers(&context).await;
     assert!(!rows.iter().any(|row| row.id == "web:duckduckgo:search"));
 }
 

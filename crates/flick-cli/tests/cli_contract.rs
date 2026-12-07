@@ -583,13 +583,13 @@ fn hotkey_target_builds_action_with_input() {
 fn hotkey_target_builds_surface() {
     let target = flick_cli::hotkey_target(
         None,
-        Some("flick.plugin.page"),
-        Some("flick.builtin.plugin_page"),
+        Some("demo.surface"),
+        Some("demo.plugin"),
         "",
     )
     .expect("surface target");
-    assert_eq!(target.surface_id(), Some("flick.plugin.page"));
-    assert_eq!(target.surface_plugin_id(), Some("flick.builtin.plugin_page"));
+    assert_eq!(target.surface_id(), Some("demo.surface"));
+    assert_eq!(target.surface_plugin_id(), Some("demo.plugin"));
 }
 
 #[test]

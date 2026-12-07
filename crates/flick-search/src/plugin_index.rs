@@ -1,32 +1,12 @@
-//! 插件索引：让「插件」本身成为可搜索对象，而不是把插件名摊平成它的所有动作。
+//! 插件索引：插件 id → manifest 的注册表存储。
 
 use std::collections::BTreeMap;
 
-use flick_domain::{InputContext, MatchField, PluginManifest};
+use flick_domain::PluginManifest;
 
-use crate::score::score_plugin;
-
-/// 插件级命中结果。
-#[derive(Debug, Clone, PartialEq)]
-pub struct PluginMatch {
-    /// 插件 id。
-    pub plugin_id: String,
-    /// 插件显示名。
-    pub name: String,
-    /// 插件图标（内嵌 SVG 或相对路径，可省略）。
-    pub icon: Option<String>,
-    /// 命中得分。
-    pub score: f64,
-    /// 最佳命中字段。
-    pub matched_field: MatchField,
-    /// 最佳命中的字符区间。
-    pub matched_range: Option<(usize, usize)>,
-}
-
-/// 插件索引：插件 id → manifest，并提供按查询文本检索插件的能力。
+/// 插件索引：插件 id → manifest。
 ///
-/// 插件数量很少（十几个量级），因此顺序扫描即可，不做倒排索引。
-/// 拼音/首字母缩写全部复用 [`crate::score`] 的匹配内核，保证与动作搜索一致。
+/// 插件数量很少（十几个量级），顺序扫描即可，不做倒排索引。
 #[derive(Debug, Default, Clone)]
 pub struct PluginIndex {
     plugins: BTreeMap<String, PluginManifest>,
@@ -79,34 +59,21 @@ impl PluginIndex {
     pub fn as_map(&self) -> &BTreeMap<String, PluginManifest> {
         &self.plugins
     }
-
-    /// 用一次查询给所有插件打分，返回按分数降序排列的命中列表。
-    ///
-    /// 完全同分时按插件 id 升序（`BTreeMap` 的迭代顺序 + 稳定排序）。
-    pub fn search_plugins(&self, context: &InputContext) -> Vec<PluginMatch> {
-        let mut matched: Vec<PluginMatch> = self
-            .plugins
-            .values()
-            .filter_map(|manifest| score_plugin(manifest, context))
-            .collect();
-        matched.sort_by(|left, right| right.score.total_cmp(&left.score));
-        matched
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flick_domain::{InputSource, PluginKind, PluginProfile, SearchInputSnapshot};
+    use flick_domain::{PluginKind, PluginProfile};
 
-    fn manifest(id: &str, name: &str, keywords: &[&str]) -> PluginManifest {
+    fn manifest(id: &str, name: &str) -> PluginManifest {
         PluginManifest {
             id: id.to_string(),
             name: name.to_string(),
             author: "Tests".to_string(),
             version: "1.0.0".to_string(),
             kind: PluginKind::BuiltInRust,
-            keywords: keywords.iter().map(|word| word.to_string()).collect(),
+            keywords: Vec::new(),
             icon: None,
             profile: PluginProfile::default(),
             permissions: Vec::new(),
@@ -114,71 +81,36 @@ mod tests {
             settings: Vec::new(),
             supported_os: Vec::new(),
             supported_architectures: Vec::new(),
-        
             capabilities: vec![],
             capability_dependencies: vec![],
         }
-
-    }
-
-    fn context(text: &str) -> InputContext {
-        let generation = flick_domain::QueryGeneration::INITIAL;
-        let snapshot = SearchInputSnapshot::text(text.to_string(), InputSource::Manual);
-        InputContext::from_snapshot(generation, &snapshot)
     }
 
     #[test]
-    fn indexed_plugin_matches_by_name() {
+    fn insert_replaces_and_get_reads_back() {
         let mut index = PluginIndex::new();
-        index.insert(manifest("demo.apps", "Apps", &["launcher"]));
-        let matched = index.search_plugins(&context("apps"));
-        assert_eq!(matched.len(), 1);
-        assert_eq!(matched[0].plugin_id, "demo.apps");
-        assert_eq!(matched[0].name, "Apps");
-        assert_eq!(matched[0].matched_field, MatchField::Name);
+        index.insert(manifest("demo.apps", "Apps"));
+        index.insert(manifest("demo.apps", "Apps 2"));
+        assert_eq!(index.len(), 1);
+        assert_eq!(index.get("demo.apps").map(|m| m.name.as_str()), Some("Apps 2"));
     }
 
     #[test]
-    fn indexed_plugin_matches_by_keyword() {
+    fn remove_drops_the_manifest() {
         let mut index = PluginIndex::new();
-        index.insert(manifest("demo.apps", "Apps", &["launcher"]));
-        let matched = index.search_plugins(&context("launcher"));
-        assert_eq!(matched.len(), 1);
-        assert_eq!(matched[0].matched_field, MatchField::Keyword);
-    }
-
-    #[test]
-    fn plugin_matches_by_chinese_pinyin_initials() {
-        let mut index = PluginIndex::new();
-        index.insert(manifest("demo.hh", "火狐插件", &[]));
-        let matched = index.search_plugins(&context("hhcj"));
-        assert_eq!(matched.len(), 1);
-        assert_eq!(matched[0].plugin_id, "demo.hh");
-    }
-
-    #[test]
-    fn removed_plugin_disappears() {
-        let mut index = PluginIndex::new();
-        index.insert(manifest("demo.apps", "Apps", &[]));
-        index.remove("demo.apps");
-        assert!(index.search_plugins(&context("apps")).is_empty());
+        index.insert(manifest("demo.apps", "Apps"));
+        assert!(index.remove("demo.apps").is_some());
+        assert!(index.is_empty());
         assert!(index.get("demo.apps").is_none());
     }
 
     #[test]
-    fn empty_query_returns_nothing() {
+    fn keys_and_as_map_are_sorted_by_plugin_id() {
         let mut index = PluginIndex::new();
-        index.insert(manifest("demo.apps", "Apps", &[]));
-        assert!(index.search_plugins(&context("   ")).is_empty());
-    }
-
-    #[test]
-    fn results_are_sorted_by_score_desc() {
-        let mut index = PluginIndex::new();
-        index.insert(manifest("demo.a", "Apps Store", &[]));
-        index.insert(manifest("demo.b", "Apps", &[]));
-        let matched = index.search_plugins(&context("apps"));
-        assert_eq!(matched.len(), 2);
-        assert_eq!(matched[0].plugin_id, "demo.b");
+        index.insert(manifest("demo.b", "B"));
+        index.insert(manifest("demo.a", "A"));
+        let keys: Vec<&str> = index.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["demo.a", "demo.b"]);
+        assert_eq!(index.as_map().len(), 2);
     }
 }

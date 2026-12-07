@@ -54,11 +54,11 @@ pub trait RuntimePort: Send + Sync {
         Vec::new()
     }
 
-    /// 检索插件本身（插件行候选）。
+    /// 派发命中的动态 Provider（网页搜索等），结果排在动作结果之前。
     ///
     /// 与动作路由一起在首屏返回，因此是同步于 `Routes` 的纯内存操作。
     /// 默认返回空列表，便于只关心动作的测试替身。
-    async fn search_plugins(&self, _context: &InputContext) -> Vec<flick_domain::SearchResult> {
+    async fn search_providers(&self, _context: &InputContext) -> Vec<flick_domain::SearchResult> {
         Vec::new()
     }
 

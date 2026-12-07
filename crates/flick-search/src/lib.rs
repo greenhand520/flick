@@ -12,7 +12,7 @@ pub mod result;
 pub mod score;
 
 pub use merge::{MAX_RESULT_ROWS, merge_execution_batch};
-pub use plugin_index::{PluginIndex, PluginMatch};
+pub use plugin_index::PluginIndex;
 pub use provider::{ProviderRegistry, SearchProvider};
 pub use rank::{rank_candidates, RankCandidate, RankedAction};
 pub use result::{merge_execution_results, project_action_match, project_route_item};
