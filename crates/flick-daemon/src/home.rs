@@ -294,6 +294,10 @@ impl HomeService {
             let Some(schema) = service.schema(&namespace) else {
                 continue;
             };
+            // 没有设置项的插件不进设置页：空分组只会让用户多点一次。
+            if schema.declarations.is_empty() {
+                continue;
+            }
             let Ok(snapshot) = service.list(&namespace) else {
                 tracing::warn!(%namespace, "failed to read settings for home snapshot");
                 continue;

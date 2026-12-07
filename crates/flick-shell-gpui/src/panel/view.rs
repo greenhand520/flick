@@ -3,13 +3,12 @@ use crate::panel::input_capture::{snapshot_from_clipboard_item, snapshot_from_pa
 use crate::panel::search_layout::{SECTION_GAP, build_result_sections, search_max_height};
 use crate::panel::state::{AppState, search_disabled};
 use crate::panel::widgets::{
-    SEARCH_ICON, desired_placeholder, render_attachment_chips, render_svg_masked,
-    should_show_running_row,
+    SEARCH_ICON, desired_placeholder, render_attachment_chips, render_svg_image,
+    render_svg_masked, should_show_running_row,
 };
-use crate::panel::Attachments;
 use crate::panel::{
-    DEBOUNCE_MILLIS, DetachPayload, ViewportLimit, desired_size_within,
-    recent_section_visible, surface_display,
+    Attachments, DEBOUNCE_MILLIS, DetachPayload, ViewportLimit, desired_size_within,
+    plugin_icon_bytes, recent_section_visible, surface_display,
 };
 use crate::panel::{Effect, UiEvent};
 use crate::view::{DetachSurface, HidePanel, SelectNext, SelectPrev, ToggleThemeAction};
@@ -342,6 +341,11 @@ impl PanelView {
     }
 
     pub(crate) fn dispatch(&mut self, event: UiEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // 输入控件自己驱动的文本已经是最新的，不需要回写，也避免打断输入法。
+        let from_input = matches!(
+            &event,
+            UiEvent::InputChanged(_) | UiEvent::InputCaptured(_)
+        );
         match &event {
             UiEvent::InputCaptured(snapshot) => self.attachments.replace(snapshot),
             // 用户开始手动键入时，立即清空自动带入/粘贴的附件，source 由 presenter
@@ -350,14 +354,27 @@ impl PanelView {
             _ => {}
         }
         let effects = self.app_state.update(event);
-        // 搜索框占位文字跟随已打开的 Surface 声明；只在变化时写入控件。
-        let desired = desired_placeholder(self.app_state.panel.opened_surface());
+        // 搜索框占位文字：搜索模式的作用域提示优先，其次跟随已打开的 Surface 声明。
+        let desired = match self.app_state.panel.search_mode() {
+            Some(mode) => mode.placeholder.clone(),
+            None => desired_placeholder(self.app_state.panel.opened_surface()),
+        };
         if desired != self.search_placeholder {
             self.input.update(cx, |state, cx| {
                 state.set_placeholder(desired.clone(), window, cx);
             });
             self.search_placeholder = desired;
         }
+        // 进入搜索模式会预填文本、退出会清空，两者都绕过了输入控件，这里补同步。
+        if !from_input {
+            let desired_value = self.app_state.panel.query.clone();
+            if self.input.read(cx).value().as_ref() != desired_value {
+                self.input.update(cx, |state, cx| {
+                    state.set_value(desired_value, window, cx);
+                });
+            }
+        }
+
         self.apply(effects, window, cx);
         // 面板已隐藏时窗口即将被应用级泵销毁，不再为它 resize/调度下一帧，
         // 避免对「已删除窗口」调度帧引发 "window not found"。
@@ -755,6 +772,46 @@ impl Render for PanelView {
                             .text_color(col(ui.text_muted)),
                     ),
             );
+        }
+        // 搜索模式（动作缺参）：输入框左侧显示作用域图标与名称，点击退出补参。
+        if let Some(mode) = self.app_state.panel.search_mode() {
+            let icon = mode
+                .icon
+                .as_ref()
+                .and_then(|icon| match icon {
+                    flick_domain::IconRef::Svg(text) | flick_domain::IconRef::Path(text) => {
+                        plugin_icon_bytes(text)
+                    }
+                });
+            let mut chip = div()
+                .id("flick-search-mode")
+                .h(px(28.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .px(px(8.0))
+                .rounded(px(6.0))
+                .bg(col(ui.surface))
+                .cursor_pointer()
+                .hover(|style| style.bg(col(ui.hover_bg)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.dispatch(UiEvent::ExitSearchMode, window, cx);
+                        cx.stop_propagation();
+                    }),
+                );
+            if let Some(bytes) = icon {
+                chip = chip.child(render_svg_image(bytes.as_ref(), 16.0));
+            }
+            chip = chip.child(
+                Label::new(mode.label.clone())
+                    .text_size(px(14.0))
+                    .text_color(col(ui.text))
+                    .truncate(),
+            );
+            row = row.child(chip);
         }
         // 输入框占满剩余宽度（不再为居中留出对称空白），首页入口图标跟在它后面。
         row = row.child(div().flex_1().min_w(px(0.0)).child(input));
