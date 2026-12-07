@@ -109,10 +109,20 @@ const BUILTIN_ENGINES: [(&str, &str, &str, &str); 5] = [
 
 /// 内置网站：id、名称、首页、站内搜索模板（`None` 表示只能打开首页）。
 const BUILTIN_SITES: [(&str, &str, &str, Option<&str>); 5] = [
-    ("zhihu", "知乎", "https://www.zhihu.com/", Some("https://www.zhihu.com/search?type=content&q={query}")),
+    (
+        "zhihu",
+        "知乎",
+        "https://www.zhihu.com/",
+        Some("https://www.zhihu.com/search?type=content&q={query}"),
+    ),
     ("cnki", "知网", "https://www.cnki.net/", None),
     ("dxy", "丁香园", "https://www.dxy.cn/", None),
-    ("bilibili", "bilibili", "https://www.bilibili.com/", Some("https://search.bilibili.com/all?keyword={query}")),
+    (
+        "bilibili",
+        "bilibili",
+        "https://www.bilibili.com/",
+        Some("https://search.bilibili.com/all?keyword={query}"),
+    ),
     ("processon", "ProcessOn", "https://www.processon.com/", None),
 ];
 
@@ -312,8 +322,9 @@ pub fn settings_declarations() -> Vec<SettingDecl> {
         key: CUSTOM_ENGINES_KEY.to_string(),
         renamed_from: None,
         label: "自定义搜索引擎".to_string(),
-        description: "JSON 数组，元素形如 {\"title\":\"名称\",\"template\":\"https://…?q={query}\"}。"
-            .to_string(),
+        description:
+            "JSON 数组，元素形如 {\"title\":\"名称\",\"template\":\"https://…?q={query}\"}。"
+                .to_string(),
         kind: SettingKind::Json,
         default: Some(SettingValue::Json(serde_json::Value::Array(Vec::new()))),
         secret: false,
@@ -334,12 +345,7 @@ pub fn settings_declarations() -> Vec<SettingDecl> {
 }
 
 /// 构造一条字符串设置声明。
-fn string_decl(
-    key: String,
-    label: String,
-    description: String,
-    default: String,
-) -> SettingDecl {
+fn string_decl(key: String, label: String, description: String, default: String) -> SettingDecl {
     SettingDecl {
         key,
         renamed_from: None,
@@ -370,10 +376,7 @@ mod tests {
     #[test]
     fn encodes_spaces_and_keeps_unreserved() {
         assert_eq!(encode_query("a b"), "a%20b");
-        assert_eq!(
-            encode_query("Rust 语言"),
-            "Rust%20%E8%AF%AD%E8%A8%80"
-        );
+        assert_eq!(encode_query("Rust 语言"), "Rust%20%E8%AF%AD%E8%A8%80");
         assert_eq!(encode_query("a-b_c.d~e"), "a-b_c.d~e");
     }
 
@@ -394,7 +397,10 @@ mod tests {
                 "engine_google",
                 SettingValue::String("https://g.example/?q={query}".into()),
             ),
-            ("site_zhihu", SettingValue::String("https://z.example/".into())),
+            (
+                "site_zhihu",
+                SettingValue::String("https://z.example/".into()),
+            ),
         ]);
         let google = find_engine(&settings, "google").expect("Google 存在");
         assert_eq!(google.url_for("rust"), "https://g.example/?q=rust");

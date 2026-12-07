@@ -22,7 +22,7 @@ use flick_runtime::{ActionSpec, Plugin};
 use flick_search::SearchProvider;
 
 pub use action::{WEB_SEARCH_ACTION_ID, WEB_SEARCH_SITE_ACTION_ID};
-pub use provider::{EnginesProvider, SitesProvider, ENGINE_PROVIDER_ID, SITE_PROVIDER_ID};
+pub use provider::{ENGINE_PROVIDER_ID, EnginesProvider, SITE_PROVIDER_ID, SitesProvider};
 
 /// 插件 id。
 pub const PLUGIN_ID: &str = "flick.builtin.web_search";
@@ -39,15 +39,9 @@ impl Plugin for WebSearchPlugin {
             version: "2.0.0".into(),
             kind: PluginKind::BuiltInRust,
             icon: None,
-            keywords: vec![
-                "web".into(),
-                "search".into(),
-                "网页".into(),
-                "搜索".into(),
-            ],
+            keywords: vec!["web".into(), "search".into(), "网页".into(), "搜索".into()],
             profile: PluginProfile {
-                description: "内置搜索引擎与常用网站入口；输入文字后点引擎即用该文字搜索。"
-                    .into(),
+                description: "内置搜索引擎与常用网站入口；输入文字后点引擎即用该文字搜索。".into(),
                 ..Default::default()
             },
             permissions: vec![],

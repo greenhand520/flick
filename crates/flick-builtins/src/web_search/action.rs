@@ -147,7 +147,8 @@ fn finish(plan: SearchPlan, field: &str, text: &str) -> Result<ActionOutcome, Ac
             icon,
         }),
         SearchPlan::Open { url } => {
-            flick_domain::open_url(&url).map_err(|message| ActionError::InvalidInput { message })?;
+            flick_domain::open_url(&url)
+                .map_err(|message| ActionError::InvalidInput { message })?;
             Ok(ActionOutcome::Notice {
                 message: format!("已在浏览器打开：{url}"),
             })
@@ -204,10 +205,7 @@ mod tests {
     #[test]
     fn empty_query_asks_for_input_with_engine_identity() {
         let plan = plan_search(&settings(&[]), Some("google"), "");
-        let SearchPlan::Ask {
-            label, icon, ..
-        } = plan
-        else {
+        let SearchPlan::Ask { label, icon, .. } = plan else {
             panic!("空查询应回到补参");
         };
         assert_eq!(label, "Google");
@@ -277,7 +275,11 @@ mod tests {
     #[test]
     fn site_url_comes_from_settings() {
         assert_eq!(
-            plan_site(&settings(&[("site_dxy", "https://dxy.example/")]), Some("dxy"), ""),
+            plan_site(
+                &settings(&[("site_dxy", "https://dxy.example/")]),
+                Some("dxy"),
+                ""
+            ),
             SearchPlan::Open {
                 url: "https://dxy.example/".to_string()
             }

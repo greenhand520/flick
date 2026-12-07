@@ -204,7 +204,7 @@ mod tests {
     use flick_domain::{InputSource, QueryGeneration, SearchInputSnapshot, SettingValue};
 
     use super::*;
-    use crate::web_search::config::{builtin_engines, builtin_sites, ENGINES_PINNED_KEY};
+    use crate::web_search::config::{ENGINES_PINNED_KEY, builtin_engines, builtin_sites};
 
     fn context(text: &str) -> InputContext {
         let snapshot = SearchInputSnapshot::text(text, InputSource::Manual);
@@ -274,17 +274,16 @@ mod tests {
 
     #[test]
     fn query_narrows_sites_by_title() {
-        let sites = block_on(SitesProvider::new().search(&context("知乎"), &ConfigSnapshot::empty()));
+        let sites =
+            block_on(SitesProvider::new().search(&context("知乎"), &ConfigSnapshot::empty()));
         assert_eq!(sites.len(), 1);
         assert_eq!(sites[0].title, "知乎");
     }
 
     #[test]
     fn engines_stay_pinned_by_default_and_can_be_unpinned() {
-        let pinned = block_on(EnginesProvider::new().search(
-            &context("rust"),
-            &ConfigSnapshot::empty(),
-        ));
+        let pinned =
+            block_on(EnginesProvider::new().search(&context("rust"), &ConfigSnapshot::empty()));
         assert_eq!(pinned.len(), 5, "默认始终列出全部引擎");
 
         let unpinned = settings(&[(ENGINES_PINNED_KEY, SettingValue::Bool(false))]);
