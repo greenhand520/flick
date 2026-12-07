@@ -690,6 +690,8 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                     }
                 });
 
+                // 关闭时停掉插件生命周期（含设置订阅任务），先留一份句柄。
+                let runtime_shutdown = Arc::clone(&runtime);
                 let dispatcher = bootstrap::create_ipc_dispatcher(
                     runtime,
                     settings,
@@ -754,6 +756,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                 if let Some(handle) = handle {
                     bootstrap::shutdown(handle).await;
                 }
+                runtime_shutdown.deactivate_all_plugins().await;
                 let _ = ui_worker.await;
                 let _ = intent_worker.await;
             });

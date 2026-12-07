@@ -1394,6 +1394,7 @@ pub async fn run_headless(socket_path: PathBuf) -> Result<(), String> {
     }
     // 与图形模式一致：设置就绪后才激活插件。
     runtime.activate_all_plugins().await;
+    let runtime_shutdown = Arc::clone(&runtime);
     let dispatcher = create_ipc_dispatcher(
         runtime,
         settings,
@@ -1450,6 +1451,7 @@ pub async fn run_headless(socket_path: PathBuf) -> Result<(), String> {
 
     let _ = host_event_tx.send(HostToUi::Shutdown);
     shutdown(handle).await;
+    runtime_shutdown.deactivate_all_plugins().await;
     let _ = event_worker.await;
     Ok(())
 }
