@@ -23,9 +23,9 @@ use crate::recent::{load_recent, push_recent, save_recent};
 type Rgba8 = (u8, u8, u8, u8);
 
 /// Emoji 最近使用容量。
-const EMOJI_RECENT_LIMIT: usize = 11;
+const EMOJI_RECENT_LIMIT: usize = 15;
 /// 特殊符号最近使用容量。
-const SYMBOL_RECENT_LIMIT: usize = 14;
+const SYMBOL_RECENT_LIMIT: usize = 15;
 /// Emoji 最近使用的存储键。
 const EMOJI_RECENT_KEY: &str = "recent.emoji";
 /// 特殊符号最近使用的存储键。
@@ -469,10 +469,12 @@ impl Render for EmojiView {
 
         // 变体下拉：选中带变体条目时，在标签下方展开一行颜色/肤色选项。
         let mut variant_bar = div().flex().flex_row().items_center().gap(px(8.0)).w_full();
+        let mut has_variant_bar = false;
         if let Some(open) = self.variant_open {
             if let Some(item) = items.get(open) {
                 let variants = variants_for(item);
                 if !variants.is_empty() {
+                    has_variant_bar = true;
                     variant_bar = variant_bar.child(txt("变体", 11.0, p.muted));
                     let selected = self.selected.get(open).copied().unwrap_or(0);
                     for (vi, (label, ch)) in variants.iter().enumerate() {
@@ -755,7 +757,12 @@ impl Render for EmojiView {
         if has_recent {
             root = root.child(recent_card);
         }
-        root.child(variant_bar).child(content)
+        // 变体选择条只在展开时占位；否则空 Div 会让最近使用卡片与内容卡片之间
+        // 多出一个 gap，看起来上下间距不一致。
+        if has_variant_bar {
+            root = root.child(variant_bar);
+        }
+        root.child(content)
     }
 }
 
@@ -1032,6 +1039,8 @@ impl Render for SymbolView {
                 .child(txt("最近使用", 11.0, p.muted));
             for (ri, value) in self.recent.iter().cloned().enumerate() {
                 let chip_value = value.clone();
+                // 与网格使用相同的字体覆盖策略，避免最近使用项回退成豆腐块。
+                let family = item_family(&value, &self.available_fonts).unwrap_or("");
                 recent_row = recent_row.child(
                     div()
                         .id(format!("symbol-recent-{ri}"))
@@ -1040,7 +1049,7 @@ impl Render for SymbolView {
                         .rounded(px(9.0))
                         .bg(col(p.track))
                         .cursor_pointer()
-                        .child(txt(value, 16.0, p.text))
+                        .child(txt_family(value, 16.0, p.text, family))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _ev, _window, cx| {
