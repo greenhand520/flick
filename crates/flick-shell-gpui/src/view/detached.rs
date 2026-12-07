@@ -208,6 +208,7 @@ impl DetachedSurfaceView {
         from_surface_id: Option<String>,
         close_tx: mpsc::UnboundedSender<AnyWindowHandle>,
         surface_tx: mpsc::UnboundedSender<UiToHost>,
+        plugin_data: Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -340,6 +341,7 @@ impl DetachedSurfaceView {
                         style: &style,
                         catalog: None,
                         host,
+                        data: plugin_data.clone(),
                     };
                     factory.create(init, cx)
                 })

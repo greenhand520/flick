@@ -176,6 +176,8 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
     let background_error_for_thread = Arc::clone(&background_error);
     let background_panicked = Arc::new(AtomicBool::new(false));
     let background_panicked_for_thread = Arc::clone(&background_panicked);
+    // 后台线程创建 SQLite 插件数据存储后通知主线程，供 shell 原生视图读取。
+    let (plugin_data_tx, plugin_data_rx) = std::sync::mpsc::channel();
     let panic_lifecycle = background_lifecycle.clone();
     let panic_host_event_tx = host_event_tx.clone();
     let panic_error = Arc::clone(&background_error);
@@ -248,13 +250,15 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                 let settings = bootstrap::init_settings(&runtime, Some(dirs)).await;
 
                 // 插件私有数据与设置共用同一个 SQLite；没有设置存储时插件数据 API 返回不可用。
-                if let Some(service) = settings.as_ref() {
-                    runtime.set_plugin_data_store(std::sync::Arc::new(
-                        flick_data::SqlitePluginDataStore::new(std::sync::Arc::clone(
-                            service.storage(),
-                        )),
-                    ));
+                let plugin_data_store = settings.as_ref().map(|service| {
+                    std::sync::Arc::new(flick_data::SqlitePluginDataStore::new(
+                        std::sync::Arc::clone(service.storage()),
+                    )) as std::sync::Arc<dyn flick_domain::plugin_data::PluginDataStore>
+                });
+                if let Some(store) = plugin_data_store.as_ref() {
+                    runtime.set_plugin_data_store(store.clone());
                 }
+                let _ = plugin_data_tx.send(plugin_data_store);
 
                 // 使用统计：设置存储可用时落 SQLite，否则退回内存版（重启即丢）。
                 let usage: Arc<dyn flick_domain::UsageStore> = match &settings {
@@ -751,6 +755,11 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
     });
 
     tracing::info!("Launching GPUI on main thread");
+    // 等待后台线程把插件数据存储交出；超时则退化为无持久化（独立 demo 行为）。
+    let plugin_data = plugin_data_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .ok()
+        .flatten();
     let shell_config = bootstrap::load_shell_config();
     let mut native_registry = flick_ui::native::NativeSurfaceRegistry::new();
     flick_builtins_gui::register_native(&mut native_registry);
@@ -761,6 +770,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
         host_event_rx,
         shell_config,
         std::sync::Arc::new(native_registry),
+        plugin_data,
     );
     lifecycle.request_shutdown(ShutdownReason::ShellExited);
     let background_thread_panicked = bg_thread.join().is_err();

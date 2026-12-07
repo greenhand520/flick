@@ -21,6 +21,7 @@ pub fn col(color: impl Into<(u8, u8, u8, u8)>) -> Rgba {
 
 use crate::style::SurfaceStyle;
 use flick_domain::catalog::PluginCatalog;
+use flick_domain::plugin_data::PluginDataStore;
 use flick_domain::{NativeSurfaceMeta, SurfaceDescriptor};
 
 /// 创建原生 Surface 时的只读上下文。
@@ -39,6 +40,8 @@ pub struct NativeSurfaceInit<'a> {
     pub catalog: Option<&'a dyn PluginCatalog>,
     /// 回到宿主的出口。
     pub host: NativeSurfaceHost,
+    /// 插件私有数据存储（daemon 注入；独立 demo 为 None）。
+    pub data: Option<Arc<dyn PluginDataStore>>,
     /// 来源 Surface 所属插件 id；顶层打开时为 `None`。
     pub from_plugin_id: Option<&'a str>,
     /// 来源 Surface id；顶层打开时为 `None`。

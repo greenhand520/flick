@@ -27,6 +27,17 @@ use gpui_kit::*;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+/// daemon 注入的插件私有数据存储；由 `run_with_config` 在启动时设置一次。
+static PLUGIN_DATA: std::sync::OnceLock<
+    Option<std::sync::Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
+> = std::sync::OnceLock::new();
+
+/// 读取当前进程注入的插件数据存储（独立 demo 为 `None`）。
+pub(crate) fn plugin_data(
+) -> Option<std::sync::Arc<dyn flick_domain::plugin_data::PluginDataStore>> {
+    PLUGIN_DATA.get().cloned().flatten()
+}
+
 /// 诊断：设置 `FLICK_MEM_TRACE=1` 时打印进程当前 RSS（单位 MB），
 /// 便于定位内存增长发生在窗口创建、Surface 渲染还是窗口销毁等哪个阶段。
 pub(crate) fn mem_trace(label: &str) {
@@ -498,6 +509,7 @@ fn open_panel_window(
                 clipboard_watch1,
                 config1,
                 native_surfaces1,
+                crate::plugin_data(),
                 window,
                 cx,
             )
@@ -546,6 +558,7 @@ fn open_panel_window(
                         clipboard_watch,
                         config,
                         native_surfaces2,
+                        crate::plugin_data(),
                         window,
                         cx,
                     )
@@ -737,6 +750,7 @@ fn open_detached_window(
                     from_surface_id,
                     close_tx,
                     host_tx,
+                    crate::plugin_data(),
                     window,
                     cx,
                 )
@@ -765,6 +779,7 @@ pub fn run_with_theme(
             ..ShellConfig::default()
         },
         std::sync::Arc::new(flick_ui::native::NativeSurfaceRegistry::new()),
+        None,
     );
 }
 
@@ -806,7 +821,10 @@ pub fn run_with_config(
     host_rx: mpsc::UnboundedReceiver<HostToUi>,
     config: ShellConfig,
     native_surfaces: std::sync::Arc<flick_ui::native::NativeSurfaceRegistry>,
+    plugin_data: Option<std::sync::Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
 ) {
+    // daemon 只注入一次；重复调用时保留首次注入的存储。
+    let _ = PLUGIN_DATA.set(plugin_data);
     // 当前生效配置：窗口重建时用最新值。
     let mut current_config = config;
     application()

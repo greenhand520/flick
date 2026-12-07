@@ -1,6 +1,7 @@
 use crate::panel::{DetachPayload, SurfaceFrameInfo, plugin_icon_bytes};
 use crate::panel::{Effect, UiEvent};
 use flick_application::{PanelAction, PanelEvent, PanelState};
+use flick_domain::plugin_data::PluginDataStore;
 use flick_domain::{ActionOutcome, HostToUi, UiToHost};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,6 +22,8 @@ pub struct AppState {
     pub recent: Vec<flick_domain::RecentEntry>,
     /// 插件图标字节缓存，键为 manifest.icon 的原始字符串。
     pub icon_cache: HashMap<String, Option<Arc<[u8]>>>,
+    /// 插件私有数据存储；由 daemon 注入，独立 demo 为 None。
+    pub plugin_data: Option<Arc<dyn PluginDataStore>>,
     /// Surface 导航返回栈；栈顶是当前 Surface 的上一帧。
     pub surface_stack: Vec<SurfaceFrameInfo>,
     /// 插件运行时请求的面板几何 `(会话, 位置, 尺寸)`。
@@ -45,9 +48,16 @@ impl AppState {
             auto_paste: Duration::from_secs(6),
             recent: Vec::new(),
             icon_cache: HashMap::new(),
+            plugin_data: None,
             surface_stack: Vec::new(),
             surface_geometry: None,
         }
+    }
+
+    /// 绑定插件数据存储，返回自身以便链式构造。
+    pub fn with_plugin_data(mut self, data: Option<Arc<dyn PluginDataStore>>) -> Self {
+        self.plugin_data = data;
+        self
     }
 
     /// 当前面板的 Surface 交互错误消息（若有）。

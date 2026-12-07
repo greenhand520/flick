@@ -100,6 +100,7 @@ impl PanelView {
         clipboard_watch: ClipboardWatch,
         config: crate::ShellConfig,
         native_surfaces: Arc<NativeSurfaceRegistry>,
+        plugin_data: Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -139,7 +140,7 @@ impl PanelView {
             },
         );
 
-        let mut app_state = AppState::new(config.theme);
+        let mut app_state = AppState::new(config.theme).with_plugin_data(plugin_data.clone());
         // 结果条数上限、自动清空窗口、最近使用开关与自动粘贴窗口都来自设置系统，
         // 启动时由守护进程经 `ShellConfig` 注入。
         app_state.panel.set_result_limit(config.result_limit);
@@ -911,6 +912,7 @@ impl Render for PanelView {
                             style: &surface_style,
                             catalog: None,
                             host,
+                            data: self.app_state.plugin_data.clone(),
                         };
                         let created = factory.create(init, cx);
                         if let Some(session) = session {
