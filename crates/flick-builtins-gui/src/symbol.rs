@@ -17,8 +17,19 @@ use flick_ui::col;
 use gpui_kit::component::label::Label;
 use gpui_kit::*;
 
+use crate::recent::{load_recent, push_recent, save_recent};
+
 /// 由 RGBA 四元组构成的颜色别名。
 type Rgba8 = (u8, u8, u8, u8);
+
+/// Emoji 最近使用容量。
+const EMOJI_RECENT_LIMIT: usize = 11;
+/// 特殊符号最近使用容量。
+const SYMBOL_RECENT_LIMIT: usize = 14;
+/// Emoji 最近使用的存储键。
+const EMOJI_RECENT_KEY: &str = "recent.emoji";
+/// 特殊符号最近使用的存储键。
+const SYMBOL_RECENT_KEY: &str = "recent.symbol";
 
 /// 语义配色面板（与主机信息插件一致）。
 #[derive(Clone, Copy)]
@@ -363,13 +374,21 @@ struct EmojiView {
     copied: Option<String>,
     /// 当前分类每页展示的条目数（分页渲染，避免一次性构建过多元素）。
     page: usize,
+    /// 最近使用的 Emoji（最新在前）。
+    recent: Vec<String>,
+    /// 插件私有数据存储（由宿主注入，缺失时仅内存保留）。
+    data: Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
 }
 
 impl EmojiView {
     /// 创建视图。
-    fn new(palette: Palette) -> Self {
+    fn new(
+        palette: Palette,
+        data: Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
+    ) -> Self {
         let group = 0;
         let selected = vec![0; EMOJI_GROUPS[group].1.len()];
+        let recent = load_recent(data.as_ref(), PLUGIN_ID, EMOJI_RECENT_KEY);
         Self {
             palette,
             group,
@@ -377,6 +396,8 @@ impl EmojiView {
             variant_open: None,
             copied: None,
             page: 0,
+            recent,
+            data,
         }
     }
 
@@ -552,6 +573,17 @@ impl Render for EmojiView {
                         cx.listener(move |this, _ev, _window, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copy_ch.clone()));
                             this.copied = Some(copy_ch.clone());
+                            push_recent(
+                                &mut this.recent,
+                                copy_ch.clone(),
+                                EMOJI_RECENT_LIMIT,
+                            );
+                            save_recent(
+                                this.data.as_ref(),
+                                PLUGIN_ID,
+                                EMOJI_RECENT_KEY,
+                                &this.recent,
+                            );
                             cx.notify();
                         }),
                     ),
@@ -663,16 +695,67 @@ impl Render for EmojiView {
             );
         }
 
-        div()
+        // 最近使用：只在有记录时显示，点击直接复制并更新 MRU。
+        let has_recent = !self.recent.is_empty();
+        let mut recent_card = card(&p).w_full();
+        if has_recent {
+            let mut recent_row = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.0))
+                .w_full()
+                .child(txt("最近使用", 11.0, p.muted));
+            for (ri, value) in self.recent.iter().cloned().enumerate() {
+                let chip_value = value.clone();
+                recent_row = recent_row.child(
+                    div()
+                        .id(format!("emoji-recent-{ri}"))
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .rounded(px(9.0))
+                        .bg(col(p.track))
+                        .cursor_pointer()
+                        .child(emoji_txt(value, 17.0, p.text))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _ev, _window, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    chip_value.clone(),
+                                ));
+                                this.copied = Some(chip_value.clone());
+                                push_recent(
+                                    &mut this.recent,
+                                    chip_value.clone(),
+                                    EMOJI_RECENT_LIMIT,
+                                );
+                                save_recent(
+                                    this.data.as_ref(),
+                                    PLUGIN_ID,
+                                    EMOJI_RECENT_KEY,
+                                    &this.recent,
+                                );
+                                cx.notify();
+                            }),
+                        ),
+                );
+            }
+            recent_card = recent_card.child(recent_row);
+        }
+
+        let mut root = div()
             .flex()
             .flex_col()
             .gap(px(14.0))
             .w_full()
             .p(px(6.0))
             .bg(col(p.bg))
-            .child(tab_card)
-            .child(variant_bar)
-            .child(content)
+            .child(tab_card);
+        if has_recent {
+            root = root.child(recent_card);
+        }
+        root.child(variant_bar).child(content)
     }
 }
 
@@ -688,17 +771,28 @@ struct SymbolView {
     copied: Option<String>,
     /// 当前分类每页展示的符号数量。
     page: usize,
+    /// 最近使用的符号（最新在前）。
+    recent: Vec<String>,
+    /// 插件私有数据存储（由宿主注入，缺失时仅内存保留）。
+    data: Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
 }
 
 impl SymbolView {
     /// 创建视图。
-    fn new(palette: Palette, available_fonts: std::collections::HashSet<String>) -> Self {
+    fn new(
+        palette: Palette,
+        available_fonts: std::collections::HashSet<String>,
+        data: Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
+    ) -> Self {
+        let recent = load_recent(data.as_ref(), PLUGIN_ID, SYMBOL_RECENT_KEY);
         Self {
             palette,
             available_fonts,
             group: 0,
             copied: None,
             page: 0,
+            recent,
+            data,
         }
     }
 }
@@ -829,6 +923,17 @@ impl Render for SymbolView {
                         cx.listener(move |this, _ev, _window, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copy_sym.clone()));
                             this.copied = Some(copy_sym.clone());
+                            push_recent(
+                                &mut this.recent,
+                                copy_sym.clone(),
+                                SYMBOL_RECENT_LIMIT,
+                            );
+                            save_recent(
+                                this.data.as_ref(),
+                                PLUGIN_ID,
+                                SYMBOL_RECENT_KEY,
+                                &this.recent,
+                            );
                             cx.notify();
                         }),
                     ),
@@ -913,15 +1018,67 @@ impl Render for SymbolView {
             );
         }
 
-        div()
+        // 最近使用：只在有记录时显示，点击直接复制并更新 MRU。
+        let has_recent = !self.recent.is_empty();
+        let mut recent_card = card(&p).w_full();
+        if has_recent {
+            let mut recent_row = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.0))
+                .w_full()
+                .child(txt("最近使用", 11.0, p.muted));
+            for (ri, value) in self.recent.iter().cloned().enumerate() {
+                let chip_value = value.clone();
+                recent_row = recent_row.child(
+                    div()
+                        .id(format!("symbol-recent-{ri}"))
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .rounded(px(9.0))
+                        .bg(col(p.track))
+                        .cursor_pointer()
+                        .child(txt(value, 16.0, p.text))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _ev, _window, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    chip_value.clone(),
+                                ));
+                                this.copied = Some(chip_value.clone());
+                                push_recent(
+                                    &mut this.recent,
+                                    chip_value.clone(),
+                                    SYMBOL_RECENT_LIMIT,
+                                );
+                                save_recent(
+                                    this.data.as_ref(),
+                                    PLUGIN_ID,
+                                    SYMBOL_RECENT_KEY,
+                                    &this.recent,
+                                );
+                                cx.notify();
+                            }),
+                        ),
+                );
+            }
+            recent_card = recent_card.child(recent_row);
+        }
+
+        let mut root = div()
             .flex()
             .flex_col()
             .gap(px(14.0))
             .w_full()
             .p(px(6.0))
             .bg(col(p.bg))
-            .child(tab_card)
-            .child(content)
+            .child(tab_card);
+        if has_recent {
+            root = root.child(recent_card);
+        }
+        root.child(content)
     }
 }
 
@@ -933,7 +1090,7 @@ impl NativeSurfaceFactory for EmojiFactory {
         // 在创建视图前注入修补后的 Noto Color Emoji，保证首帧就能彩色渲染。
         ensure_color_emoji_font(cx);
         let palette = Palette::from_snapshot(init.theme_snapshot);
-        let entity = cx.new(|_cx| EmojiView::new(palette));
+        let entity = cx.new(|_cx| EmojiView::new(palette, init.data.clone()));
         let weak = entity.downgrade();
         let mut surface = NativeSurface::new(entity.into(), None);
         surface.apply_theme_snapshot = Some(Box::new(move |cx, theme, _style| {
@@ -956,7 +1113,7 @@ impl NativeSurfaceFactory for SymbolFactory {
         // 预先读取系统可用字体族，供符号页按覆盖关系显式指定字体，避免回退扫描。
         let available_fonts: std::collections::HashSet<String> =
             cx.text_system().all_font_names().into_iter().collect();
-        let entity = cx.new(|_cx| SymbolView::new(palette, available_fonts));
+        let entity = cx.new(|_cx| SymbolView::new(palette, available_fonts, init.data.clone()));
         let weak = entity.downgrade();
         let mut surface = NativeSurface::new(entity.into(), None);
         surface.apply_theme_snapshot = Some(Box::new(move |cx, theme, _style| {
