@@ -370,6 +370,7 @@ async fn invoke_from_ui_uses_ui_caller_and_forwards_completion() {
             HostToUi::InvocationCompleted {
                 invocation_id,
                 outcome,
+                ..
             } => {
                 assert_eq!(*invocation_id, inv_id);
                 assert_eq!(format!("{outcome:?}"), format!("{expected_outcome:?}"));
@@ -529,6 +530,7 @@ async fn invoke_without_current_routes_is_rejected() {
             HostToUi::InvocationCompleted {
                 invocation_id,
                 outcome: ActionOutcome::Error(ActionError::UnknownAction { .. }),
+                ..
             },
         ] => assert_eq!(*invocation_id, inv_id),
         other => panic!("expected rejection completion, got {other:?}"),
@@ -999,6 +1001,7 @@ async fn execution_activated_forwards_to_parent_and_emits_completion() {
         HostToUi::InvocationCompleted {
             invocation_id: got,
             outcome: ActionOutcome::Notice { message },
+            ..
         } => {
             assert_eq!(*got, invocation_id);
             assert!(message.contains("Firefox"));
@@ -1198,7 +1201,6 @@ async fn needs_input_action_accepts_refilled_submission() {
         label: "网页搜索".into(),
         placeholder: "输入…".into(),
         prefill: String::new(),
-        icon: None,
     });
     coord
         .handle_ui(UiToHost::Invoke {

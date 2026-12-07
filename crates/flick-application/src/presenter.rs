@@ -55,7 +55,10 @@ pub enum PanelEvent {
     InvocationCompleted {
         invocation_id: InvocationId,
         outcome: ActionOutcome,
+        /// 目标 Action 所属插件的注册图标（内联 SVG 或路径原始串）。
+        plugin_icon: Option<String>,
     },
+    /// 守护进程运行状态变化（停机中/恢复）。
     RuntimeStatus(RuntimeStatus),
 }
 
@@ -181,8 +184,8 @@ pub struct SearchModeState {
     pub placeholder: String,
     /// 进入时预填文本。
     pub prefill: String,
-    /// 作用域图标；为空时面板只显示 `label` 文字。
-    pub icon: Option<IconRef>,
+    /// 作用域插件图标（内联 SVG 或路径原始串）；为空时面板只显示 `label` 文字。
+    pub plugin_icon: Option<String>,
 }
 
 impl PanelState {
@@ -351,7 +354,8 @@ impl PanelState {
             PanelEvent::InvocationCompleted {
                 invocation_id,
                 outcome,
-            } => self.on_invocation_completed(invocation_id, outcome, now),
+                plugin_icon,
+            } => self.on_invocation_completed(invocation_id, outcome, plugin_icon, now),
             PanelEvent::RuntimeStatus(status) => {
                 self.runtime_status = status;
                 vec![]
@@ -758,6 +762,7 @@ impl PanelState {
         &mut self,
         invocation_id: InvocationId,
         outcome: ActionOutcome,
+        plugin_icon: Option<String>,
         _now: Instant,
     ) -> Vec<PanelAction> {
         // 调用可能在新查询或会话过期之后才完成。不要让它
@@ -774,7 +779,6 @@ impl PanelState {
             label,
             placeholder,
             prefill,
-            icon,
         } = &outcome
         {
             // 目标取自上次调用：结果行自带字段（引擎/站点 id）必须保留，
@@ -802,7 +806,7 @@ impl PanelState {
                 label: label.clone(),
                 placeholder: placeholder.clone(),
                 prefill: prefill.clone(),
-                icon: icon.clone(),
+                plugin_icon,
             });
             self.query.clone_from(prefill);
             self.pending_query.clone_from(prefill);
@@ -1903,8 +1907,8 @@ mod tests {
                     label: "网页搜索".into(),
                     placeholder: "输入要搜索的内容…".into(),
                     prefill: String::new(),
-                    icon: None,
                 },
+                plugin_icon: None,
             },
             Instant::now(),
         );

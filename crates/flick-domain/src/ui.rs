@@ -355,9 +355,14 @@ pub enum HostToUi {
         items: Vec<SearchResult>,
     },
     /// 一次调用已完成。
+    ///
+    /// `plugin_icon` 携带目标 Action 所属插件在注册时声明的图标
+    /// （内联 SVG 或路径），供面板在缺参提示等场景渲染；未声明时为 `None`。
     InvocationCompleted {
         invocation_id: InvocationId,
         outcome: ActionOutcome,
+        #[serde(default)]
+        plugin_icon: Option<String>,
     },
     /// Runtime 状态更新。
     RuntimeStatus(RuntimeStatus),

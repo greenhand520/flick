@@ -103,6 +103,9 @@ impl RuntimePort for RuntimeAdapter {
     async fn registered_plugin_ids(&self) -> Vec<String> {
         self.runtime.registered_plugin_ids().await
     }
+    async fn plugin_icon(&self, action_id: &ActionId) -> Option<String> {
+        self.runtime.plugin_icon(action_id).await
+    }
 }
 
 /// 应用层发给 UI 的输出事件 HostToUi，不是用户输入
@@ -2518,7 +2521,6 @@ mod ipc_mapping_tests {
             schema: schema_with_required(),
             prefill: String::new(),
             ui: InputPromptUi {
-                icon: None,
                 label: "Echo".into(),
                 placeholder: "输入".into(),
             },

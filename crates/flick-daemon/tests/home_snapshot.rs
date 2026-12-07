@@ -531,6 +531,7 @@ async fn invoke_action_returns_completion() {
         HostToUi::InvocationCompleted {
             invocation_id: got,
             outcome,
+            ..
         } => {
             assert_eq!(got, invocation_id);
             assert!(matches!(outcome, ActionOutcome::Data(_)));

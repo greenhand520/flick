@@ -169,8 +169,14 @@ impl AppState {
                     HostToUi::InvocationCompleted {
                         invocation_id,
                         outcome,
+                        plugin_icon,
                     } => {
-                        // 缓存 Surface 携带的图标，供头部即时渲染。
+                        // 缓存插件注册图标，供缺参 chip 与 Surface 头部即时渲染。
+                        if let Some(icon) = &plugin_icon {
+                            self.icon_cache
+                                .entry(icon.clone())
+                                .or_insert_with(|| plugin_icon_bytes(icon));
+                        }
                         if let ActionOutcome::OpenSurface { params, .. } = &outcome {
                             if let Some(icon) = params.get(flick_domain::PLUGIN_ICON_PARAM) {
                                 self.icon_cache
@@ -180,6 +186,7 @@ impl AppState {
                         }
                         PanelEvent::InvocationCompleted {
                             invocation_id,
+                            plugin_icon,
                             outcome,
                         }
                     }

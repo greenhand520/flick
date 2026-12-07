@@ -217,7 +217,6 @@ impl HomeService {
                 label: ui.label,
                 placeholder: ui.placeholder,
                 prefill,
-                icon: ui.icon,
             },
             InvocationResult::TargetNotFound { .. } | InvocationResult::Invalid { .. } => {
                 ActionOutcome::Error(ActionError::UnknownAction {
@@ -229,8 +228,10 @@ impl HomeService {
         if !matches!(outcome, ActionOutcome::Error(_)) {
             self.usage.record_use(&action_id);
         }
+        let plugin_icon = self.runtime.plugin_icon(&action_id).await;
         HostToUi::InvocationCompleted {
             invocation_id,
+            plugin_icon,
             outcome,
         }
     }

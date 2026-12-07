@@ -279,6 +279,7 @@ impl ApplicationCoordinator {
                         }
                         sink.send(HostToUi::InvocationCompleted {
                             invocation_id,
+                            plugin_icon: None,
                             outcome,
                         });
                     }
@@ -312,6 +313,7 @@ impl ApplicationCoordinator {
                 if !known && pending.is_none() {
                     self.sink.send(HostToUi::InvocationCompleted {
                         invocation_id,
+                        plugin_icon: None,
                         outcome: ActionOutcome::Error(ActionError::UnknownAction {
                             action_id: target
                                 .action_id()
@@ -456,7 +458,7 @@ async fn complete_invocation(
     invocation_id: InvocationId,
     target: InvocationTarget,
 ) {
-    let service = InvocationService::new(runtime);
+    let service = InvocationService::new(Arc::clone(&runtime));
     let request = InvocationRequest {
         invocation_id,
         target: target.clone(),
@@ -465,6 +467,11 @@ async fn complete_invocation(
     };
     let result = service.invoke(request).await;
     let action_id = target.action_id().cloned();
+    // 图标不走 ActionOutcome：宿主按插件注册信息渲染，一次性查好。
+    let plugin_icon = match action_id.as_ref() {
+        Some(action_id) => runtime.plugin_icon(action_id).await,
+        None => None,
+    };
     // 首开与导航走同一个 Host 事件：外壳用同一段 restore_surface 处理。
     if let InvocationResult::SurfaceOpened(open) = result {
         if let Some(action_id) = action_id {
@@ -493,7 +500,6 @@ async fn complete_invocation(
                 label: ui.label,
                 placeholder: ui.placeholder,
                 prefill,
-                icon: ui.icon,
             }
         }
         InvocationResult::TargetNotFound { target } => {
@@ -516,6 +522,7 @@ async fn complete_invocation(
     }
     sink.send(HostToUi::InvocationCompleted {
         invocation_id,
+        plugin_icon,
         outcome,
     });
 }

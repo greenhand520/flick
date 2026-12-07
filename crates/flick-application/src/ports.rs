@@ -130,6 +130,14 @@ pub trait RuntimePort: Send + Sync {
         Vec::new()
     }
 
+    /// 返回目标 Action 所属插件注册时声明的图标（内联 SVG 或路径）。
+    ///
+    /// 缺参提示等场景用它把「作用域」归到插件身份上。默认返回 `None`，
+    /// 便于测试替身省略；真实实现由 `RuntimeAdapter` 查插件注册表。
+    async fn plugin_icon(&self, _action_id: &ActionId) -> Option<String> {
+        None
+    }
+
     /// 返回所有已注册插件 id（升序）。
     ///
     /// 默认返回空，供测试替身省略。

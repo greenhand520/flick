@@ -485,9 +485,6 @@ pub enum ActionOutcome {
         placeholder: String,
         /// 预填文本。
         prefill: String,
-        /// 作用域图标；面板在输入框左侧与 `label` 一起展示。
-        #[serde(default)]
-        icon: Option<crate::schema::IconRef>,
     },
     /// 请求打开一个 Surface（纯跳转请求：内容由目标 Surface 的处理器渲染）。
     OpenSurface {

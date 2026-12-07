@@ -1065,6 +1065,7 @@ pub fn run_with_config(
                                 HostToUi::InvocationCompleted {
                                     invocation_id,
                                     outcome,
+                                    plugin_icon,
                                 } => {
                                     if home_active_result_target(home_active, invocation_id) {
                                         home_active = None;
@@ -1084,6 +1085,7 @@ pub fn run_with_config(
                                             h,
                                             HostToUi::InvocationCompleted {
                                                 invocation_id,
+                                                plugin_icon,
                                                 outcome,
                                             },
                                         );

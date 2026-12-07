@@ -3,11 +3,11 @@
 //! 两者都是 `ActionVisibility::Internal`：可以注册、可以被结果行调用，但不会
 //! 出现在 Flick 的动作搜索结果里（搜索入口由常驻 Provider 提供）。同一个动作
 //! 通过 `input.fields` 里的引擎/站点 id 覆盖全部内置项与自定义项——引擎的
-//! 名称与图标由动作在缺参时动态返回，不靠注册多个动作。
+//! 名称由动作在缺参时动态返回，不靠注册多个动作。
 
 use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionOutcome, ActionRequest, ActionVisibility,
-    ConcurrencyPolicy, ConfigSnapshot, IconRef, InputType, PluginContext,
+    ConcurrencyPolicy, ConfigSnapshot, InputType, PluginContext,
 };
 use flick_runtime::ActionHandler;
 
@@ -32,14 +32,12 @@ const DEFAULT_PLACEHOLDER: &str = "输入要搜索的内容…";
 /// 拆成纯函数是为了让「读设置 → 算 URL」这段能被单测，调用方不必真的开浏览器。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SearchPlan {
-    /// 缺参：让面板进入搜索模式，并把作用域名称/图标显示在输入框左侧。
+    /// 缺参：让面板进入搜索模式，并把作用域名称显示在输入框左侧。
     Ask {
         /// 作用域名称。
         label: String,
         /// 输入框占位符。
         placeholder: String,
-        /// 作用域图标。
-        icon: Option<IconRef>,
     },
     /// 直接打开该地址。
     Open {
@@ -60,14 +58,12 @@ pub fn plan_search(settings: &ConfigSnapshot, engine_id: Option<&str>, query: &s
         return SearchPlan::Ask {
             label: DEFAULT_LABEL.to_string(),
             placeholder: DEFAULT_PLACEHOLDER.to_string(),
-            icon: None,
         };
     };
     if query.trim().is_empty() {
         return SearchPlan::Ask {
             label: engine.title.clone(),
             placeholder: format!("在 {} 搜索…", engine.title),
-            icon: Some(engine.icon()),
         };
     }
     SearchPlan::Open {
@@ -85,7 +81,6 @@ pub fn plan_site(settings: &ConfigSnapshot, site_id: Option<&str>, query: &str) 
         return SearchPlan::Ask {
             label: "网站".to_string(),
             placeholder: DEFAULT_PLACEHOLDER.to_string(),
-            icon: None,
         };
     };
     SearchPlan::Open {
@@ -137,14 +132,12 @@ fn finish(plan: SearchPlan, field: &str, text: &str) -> Result<ActionOutcome, Ac
         SearchPlan::Ask {
             label,
             placeholder,
-            icon,
         } => Ok(ActionOutcome::NeedsInput {
             field: field.to_string(),
             label,
             placeholder,
             // 缺参时把已有文字带回去，用户不必重打。
             prefill: text.trim().to_string(),
-            icon,
         }),
         SearchPlan::Open { url } => {
             flick_domain::open_url(&url)
@@ -205,11 +198,10 @@ mod tests {
     #[test]
     fn empty_query_asks_for_input_with_engine_identity() {
         let plan = plan_search(&settings(&[]), Some("google"), "");
-        let SearchPlan::Ask { label, icon, .. } = plan else {
+        let SearchPlan::Ask { label, .. } = plan else {
             panic!("空查询应回到补参");
         };
         assert_eq!(label, "Google");
-        assert!(matches!(icon, Some(IconRef::Svg(_))), "引擎应带自带图标");
     }
 
     #[test]

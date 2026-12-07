@@ -93,6 +93,7 @@ async fn fake_host(
                 };
                 let _ = host_tx.send(HostToUi::InvocationCompleted {
                     invocation_id,
+                    plugin_icon: None,
                     outcome,
                 });
             }
@@ -115,6 +116,7 @@ async fn fake_host(
                 {
                     let _ = host_tx.send(HostToUi::InvocationCompleted {
                         invocation_id,
+                        plugin_icon: None,
                         outcome,
                     });
                 }

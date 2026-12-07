@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::action::{ActionInput, ActionOutcome, Deadline};
 use crate::id::{ActionId, InvocationId, SurfaceSessionId};
 use crate::plugin::SurfacePosition;
-use crate::schema::{IconRef, InputSchema};
+use crate::schema::InputSchema;
 
 /// 调用目标：全系统只有两种稳定目标。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -129,11 +129,9 @@ pub struct InvocationRequest {
     pub deadline: Deadline,
 }
 
-/// 缺参数时给面板的提示信息（决定左侧图标、占位符与标题）。
+/// 缺参数时给面板的提示信息（决定左侧标题与占位符；图标由宿主按插件注册信息渲染）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InputPromptUi {
-    /// 左侧图标；为空时面板使用 `label` 的文字。
-    pub icon: Option<IconRef>,
     /// 作用域名称，例如 “DuckDuckGo”。
     pub label: String,
     /// 输入框占位符。
@@ -285,7 +283,6 @@ mod tests {
             schema: InputSchema::empty(),
             prefill: "rust".to_string(),
             ui: InputPromptUi {
-                icon: Some(IconRef::Svg("<svg/>".to_string())),
                 label: "DuckDuckGo".to_string(),
                 placeholder: "用 DuckDuckGo 搜索…".to_string(),
             },

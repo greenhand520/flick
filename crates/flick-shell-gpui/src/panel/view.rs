@@ -8,7 +8,7 @@ use crate::panel::widgets::{
 };
 use crate::panel::{
     Attachments, DEBOUNCE_MILLIS, DetachPayload, ViewportLimit, desired_size_within,
-    plugin_icon_bytes, recent_section_visible, surface_display,
+    recent_section_visible, surface_display,
 };
 use crate::panel::{Effect, UiEvent};
 use crate::view::{DetachSurface, HidePanel, SelectNext, SelectPrev, ToggleThemeAction};
@@ -776,13 +776,9 @@ impl Render for PanelView {
         // 搜索模式（动作缺参）：输入框左侧显示作用域图标与名称，点击退出补参。
         if let Some(mode) = self.app_state.panel.search_mode() {
             let icon = mode
-                .icon
+                .plugin_icon
                 .as_ref()
-                .and_then(|icon| match icon {
-                    flick_domain::IconRef::Svg(text) | flick_domain::IconRef::Path(text) => {
-                        plugin_icon_bytes(text)
-                    }
-                });
+                .and_then(|key| self.app_state.icon_cache.get(key).cloned().flatten());
             let mut chip = div()
                 .id("flick-search-mode")
                 .h(px(28.0))
