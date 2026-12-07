@@ -356,16 +356,18 @@ impl ApplicationCoordinator {
                 surface_id,
                 params,
             } => {
-                if let Ok(open) = self
+                match self
                     .runtime
                     .open_surface_from(Some(from_session_id), plugin_id.as_str(), &surface_id, &params)
                     .await
                 {
-                    self.sink.send(HostToUi::SurfaceOpened {
+                    Ok(open) => self.sink.send(HostToUi::SurfaceOpened {
                         from_session_id: Some(from_session_id),
                         surface_id,
                         open,
-                    });
+                    }),
+                    // 打开失败由运行时发桌面通知；这里只记日志，界面保持当前帧。
+                    Err(error) => tracing::warn!(%error, plugin_id, %surface_id, "surface navigation failed"),
                 }
             }
             UiToHost::SurfaceBack { from_session_id } => {

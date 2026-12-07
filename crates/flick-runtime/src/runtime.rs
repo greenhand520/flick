@@ -182,6 +182,8 @@ pub struct ActionRuntime {
     /// 原生 Surface 元数据快照；由注册方注入，供目录快照重建使用。
     native_surface_meta:
         Arc<std::sync::RwLock<HashMap<(String, String), flick_domain::NativeSurfaceMeta>>>,
+    /// 找不到 Surface 时的通知钩子；由外壳注入（运行时本身不依赖平台适配层）。
+    notice_hook: std::sync::RwLock<Option<Arc<dyn Fn(&str) + Send + Sync>>>,
     /// 宿主当前主题；新建插件上下文时复制。
     theme: std::sync::RwLock<flick_domain::ThemeMode>,
     /// 可选插件数据存储；注入后每个上下文都会携带。
@@ -399,6 +401,7 @@ impl ActionRuntime {
                 crate::catalog::CatalogSnapshot::default(),
             ))),
             native_surface_meta: Arc::new(std::sync::RwLock::new(HashMap::new())),
+            notice_hook: std::sync::RwLock::new(None),
             theme: std::sync::RwLock::new(flick_domain::ThemeMode::Dark),
             plugin_data: std::sync::RwLock::new(None),
             registration_failures: std::sync::Mutex::new(Vec::new()),
@@ -486,6 +489,32 @@ impl ActionRuntime {
                     .get(&(plugin_id.to_string(), surface_id.to_string()))
                     .cloned()
             })
+    }
+
+    /// 注入「找不到 Surface」时的通知钩子。
+    ///
+    /// 运行时不能依赖平台适配层（`flick-adapters-linux`），所以通知以回调解耦：
+    /// 外壳（daemon）在启动时注入，收到消息后转成桌面通知。
+    pub fn set_notice_hook(&self, hook: Arc<dyn Fn(&str) + Send + Sync>) {
+        *self
+            .notice_hook
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
+    }
+
+    /// 按已注入的钩子投递一条通知；未注入时只记日志。
+    fn report_missing_surface(&self, plugin_id: &str, surface_id: &str) {
+        let message = format!("找不到 Surface {plugin_id}/{surface_id}，界面不会打开");
+        let hook = self
+            .notice_hook
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone());
+        match hook {
+            Some(hook) => hook(&message),
+            // 没有外壳（headless、单测）时保持安静，避免每次打开都刷警告。
+            None => tracing::debug!(%plugin_id, %surface_id, "surface is not registered"),
+        }
     }
 
     /// 注入插件数据存储；随后新建的插件上下文都会携带它。
@@ -1080,6 +1109,11 @@ impl ActionRuntime {
                 plugin_icon,
             )
         };
+        // 原生注册表里没有这个 Surface：会话仍照建（外壳渲染占位页），
+        // 但先给用户一条桌面通知，免得点了没反应。
+        if self.native_surface_meta(&plugin_id, surface_id).is_none() {
+            self.report_missing_surface(&plugin_id, surface_id);
+        }
         let session_id = SurfaceSessionId::new();
         let mut effective_params = params.clone();
         if let Some(title) = surface_title {

@@ -8,3 +8,4 @@ flick-domain = { path = "../flick-domain" }
 flick-search = { path = "../flick-search" }
 tokio = { workspace = true }
 async-trait = { workspace = true }
+tracing = { workspace = true }
