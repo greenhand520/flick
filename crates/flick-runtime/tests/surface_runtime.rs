@@ -149,15 +149,21 @@ async fn open_surface_outcome_carries_provider_plugin_id() {
 }
 
 #[tokio::test]
-async fn open_surface_backfills_plugin_display_name() {
+async fn open_surface_backfills_surface_title() {
     let rt = setup(true, None).await;
     let open = invoke_open(&rt).await;
     assert_eq!(
-        open.params.get("__flick.plugin_name").map(String::as_str),
-        Some("Surface"),
-        "必须回填归属插件展示名"
+        open.params
+            .get(flick_domain::SURFACE_TITLE_PARAM)
+            .map(String::as_str),
+        Some("Info"),
+        "必须回填 Surface 声明的标题"
     );
-    assert!(open.params.get("__flick.plugin_icon").is_none());
+    assert!(
+        open.params
+            .get(flick_domain::PLUGIN_ICON_PARAM)
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -173,7 +179,9 @@ async fn open_surface_backfills_plugin_icon_when_present() {
     )]);
     let open = invoke_open(&rt).await;
     assert_eq!(
-        open.params.get("__flick.plugin_icon").map(String::as_str),
+        open.params
+            .get(flick_domain::PLUGIN_ICON_PARAM)
+            .map(String::as_str),
         Some("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>")
     );
 }

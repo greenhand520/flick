@@ -1055,7 +1055,7 @@ impl ActionRuntime {
             }
             None => (None, None),
         };
-        let (plugin_id, needs_search, search_placeholder, geometry, plugin_name, plugin_icon) = {
+        let (plugin_id, needs_search, search_placeholder, geometry, surface_title, plugin_icon) = {
             let reg = self.registry.read().await;
             let plugin_id = plugin_id.to_string();
             // Surface 的展示信息（名称、图标）取自所属插件。
@@ -1068,25 +1068,25 @@ impl ActionRuntime {
                 .as_ref()
                 .and_then(|m| m.search_placeholder.clone());
             // 窗口几何由插件在注册原生 Surface 时声明，随元数据一路带到外壳。
-            let geometry = meta.and_then(|m| m.geometry);
-            let plugin_name = manifest.map(|m| m.name.clone());
+            let geometry = meta.as_ref().and_then(|m| m.geometry);
+            let surface_title = meta.and_then(|m| Option::from(m.title.clone()));
             let plugin_icon = manifest.and_then(|m| m.icon.clone());
             (
                 plugin_id,
                 needs_search,
                 search_placeholder,
                 geometry,
-                plugin_name,
+                surface_title,
                 plugin_icon,
             )
         };
         let session_id = SurfaceSessionId::new();
         let mut effective_params = params.clone();
-        if let Some(name) = plugin_name {
-            effective_params.insert("__flick.plugin_name".into(), name);
+        if let Some(title) = surface_title {
+            effective_params.insert(flick_domain::SURFACE_TITLE_PARAM.to_string(), title);
         }
         if let Some(icon) = plugin_icon {
-            effective_params.insert("__flick.plugin_icon".into(), icon);
+            effective_params.insert(flick_domain::PLUGIN_ICON_PARAM.to_string(), icon);
         }
         let session = SurfaceSession {
             id: session_id,

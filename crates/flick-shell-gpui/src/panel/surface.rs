@@ -3,12 +3,12 @@
 use flick_application::presenter::PanelState;
 use std::sync::Arc;
 
-/// 从 Surface 的 params 读取展示用插件标识（名称, 可选图标字符串）。
+/// 从 Surface 的 params 读取展示用标题与可选图标字符串。
 pub fn surface_display(panel: &PanelState) -> Option<(String, Option<String>)> {
     let params = &panel.opened_surface()?.params;
-    let name = params.get("__flick.plugin_name")?.clone();
-    let icon = params.get("__flick.plugin_icon").cloned();
-    Some((name, icon))
+    let title = params.get(flick_domain::SURFACE_TITLE_PARAM)?.clone();
+    let icon = params.get(flick_domain::PLUGIN_ICON_PARAM).cloned();
+    Some((title, icon))
 }
 
 /// 判断一段字节是否是可交给 SVGRenderer 的 UTF-8 SVG 文本。

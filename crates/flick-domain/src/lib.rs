@@ -62,7 +62,7 @@ pub use hotkey::{HotkeyBinding, HotkeyBindingId, HotkeyError, normalize_shortcut
 pub use id::{ActionId, InvocationId, QueryGeneration, SurfaceSessionId};
 pub use invocation::{
     InputPromptUi, InvocationRequest, InvocationResult, InvokeOutcome, InvocationSource,
-    InvocationTarget, SurfaceOpen,
+    InvocationTarget, PLUGIN_ICON_PARAM, SURFACE_TITLE_PARAM, SurfaceOpen,
 };
 pub use input::{
     InputContext, InputFacet, InputFacetKind, InputSource, PathLikeKind, SearchInputSnapshot,

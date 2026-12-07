@@ -160,9 +160,9 @@ impl AppState {
                         invocation_id,
                         outcome,
                     } => {
-                        // 缓存插件页/动作 Surface 携带的图标，供头部即时渲染。
+                        // 缓存 Surface 携带的图标，供头部即时渲染。
                         if let ActionOutcome::OpenSurface { params, .. } = &outcome {
-                            if let Some(icon) = params.get("__flick.plugin_icon") {
+                            if let Some(icon) = params.get(flick_domain::PLUGIN_ICON_PARAM) {
                                 self.icon_cache
                                     .entry(icon.clone())
                                     .or_insert_with(|| plugin_icon_bytes(icon));

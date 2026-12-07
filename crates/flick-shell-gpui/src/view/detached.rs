@@ -168,7 +168,8 @@ pub struct DetachedSurfaceView {
     /// Surface 声明的搜索框占位文字；`None` 时用 "搜索"。
     #[allow(dead_code)]
     search_placeholder: Option<String>,
-    /// 打开 Surface 的参数，顶栏用于读取 `__flick.plugin_name` / `__flick.plugin_icon`。
+    /// 打开 Surface 的参数，顶栏用于读取 [`flick_domain::SURFACE_TITLE_PARAM`] 与
+    /// [`flick_domain::PLUGIN_ICON_PARAM`]。
     params: BTreeMap<String, String>,
     theme: flick_domain::theme::ThemeSnapshot,
     /// 窗口控制按钮风格；`Auto` 由 `window_controls::icon_set` 解析。
@@ -431,8 +432,8 @@ impl Render for DetachedSurfaceView {
         } else {
             DETACHED_TITLEBAR_HEIGHT
         };
-        let plugin_icon = self.params.get("__flick.plugin_icon").cloned();
-        let plugin_name = self.params.get("__flick.plugin_name").cloned();
+        let plugin_icon = self.params.get(flick_domain::PLUGIN_ICON_PARAM).cloned();
+        let surface_title = self.params.get(flick_domain::SURFACE_TITLE_PARAM).cloned();
         let icon = plugin_icon
             .as_deref()
             .and_then(plugin_icon_bytes)
@@ -452,7 +453,7 @@ impl Render for DetachedSurfaceView {
         let icon_set = window_controls::icon_set(self.window_controls, self.theme.mode.into());
         let title_bar = TitleBar::new("flick-detached-titlebar", title_bar_h)
             .icon(icon)
-            .title(plugin_name.unwrap_or_default())
+            .title(surface_title.unwrap_or_default())
             .search(search)
             .render(window, actions, icon_set, &ui, &metrics, cx);
 

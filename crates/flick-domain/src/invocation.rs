@@ -140,6 +140,12 @@ pub struct InputPromptUi {
     pub placeholder: String,
 }
 
+/// 保留键：Surface 的展示标题，取自注册时声明的 `NativeSurfaceMeta::title`。
+pub const SURFACE_TITLE_PARAM: &str = "__flick.surface_title";
+
+/// 保留键：Surface 所属插件的图标（SVG 文本或路径）；插件未声明图标时缺省。
+pub const PLUGIN_ICON_PARAM: &str = "__flick.plugin_icon";
+
 /// 一次 Surface 打开的结果：新会话 id + 是否需要搜索框。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SurfaceOpen {
@@ -152,6 +158,9 @@ pub struct SurfaceOpen {
     /// 该 Surface 所属插件 id。
     pub plugin_id: Option<String>,
     /// 打开 Surface 时携带的参数。
+    ///
+    /// 宿主会在其中写入 [`SURFACE_TITLE_PARAM`] 等保留键，插件自带的键不要以
+    /// `"__flick."` 开头。
     pub params: BTreeMap<String, String>,
     /// 来源 Surface 所属插件 id；仅当本 Surface 由另一个 Surface 内导航打开时存在。
     #[serde(default)]
