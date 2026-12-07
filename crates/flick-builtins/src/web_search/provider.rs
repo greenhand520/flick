@@ -1,8 +1,8 @@
-//! 常驻搜索来源：把引擎与网站变成可搜索的结果行。
+//! 搜索来源：把引擎与网站变成可搜索的结果行。
 //!
-//! Provider 无触发词（`trigger: None`）且 `participates_when_empty` 置位：面板
-//! 一打开（空输入）就列出全部引擎与网站，输入文字后按名称收窄（可用
-//! `engines_pinned` 让引擎始终常驻）。
+//! Provider 无触发词（`trigger: None`）：任何非空输入都会问它，出行与否由
+//! 自己的过滤决定（可用 `engines_pinned` 让引擎始终常驻）。空输入由 runtime
+//! 统一短路，任何 Provider 都不会被调用。
 //!
 //! 每一行自带 `InvocationTarget::Action { input }`，`input.fields` 里放
 //! `engine` / `site` 的 id；`text` 放当前查询——用户点引擎时既有文字就是
@@ -46,7 +46,6 @@ impl EnginesProvider {
                 debounce_ms: 0,
                 max_results: 20,
                 result_view: SearchResultView::Grid,
-                participates_when_empty: true,
             },
         }
     }
@@ -63,7 +62,7 @@ impl SearchProvider for EnginesProvider {
         let pinned = config::engines_pinned(settings);
         config::engines(settings)
             .into_iter()
-            .filter(|engine| pinned || query.is_empty() || engine_matches(engine, query))
+            .filter(|engine| pinned || engine_matches(engine, query))
             .map(|engine| engine_row(&engine, query))
             .collect()
     }
@@ -85,7 +84,6 @@ impl SitesProvider {
                 debounce_ms: 0,
                 max_results: 20,
                 result_view: SearchResultView::Grid,
-                participates_when_empty: true,
             },
         }
     }
@@ -101,7 +99,7 @@ impl SearchProvider for SitesProvider {
         let query = context.raw_text.trim();
         config::sites(settings)
             .into_iter()
-            .filter(|site| query.is_empty() || title_matches(&site.title, query))
+            .filter(|site| title_matches(&site.title, query))
             .map(|site| site_row(&site, query))
             .collect()
     }
@@ -237,14 +235,11 @@ mod tests {
     }
 
     #[test]
-    fn empty_query_lists_every_engine_and_site() {
-        let settings = ConfigSnapshot::empty();
-        let engines = block_on(EnginesProvider::new().search(&context(""), &settings));
+    fn engine_rows_are_pinned_by_default() {
+        let engines =
+            block_on(EnginesProvider::new().search(&context("rust"), &ConfigSnapshot::empty()));
         assert_eq!(engines.len(), 5);
         assert_eq!(engines[0].title, "Google");
-        let sites = block_on(SitesProvider::new().search(&context(""), &settings));
-        assert_eq!(sites.len(), 5);
-        assert!(sites.iter().any(|row| row.title == "bilibili"));
     }
 
     #[test]

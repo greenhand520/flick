@@ -1,4 +1,4 @@
-//! 网页搜索插件的集成测试：常驻 Provider 的引擎/网站行与两个内部动作。
+//! 网页搜索插件的集成测试：搜索来源的引擎/网站行与两个内部动作。
 //!
 //! 动作在「有查询词」时会真的调用系统浏览器（`flick_domain::open_url`），
 //! 因此测试只走「缺参」路径：引擎行的 `text` 为空时动作回 `NeedsInput`。
@@ -29,46 +29,19 @@ fn row<'a>(rows: &'a [SearchResult], id: &str) -> &'a SearchResult {
         panic!("缺少结果行 {id}；实际为 {ids:?}")
     })
 }
-
-/// 用某一行的目标调用动作；调用方保证行内 `text` 为空（不触发浏览器）。
-async fn invoke_row(runtime: &ActionRuntime, row: &SearchResult) -> ActionOutcome {
-    let InvocationTarget::Action { action_id, input } = row.target.clone() else {
-        panic!("结果行应指向 Action，实际为 {:?}", row.target);
-    };
-    assert!(
-        input.text.trim().is_empty(),
-        "只允许用空文本调用，否则会真的开浏览器"
-    );
-    let outcome = runtime
-        .invoke(ActionRequest {
-            invocation_id: flick_domain::InvocationId::new(),
-            action_id,
-            input,
-            source: flick_domain::ActionSource::Ui,
-            deadline: Deadline::from_secs(5),
-        })
-        .await;
-    match outcome {
-        flick_domain::InvokeOutcome::Completed(outcome) => outcome,
-        other => panic!("应为普通完成，实际为 {other:?}"),
-    }
-}
-
-/// 空输入时面板一打开就能看到全部引擎与网站。
+/// 空输入不查询任何 Provider：入口由动作搜索提供，不出引擎/网站行。
 #[tokio::test]
-async fn empty_query_lists_all_engines_and_sites() {
+async fn empty_query_returns_no_engine_or_site_rows() {
     let runtime = runtime().await;
     let rows = runtime.search_providers(&context("")).await;
 
-    for engine in ["google", "bing", "duckduckgo", "github", "zhihu"] {
-        row(&rows, &format!("web:engine:{engine}"));
-    }
-    for site in ["zhihu", "cnki", "dxy", "bilibili", "processon"] {
-        row(&rows, &format!("web:site:{site}"));
-    }
+    assert!(
+        rows.iter().all(|row| !row.id.starts_with("web:")),
+        "空输入不应出现引擎/网站行，实际为 {rows:?}"
+    );
 }
 
-/// 引擎默认常驻：输入文字后仍全部列出，且行内带上当前查询词与引擎 id。
+/// 引擎默认常驻：输入文字后全部列出，且行内带上当前查询词与引擎 id。
 #[tokio::test]
 async fn engines_stay_listed_and_carry_current_query() {
     let runtime = runtime().await;
@@ -104,25 +77,32 @@ async fn query_narrows_sites_and_carries_site_field() {
     assert_eq!(input.text, "知网");
 }
 
-/// 点某个引擎且没有输入时，动作回 `NeedsInput`，作用域名与图标来自该引擎。
+/// 没有查询词时动作回 `NeedsInput`，作用域名与图标由宿主按插件注册信息渲染，
+/// 结果里只带作用域名称。
 #[tokio::test]
-async fn engine_action_asks_for_input_with_engine_label_and_icon() {
+async fn engine_action_without_text_asks_for_input_with_engine_label() {
     let runtime = runtime().await;
-    let rows = runtime.search_providers(&context("")).await;
-    let google = row(&rows, "web:engine:google");
+    let action_id = flick_domain::ActionId::from_static("flick.builtin.web_search.search");
+    let mut input = flick_domain::ActionInput::plain_text("");
+    input
+        .fields
+        .insert("engine".to_string(), "google".to_string());
 
-    match invoke_row(&runtime, google).await {
-        ActionOutcome::NeedsInput {
-            field,
-            label,
-            prefill,
-            icon,
-            ..
-        } => {
+    let outcome = runtime
+        .invoke(ActionRequest {
+            invocation_id: flick_domain::InvocationId::new(),
+            action_id,
+            input,
+            source: flick_domain::ActionSource::Ui,
+            deadline: Deadline::from_secs(5),
+        })
+        .await;
+    match outcome {
+        flick_domain::InvokeOutcome::Completed(ActionOutcome::NeedsInput {
+            field, label, ..
+        }) => {
             assert_eq!(field, "engine");
             assert_eq!(label, "Google");
-            assert_eq!(prefill, "");
-            assert!(icon.is_some(), "引擎应带上自己的图标");
         }
         other => panic!("应为 NeedsInput，实际为 {other:?}"),
     }
@@ -149,11 +129,8 @@ async fn unknown_engine_falls_back_to_generic_scope() {
         .await;
     match outcome {
         flick_domain::InvokeOutcome::Completed(ActionOutcome::NeedsInput {
-            field, icon, ..
-        }) => {
-            assert_eq!(field, "engine");
-            assert!(icon.is_none());
-        }
+            label, ..
+        }) => assert_eq!(label, "网页搜索"),
         other => panic!("应为 NeedsInput，实际为 {other:?}"),
     }
 }
@@ -181,7 +158,6 @@ async fn providers_are_registered_through_plugin() {
         ]
     );
     for provider in &contributions.providers {
-        assert!(provider.participates_when_empty);
         assert!(provider.trigger.is_none());
     }
     let actions: Vec<&str> = contributions

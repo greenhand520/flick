@@ -396,7 +396,6 @@ impl AppsProvider {
                 debounce_ms: 0,
                 max_results: MAX_RESULTS,
                 result_view: SearchResultView::Grid,
-                participates_when_empty: false,
             },
         }
     }

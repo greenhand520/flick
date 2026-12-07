@@ -46,7 +46,6 @@ impl TestProvider {
                 debounce_ms: 0,
                 max_results: 10,
                 result_view: SearchResultView::Grid,
-                participates_when_empty: false,
             },
             rows,
             delay: std::time::Duration::ZERO,

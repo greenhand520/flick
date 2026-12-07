@@ -99,21 +99,18 @@ impl ProviderRegistry {
     /// - `trigger: Some(t)`：只有当查询的第一个词命中 `t`（字面或拼音/首字母）时参与；
     /// - `trigger: None`：始终参与。
     ///
-    /// 空查询只返回 `participates_when_empty` 置位的 Provider——常驻入口
-    /// （如搜索引擎列表）需要在没有输入时也出现。
+    /// 空查询不查任何 Provider：宿主在无输入时根本不会走到这里。
     pub fn for_query(&self, context: &InputContext) -> Vec<ProviderHandle> {
         let query = context.raw_text.trim();
-        let empty = query.is_empty();
+        if query.is_empty() {
+            return Vec::new();
+        }
         self.entries
             .values()
             .filter(|entry| {
                 let descriptor = entry.provider.descriptor();
-                if empty && !descriptor.participates_when_empty {
-                    return false;
-                }
                 match descriptor.trigger.as_deref() {
-                    // 空查询没有「第一个词」，触发词天然不命中。
-                    Some(trigger) => !empty && crate::score::trigger_matches(trigger, query),
+                    Some(trigger) => crate::score::trigger_matches(trigger, query),
                     None => true,
                 }
             })
@@ -145,14 +142,8 @@ mod tests {
                     debounce_ms: 0,
                     max_results: 10,
                     result_view: SearchResultView::Grid,
-                    participates_when_empty: false,
                 },
             }
-        }
-        /// 标记为空查询也参与（常驻入口）。
-        fn participating_when_empty(mut self) -> Self {
-            self.descriptor.participates_when_empty = true;
-            self
         }
     }
 
@@ -231,22 +222,6 @@ mod tests {
         assert!(registry.for_query(&context("  ")).is_empty());
     }
 
-    /// 常驻入口：空查询下只有声明了 `participates_when_empty` 的 Provider 出现。
-    #[test]
-    fn empty_query_only_returns_resident_providers() {
-        let registry = registry(
-            "demo.plugin",
-            vec![
-                Arc::new(StubProvider::new("resident", None).participating_when_empty()),
-                Arc::new(StubProvider::new("lazy", None)),
-            ],
-        );
-        assert_eq!(ids(registry.for_query(&context(""))), vec!["resident"]);
-        assert_eq!(
-            ids(registry.for_query(&context("x"))),
-            vec!["lazy", "resident"]
-        );
-    }
 
     #[test]
     fn duplicate_provider_id_is_rejected() {

@@ -771,6 +771,16 @@ impl ActionRuntime {
         registry.dependency_status(plugin_id)
     }
 
+    /// 返回目标 Action 所属插件注册时声明的图标（内联 SVG 或路径）。
+    ///
+    /// 未注册的 Action 或未声明图标的插件返回 `None`。
+    pub async fn plugin_icon(&self, action_id: &ActionId) -> Option<String> {
+        let registry = self.registry.read().await;
+        registry
+            .plugin_for_action(action_id)
+            .and_then(|manifest| manifest.icon.clone())
+    }
+
     /// 返回所有已注册插件 id（升序）。
     /// 返回全部已注册插件的清单（供宿主注册设置 schema）。
     pub async fn plugin_manifests(&self) -> Vec<flick_domain::PluginManifest> {
@@ -1370,6 +1380,11 @@ impl ActionRuntime {
         &self,
         context: &InputContext,
     ) -> Vec<flick_domain::SearchResult> {
+        // 空输入直接短路：任何 Provider 都不为空查询服务（入口行由动作搜索
+        // 提供），这里不 wake 它们，避免白付一次 150ms 预算。
+        if context.raw_text.trim().is_empty() {
+            return Vec::new();
+        }
         // 四个安全点：①并发（总耗时约等于最慢那个）；②每个任务 150ms 硬超时；
         // ③单任务 panic/超时只让自己缺席（`join_next` 的 `Err` 被跳过）；
         // ④结果按 `descriptor.max_results` 截断，数量不受插件控制。

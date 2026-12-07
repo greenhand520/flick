@@ -47,12 +47,6 @@ pub struct SearchProviderDescriptor {
     /// 结果展示模式；默认聚合网格。
     #[serde(default)]
     pub result_view: SearchResultView,
-    /// 空查询时是否仍参与。
-    ///
-    /// 默认 `false`：没有输入时不产生任何结果。常驻入口（如搜索引擎列表）
-    /// 置位后即使在空输入下也会返回自身行。
-    #[serde(default)]
-    pub participates_when_empty: bool,
 }
 
 /// 插件 Surface 的描述符。
@@ -124,7 +118,6 @@ mod tests {
             debounce_ms: 120,
             max_results: 8,
             result_view: SearchResultView::Grid,
-            participates_when_empty: false,
         };
         let json = serde_json::to_string(&descriptor).expect("序列化");
         let back: SearchProviderDescriptor = serde_json::from_str(&json).expect("反序列化");
@@ -141,7 +134,6 @@ mod tests {
             debounce_ms: 0,
             max_results: 10,
             result_view: SearchResultView::default(),
-            participates_when_empty: false,
         };
         assert_eq!(descriptor.result_view, SearchResultView::Grid);
     }
