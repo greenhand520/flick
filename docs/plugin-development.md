@@ -1056,7 +1056,7 @@ impl SurfaceHandler for MyPage {
 
 - **不要自己维护返回栈**。插件不知道栈深度，也不该知道。
 - 目标 Surface 必须在 `plugin_id` 对应插件的 `manifest.surfaces` 里声明，否则宿主找不到 handler；通常是本插件，跨插件导航需确保目标插件已注册。
-- 导航参数里宿主会自动注入 `__flick.plugin_name` / `__flick.plugin_icon`，插件无需自己传。
+- 导航参数里宿主会自动注入 `__flick.surface_title`（Surface 注册时声明的标题）/ `__flick.plugin_icon`，插件无需自己传；宿主侧统一用 `flick_domain::SURFACE_TITLE_PARAM` / `flick_domain::PLUGIN_ICON_PARAM` 读写，插件自带参数不要以 `"__flick."` 开头。
 - 用户按返回时，宿主弹栈并调用目标帧的 `render` 重建内容；插件侧没有「返回事件」，`on_close` 只在会话真正销毁时触发。
 - 面板内可用快捷键把当前 Surface 分离成独立窗口，插件无感知、无 API 变化（见 6.12.2）。
 
