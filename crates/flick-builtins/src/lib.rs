@@ -10,12 +10,12 @@ pub mod symbol;
 pub mod web_search;
 
 use crate::apps::AppsPlugin;
-use flick_runtime::{ActionRuntime, Plugin, PluginRegistrationError};
-
 use crate::ocr::OcrPlugin;
 use crate::probe::ProbePlugin;
 use crate::symbol::SymbolPlugin;
-pub use web_search::{WEB_SEARCH_OPEN_ACTION_ID, WebSearchPlugin, WebSearchProvider};
+use flick_runtime::{ActionRuntime, Plugin, PluginRegistrationError};
+
+pub use web_search::{PLUGIN_ID as WEB_SEARCH_PLUGIN_ID, WebSearchPlugin};
 
 /// 将所有内置插件注册到给定的运行时。
 ///

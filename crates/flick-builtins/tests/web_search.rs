@@ -1,45 +1,209 @@
-//! 网页搜索插件与 Provider 的集成测试。
+//! 网页搜索插件的集成测试：常驻 Provider 的引擎/网站行与两个内部动作。
+//!
+//! 动作在「有查询词」时会真的调用系统浏览器（`flick_domain::open_url`），
+//! 因此测试只走「缺参」路径：引擎行的 `text` 为空时动作回 `NeedsInput`。
+//! 网站行一律直接打开浏览器（需求如此），测试只检查它携带的目标字段。
 
-use flick_domain::{InputContext, InputSource, QueryGeneration, SearchInputSnapshot};
+use flick_domain::{
+    ActionOutcome, ActionRequest, Deadline, InputContext, InputSource, InvocationTarget,
+    QueryGeneration, SearchInputSnapshot, SearchResult,
+};
+use flick_runtime::ActionRuntime;
 
-#[tokio::test]
-async fn duck_trigger_produces_web_search_row() {
-    let runtime = flick_runtime::ActionRuntime::default();
+/// 注册全部内置插件后的运行时。
+async fn runtime() -> ActionRuntime {
+    let runtime = ActionRuntime::default();
     flick_builtins::register_builtin(&runtime).await;
+    runtime
+}
 
-    let snapshot = SearchInputSnapshot::text("duck rust", InputSource::Manual);
-    let context = InputContext::from_snapshot(QueryGeneration::INITIAL, &snapshot);
-    let rows = runtime.search_providers(&context).await;
-    let web = rows
+fn context(text: &str) -> InputContext {
+    let snapshot = SearchInputSnapshot::text(text, InputSource::Manual);
+    InputContext::from_snapshot(QueryGeneration::INITIAL, &snapshot)
+}
+
+/// 取出某一行；缺行时打印全部 id 便于定位。
+fn row<'a>(rows: &'a [SearchResult], id: &str) -> &'a SearchResult {
+    rows.iter().find(|row| row.id == id).unwrap_or_else(|| {
+        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        panic!("缺少结果行 {id}；实际为 {ids:?}")
+    })
+}
+
+/// 用某一行的目标调用动作；调用方保证行内 `text` 为空（不触发浏览器）。
+async fn invoke_row(runtime: &ActionRuntime, row: &SearchResult) -> ActionOutcome {
+    let InvocationTarget::Action { action_id, input } = row.target.clone() else {
+        panic!("结果行应指向 Action，实际为 {:?}", row.target);
+    };
+    assert!(
+        input.text.trim().is_empty(),
+        "只允许用空文本调用，否则会真的开浏览器"
+    );
+    let outcome = runtime
+        .invoke(ActionRequest {
+            invocation_id: flick_domain::InvocationId::new(),
+            action_id,
+            input,
+            source: flick_domain::ActionSource::Ui,
+            deadline: Deadline::from_secs(5),
+        })
+        .await;
+    match outcome {
+        flick_domain::InvokeOutcome::Completed(outcome) => outcome,
+        other => panic!("应为普通完成，实际为 {other:?}"),
+    }
+}
+
+/// 空输入时面板一打开就能看到全部引擎与网站。
+#[tokio::test]
+async fn empty_query_lists_all_engines_and_sites() {
+    let runtime = runtime().await;
+    let rows = runtime.search_providers(&context("")).await;
+
+    for engine in ["google", "bing", "duckduckgo", "github", "zhihu"] {
+        row(&rows, &format!("web:engine:{engine}"));
+    }
+    for site in ["zhihu", "cnki", "dxy", "bilibili", "processon"] {
+        row(&rows, &format!("web:site:{site}"));
+    }
+}
+
+/// 引擎默认常驻：输入文字后仍全部列出，且行内带上当前查询词与引擎 id。
+#[tokio::test]
+async fn engines_stay_listed_and_carry_current_query() {
+    let runtime = runtime().await;
+    let rows = runtime.search_providers(&context("rust")).await;
+
+    for engine in ["google", "bing", "duckduckgo", "github", "zhihu"] {
+        let engine_row = row(&rows, &format!("web:engine:{engine}"));
+        let InvocationTarget::Action { input, .. } = &engine_row.target else {
+            panic!("引擎行应指向 Action");
+        };
+        assert_eq!(input.text, "rust");
+        assert_eq!(input.field("engine"), Some(engine));
+    }
+}
+
+/// 网站行按名称收窄；行里带 `site` 字段与当前查询词。
+#[tokio::test]
+async fn query_narrows_sites_and_carries_site_field() {
+    let runtime = runtime().await;
+    let rows = runtime.search_providers(&context("知网")).await;
+
+    let sites: Vec<&str> = rows
         .iter()
-        .find(|row| row.id == "web:duckduckgo:search")
-        .expect("应出现网页搜索行");
-    assert!(web.title.contains("rust"));
+        .filter(|row| row.id.starts_with("web:site:"))
+        .map(|row| row.id.as_str())
+        .collect();
+    assert_eq!(sites, vec!["web:site:cnki"]);
+
+    let InvocationTarget::Action { input, .. } = &row(&rows, "web:site:cnki").target else {
+        panic!("网站行应指向 Action");
+    };
+    assert_eq!(input.field("site"), Some("cnki"));
+    assert_eq!(input.text, "知网");
 }
 
+/// 点某个引擎且没有输入时，动作回 `NeedsInput`，作用域名与图标来自该引擎。
 #[tokio::test]
-async fn non_trigger_query_has_no_provider_row() {
-    let runtime = flick_runtime::ActionRuntime::default();
-    flick_builtins::register_builtin(&runtime).await;
+async fn engine_action_asks_for_input_with_engine_label_and_icon() {
+    let runtime = runtime().await;
+    let rows = runtime.search_providers(&context("")).await;
+    let google = row(&rows, "web:engine:google");
 
-    let snapshot = SearchInputSnapshot::text("rust", InputSource::Manual);
-    let context = InputContext::from_snapshot(QueryGeneration::INITIAL, &snapshot);
-    let rows = runtime.search_providers(&context).await;
-    assert!(!rows.iter().any(|row| row.id == "web:duckduckgo:search"));
+    match invoke_row(&runtime, google).await {
+        ActionOutcome::NeedsInput {
+            field,
+            label,
+            prefill,
+            icon,
+            ..
+        } => {
+            assert_eq!(field, "engine");
+            assert_eq!(label, "Google");
+            assert_eq!(prefill, "");
+            assert!(icon.is_some(), "引擎应带上自己的图标");
+        }
+        other => panic!("应为 NeedsInput，实际为 {other:?}"),
+    }
 }
 
-/// Provider 现在只经插件注册进入宿主：catalog 应能看到它，且不再依赖手动注册。
+/// 未知引擎 id 退回通用搜索模式，不猜某个引擎。
 #[tokio::test]
-async fn web_search_provider_is_registered_through_plugin() {
+async fn unknown_engine_falls_back_to_generic_scope() {
+    let runtime = runtime().await;
+    let action_id = flick_domain::ActionId::from_static("flick.builtin.web_search.search");
+    let mut input = flick_domain::ActionInput::plain_text("");
+    input
+        .fields
+        .insert("engine".to_string(), "gone".to_string());
+
+    let outcome = runtime
+        .invoke(ActionRequest {
+            invocation_id: flick_domain::InvocationId::new(),
+            action_id,
+            input,
+            source: flick_domain::ActionSource::Ui,
+            deadline: Deadline::from_secs(5),
+        })
+        .await;
+    match outcome {
+        flick_domain::InvokeOutcome::Completed(ActionOutcome::NeedsInput {
+            field, icon, ..
+        }) => {
+            assert_eq!(field, "engine");
+            assert!(icon.is_none());
+        }
+        other => panic!("应为 NeedsInput，实际为 {other:?}"),
+    }
+}
+
+/// Provider 经插件注册进入目录，两个来源都在，且两个动作都是 Internal。
+#[tokio::test]
+async fn providers_are_registered_through_plugin() {
     use flick_domain::PluginCatalog;
 
-    let runtime = flick_runtime::ActionRuntime::default();
-    flick_builtins::register_builtin(&runtime).await;
-
-    let snapshot = runtime.catalog_snapshot();
-    let contributions = snapshot
+    let runtime = runtime().await;
+    let catalog = runtime.catalog_snapshot();
+    let contributions = catalog
         .contributions("flick.builtin.web_search")
         .expect("网页搜索插件存在");
-    assert_eq!(contributions.providers.len(), 1);
-    assert_eq!(contributions.providers[0].id, "web.duckduckgo");
+    let ids: Vec<&str> = contributions
+        .providers
+        .iter()
+        .map(|provider| provider.id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            "flick.builtin.web_search.engines",
+            "flick.builtin.web_search.sites"
+        ]
+    );
+    for provider in &contributions.providers {
+        assert!(provider.participates_when_empty);
+        assert!(provider.trigger.is_none());
+    }
+    let actions: Vec<&str> = contributions
+        .actions
+        .iter()
+        .map(|action| action.id.as_str())
+        .collect();
+    assert!(actions.contains(&"flick.builtin.web_search.search"));
+    assert!(actions.contains(&"flick.builtin.web_search.site"));
+}
+
+/// 内部动作不出现在普通动作搜索里。
+#[tokio::test]
+async fn internal_actions_are_not_searchable() {
+    let runtime = runtime().await;
+    let route = runtime
+        .route("网页搜索", flick_domain::InputType::PlainText)
+        .await;
+    assert!(
+        !route
+            .iter()
+            .any(|item| item.action_id.as_str() == "flick.builtin.web_search.search"),
+        "内部动作不应参与动作搜索"
+    );
 }
