@@ -113,6 +113,21 @@ pub struct CapabilityResponse {
     pub output: ActionOutcome,
 }
 
+/// 插件侧的能力调用入口。
+///
+/// 插件从 [`crate::PluginContext::capability_invoker`] 取到一个调用器，
+/// 只能表达「调用哪个能力、传什么输入」；调用方身份由宿主绑定，
+/// 插件无法冒充别的插件去绕过依赖声明。
+#[async_trait::async_trait]
+pub trait CapabilityInvoker: Send + Sync {
+    /// 以当前上下文所属插件的身份调用一个能力。
+    async fn invoke(
+        &self,
+        capability: CapabilityId,
+        input: ActionInput,
+    ) -> Result<ActionOutcome, CapabilityError>;
+}
+
 /// 能力解析/调用错误。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CapabilityError {
@@ -157,6 +172,11 @@ pub enum CapabilityError {
         /// 能力标识。
         id: String,
     },
+    /// 能力调用嵌套过深（疑似递归）。
+    DepthExceeded {
+        /// 已用的调用层数。
+        depth: u32,
+    },
 }
 
 impl std::fmt::Display for CapabilityError {
@@ -177,6 +197,9 @@ impl std::fmt::Display for CapabilityError {
             }
             Self::InvalidInput { message } => write!(f, "能力输入非法：{message}"),
             Self::TimedOut { id } => write!(f, "能力 {id} 调用超时"),
+            Self::DepthExceeded { depth } => {
+                write!(f, "能力调用嵌套过深（{depth} 层），疑似递归")
+            }
         }
     }
 }
@@ -204,6 +227,13 @@ mod tests {
     fn capability_version_compatibility_is_major_equality() {
         assert!(CapabilityVersion::new(1).is_compatible_with(CapabilityVersion::new(1)));
         assert!(!CapabilityVersion::new(1).is_compatible_with(CapabilityVersion::new(2)));
+    }
+
+    #[test]
+    fn depth_exceeded_message_names_the_layer() {
+        let error = CapabilityError::DepthExceeded { depth: 9 };
+        let message = error.to_string();
+        assert!(message.contains('9'), "message: {message}");
     }
 
     #[test]

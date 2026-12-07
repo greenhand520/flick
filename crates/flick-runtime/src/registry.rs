@@ -271,8 +271,6 @@ impl ActionRegistry {
         self.entries.get(id).map(|e| (&e.descriptor, &e.handler))
     }
 
-    /// 取全部已注册插件的 manifest（按插件 id 升序），供快照与设置注册使用。
-
     /// 本次查询应参与的 Provider（按 id 升序，保证确定性）。
     pub fn providers_for_query(&self, context: &InputContext) -> Vec<Arc<dyn SearchProvider>> {
         self.providers.for_query(context)
@@ -295,6 +293,7 @@ impl ActionRegistry {
         ))
     }
 
+    /// 取全部已注册插件的 manifest（按插件 id 升序），供快照与设置注册使用。
     pub fn plugin_manifests(&self) -> Vec<PluginManifest> {
         self.plugins
             .iter()

@@ -44,8 +44,8 @@ pub use action::{
     ConcurrencyPolicy, Deadline, FileInput, FileRef, ImageData, InputType,
 };
 pub use capability::{
-    CapabilityDependency, CapabilityDescriptor, CapabilityError, CapabilityId, CapabilityRequest,
-    CapabilityResponse, CapabilityVersion,
+    CapabilityDependency, CapabilityDescriptor, CapabilityError, CapabilityId, CapabilityInvoker,
+    CapabilityRequest, CapabilityResponse, CapabilityVersion,
 };
 pub use catalog::{PluginCatalog, PluginContributions};
 pub use descriptor::{

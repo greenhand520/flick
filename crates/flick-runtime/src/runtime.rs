@@ -218,6 +218,169 @@ struct InvocationCore {
     plugin_data: Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
 }
 
+/// 单次能力调用链的最大嵌套层数。
+///
+/// 能力调用是同步 `await` 的，递归会直接吃光线程栈；正常组合（A 用 B、
+/// B 用 C）远小于此，超出即视为插件写出了递归。
+pub const MAX_CAPABILITY_DEPTH: u32 = 8;
+
+/// 能力解析所需的运行时快照。
+///
+/// 与 [`InvocationCore`] 同源：都是把 `Arc` 字段克隆出来，让解析能离开
+/// `&ActionRuntime` 进入任意任务，并在提供方的 handler 里继续注入调用器。
+#[derive(Clone)]
+struct CapabilityKernel {
+    /// 动作与能力注册表。
+    registry: Arc<RwLock<ActionRegistry>>,
+    /// 宿主信息。
+    host_info: Arc<flick_domain::HostInfo>,
+    /// 设置快照提供者。
+    settings: Arc<std::sync::RwLock<Option<Arc<dyn SettingsProvider>>>>,
+    /// secret 读取器。
+    secrets: Arc<std::sync::RwLock<Option<Arc<dyn SettingSecretReader>>>>,
+    /// 插件目录提供者。
+    paths: Arc<dyn PluginPaths>,
+    /// 插件目录快照。
+    catalog: Arc<std::sync::RwLock<Arc<crate::catalog::CatalogSnapshot>>>,
+    /// 宿主当前主题快照。
+    theme: flick_domain::ThemeMode,
+    /// 插件数据存储快照。
+    plugin_data: Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
+}
+
+/// 绑定到某个调用方插件的能力调用器。
+///
+/// 插件只能表达「调用哪个能力、传什么输入」；调用方身份与已用深度都由
+/// 宿主持有，插件无法伪造成别的插件去绕过依赖声明。
+struct RuntimeCapabilityInvoker {
+    kernel: CapabilityKernel,
+    /// 调用方插件 id。
+    caller: String,
+    /// 当前已用的调用层数。
+    depth: u32,
+}
+
+impl CapabilityKernel {
+    /// 构造插件上下文：注入设置快照、secret、目录、主题、数据存储与调用器。
+    ///
+    /// `depth` 是当前上下文已用的能力调用层数：动作入口为 0，提供方 handler
+    /// 内为调用方深度 + 1。
+    fn context_for(
+        &self,
+        cancellation: CancellationToken,
+        plugin_id: &str,
+        depth: u32,
+    ) -> PluginContext {
+        let settings = match self.settings.read().unwrap().as_ref() {
+            Some(provider) => provider.snapshot(plugin_id),
+            None => ConfigSnapshot::empty(),
+        };
+        let mut context = PluginContext::new(
+            Arc::new(TokioCancellation(cancellation)),
+            Arc::clone(&self.host_info),
+            settings,
+            plugin_id,
+            Arc::clone(&self.paths),
+        )
+        .with_secrets(self.secrets.read().unwrap().clone())
+        .with_catalog({
+            let guard = self.catalog.read().unwrap();
+            let inner: Arc<crate::catalog::CatalogSnapshot> = Arc::clone(&*guard);
+            let snapshot: Arc<dyn flick_domain::PluginCatalog> = inner;
+            Some(snapshot)
+        })
+        .with_theme(self.theme)
+        .with_capability_invoker(Some(Arc::new(RuntimeCapabilityInvoker {
+            kernel: self.clone(),
+            caller: plugin_id.to_string(),
+            depth,
+        })));
+        if let Some(data) = self.plugin_data.clone() {
+            context = context.with_data(data);
+        }
+        context
+    }
+
+    /// 门禁 + 超时执行一次能力调用。
+    ///
+    /// 门禁顺序：已用深度 → 能力存在 → 调用方已声明依赖 → 主版本兼容
+    /// → `plugin_callable` → 提供方可用 → 超时执行。执行上下文以**提供方**
+    /// 身份构造，因此提供方读到的是自己的设置、secret 与数据目录。
+    async fn resolve(
+        &self,
+        caller_plugin_id: &str,
+        request: &flick_domain::CapabilityRequest,
+        depth: u32,
+    ) -> Result<flick_domain::CapabilityResponse, flick_domain::CapabilityError> {
+        use flick_domain::CapabilityError;
+        if depth > MAX_CAPABILITY_DEPTH {
+            return Err(CapabilityError::DepthExceeded { depth });
+        }
+        let entry = {
+            let registry = self.registry.read().await;
+            let entry = registry
+                .capability(&request.capability)
+                .cloned()
+                .ok_or_else(|| CapabilityError::UnknownCapability {
+                    id: request.capability.to_string(),
+                })?;
+            let declared = registry.capability_dependency(caller_plugin_id, &request.capability);
+            if declared.is_none() {
+                return Err(CapabilityError::NotDeclared {
+                    caller: caller_plugin_id.to_string(),
+                    capability: request.capability.to_string(),
+                });
+            }
+            if let Some(required) = declared.and_then(|dependency| dependency.version) {
+                if !required.is_compatible_with(entry.descriptor.version) {
+                    return Err(CapabilityError::VersionMismatch {
+                        id: request.capability.to_string(),
+                        requested: required.major,
+                        provided: entry.descriptor.version.major,
+                    });
+                }
+            }
+            if !entry.descriptor.plugin_callable {
+                return Err(CapabilityError::NotCallable {
+                    id: request.capability.to_string(),
+                });
+            }
+            if registry.is_unavailable(&entry.provider_plugin_id) {
+                return Err(CapabilityError::ProviderUnavailable {
+                    plugin_id: entry.provider_plugin_id.clone(),
+                });
+            }
+            entry
+        };
+        let provider_id = entry.provider_plugin_id.clone();
+        let ctx = self.context_for(CancellationToken::new(), &provider_id, depth + 1);
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            entry.handler.invoke(request.clone(), ctx),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => Err(CapabilityError::TimedOut {
+                id: request.capability.to_string(),
+            }),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl flick_domain::CapabilityInvoker for RuntimeCapabilityInvoker {
+    async fn invoke(
+        &self,
+        capability: flick_domain::CapabilityId,
+        input: flick_domain::ActionInput,
+    ) -> Result<flick_domain::ActionOutcome, flick_domain::CapabilityError> {
+        let request = flick_domain::CapabilityRequest { capability, input };
+        let response = self.kernel.resolve(&self.caller, &request, self.depth).await?;
+        Ok(response.output)
+    }
+}
+
 impl ActionRuntime {
     /// 创建一个具有空注册表的新运行时。
     ///
@@ -247,6 +410,20 @@ impl ActionRuntime {
         InvocationCore {
             registry: Arc::clone(&self.registry),
             active: Arc::clone(&self.active),
+            host_info: Arc::clone(&self.host_info),
+            settings: Arc::clone(&self.settings),
+            secrets: Arc::clone(&self.secrets),
+            paths: Arc::clone(&self.paths),
+            catalog: Arc::clone(&self.catalog),
+            theme: self.theme(),
+            plugin_data: self.plugin_data_store(),
+        }
+    }
+
+    /// 克隆出能力解析所需的运行时快照。
+    fn capability_kernel(&self) -> CapabilityKernel {
+        CapabilityKernel {
+            registry: Arc::clone(&self.registry),
             host_info: Arc::clone(&self.host_info),
             settings: Arc::clone(&self.settings),
             secrets: Arc::clone(&self.secrets),
@@ -357,26 +534,8 @@ impl ActionRuntime {
 
     /// 构造一个带设置快照的插件上下文。
     fn context_with(&self, cancellation: CancellationToken, plugin_id: &str) -> PluginContext {
-        let settings = self.snapshot_for(plugin_id);
-        let mut context = PluginContext::new(
-            Arc::new(TokioCancellation(cancellation)),
-            Arc::clone(&self.host_info),
-            settings,
-            plugin_id,
-            Arc::clone(&self.paths),
-        )
-        .with_secrets(self.secrets.read().unwrap().clone())
-        .with_catalog({
-            let guard = self.catalog.read().unwrap();
-            let inner: Arc<crate::catalog::CatalogSnapshot> = Arc::clone(&*guard);
-            let snapshot: Arc<dyn flick_domain::PluginCatalog> = inner;
-            Some(snapshot)
-        })
-        .with_theme(self.theme());
-        if let Some(data) = self.plugin_data_store() {
-            context = context.with_data(data);
-        }
-        context
+        self.capability_kernel()
+            .context_for(cancellation, plugin_id, 0)
     }
 
     /// 订阅某插件的设置变更。
@@ -841,64 +1000,22 @@ impl ActionRuntime {
         flick_domain::InvokeOutcome::Completed(outcome)
     }
 
-    /// 解析并执行一次能力调用（Phase 5）。
+    /// 解析并执行一次能力调用。
     ///
-    /// 门禁顺序：能力存在 → 主版本兼容 → `plugin_callable` → 调用方已声明依赖
-    /// → 提供方可用（未被依赖解析移除）→ 超时执行。
+    /// 门禁顺序：已用深度 → 能力存在 → 调用方已声明依赖 → 主版本兼容 →
+    /// `plugin_callable` → 提供方可用（未被依赖解析移除）→ 超时执行。
+    /// 执行上下文以**提供方**身份构造，因此提供方读到的是自己的设置与数据；
+    /// 提供方再调用第三方能力时，按提供方自己声明的依赖继续门禁。插件侧
+    /// 请改用 [`PluginContext::capability_invoker`]，那里的调用方身份由宿主
+    /// 绑定，插件无法伪造。
     pub async fn resolve_capability(
         &self,
         caller_plugin_id: &str,
         request: &flick_domain::CapabilityRequest,
     ) -> Result<flick_domain::CapabilityResponse, flick_domain::CapabilityError> {
-        use flick_domain::CapabilityError;
-        let entry = {
-            let registry = self.registry.read().await;
-            let entry = registry
-                .capability(&request.capability)
-                .cloned()
-                .ok_or_else(|| CapabilityError::UnknownCapability {
-                    id: request.capability.to_string(),
-                })?;
-            let declared = registry.capability_dependency(caller_plugin_id, &request.capability);
-            if declared.is_none() {
-                return Err(CapabilityError::NotDeclared {
-                    caller: caller_plugin_id.to_string(),
-                    capability: request.capability.to_string(),
-                });
-            }
-            if let Some(required) = declared.and_then(|dependency| dependency.version) {
-                if !required.is_compatible_with(entry.descriptor.version) {
-                    return Err(CapabilityError::VersionMismatch {
-                        id: request.capability.to_string(),
-                        requested: required.major,
-                        provided: entry.descriptor.version.major,
-                    });
-                }
-            }
-            if !entry.descriptor.plugin_callable {
-                return Err(CapabilityError::NotCallable {
-                    id: request.capability.to_string(),
-                });
-            }
-            if registry.is_unavailable(&entry.provider_plugin_id) {
-                return Err(CapabilityError::ProviderUnavailable {
-                    plugin_id: entry.provider_plugin_id.clone(),
-                });
-            }
-            entry
-        };
-        let ctx = self.context_with(CancellationToken::new(), caller_plugin_id);
-        match tokio::time::timeout(
-            std::time::Duration::from_secs(30),
-            entry.handler.invoke(request.clone(), ctx),
-        )
-        .await
-        {
-            Ok(result) => result,
-            Err(_) => Err(CapabilityError::TimedOut {
-                id: request.capability.to_string(),
-            }),
-        }
+        self.capability_kernel()
+            .resolve(caller_plugin_id, request, 0)
+            .await
     }
 
     /// 直接打开一个 Surface（顶层打开，不记录来源）。
@@ -1024,6 +1141,19 @@ impl ActionRuntime {
 }
 
 impl InvocationCore {
+    /// 把自身字段拼成能力解析快照，供上下文构造与能力调用使用。
+    fn kernel(&self) -> CapabilityKernel {
+        CapabilityKernel {
+            registry: Arc::clone(&self.registry),
+            host_info: Arc::clone(&self.host_info),
+            settings: Arc::clone(&self.settings),
+            secrets: Arc::clone(&self.secrets),
+            paths: Arc::clone(&self.paths),
+            catalog: Arc::clone(&self.catalog),
+            theme: self.theme,
+            plugin_data: self.plugin_data.clone(),
+        }
+    }
     /// 调用一个动作。
     ///
     /// 1. 在注册表中查找处理器（读锁，立即释放）。
@@ -1093,28 +1223,9 @@ impl InvocationCore {
             Some(parent) => parent.child_token(),
             None => CancellationToken::new(),
         };
-        let settings = match self.settings.read().unwrap().as_ref() {
-            Some(provider) => provider.snapshot(&plugin_id),
-            None => ConfigSnapshot::empty(),
-        };
-        let mut ctx = PluginContext::new(
-            Arc::new(TokioCancellation(token.clone())),
-            Arc::clone(&self.host_info),
-            settings,
-            &plugin_id,
-            Arc::clone(&self.paths),
-        )
-        .with_secrets(self.secrets.read().unwrap().clone())
-        .with_catalog({
-            let guard = self.catalog.read().unwrap();
-            let inner: Arc<crate::catalog::CatalogSnapshot> = Arc::clone(&guard);
-            let snapshot: Arc<dyn flick_domain::PluginCatalog> = inner;
-            Some(snapshot)
-        })
-        .with_theme(self.theme);
-        if let Some(data) = self.plugin_data.clone() {
-            ctx = ctx.with_data(data);
-        }
+        // 上下文经 `CapabilityKernel` 构造：除设置/secret/目录/主题/数据外，
+        // 还注入绑定到本插件的能力调用器（深度从 0 开始）。
+        let ctx = self.kernel().context_for(token.clone(), &plugin_id, 0);
 
         // 存入活动映射，以便 `cancel()` 能找到它。
         // 用守卫托管清理：即使本 future 中途被丢弃，也会移除条目。

@@ -272,6 +272,10 @@ pub struct PluginContext {
     theme: crate::ui::ThemeMode,
     /// 可选插件数据存储；由运行时注入。
     data: Option<std::sync::Arc<dyn crate::plugin_data::PluginDataStore>>,
+    /// 能力调用器；宿主注入后插件可调用其它插件提供的能力。
+    ///
+    /// 只表达「调用哪个能力、传什么输入」，调用方身份由宿主绑定。
+    capability_invoker: Option<std::sync::Arc<dyn crate::capability::CapabilityInvoker>>,
 }
 
 impl PluginContext {
@@ -296,6 +300,7 @@ impl PluginContext {
             catalog: None,
             theme: crate::ui::ThemeMode::Dark,
             data: None,
+            capability_invoker: None,
         }
     }
 
@@ -326,6 +331,23 @@ impl PluginContext {
     ) -> Self {
         self.data = Some(data);
         self
+    }
+
+    /// 注入能力调用器（链式）。
+    ///
+    /// 运行时为每个上下文注入一个绑定到 `plugin_id` 的调用器；
+    /// 宿主未注入时插件拿不到入口，应由插件自行降级。
+    pub fn with_capability_invoker(
+        mut self,
+        invoker: Option<std::sync::Arc<dyn crate::capability::CapabilityInvoker>>,
+    ) -> Self {
+        self.capability_invoker = invoker;
+        self
+    }
+
+    /// 取得能力调用器；宿主未注入时为 `None`。
+    pub fn capability_invoker(&self) -> Option<&dyn crate::capability::CapabilityInvoker> {
+        self.capability_invoker.as_deref()
     }
 
     /// 读取并反序列化插件私有数据；key 不存在返回 `None`。
