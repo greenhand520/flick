@@ -75,12 +75,13 @@ impl InvocationService {
                         label,
                         placeholder,
                         prefill,
+                        icon,
                     }) => InvocationResult::NeedsInput {
                         submit: request.target.clone(),
                         schema: flick_domain::InputSchema::empty(),
                         prefill: prefill.clone(),
                         ui: flick_domain::InputPromptUi {
-                            icon: None,
+                            icon,
                             label,
                             placeholder,
                         },

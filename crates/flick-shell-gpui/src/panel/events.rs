@@ -17,6 +17,8 @@ pub enum UiEvent {
     EscapePressed,
     /// 退出当前 Surface 回到搜索框（面板保持可见）。
     SurfaceBack,
+    /// 退出搜索模式（缺参补参结束），回到全局搜索。
+    ExitSearchMode,
     /// 关闭整个插件 Surface（清空返回栈并关闭所有会话）。
     CloseSurface,
     SelectionUp,

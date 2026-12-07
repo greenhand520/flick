@@ -493,6 +493,7 @@ async fn complete_invocation(
                 label: ui.label,
                 placeholder: ui.placeholder,
                 prefill,
+                icon: ui.icon,
             }
         }
         InvocationResult::TargetNotFound { target } => {

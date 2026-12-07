@@ -1313,8 +1313,8 @@ impl ActionRuntime {
         let mut providers = self.registry.read().await.providers_for_query(context);
         // 展示顺序：聚合（Grid）在前、列表（List）在后；同模式按 Provider id 升序。
         providers.sort_by(|a, b| {
-            let a = a.descriptor();
-            let b = b.descriptor();
+            let a = a.provider.descriptor();
+            let b = b.provider.descriptor();
             let rank_a = u8::from(!matches!(
                 a.result_view,
                 flick_domain::SearchResultView::Grid
@@ -1328,10 +1328,13 @@ impl ActionRuntime {
         let mut rows: Vec<flick_domain::SearchResult> = Vec::new();
         if !providers.is_empty() {
             let mut set = tokio::task::JoinSet::new();
-            for (order, provider) in providers.into_iter().enumerate() {
+            for (order, handle) in providers.into_iter().enumerate() {
                 let context = context.clone();
-                let descriptor = provider.descriptor().clone();
+                let descriptor = handle.provider.descriptor().clone();
                 let limit = descriptor.max_results;
+                // 每个 Provider 读自己插件的设置快照：清单/模板从这里来。
+                let settings = self.snapshot_for(&handle.owner);
+                let provider = handle.provider;
                 let source = flick_domain::SearchSource {
                     provider_id: descriptor.id.clone(),
                     title: descriptor.title.clone(),
@@ -1340,7 +1343,7 @@ impl ActionRuntime {
                 set.spawn(async move {
                     match tokio::time::timeout(
                         std::time::Duration::from_millis(SEARCH_PROVIDER_TIMEOUT_MS),
-                        provider.search(&context),
+                        provider.search(&context, &settings),
                     )
                     .await
                     {

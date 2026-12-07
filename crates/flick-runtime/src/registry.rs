@@ -2,13 +2,14 @@
 
 use flick_domain::{
     ActionDescriptor, ActionId, DependencyStatus, InputContext, InputType, PluginKind,
-    PluginManifest, PluginProfile, RouteItem, SearchProvider,
+    PluginManifest, PluginProfile, RouteItem,
 };
 use flick_plugin::{
     ActionHandler, Plugin, PluginLifecycle, PluginRegistrationError, validate_manifest,
 };
 use flick_search::PluginIndex;
 use flick_search::ProviderRegistry;
+use flick_search::ProviderHandle;
 use flick_search::rank::{RankCandidate, rank_candidates};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -272,7 +273,9 @@ impl ActionRegistry {
     }
 
     /// 本次查询应参与的 Provider（按 id 升序，保证确定性）。
-    pub fn providers_for_query(&self, context: &InputContext) -> Vec<Arc<dyn SearchProvider>> {
+    ///
+    /// 连同归属插件 id 返回，调用方据此取每个插件的设置快照。
+    pub fn providers_for_query(&self, context: &InputContext) -> Vec<ProviderHandle> {
         self.providers.for_query(context)
     }
 

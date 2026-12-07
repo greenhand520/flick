@@ -48,6 +48,7 @@ impl ActionHandler for WebSearchHandler {
                 label: "网页搜索".into(),
                 placeholder: "输入要搜索的内容…".into(),
                 prefill: String::new(),
+                icon: None,
             });
         }
         let url = duckduckgo_url(&query);
@@ -128,6 +129,7 @@ impl Default for WebSearchProvider {
                 debounce_ms: 300,
                 max_results: 8,
                 result_view: flick_domain::SearchResultView::Grid,
+                participates_when_empty: false,
             },
         }
     }
@@ -139,7 +141,11 @@ impl SearchProvider for WebSearchProvider {
         &self.descriptor
     }
 
-    async fn search(&self, context: &InputContext) -> Vec<SearchResult> {
+    async fn search(
+        &self,
+        context: &InputContext,
+        _settings: &flick_domain::ConfigSnapshot,
+    ) -> Vec<SearchResult> {
         let query = context.raw_text.trim().to_string();
         if query.is_empty() {
             return Vec::new();
@@ -183,7 +189,7 @@ mod tests {
         let snapshot = SearchInputSnapshot::text("duck rust", InputSource::Manual);
         let context =
             InputContext::from_snapshot(flick_domain::QueryGeneration::INITIAL, &snapshot);
-        let rows = block_on(provider.search(&context));
+        let rows = block_on(provider.search(&context, &flick_domain::ConfigSnapshot::empty()));
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "web:duckduckgo:search");
         assert!(matches!(

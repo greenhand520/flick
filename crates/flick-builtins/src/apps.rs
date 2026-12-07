@@ -396,6 +396,7 @@ impl AppsProvider {
                 debounce_ms: 0,
                 max_results: MAX_RESULTS,
                 result_view: SearchResultView::Grid,
+                participates_when_empty: false,
             },
         }
     }
@@ -407,7 +408,11 @@ impl SearchProvider for AppsProvider {
         &self.descriptor
     }
 
-    async fn search(&self, context: &InputContext) -> Vec<SearchResult> {
+    async fn search(
+        &self,
+        context: &InputContext,
+        _settings: &flick_domain::ConfigSnapshot,
+    ) -> Vec<SearchResult> {
         let apps = self.state.read().unwrap();
         matching_apps(&apps, &context.raw_text)
             .into_iter()

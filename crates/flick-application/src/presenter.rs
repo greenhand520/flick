@@ -36,6 +36,8 @@ pub enum PanelEvent {
     EscapePressed,
     /// 退出当前 Surface，回到搜索框（面板保持可见）。
     SurfaceBack,
+    /// 退出搜索模式（补参结束或用户主动取消），回到全局搜索。
+    ExitSearchMode,
     SelectionUp,
     SelectionDown,
     WindowClosed,
@@ -162,8 +164,8 @@ pub struct PanelState {
     autoclear: Duration,
     /// 面板搜索模式：动作缺参时进入，输入只补参不再触发全局查询。
     search_mode: Option<SearchModeState>,
-    /// 最近一次发起调用的 Action 标识（缺参重提时用来重建目标）。
-    last_invoke_action: Option<ActionId>,
+    /// 最近一次发起调用的目标（缺参重提时用来重建目标并保留既有字段）。
+    last_invoke_target: Option<InvocationTarget>,
 }
 
 /// 面板搜索模式状态。
@@ -179,6 +181,8 @@ pub struct SearchModeState {
     pub placeholder: String,
     /// 进入时预填文本。
     pub prefill: String,
+    /// 作用域图标；为空时面板只显示 `label` 文字。
+    pub icon: Option<IconRef>,
 }
 
 impl PanelState {
@@ -208,7 +212,7 @@ impl PanelState {
             result_limit: DEFAULT_RESULT_LIMIT,
             autoclear: Duration::ZERO,
             search_mode: None,
-            last_invoke_action: None,
+            last_invoke_target: None,
         }
     }
 
@@ -324,6 +328,10 @@ impl PanelState {
             PanelEvent::Hide | PanelEvent::WindowClosed => self.on_hide(now),
             PanelEvent::EscapePressed => self.on_escape(now),
             PanelEvent::SurfaceBack => self.on_exit_surface(now),
+            PanelEvent::ExitSearchMode => {
+                self.exit_search_mode();
+                vec![]
+            }
             PanelEvent::InputChanged(text) => self.on_input_changed(text),
             PanelEvent::InputCaptured(snapshot) => self.on_input_captured(snapshot),
             PanelEvent::DebounceFlush { revision } => self.on_debounce_flush(revision),
@@ -349,6 +357,23 @@ impl PanelState {
                 vec![]
             }
         }
+    }
+
+    /// 当前搜索模式（缺参补参会话）；外壳据此在输入框左侧渲染作用域提示。
+    pub fn search_mode(&self) -> Option<&SearchModeState> {
+        self.search_mode.as_ref()
+    }
+
+    /// 退出搜索模式并清空补参输入，回到普通搜索。
+    pub fn exit_search_mode(&mut self) -> bool {
+        if self.search_mode.take().is_none() {
+            return false;
+        }
+        self.query.clear();
+        self.input = SearchInputSnapshot::text(String::new(), InputSource::Manual);
+        self.pending_query.clear();
+        self.last_outcome = None;
+        true
     }
 
     fn on_show(&mut self, activation_token: Option<String>, now: Instant) -> Vec<PanelAction> {
@@ -654,17 +679,21 @@ impl PanelState {
 
         let invocation_id = InvocationId::new();
         self.active_invocation = Some(invocation_id);
-        if let InvocationTarget::Action { action_id, .. } = &result.target {
-            self.last_invoke_action = Some(action_id.clone());
-        }
-        let input = self.input.to_action_input();
-        // 统一调用协议：结果行自带目标；Action 目标补上当前输入，Surface 原样透传。
+        // 统一调用协议：结果行自带目标；Action 目标以行自带 input 为基底，
+        // 只把 `text` 换成当前输入，保留行里声明的字段（如引擎/站点 id）。
         let target = match &result.target {
-            InvocationTarget::Action { action_id, .. } => {
+            InvocationTarget::Action { action_id, input } => {
+                let mut input = input.clone();
+                let current = self.input.to_action_input();
+                input.text = current.text;
+                input.kind = current.kind;
+                input.files = current.files;
+                input.image = current.image;
                 InvocationTarget::action_with_input(action_id.clone(), input)
             }
             other => other.clone(),
         };
+        self.last_invoke_target = Some(target.clone());
         vec![PanelAction::SendToHost(UiToHost::Invoke {
             generation: self.generation,
             result_id: result.id.clone(),
@@ -745,20 +774,35 @@ impl PanelState {
             label,
             placeholder,
             prefill,
+            icon,
         } = &outcome
         {
+            // 目标取自上次调用：结果行自带字段（引擎/站点 id）必须保留，
+            // 否则重提时动作会把它当成「未选引擎」再次索要输入。
+            let target = self
+                .last_invoke_target
+                .clone()
+                .map(|target| match target {
+                    InvocationTarget::Action { action_id, input } => {
+                        let mut input = input;
+                        input.text = prefill.clone();
+                        InvocationTarget::action_with_input(action_id, input)
+                    }
+                    other => other,
+                })
+                .unwrap_or_else(|| {
+                    InvocationTarget::action_with_input(
+                        ActionId::from_static("unknown"),
+                        ActionInput::plain_text(prefill.clone()),
+                    )
+                });
             self.search_mode = Some(SearchModeState {
-                target: InvocationTarget::Action {
-                    action_id: self
-                        .last_invoke_action
-                        .clone()
-                        .unwrap_or_else(|| ActionId::from_static("unknown")),
-                    input: ActionInput::plain_text(prefill.clone()),
-                },
+                target,
                 field: field.clone(),
                 label: label.clone(),
                 placeholder: placeholder.clone(),
                 prefill: prefill.clone(),
+                icon: icon.clone(),
             });
             self.query.clone_from(prefill);
             self.pending_query.clone_from(prefill);
@@ -766,6 +810,9 @@ impl PanelState {
             self.last_outcome = Some(outcome);
             return vec![];
         }
+
+        // 搜索模式下的调用成功完成：本次补参结束，退出搜索模式回到全局搜索。
+        self.search_mode = None;
 
         // 运行时不再经 InvocationCompleted 返回 Surface（首开走 SurfaceOpened 通道），
         // 这里只需清掉可能残留的 Surface 会话标记。
@@ -1841,7 +1888,10 @@ mod tests {
     fn needs_input_enters_search_mode_and_submit_refills_target() {
         let mut st = visible_manual_panel();
         let action_id = ActionId::from_static("flick.builtin.web_search.v1.open");
-        st.last_invoke_action = Some(action_id.clone());
+        st.last_invoke_target = Some(InvocationTarget::action_with_input(
+            action_id.clone(),
+            ActionInput::plain_text(""),
+        ));
         let invocation_id = InvocationId::new();
         st.active_invocation = Some(invocation_id);
 
@@ -1853,6 +1903,7 @@ mod tests {
                     label: "网页搜索".into(),
                     placeholder: "输入要搜索的内容…".into(),
                     prefill: String::new(),
+                    icon: None,
                 },
             },
             Instant::now(),

@@ -1198,6 +1198,7 @@ async fn needs_input_action_accepts_refilled_submission() {
         label: "网页搜索".into(),
         placeholder: "输入…".into(),
         prefill: String::new(),
+        icon: None,
     });
     coord
         .handle_ui(UiToHost::Invoke {

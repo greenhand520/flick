@@ -217,6 +217,7 @@ impl HomeService {
                 label: ui.label,
                 placeholder: ui.placeholder,
                 prefill,
+                icon: ui.icon,
             },
             InvocationResult::TargetNotFound { .. } | InvocationResult::Invalid { .. } => {
                 ActionOutcome::Error(ActionError::UnknownAction {

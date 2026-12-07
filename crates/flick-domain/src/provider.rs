@@ -22,7 +22,15 @@ pub trait SearchProvider: Send + Sync {
     fn descriptor(&self) -> &SearchProviderDescriptor;
 
     /// 按当前输入上下文返回候选结果；实现方不应长时间阻塞。
-    async fn search(&self, context: &InputContext) -> Vec<SearchResult>;
+    ///
+    /// `settings` 是宿主在调用前取到的最新设置快照（所属插件命名空间）。
+    /// 设置不在构造时读取：`search_providers()` 在插件注册阶段调用，
+    /// 那时宿主还没接上设置服务，且契约要求该方法无副作用。
+    async fn search(
+        &self,
+        context: &InputContext,
+        settings: &crate::settings::ConfigSnapshot,
+    ) -> Vec<SearchResult>;
 }
 
 #[cfg(test)]
@@ -49,6 +57,7 @@ mod tests {
                     debounce_ms: 0,
                     max_results: 10,
                     result_view: SearchResultView::Grid,
+                    participates_when_empty: false,
                 },
             }
         }
@@ -60,7 +69,11 @@ mod tests {
             &self.descriptor
         }
 
-        async fn search(&self, _context: &InputContext) -> Vec<SearchResult> {
+        async fn search(
+            &self,
+            _context: &InputContext,
+            _settings: &crate::settings::ConfigSnapshot,
+        ) -> Vec<SearchResult> {
             Vec::new()
         }
     }
@@ -83,7 +96,10 @@ mod tests {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("build runtime");
-        let rows = runtime.block_on(StubProvider::new().search(&context("hello")));
+        let rows = runtime.block_on(StubProvider::new().search(
+            &context("hello"),
+            &crate::settings::ConfigSnapshot::empty(),
+        ));
         assert!(rows.is_empty());
     }
 }

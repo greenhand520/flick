@@ -284,6 +284,11 @@ impl AppState {
                     Vec::new()
                 }
             }
+            UiEvent::ExitSearchMode => {
+                // 退出补参会话：输入同时被清空，无需补发查询。
+                self.panel.exit_search_mode();
+                Vec::new()
+            }
             UiEvent::CloseSurface => {
                 let mut effects = Vec::new();
                 for frame in self.surface_stack.drain(..) {

@@ -479,12 +479,15 @@ pub enum ActionOutcome {
     NeedsInput {
         /// 需要填写的字段名（与 `InputSchema` 字段一致）。
         field: String,
-        /// 作用域名称（左侧图标旁的提示）。
+        /// 作用域名称（输入框左侧提示）。
         label: String,
         /// 输入框占位符。
         placeholder: String,
         /// 预填文本。
         prefill: String,
+        /// 作用域图标；面板在输入框左侧与 `label` 一起展示。
+        #[serde(default)]
+        icon: Option<crate::schema::IconRef>,
     },
     /// 请求打开一个 Surface（纯跳转请求：内容由目标 Surface 的处理器渲染）。
     OpenSurface {
