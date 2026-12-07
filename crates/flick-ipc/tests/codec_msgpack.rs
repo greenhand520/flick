@@ -140,10 +140,10 @@ fn settings_commands_roundtrip_over_msgpack() {
 }
 
 #[test]
-fn protocol_version_is_seven() {
+fn protocol_version_is_eight() {
     assert_eq!(
-        IPC_PROTOCOL_VERSION, 7,
-        "v7 把 IpcResult 改为相邻标记，数组载荷才能编码"
+        IPC_PROTOCOL_VERSION, 8,
+        "v8 新增 UiToHost::SurfaceNotFound，外壳才能上报找不到的 Surface"
     );
 }
 

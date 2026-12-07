@@ -223,8 +223,6 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                 flick_builtins_gui::register_native(&mut metadata_registry);
                 flick_plugin_register::register_native(&mut metadata_registry);
                 runtime.set_native_surface_metadata(metadata_registry.metas());
-                // Surface 未注册时运行时通过这个钩子发桌面通知（运行时本身不依赖平台层）。
-                runtime.set_notice_hook(Arc::new(bootstrap::notify_message));
                 runtime.activate_all_plugins().await;
 
                 let runtime_port = Arc::new(bootstrap::RuntimeAdapter {
@@ -479,6 +477,18 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                         )
                                         .await;
                                     });
+                                }
+                                // 外壳发现 Surface 没注册：这里才决定要弹系统通知。
+                                Some(UiToHost::SurfaceNotFound {
+                                    plugin_id,
+                                    surface_id,
+                                }) => {
+                                    crate::bootstrap::notify_message(
+                                        &crate::bootstrap::surface_not_found_message(
+                                            plugin_id.as_deref(),
+                                            &surface_id,
+                                        ),
+                                    );
                                 }
                                 // 插件在 Surface 运行期请求的通知：统一走系统通知。
                                 Some(UiToHost::Notice { message }) => {

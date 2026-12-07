@@ -1094,6 +1094,20 @@ pub fn run_with_config(
                                     surface_id,
                                     open,
                                 } => {
+                                    // 工厂没注册：仍按会话打开（面板/独立窗渲染「页面不可用」），
+                                    // 只把「找不到」这个事实发出去，怎么提示由守护进程决定。
+                                    if native_surfaces
+                                        .lookup(
+                                            open.plugin_id.as_deref().unwrap_or_default(),
+                                            &surface_id,
+                                        )
+                                        .is_none()
+                                    {
+                                        let _ = host_tx_open.send(UiToHost::SurfaceNotFound {
+                                            plugin_id: open.plugin_id.clone(),
+                                            surface_id: surface_id.clone(),
+                                        });
+                                    }
                                     if from_session_id.is_none()
                                         && home_active.is_some()
                                     {

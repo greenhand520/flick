@@ -132,6 +132,8 @@ async fn fake_host(
             UiToHost::SetTheme { .. } => {}
             // demo 不实现桌面通知。
             UiToHost::Notice { .. } => {}
+            // demo 不处理「Surface 找不到」。
+            UiToHost::SurfaceNotFound { .. } => {}
             // demo 不实现主页。
             UiToHost::HomeRequest { .. }
             | UiToHost::InvokeAction { .. }

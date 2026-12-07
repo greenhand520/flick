@@ -383,6 +383,9 @@ impl ApplicationCoordinator {
             // 桌面通知由守护进程的 ui_worker 直接转交系统通知服务。
             UiToHost::Notice { .. } => {}
 
+            // 「Surface 找不到」同样由守护进程 ui_worker 转成桌面通知。
+            UiToHost::SurfaceNotFound { .. } => {}
+
             // 主页消息由守护进程的 ui_worker 直接处理，协调器不需要参与；
             // 这里显式列出来保持 match 穷尽。
             UiToHost::HomeRequest { .. }

@@ -319,6 +319,16 @@ pub enum UiToHost {
         /// 通知正文。
         message: String,
     },
+    /// 外壳发现某个 Surface 没有注册工厂，无法渲染出内容。
+    ///
+    /// 事件只陈述事实：要不要弹提示、弹什么，由收事件的一侧决定。默认处理是
+    /// 转成一条桌面通知，让用户知道点了没反应不是卡住了。
+    SurfaceNotFound {
+        /// Surface 所属插件 id；宿主没解析出归属时缺省。
+        plugin_id: Option<String>,
+        /// 找不到的 Surface id。
+        surface_id: String,
+    },
 }
 
 // ─── Host → UI 消息 ──────────────────────────────────────────────────────

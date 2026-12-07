@@ -214,6 +214,16 @@ pub fn notify_message(message: &str) {
     });
 }
 
+/// 「Surface 找不到」事件对应的提示文案。
+///
+/// 事件本身只带 id；把它变成给人看的一句话是守护进程的事，外壳不拼文案。
+pub fn surface_not_found_message(plugin_id: Option<&str>, surface_id: &str) -> String {
+    match plugin_id {
+        Some(plugin_id) => format!("找不到页面 {plugin_id}/{surface_id}，界面无法打开"),
+        None => format!("找不到页面 {surface_id}，界面无法打开"),
+    }
+}
+
 /// 向外壳投递一条事件，顺带处理 `Notice` 通知。
 ///
 /// 动作结果有三条投递路径（协调器 sink、[`DaemonIpcDispatcher::invoke_cli`]、
@@ -2412,6 +2422,18 @@ mod ipc_mapping_tests {
                 ..
             }
         ));
+    }
+
+    /// 「Surface 找不到」事件要拼成一句用户能看懂的话，且带上两个 id。
+    #[test]
+    fn surface_not_found_message_names_both_ids() {
+        let message = surface_not_found_message(Some("demo.plugin"), "missing");
+        assert!(message.contains("demo.plugin"), "{message}");
+        assert!(message.contains("missing"), "{message}");
+
+        let anonymous = surface_not_found_message(None, "missing");
+        assert!(anonymous.contains("missing"), "{anonymous}");
+        assert!(!anonymous.contains('/'), "无归属插件时不该出现斜杠: {anonymous}");
     }
 
     /// 目标不存在映射为 `action_not_found`。
