@@ -701,14 +701,41 @@ impl Render for EmojiView {
         let has_recent = !self.recent.is_empty();
         let mut recent_card = card(&p).w_full();
         if has_recent {
+            let recent_head = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .w_full()
+                .child(txt("最近使用", 11.0, p.muted))
+                .child(
+                    div()
+                        .id("emoji-recent-clear")
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .rounded(px(8.0))
+                        .bg(col(p.track))
+                        .cursor_pointer()
+                        .child(txt("清除", 10.0, p.muted))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _ev, _window, cx| {
+                                this.recent.clear();
+                                if let Some(store) = this.data.as_ref() {
+                                    let _ = store.delete(PLUGIN_ID, EMOJI_RECENT_KEY);
+                                }
+                                this.copied = None;
+                                cx.notify();
+                            }),
+                        ),
+                );
             let mut recent_row = div()
                 .flex()
                 .flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap(px(6.0))
-                .w_full()
-                .child(txt("最近使用", 11.0, p.muted));
+                .w_full();
             for (ri, value) in self.recent.iter().cloned().enumerate() {
                 let chip_value = value.clone();
                 recent_row = recent_row.child(
@@ -743,7 +770,7 @@ impl Render for EmojiView {
                         ),
                 );
             }
-            recent_card = recent_card.child(recent_row);
+            recent_card = recent_card.child(recent_head).child(recent_row);
         }
 
         let mut root = div()
@@ -1029,14 +1056,41 @@ impl Render for SymbolView {
         let has_recent = !self.recent.is_empty();
         let mut recent_card = card(&p).w_full();
         if has_recent {
+            let recent_head = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .w_full()
+                .child(txt("最近使用", 11.0, p.muted))
+                .child(
+                    div()
+                        .id("symbol-recent-clear")
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .rounded(px(8.0))
+                        .bg(col(p.track))
+                        .cursor_pointer()
+                        .child(txt("清除", 10.0, p.muted))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _ev, _window, cx| {
+                                this.recent.clear();
+                                if let Some(store) = this.data.as_ref() {
+                                    let _ = store.delete(PLUGIN_ID, SYMBOL_RECENT_KEY);
+                                }
+                                this.copied = None;
+                                cx.notify();
+                            }),
+                        ),
+                );
             let mut recent_row = div()
                 .flex()
                 .flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap(px(6.0))
-                .w_full()
-                .child(txt("最近使用", 11.0, p.muted));
+                .w_full();
             for (ri, value) in self.recent.iter().cloned().enumerate() {
                 let chip_value = value.clone();
                 // 与网格使用相同的字体覆盖策略，避免最近使用项回退成豆腐块。
@@ -1073,7 +1127,7 @@ impl Render for SymbolView {
                         ),
                 );
             }
-            recent_card = recent_card.child(recent_row);
+            recent_card = recent_card.child(recent_head).child(recent_row);
         }
 
         let mut root = div()
