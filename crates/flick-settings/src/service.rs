@@ -37,6 +37,8 @@ pub struct SettingsService {
     storage: Arc<StorageManager>,
     schemas: RwLock<HashMap<String, SettingSchema>>,
     changes: broadcast::Sender<SettingChange>,
+    /// 声明集世代号：每次 `register_schema` 递增，供派生缓存失效。
+    schema_generation: std::sync::atomic::AtomicU64,
 }
 
 impl SettingsService {
@@ -47,7 +49,14 @@ impl SettingsService {
             storage,
             schemas: RwLock::new(HashMap::new()),
             changes,
+            schema_generation: std::sync::atomic::AtomicU64::new(0),
         }
+    }
+
+    /// 当前声明集世代号；与 revision 一起构成快照缓存的失效判据。
+    pub fn schema_generation(&self) -> u64 {
+        self.schema_generation
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// 底层存储句柄（供 daemon 做维护任务）。
@@ -113,6 +122,9 @@ impl SettingsService {
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(namespace.clone(), schema);
+        // 声明集可能变了（新增/改名/改类型），快照缓存必须以它失效。
+        self.schema_generation
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
 
         let revision = self.storage.revision(&namespace)?;
         Ok(RegisterOutcome {

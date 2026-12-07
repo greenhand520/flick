@@ -30,7 +30,8 @@ impl HeadlessRuntime {
         ));
         // 内置插件注册失败只记录并跳过，不阻断 headless 启动。
         flick_builtins::register_builtin(&runtime).await;
-        runtime.activate_all_plugins().await;
+        // 激活交给 `run_headless`：设置与插件数据存储注入之后才行，
+        // 否则 `activate` 拿到的是没有配置的空上下文。
         Ok(Self { runtime, dirs })
     }
 }

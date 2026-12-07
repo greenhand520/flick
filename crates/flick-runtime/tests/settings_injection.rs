@@ -351,3 +351,140 @@ async fn watch_settings_without_provider_stays_empty() {
     assert_eq!(receiver.borrow().revision, 0);
     assert!(receiver.borrow().values.is_empty());
 }
+
+/// 只观察 `on_settings_changed` 的生命周期。
+struct HookLifecycle {
+    seen: Arc<Mutex<Vec<ConfigSnapshot>>>,
+}
+
+#[async_trait]
+impl PluginLifecycle for HookLifecycle {
+    async fn activate(&self, _c: PluginContext) -> Result<(), PluginRuntimeError> {
+        Ok(())
+    }
+
+    async fn deactivate(&self) -> Result<(), PluginRuntimeError> {
+        Ok(())
+    }
+
+    async fn on_settings_changed(
+        &self,
+        settings: ConfigSnapshot,
+    ) -> Result<(), PluginRuntimeError> {
+        self.seen.lock().unwrap().push(settings);
+        Ok(())
+    }
+}
+
+struct HookPlugin {
+    seen: Arc<Mutex<Vec<ConfigSnapshot>>>,
+}
+
+impl Plugin for HookPlugin {
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest {
+            id: "demo.settings".into(),
+            name: "Hook Demo".into(),
+            author: "Flick".into(),
+            version: "1.0.0".into(),
+            kind: PluginKind::BuiltInRust,
+            keywords: vec![],
+            icon: None,
+            profile: PluginProfile::default(),
+            permissions: vec![],
+            plugin_dependencies: vec![],
+            settings: vec![],
+            supported_os: vec![],
+            supported_architectures: vec![],
+            capabilities: vec![],
+            capability_dependencies: vec![],
+        }
+    }
+
+    fn actions(&self) -> Vec<ActionSpec> {
+        // 注册要求插件至少有一个动作；这里只关心生命周期钩子。
+        vec![ActionSpec {
+            descriptor: ActionDescriptor::new(
+                ActionId::new("demo.settings.hook").unwrap(),
+                "Hook",
+                vec![],
+                ConcurrencyPolicy::Parallel,
+            ),
+            handler: Arc::new(Recorder {
+                seen: Arc::new(Mutex::new(Vec::new())),
+            }),
+        }]
+    }
+
+    fn lifecycle(&self) -> Option<Arc<dyn PluginLifecycle>> {
+        Some(Arc::new(HookLifecycle {
+            seen: Arc::clone(&self.seen),
+        }))
+    }
+}
+
+/// 等待条件成立，最多 1 秒；用于跨任务观察。
+async fn until(condition: impl Fn() -> bool) {
+    for _ in 0..100 {
+        if condition() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("condition not met within 1s");
+}
+
+/// 设置变更后生命周期收到钩子；激活时的旧快照不会被当成变更。
+#[tokio::test]
+async fn settings_change_notifies_lifecycle() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let rt = ActionRuntime::default();
+    rt.register_plugin(&HookPlugin {
+        seen: Arc::clone(&seen),
+    })
+    .await
+    .unwrap();
+    let provider = Arc::new(FakeProvider::default());
+    rt.set_settings_provider(Arc::clone(&provider) as Arc<dyn SettingsProvider>);
+    rt.activate_all_plugins().await;
+
+    // 激活时拿到的快照与 watch 初值相同，重复推送会造成虚假的变更通知。
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(seen.lock().unwrap().is_empty());
+
+    let mut updated = snapshot();
+    updated.revision = 10;
+    updated
+        .values
+        .insert("enabled".to_string(), SettingValue::Bool(false));
+    provider.push("demo.settings", updated);
+
+    until(|| !seen.lock().unwrap().is_empty()).await;
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].revision, 10);
+    assert_eq!(seen[0].bool("enabled"), Some(false));
+}
+
+/// 卸载插件后不再收设置变更。
+#[tokio::test]
+async fn deactivate_all_plugins_stops_settings_watchers() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let rt = ActionRuntime::default();
+    rt.register_plugin(&HookPlugin {
+        seen: Arc::clone(&seen),
+    })
+    .await
+    .unwrap();
+    let provider = Arc::new(FakeProvider::default());
+    rt.set_settings_provider(Arc::clone(&provider) as Arc<dyn SettingsProvider>);
+    rt.activate_all_plugins().await;
+    rt.deactivate_all_plugins().await;
+
+    let mut updated = snapshot();
+    updated.revision = 10;
+    provider.push("demo.settings", updated);
+
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(seen.lock().unwrap().is_empty());
+}

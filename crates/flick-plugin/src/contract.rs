@@ -132,6 +132,16 @@ pub trait PluginLifecycle: Send + Sync {
     /// 激活插件；`ctx` 携带该插件命名空间在激活时刻的设置快照。
     async fn activate(&self, ctx: PluginContext) -> Result<(), PluginRuntimeError>;
     async fn deactivate(&self) -> Result<(), PluginRuntimeError>;
+    /// 该插件命名空间的设置发生变更。
+    ///
+    /// 只是提示：`ActionHandler` 与 `SearchProvider` 每次调用仍会拿到权威快照，
+    /// 插件可以完全忽略它；需要预热索引、重建连接时在这里做。
+    async fn on_settings_changed(
+        &self,
+        _settings: ConfigSnapshot,
+    ) -> Result<(), PluginRuntimeError> {
+        Ok(())
+    }
     fn idle_timeout(&self) -> Option<Duration> {
         None
     }

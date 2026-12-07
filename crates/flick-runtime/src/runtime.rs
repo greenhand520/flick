@@ -7,7 +7,10 @@ use flick_domain::{
     ConcurrencyPolicy, DependencyStatus, InputContext, InputType, InvocationId, PluginContext,
     PluginPaths, PluginRegistrationFailure, QueryGeneration, RouteItem, SurfaceSessionId,
 };
-use flick_plugin::{ActionHandler, Plugin, PluginRegistrationError, SettingsProvider, SurfaceSession};
+use flick_plugin::{
+    ActionHandler, Plugin, PluginLifecycle, PluginRegistrationError, SettingsProvider,
+    SurfaceSession,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -186,6 +189,8 @@ pub struct ActionRuntime {
     theme: std::sync::RwLock<flick_domain::ThemeMode>,
     /// 可选插件数据存储；注入后每个上下文都会携带。
     plugin_data: std::sync::RwLock<Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>>,
+    /// 设置变更监听的守护任务；重复激活时先取消旧的，避免叠加订阅。
+    lifecycle_watchers: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// 本次进程内的插件注册失败记录。
     ///
     /// 使用同步 `Mutex`：写入只发生在注册路径，临界区不 `.await`。
@@ -401,6 +406,7 @@ impl ActionRuntime {
             native_surface_meta: Arc::new(std::sync::RwLock::new(HashMap::new())),
             theme: std::sync::RwLock::new(flick_domain::ThemeMode::Dark),
             plugin_data: std::sync::RwLock::new(None),
+            lifecycle_watchers: std::sync::Mutex::new(Vec::new()),
             registration_failures: std::sync::Mutex::new(Vec::new()),
         }
     }
@@ -660,15 +666,72 @@ impl ActionRuntime {
     }
 
     /// 启动时统一激活所有有生命周期的插件；单个失败只记录，不阻止其它插件。
+    ///
+    /// 激活成功且设置系统可用时，顺带为该插件订阅设置变更并转发给
+    /// [`flick_plugin::PluginLifecycle::on_settings_changed`]。
     pub async fn activate_all_plugins(&self) {
         let lifecycles = {
             let reg = self.registry.read().await;
             reg.plugin_lifecycles()
         };
+        // 重复激活时先停掉上一轮的监听任务，避免同一插件叠加多条订阅。
+        self.stop_lifecycle_watchers();
+        let has_settings = self.settings.read().unwrap().is_some();
         for (plugin_id, lifecycle) in lifecycles {
             let ctx = self.context_with(CancellationToken::new(), &plugin_id);
             if let Err(error) = lifecycle.activate(ctx).await {
                 tracing::warn!(%plugin_id, ?error, "plugin activate failed");
+                continue;
+            }
+            if has_settings {
+                self.spawn_settings_watcher(plugin_id, lifecycle);
+            }
+        }
+    }
+
+    /// 把某插件的设置变更转发给它的生命周期钩子。
+    ///
+    /// 初值与 `activate` 看到的是同一份快照，因此丢弃第一次 `borrow`，
+    /// 只转发后续变更。回调失败即结束该监听：插件已表示自己处理不了，
+    /// 继续推送只会重复失败。
+    fn spawn_settings_watcher(&self, plugin_id: String, lifecycle: Arc<dyn PluginLifecycle>) {
+        let mut receiver = self.watch_settings(&plugin_id);
+        let task = tokio::spawn(async move {
+            receiver.borrow_and_update();
+            while receiver.changed().await.is_ok() {
+                let snapshot = receiver.borrow_and_update().clone();
+                if let Err(error) = lifecycle.on_settings_changed(snapshot).await {
+                    tracing::warn!(%plugin_id, ?error, "plugin settings hook failed");
+                    break;
+                }
+            }
+        });
+        self.lifecycle_watchers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(task);
+    }
+
+    fn stop_lifecycle_watchers(&self) {
+        let mut watchers = self
+            .lifecycle_watchers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for task in watchers.drain(..) {
+            task.abort();
+        }
+    }
+
+    /// 停用所有插件并停止设置监听（宿主退出路径）。
+    pub async fn deactivate_all_plugins(&self) {
+        self.stop_lifecycle_watchers();
+        let lifecycles = {
+            let reg = self.registry.read().await;
+            reg.plugin_lifecycles()
+        };
+        for (plugin_id, lifecycle) in lifecycles {
+            if let Err(error) = lifecycle.deactivate().await {
+                tracing::warn!(%plugin_id, ?error, "plugin deactivate failed");
             }
         }
     }

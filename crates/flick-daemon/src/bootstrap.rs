@@ -762,51 +762,122 @@ impl DaemonIpcDispatcher {
     }
 }
 
+/// 一次快照解析结果；按 `(revision, schema 世代)` 失效。
+struct CachedSnapshot {
+    revision: u64,
+    generation: u64,
+    snapshot: ConfigSnapshot,
+}
+
+/// 插件快照缓存。
+///
+/// 没有它时每次 `snapshot()` 都要为每个声明跑一次 `resolved()`（内部每次都
+/// 克隆整张 schema），末尾再来一次 `list()` 全量读；首屏里每个动作调用与
+/// 每个 Provider 查询都要付这笔钱。命中时只剩一次 revision 查询。
+#[derive(Default)]
+struct SnapshotCache {
+    entries: std::sync::Mutex<std::collections::HashMap<String, CachedSnapshot>>,
+}
+
+impl SnapshotCache {
+    fn get(&self, plugin_id: &str, revision: u64, generation: u64) -> Option<ConfigSnapshot> {
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        entries
+            .get(plugin_id)
+            .filter(|entry| entry.revision == revision && entry.generation == generation)
+            .map(|entry| entry.snapshot.clone())
+    }
+
+    fn insert(&self, plugin_id: &str, revision: u64, generation: u64, snapshot: ConfigSnapshot) {
+        self.entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(
+                plugin_id.to_string(),
+                CachedSnapshot {
+                    revision,
+                    generation,
+                    snapshot,
+                },
+            );
+    }
+}
+
 /// 把 [`SettingsService`] 适配成运行时需要的两个句柄：
 /// [`flick_plugin::SettingsProvider`]（快照 + 订阅）与
 /// [`SettingSecretReader`]（实时解密 secret）。
 pub struct SettingsAdapter {
     service: Arc<SettingsService>,
+    cache: Arc<SnapshotCache>,
 }
 
 impl SettingsAdapter {
     /// 用共享的设置服务构造适配器。
     pub fn new(service: Arc<SettingsService>) -> Self {
-        Self { service }
+        Self {
+            service,
+            cache: Arc::new(SnapshotCache::default()),
+        }
     }
 
     /// 解析某插件的快照：合并声明默认值、**跳过 secret**。
-    fn snapshot_of(service: &SettingsService, plugin_id: &str) -> ConfigSnapshot {
-        let Some(schema) = service.schema(plugin_id) else {
-            return ConfigSnapshot::empty();
-        };
-        let namespace = SettingNamespace::Plugin(plugin_id.to_string());
+    ///
+    /// 缓存判据是命名空间 revision 与声明集世代，任一变化都重建；不设 TTL，
+    /// 所以不存在读到过期值的窗口。
+    fn snapshot_of(
+        service: &SettingsService,
+        cache: &SnapshotCache,
+        plugin_id: &str,
+    ) -> ConfigSnapshot {
+        let storage = service.storage();
+        let revision = storage.revision(plugin_id).unwrap_or(0);
+        let generation = service.schema_generation();
+        if let Some(hit) = cache.get(plugin_id, revision, generation) {
+            return hit;
+        }
+
         let mut values = std::collections::BTreeMap::new();
-        for decl in &schema.declarations {
-            if decl.secret {
-                continue;
-            }
-            let key = SettingKey::new(namespace.clone(), decl.key.clone());
-            if let Ok(value) = service.resolved(&key) {
+        if let Some(schema) = service.schema(plugin_id) {
+            for decl in &schema.declarations {
+                if decl.secret {
+                    continue;
+                }
+                let value = match storage.get_value(plugin_id, &decl.key, &decl.kind, false) {
+                    Ok(Some(value)) => value,
+                    // 未设置时与 `SettingsService::resolved` 一致：声明默认 → 类型回退。
+                    Ok(None) => decl
+                        .default
+                        .clone()
+                        .unwrap_or_else(|| decl.kind.fallback_value()),
+                    Err(error) => {
+                        debug!(%error, %plugin_id, key = %decl.key, "Failed to read setting");
+                        continue;
+                    }
+                };
                 values.insert(decl.key.clone(), value);
             }
         }
-        let revision = service.list(plugin_id).map(|s| s.revision).unwrap_or(0);
-        ConfigSnapshot {
+        let snapshot = ConfigSnapshot {
             namespace: plugin_id.to_string(),
             revision,
             values,
-        }
+        };
+        cache.insert(plugin_id, revision, generation, snapshot.clone());
+        snapshot
     }
 }
 
 impl flick_plugin::SettingsProvider for SettingsAdapter {
     fn snapshot(&self, plugin_id: &str) -> ConfigSnapshot {
-        Self::snapshot_of(&self.service, plugin_id)
+        Self::snapshot_of(&self.service, &self.cache, plugin_id)
     }
 
     fn subscribe(&self, plugin_id: &str, listener: Arc<dyn Fn(ConfigSnapshot) + Send + Sync>) {
         let weak = Arc::downgrade(&self.service);
+        let cache = Arc::clone(&self.cache);
         let plugin = plugin_id.to_string();
         let mut receiver = self.service.subscribe();
         tokio::spawn(async move {
@@ -817,12 +888,12 @@ impl flick_plugin::SettingsProvider for SettingsAdapter {
                             continue;
                         }
                         let Some(service) = weak.upgrade() else { break };
-                        listener(SettingsAdapter::snapshot_of(&service, &plugin));
+                        listener(SettingsAdapter::snapshot_of(&service, &cache, &plugin));
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                         warn!(plugin = %plugin, skipped, "After setting up subscription changes, re-pull snapshots.");
                         let Some(service) = weak.upgrade() else { break };
-                        listener(SettingsAdapter::snapshot_of(&service, &plugin));
+                        listener(SettingsAdapter::snapshot_of(&service, &cache, &plugin));
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
@@ -1321,6 +1392,8 @@ pub async fn run_headless(socket_path: PathBuf) -> Result<(), String> {
         wire_settings(&runtime, service);
         spawn_retention_worker(Arc::clone(service), lifecycle.token());
     }
+    // 与图形模式一致：设置就绪后才激活插件。
+    runtime.activate_all_plugins().await;
     let dispatcher = create_ipc_dispatcher(
         runtime,
         settings,
@@ -2207,6 +2280,54 @@ mod init_settings_tests {
             Some("tok".into())
         );
         assert_eq!(adapter.snapshot("flick.demo").value("api_token"), None);
+    }
+
+    #[test]
+    fn adapter_snapshot_cache_tracks_revision_and_schema_generation() {
+        use settings::SettingValue;
+        use flick_plugin::SettingsProvider;
+        let temp = tempfile::tempdir().unwrap();
+        let service = adapter_service(&temp);
+        service
+            .register_schema(plugin_schema(), "1.0.0", "1.0.0")
+            .unwrap();
+        let adapter = SettingsAdapter::new(Arc::clone(&service));
+
+        let first = adapter.snapshot("flick.demo");
+        assert_eq!(first.bool("enabled"), Some(true));
+        // 命中缓存：同一 revision 下读到的值与首次一致。
+        assert_eq!(adapter.snapshot("flick.demo"), first);
+
+        let key = SettingKey::new(SettingNamespace::Plugin("flick.demo".into()), "enabled");
+        service
+            .set(&key, SettingValue::Bool(false))
+            .unwrap();
+        let updated = adapter.snapshot("flick.demo");
+        assert_eq!(updated.bool("enabled"), Some(false));
+        assert!(updated.revision > first.revision);
+
+        // 新增声明必须立即可见，不能留在旧缓存里。
+        let mut schema = plugin_schema();
+        schema.declarations.push(SettingDecl {
+            key: "extra".to_string(),
+            renamed_from: None,
+            label: "extra".to_string(),
+            description: String::new(),
+            kind: settings::SettingKind::Integer {
+                min: 0,
+                max: 10,
+                step: None,
+            },
+            default: Some(SettingValue::Integer(3)),
+            secret: false,
+            unit: None,
+        });
+        service
+            .register_schema(schema, "1.0.1", "1.0.1")
+            .unwrap();
+        let regenerated = adapter.snapshot("flick.demo");
+        assert_eq!(regenerated.i64("extra"), Some(3));
+        assert_eq!(regenerated.bool("enabled"), Some(false));
     }
 
     #[test]

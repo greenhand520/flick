@@ -223,8 +223,8 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                 flick_builtins_gui::register_native(&mut metadata_registry);
                 flick_plugin_register::register_native(&mut metadata_registry);
                 runtime.set_native_surface_metadata(metadata_registry.metas());
-                runtime.activate_all_plugins().await;
-
+                // 插件激活推迟到设置与插件数据存储注入之后：`activate` 拿到的
+                // 上下文必须已含该插件的设置快照与数据存储。
                 let runtime_port = Arc::new(bootstrap::RuntimeAdapter {
                     runtime: runtime.clone(),
                 }) as Arc<dyn RuntimePort>;
@@ -319,6 +319,9 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                         Arc::clone(&rebind_notify),
                     );
                 }
+
+                // 设置与插件数据存储都已就位，此刻激活才能让 `activate` 的上下文完整。
+                runtime.activate_all_plugins().await;
 
                 // Portal 前延迟注入槽：ui_worker 需要在捕获快捷键时访问 portal，
                 // 而 portal 依赖稍后才创建的 intent_tx，故先建槽、构造后回填。
