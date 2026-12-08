@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use flick_domain::{ResultGroupKind, SearchResult, SearchResultView};
+use flick_domain::{ResultSectionKind, SearchResult, SearchResultView};
 
 use crate::theme::Metrics;
 
@@ -79,38 +79,36 @@ pub fn build_result_sections(items: &[SearchResult]) -> Vec<ResultSection> {
     let mut list_index: HashMap<String, usize> = HashMap::new();
 
     for (position, item) in items.iter().enumerate() {
-        let view = item
-            .source
-            .as_ref()
-            .map(|s| s.view)
-            .unwrap_or(SearchResultView::Grid);
-
-        if view == SearchResultView::List {
-            let (key, title) = item
-                .source
-                .as_ref()
-                .map(|s| (s.provider_id.clone(), source_title(s)))
-                .unwrap_or_else(|| (ACTION_SECTION_TITLE.to_string(), ACTION_SECTION_TITLE.to_string()));
-            push_into_section(&mut list_sections, &mut list_index, &key, &title, view, item, position);
-            continue;
-        }
-
-        match (&item.source, item.group_kind) {
-            (None, ResultGroupKind::Keyword) => keyword.push((position, item.clone())),
-            (None, ResultGroupKind::InputType) => grid_actions.push((position, item.clone())),
-            (Some(source), _) => {
-                let key = source.provider_id.clone();
-                let title = source_title(source);
-                push_into_section(
-                    &mut grid_providers,
-                    &mut grid_index,
-                    &key,
-                    &title,
-                    SearchResultView::Grid,
-                    item,
-                    position,
-                );
+        match item.section() {
+            // 关键词段：无论是否有来源，关键词命中一律优先落入关键词段。
+            ResultSectionKind::Keyword => keyword.push((position, item.clone())),
+            // 列表段：不论来源，一律按标题分小节。
+            ResultSectionKind::List => {
+                let (key, title) = item
+                    .source
+                    .as_ref()
+                    .map(|s| (s.provider_id.clone(), source_title(s)))
+                    .unwrap_or_else(|| (ACTION_SECTION_TITLE.to_string(), ACTION_SECTION_TITLE.to_string()));
+                push_into_section(&mut list_sections, &mut list_index, &key, &title, SearchResultView::List, item, position);
             }
+            // 网格匹配段：无来源的普通动作合并成一个「搜索结果」小节；
+            // 有来源的按 provider title 分小节。
+            ResultSectionKind::Grid => match item.source.as_ref() {
+                None => grid_actions.push((position, item.clone())),
+                Some(source) => {
+                    let key = source.provider_id.clone();
+                    let title = source_title(source);
+                    push_into_section(
+                        &mut grid_providers,
+                        &mut grid_index,
+                        &key,
+                        &title,
+                        SearchResultView::Grid,
+                        item,
+                        position,
+                    );
+                }
+            },
         }
     }
 
@@ -282,7 +280,7 @@ mod tests {
     use super::*;
     use crate::desired_size;
     use crate::panel::tests::state;
-    use flick_domain::{ActionId, InvocationTarget, RouteItem, SearchSource};
+    use flick_domain::{ActionId, InvocationTarget, ResultGroupKind, RouteItem, SearchSource};
 
     fn item(id: &str, source: Option<(&str, &str, SearchResultView)>) -> SearchResult {
         SearchResult {
@@ -337,6 +335,32 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["t1"]
         );
+    }
+
+    /// Bug1：带来源（如「搜索引擎」Provider）但命中关键词的行，必须归入「关键词结果」段，
+    /// 而不是被来源分组吞掉放进 Provider 小节。关键词命中优先于来源。
+    #[test]
+    fn sourced_keyword_row_goes_to_keyword_section_not_provider() {
+        let mut engine = item("google", Some(("web.engine", "搜索引擎", SearchResultView::Grid)));
+        engine.group_kind = ResultGroupKind::Keyword;
+        let sections = build_result_sections(&[engine]);
+        assert_eq!(sections.len(), 1, "关键词来源行应只有一个关键词段");
+        assert_eq!(sections[0].title, KEYWORD_SECTION_TITLE);
+        assert_eq!(sections[0].items.len(), 1);
+        assert_eq!(sections[0].items[0].id, "google");
+    }
+
+    /// 非关键词的 Grid 来源行仍按 Provider 分小节；List 来源行进列表段。
+    #[test]
+    fn non_keyword_sourced_rows_group_by_provider_and_split_list() {
+        let grid = item("g1", Some(("apps", "应用", SearchResultView::Grid)));
+        let list = item("l1", Some(("recent", "最近", SearchResultView::List)));
+        let sections = build_result_sections(&[grid, list]);
+        assert_eq!(sections.len(), 2);
+        assert_eq!(sections[0].title, "应用");
+        assert_eq!(sections[0].view, SearchResultView::Grid);
+        assert_eq!(sections[1].title, "最近");
+        assert_eq!(sections[1].view, SearchResultView::List);
     }
 
     #[test]

@@ -95,18 +95,14 @@ impl SelectionState {
         }
     }
 
-    /// 新一批结果到达时重置选中：清 `user_moved`，把 index 落到关键词组第一条
-    /// （没有关键词结果则落第 0 条）。
+    /// 新一批结果到达时重置选中：清 `user_moved`，把 index 落到「第一段第一条」。
+    ///
+    /// routes 已按 [`sort_routes_by_group`] 排序，首段的条目位于列表最前，
+    /// 因此只需落到 index 0（空列表时同样为 0）。
     pub fn reset_for(&mut self, routes: &[SearchResult]) {
         self.total = routes.len();
         self.user_moved = false;
-        self.index = routes
-            .iter()
-            .position(|r| r.group_kind == ResultGroupKind::Keyword)
-            .unwrap_or(0);
-        if self.total == 0 {
-            self.index = 0;
-        }
+        self.index = 0;
     }
 
     pub fn move_up(&mut self) {
@@ -134,12 +130,12 @@ impl Default for SelectionState {
     }
 }
 
-/// 按结果组稳定排序：关键词组在前，类型组在后；组内保持原顺序（分数序）。
+/// 按展示段稳定排序：关键词段 → 网格匹配段 → 列表段；段内保持原顺序（分数序）。
+///
+/// 排序口径与面板渲染分段共用 [`SearchResult::section`]，保证 routes 的顺序
+/// 与用户看到的分段顺序一致（回车默认执行第一条即首段首条）。
 fn sort_routes_by_group(routes: &mut [SearchResult]) {
-    routes.sort_by_key(|r| match r.group_kind {
-        ResultGroupKind::Keyword => 0u8,
-        ResultGroupKind::InputType => 1u8,
-    });
+    routes.sort_by_key(|r| r.section());
 }
 
 /// 进入 Surface 前的面板快照，用于退出时恢复。
@@ -726,11 +722,17 @@ impl PanelState {
         let target = match &result.target {
             InvocationTarget::Action { action_id, input } => {
                 let mut input = input.clone();
-                let current = self.input.to_action_input();
-                input.text = current.text;
-                input.kind = current.kind;
-                input.files = current.files;
-                input.image = current.image;
+                // 关键词命中行（如搜索引擎入口）的 `input.text` 已是剥离关键词后的
+                // 真搜索词（`goo rust`→`rust`、`gg`→空串）。这类行必须保留行自带文本，
+                // 否则空串会被当前整条输入覆盖回 `gg`，导致直接打开浏览器搜关键词。
+                // 普通命中行则用当前输入覆盖文本（行自带 text 可能是旧快照）。
+                if result.group_kind != ResultGroupKind::Keyword {
+                    let current = self.input.to_action_input();
+                    input.text = current.text;
+                    input.kind = current.kind;
+                    input.files = current.files;
+                    input.image = current.image;
+                }
                 InvocationTarget::action_with_input(action_id.clone(), input)
             }
             other => other.clone(),
@@ -1231,6 +1233,109 @@ mod tests {
         assert!(
             matches!(actions.as_slice(), [PanelAction::SendToHost(UiToHost::Invoke { result_id, .. })] if result_id.ends_with("t1")),
             "移动后回车应执行选中项，实际 {actions:?}"
+        );
+    }
+
+    /// 构造一条「关键词命中行」：目标自带剥离后的 `text`，与当前输入不同。
+    fn keyword_engine_route(text: &str) -> SearchResult {
+        let mut r = action_route("flick.builtin.web_search.search", "Google", 0.95);
+        r.group_kind = ResultGroupKind::Keyword;
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("engine".to_string(), "google".to_string());
+        r.target = InvocationTarget::action_with_input(
+            ActionId::from_static("flick.builtin.web_search.search"),
+            ActionInput::plain_text(text).with_fields(fields),
+        );
+        r
+    }
+
+    /// Bug3：命中关键词的引擎行回车时，必须保留行自带的（已剥离关键词的）文本，
+    /// 不能用当前整条输入覆盖。否则 `gg` 会以 "gg" 直接开浏览器，而非进入补参。
+    #[test]
+    fn enter_keyword_row_keeps_row_text_not_current_input() {
+        let mut st = visible_manual_panel();
+        st.update_at(PanelEvent::InputChanged("gg".into()), Instant::now());
+        st.update_at(
+            PanelEvent::Routes {
+                generation: st.generation,
+                items: vec![keyword_engine_route("")],
+            },
+            Instant::now(),
+        );
+        let actions = st.update_at(PanelEvent::Submitted, Instant::now());
+        match actions.as_slice() {
+            [PanelAction::SendToHost(UiToHost::Invoke { target, .. })] => {
+                let InvocationTarget::Action { input, .. } = target else {
+                    panic!("expected Action target, got {target:?}");
+                };
+                assert_eq!(input.text, "", "关键词行应保留剥离后的空文本，而非覆盖成 gg");
+                assert_eq!(
+                    input.fields.get("engine").map(String::as_str),
+                    Some("google"),
+                    "关键词行的引擎字段应保留"
+                );
+            }
+            other => panic!("expected Invoke, got {other:?}"),
+        }
+    }
+
+    /// 普通行（非关键词）回车仍用当前输入覆盖文本，保证 @/拖动等输入生效。
+    #[test]
+    fn enter_non_keyword_row_uses_current_input() {
+        let mut st = visible_manual_panel();
+        st.update_at(PanelEvent::InputChanged("rust".into()), Instant::now());
+        let mut row = action_route("demo.action", "Demo", 1.0);
+        row.group_kind = ResultGroupKind::InputType;
+        row.target = InvocationTarget::action_with_input(
+            ActionId::from_static("demo.action"),
+            ActionInput::plain_text("旧快照"),
+        );
+        st.update_at(
+            PanelEvent::Routes {
+                generation: st.generation,
+                items: vec![row],
+            },
+            Instant::now(),
+        );
+        let actions = st.update_at(PanelEvent::Submitted, Instant::now());
+        match actions.as_slice() {
+            [PanelAction::SendToHost(UiToHost::Invoke { target, .. })] => {
+                let InvocationTarget::Action { input, .. } = target else {
+                    panic!("expected Action target");
+                };
+                assert_eq!(input.text, "rust", "普通行应使用当前输入文本");
+            }
+            other => panic!("expected Invoke, got {other:?}"),
+        }
+    }
+
+    /// Bug2：没有关键词行时，回车执行「展示顺序第一条」。
+    /// routes 里混入网格来源行与普通行，排序后首条即用户看到的第一段第一条。
+    #[test]
+    fn enter_without_keyword_rows_executes_first_display_item() {
+        let mut st = visible_manual_panel();
+        st.update_at(PanelEvent::InputChanged("ip".into()), Instant::now());
+        // 第一条来自 Grid 来源（如应用搜索里的 Document Viewer），分数较低。
+        let mut provider_row = action_route("apps.open", "Document Viewer", 0.1);
+        provider_row.group_kind = ResultGroupKind::InputType;
+        provider_row.source = Some(flick_domain::SearchSource {
+            provider_id: "apps".into(),
+            title: "应用".into(),
+            view: SearchResultView::Grid,
+        });
+        // 第二条是普通动作，分数更高——但因同属格段，保持原顺序（provider 在前）。
+        let plain = result_group("sys.info", ResultGroupKind::InputType);
+        st.update_at(
+            PanelEvent::Routes {
+                generation: st.generation,
+                items: vec![provider_row, plain],
+            },
+            Instant::now(),
+        );
+        let actions = st.update_at(PanelEvent::Submitted, Instant::now());
+        assert!(
+            matches!(actions.as_slice(), [PanelAction::SendToHost(UiToHost::Invoke { result_id, .. })] if result_id == "action:apps.open"),
+            "无关键词行时应执行展示顺序第一条（应用来源行），实际 {actions:?}"
         );
     }
 

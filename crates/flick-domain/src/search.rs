@@ -42,7 +42,7 @@ pub struct SearchSource {
     pub view: SearchResultView,
 }
 
-/// 搜索结果分组类别（对齐 uTools 的「关键词结果 / 类型结果」两组）。
+/// 搜索结果分组类别（对齐 uTools 的「关键词结果 / 匹配结果」两组）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ResultGroupKind {
     /// 输入首词命中了该动作的关键词（功能指令）。
@@ -50,6 +50,39 @@ pub enum ResultGroupKind {
     /// 其余按输入类型/模糊匹配召回的结果。
     #[default]
     InputType,
+}
+
+/// 结果在面板中落在哪一个展示段，决定显示顺序与回车默认首选。
+///
+/// 三段按优先级排列（数值越小越靠前）：
+/// 1. `Keyword` —— 关键词命中的结果（**无论是否带来源**，关键词命中优先于来源）；
+/// 2. `Grid`    —— 非关键词、以网格展示的结果（含动态 Provider 的 Grid 来源）；
+/// 3. `List`    —— 以列表展示的结果（不论来源，按标题分小节）。
+///
+/// 面板渲染分段与选中/回车必须共用这一判定，保证「看到的第一条」就是
+/// 「回车执行的那条」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ResultSectionKind {
+    /// 关键词结果段（网格）。
+    Keyword,
+    /// 匹配结果段（网格，含按 Provider 分子节）。
+    Grid,
+    /// 列表段（列表，按标题分子节）。
+    List,
+}
+
+impl SearchResult {
+    /// 该结果所属的展示段。见 [`ResultSectionKind`]。
+    pub fn section(&self) -> ResultSectionKind {
+        if self.group_kind == ResultGroupKind::Keyword {
+            return ResultSectionKind::Keyword;
+        }
+        // 非关键词结果：带来源且声明为 List 的进列表段，其余进网格段。
+        match self.source.as_ref().map(|s| s.view) {
+            Some(SearchResultView::List) => ResultSectionKind::List,
+            _ => ResultSectionKind::Grid,
+        }
+    }
 }
 
 /// 一条搜索结果。动态 Provider 与静态 Action 共用这一种结果模型。
