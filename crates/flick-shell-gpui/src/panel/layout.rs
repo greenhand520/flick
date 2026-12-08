@@ -24,6 +24,8 @@ pub(crate) fn attachment_height(panel: &PanelState) -> f32 {
 /// 当前是否应渲染「最近使用」小节。
 ///
 /// 查询为空、开关打开、列表非空且当前没有结果/Surface 时显示。
+/// 补参搜索模式（借搜索框补参）下不显示：此时结果已被清空、提示也让位给
+/// 搜索框占位文字与作用域 chip，最近使用不应填满空白。
 pub fn recent_section_visible(
     panel: &PanelState,
     show_recent: bool,
@@ -32,6 +34,7 @@ pub fn recent_section_visible(
     show_recent
         && !recent.is_empty()
         && panel.opened_surface().is_none()
+        && panel.search_mode().is_none()
         && panel.routes.is_empty()
         && panel.last_outcome.is_none()
 }
@@ -431,5 +434,44 @@ mod tests {
         let entries = vec![test_recent_entry()];
         assert!(recent_section_visible(&panel, true, &entries));
         assert!(!recent_section_visible(&panel, false, &entries));
+    }
+
+    /// 补参搜索模式（NeedsInput 借搜索框补参）下不显示「最近使用」。
+    #[test]
+    fn recent_section_hidden_in_needs_input_search_mode() {
+        use flick_application::PanelEvent;
+        use flick_domain::{ActionOutcome, InvocationId};
+
+        let mut s = state();
+        s.panel.update_at(
+            PanelEvent::Show {
+                activation_token: None,
+            },
+            Instant::now(),
+        );
+        let invocation_id = InvocationId::new();
+        s.panel.active_invocation = Some(invocation_id);
+        s.panel.update_at(
+            PanelEvent::InvocationCompleted {
+                invocation_id,
+                outcome: ActionOutcome::NeedsInput {
+                    field: "query".into(),
+                    label: "Google".into(),
+                    placeholder: "在 Google 搜索…".into(),
+                    prefill: String::new(),
+                },
+                plugin_icon: None,
+            },
+            Instant::now(),
+        );
+        assert!(
+            s.panel.search_mode().is_some(),
+            "前置条件：应已进入搜索模式"
+        );
+        let entries = vec![test_recent_entry()];
+        assert!(
+            !recent_section_visible(&s.panel, true, &entries),
+            "补参搜索模式下不应渲染最近使用"
+        );
     }
 }
