@@ -51,7 +51,12 @@ impl Plugin for AppSearchPlugin {
             ConcurrencyPolicy::Parallel,
         );
         d.search_invocable = true;
-        d.supported_inputs = vec![InputType::PlainText];
+        d.input_matchers = vec![flick_domain::InputMatcher::Over {
+            label: "应用".into(),
+            exclude: None,
+            min_length: None,
+            max_length: None,
+        }];
         vec![ActionSpec {
             descriptor: d,
             handler: Arc::new(AppSearchHandler),
@@ -259,6 +264,34 @@ struct SearchablePlugin {
     actions: Vec<(ActionId, Arc<dyn ActionHandler>, Vec<InputType>)>,
 }
 
+/// 测试辅助：把旧的 `Vec<InputType>` 声明映射为等价的 `InputMatcher`。
+fn inputs_to_matchers(inputs: &[InputType]) -> Vec<flick_domain::InputMatcher> {
+    use flick_domain::InputMatcher;
+    let mut out = Vec::new();
+    for input in inputs {
+        match input {
+            InputType::PlainText | InputType::Url | InputType::PathCandidate
+            | InputType::MathExpression => out.push(InputMatcher::Over {
+                label: "t".into(),
+                exclude: None,
+                min_length: None,
+                max_length: None,
+            }),
+            InputType::File | InputType::Files => out.push(InputMatcher::Files {
+                label: "f".into(),
+                file_type: None,
+                extensions: vec![],
+                match_pattern: None,
+                min_length: None,
+                max_length: None,
+            }),
+            InputType::ClipboardImage => out.push(InputMatcher::Img { label: "img".into() }),
+            InputType::None => {}
+        }
+    }
+    out
+}
+
 impl Plugin for SearchablePlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
@@ -293,7 +326,7 @@ impl Plugin for SearchablePlugin {
                     ConcurrencyPolicy::Parallel,
                 );
                 d.search_invocable = true;
-                d.supported_inputs = inputs.clone();
+                d.input_matchers = inputs_to_matchers(inputs);
                 ActionSpec {
                     descriptor: d,
                     handler: Arc::clone(handler),

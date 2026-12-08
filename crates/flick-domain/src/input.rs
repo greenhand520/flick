@@ -295,6 +295,33 @@ impl InputContext {
     pub fn has_facet(&self, kind: InputFacetKind) -> bool {
         self.facets.iter().any(|facet| facet.kind() == kind)
     }
+
+    /// 从动作输入反解出输入上下文。
+    ///
+    /// 供 `search_invoke` 在调用前按 `input_matchers` 过滤候选：把实际输入
+    /// 归一化为快照后复用 [`Self::from_snapshot`] 的探测逻辑，保证与路由阶段一致。
+    pub fn from_action_input(generation: QueryGeneration, input: &ActionInput) -> Self {
+        let snapshot = match input.kind {
+            InputType::ClipboardImage => {
+                let image = input.image.clone().unwrap_or(ImageData {
+                    mime: String::new(),
+                    bytes: Vec::new(),
+                });
+                SearchInputSnapshot::clipboard_image(image, InputSource::Manual)
+            }
+            InputType::Files | InputType::File => {
+                SearchInputSnapshot::files(input.files.clone(), InputSource::Manual)
+            }
+            _ => {
+                if !input.files.is_empty() {
+                    SearchInputSnapshot::files(input.files.clone(), InputSource::Manual)
+                } else {
+                    SearchInputSnapshot::text(input.text.clone(), InputSource::Manual)
+                }
+            }
+        };
+        Self::from_snapshot(generation, &snapshot)
+    }
 }
 
 /// 归一化 URL 文本；不是 URL 时返回 `None`。

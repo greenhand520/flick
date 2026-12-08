@@ -323,17 +323,37 @@ impl ActionRegistry {
     ///
     /// 这些动作允许在搜索阶段被调用（必须只读、无副作用）：结果为
     /// `ActionOutcome::Data` 时由运行时归一化为执行项。
-    pub fn search_invocable_actions(&self, input_kind: InputType) -> Vec<ActionId> {
+    pub fn search_invocable_actions(&self) -> Vec<ActionId> {
         self.entries
+            .values()
+            .filter(|entry| {
+                let d = &entry.descriptor;
+                d.visibility == flick_domain::ActionVisibility::Public && d.search_invocable
+            })
+            .map(|entry| entry.descriptor.id.clone())
+            .collect()
+    }
+
+    /// 返回接受当前输入上下文的 `search_invocable` 动作。
+    ///
+    /// 与 [`Self::search_invocable_actions`] 的区别：按每个描述符的
+    /// `input_matchers` 用 [`flick_search::match_input`] 过滤，只有真正接受该输入的
+    /// 动作才会进入搜索阶段执行（避免把不兼容的输入喂给动作，例如把图片传给仅文本动作）。
+    pub fn search_invocable_for_input(&self, context: &InputContext) -> Vec<ActionId> {
+        let mut ids: Vec<ActionId> = self
+            .entries
             .values()
             .filter(|entry| {
                 let d = &entry.descriptor;
                 d.visibility == flick_domain::ActionVisibility::Public
                     && d.search_invocable
-                    && (d.supported_inputs.is_empty() || d.supported_inputs.contains(&input_kind))
+                    && (d.input_matchers.is_empty()
+                        || flick_search::match_input(d, context).is_some())
             })
             .map(|entry| entry.descriptor.id.clone())
-            .collect()
+            .collect();
+        ids.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        ids
     }
 
     /// 搜索匹配的动作。
@@ -428,6 +448,11 @@ impl ActionRegistry {
                     ranked.descriptor.title.clone(),
                     ranked.score,
                 );
+                item.title = ranked.entry.label.clone();
+                item.group_kind = match ranked.entry.kind {
+                    flick_search::EntryKind::Keyword => flick_domain::ResultGroupKind::Keyword,
+                    flick_search::EntryKind::InputType => flick_domain::ResultGroupKind::InputType,
+                };
                 item.facet = ranked.facet;
                 item.matched_field = Some(ranked.matched_field);
                 item.matched_range = ranked.matched_range;
@@ -528,26 +553,32 @@ mod tests {
     fn frecency_boost_affects_ordering() {
         let mut reg = ActionRegistry::new();
         // 两个标题长度不同（短标题原本排前面），用加成把长标题顶上去。
-        reg.register_action(
-            "flick.test".into(),
-            ActionDescriptor::new(
-                ActionId::from_static("demo.short"),
-                "Demo A",
-                vec![],
-                ConcurrencyPolicy::Parallel,
-            ),
-            Arc::new(NoopHandler),
+        let mut short = ActionDescriptor::new(
+            ActionId::from_static("demo.short"),
+            "Demo A",
+            vec![],
+            ConcurrencyPolicy::Parallel,
         );
-        reg.register_action(
-            "flick.test".into(),
-            ActionDescriptor::new(
-                ActionId::from_static("demo.long"),
-                "Demo B",
-                vec![],
-                ConcurrencyPolicy::Parallel,
-            ),
-            Arc::new(NoopHandler),
+        short.input_matchers = vec![flick_domain::InputMatcher::Over {
+            label: "Demo A".into(),
+            exclude: None,
+            min_length: None,
+            max_length: None,
+        }];
+        reg.register_action("flick.test".into(), short, Arc::new(NoopHandler));
+        let mut long = ActionDescriptor::new(
+            ActionId::from_static("demo.long"),
+            "Demo B",
+            vec![],
+            ConcurrencyPolicy::Parallel,
         );
+        long.input_matchers = vec![flick_domain::InputMatcher::Over {
+            label: "Demo B".into(),
+            exclude: None,
+            min_length: None,
+            max_length: None,
+        }];
+        reg.register_action("flick.test".into(), long, Arc::new(NoopHandler));
 
         let plain = reg.search_input(&text_context("demo"));
         assert_eq!(
@@ -666,7 +697,12 @@ mod tests {
         let mut url_only = notes_descriptor();
         url_only.title = "https://example.com".into();
         url_only.keywords = vec!["example".into()];
-        url_only.supported_inputs = vec![InputType::Url];
+        url_only.input_matchers = vec![flick_domain::InputMatcher::Regex {
+            label: "网址".into(),
+            pattern: "^https?://".into(),
+            min_length: None,
+            max_length: None,
+        }];
 
         let mut reg = ActionRegistry::new();
         reg.register_action("flick.test".into(), internal, Arc::new(NoopHandler));
@@ -686,8 +722,14 @@ mod tests {
         let mut descriptor = echo_descriptor();
         descriptor.title = "main".into();
         descriptor.keywords = vec!["main".into()];
-        descriptor.supported_inputs = vec![InputType::File];
-        descriptor.file_extensions = vec!["rs".into()];
+        descriptor.input_matchers = vec![flick_domain::InputMatcher::Files {
+            label: "Rust 文件".into(),
+            file_type: Some(flick_domain::FileMatchType::File),
+            extensions: vec!["rs".into()],
+            match_pattern: None,
+            min_length: None,
+            max_length: None,
+        }];
 
         let file = flick_domain::FileInput {
             uri: "file:///tmp/main.rs".into(),
@@ -731,12 +773,18 @@ mod tests {
             capabilities: vec![],
             capability_dependencies: vec![],
         };
-        let descriptor = ActionDescriptor::new(
+        let mut descriptor = ActionDescriptor::new(
             ActionId::from_static("demo.plugin.v1.run"),
             "Unrelated",
             vec![],
             ConcurrencyPolicy::Parallel,
         );
+        descriptor.input_matchers = vec![flick_domain::InputMatcher::Over {
+            label: "Unrelated".into(),
+            exclude: None,
+            min_length: None,
+            max_length: None,
+        }];
         let mut entries = HashMap::new();
         entries.insert(
             descriptor.id.clone(),

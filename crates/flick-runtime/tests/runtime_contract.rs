@@ -54,12 +54,19 @@ impl ActionHandler for SlowHandler {
 }
 
 fn echo_descriptor() -> ActionDescriptor {
-    ActionDescriptor::new(
+    let mut d = ActionDescriptor::new(
         ActionId::from_static("flick.builtin.echo.v1.echo"),
         "Echo",
         vec!["echo".into(), "repeat".into()],
         ConcurrencyPolicy::Parallel,
-    )
+    );
+    d.input_matchers = vec![flick_domain::InputMatcher::Over {
+        label: "Echo".into(),
+        exclude: None,
+        min_length: None,
+        max_length: None,
+    }];
+    d
 }
 
 fn echo_request(text: &str) -> ActionRequest {
