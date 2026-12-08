@@ -1,14 +1,14 @@
 //! 确定性的 Portal 快捷键生命周期测试。
 
 use async_trait::async_trait;
-use flick_adapters_linux::portal::{IntentSink, PortalShortcutAdapter};
-use flick_adapters_linux::portal_client::{
-    PortalClient, PortalEvent, PortalSession, PortalSessionId,
+use flick_platform::shortcut::client::{
+    ShortcutClient, ShortcutEvent, ShortcutSession, ShortcutSessionId,
 };
-use flick_adapters_linux::session::{
-    ShortcutBinding, ShortcutError, toggle_search_shortcut_description, toggle_search_shortcut_id,
+use flick_platform::shortcut::state::ShortcutState;
+use flick_platform::shortcut::{
+    IntentSink, ShortcutAdapter, ShortcutBinding, ShortcutError,
+    toggle_search_shortcut_description, toggle_search_shortcut_id,
 };
-use flick_adapters_linux::shortcut_state::ShortcutState;
 use flick_domain::UiIntent;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -59,13 +59,13 @@ fn sink() -> Arc<FakeIntentSink> {
     Arc::new(FakeIntentSink::new())
 }
 
-struct FakePortalClient {
+struct FakeShortcutClient {
     listed: Mutex<Vec<ShortcutBinding>>,
     next_session_id: Mutex<u64>,
-    active_session_id: Mutex<Option<PortalSessionId>>,
+    active_session_id: Mutex<Option<ShortcutSessionId>>,
     /// 模拟 CreateSession 成功之后、open/list 将其返回给适配器之前，
     /// 客户端所持有的远端会话。
-    pending_session_id: Mutex<Option<PortalSessionId>>,
+    pending_session_id: Mutex<Option<ShortcutSessionId>>,
     bind_results: Mutex<VecDeque<BindResult>>,
     open_and_list_calls: Mutex<u32>,
     bind_calls: Mutex<u32>,
@@ -79,11 +79,11 @@ struct FakePortalClient {
     open_release: Mutex<Option<OpenRelease>>,
     open_pending_tx: mpsc::UnboundedSender<()>,
     open_pending_rx: AsyncMutex<mpsc::UnboundedReceiver<()>>,
-    event_tx: mpsc::UnboundedSender<PortalEvent>,
-    event_rx: Mutex<Option<mpsc::UnboundedReceiver<PortalEvent>>>,
+    event_tx: mpsc::UnboundedSender<ShortcutEvent>,
+    event_rx: Mutex<Option<mpsc::UnboundedReceiver<ShortcutEvent>>>,
 }
 
-impl FakePortalClient {
+impl FakeShortcutClient {
     fn with_listed(listed: Vec<ShortcutBinding>) -> Self {
         let (event_tx, event_rx) = mpsc::unbounded_channel();
         let (bind_started_tx, bind_started_rx) = mpsc::unbounded_channel();
@@ -129,11 +129,11 @@ impl FakePortalClient {
         self.bind_triggers.lock().unwrap().clone()
     }
 
-    fn emit(&self, event: PortalEvent) {
+    fn emit(&self, event: ShortcutEvent) {
         self.event_tx.send(event).unwrap();
     }
 
-    fn active_session_id(&self) -> PortalSessionId {
+    fn active_session_id(&self) -> ShortcutSessionId {
         (*self.active_session_id.lock().unwrap()).expect("fake session was not opened")
     }
 
@@ -198,12 +198,12 @@ impl FakePortalClient {
 }
 
 #[async_trait]
-impl PortalClient for FakePortalClient {
-    async fn open_session_and_list(&self) -> Result<PortalSession, ShortcutError> {
+impl ShortcutClient for FakeShortcutClient {
+    async fn open_session_and_list(&self) -> Result<ShortcutSession, ShortcutError> {
         *self.open_and_list_calls.lock().unwrap() += 1;
         let session_id = {
             let mut next = self.next_session_id.lock().unwrap();
-            let session_id = PortalSessionId::new(*next);
+            let session_id = ShortcutSessionId::new(*next);
             *next = next.wrapping_add(1);
             session_id
         };
@@ -222,7 +222,7 @@ impl PortalClient for FakePortalClient {
             .expect("pending fake session disappeared before open completed");
         assert_eq!(pending, session_id);
         *self.active_session_id.lock().unwrap() = Some(session_id);
-        Ok(PortalSession {
+        Ok(ShortcutSession {
             id: session_id,
             bindings: self.listed.lock().unwrap().clone(),
         })
@@ -230,8 +230,8 @@ impl PortalClient for FakePortalClient {
 
     async fn activate_session_events(
         &self,
-        _session_id: PortalSessionId,
-    ) -> Result<Vec<PortalEvent>, ShortcutError> {
+        _session_id: ShortcutSessionId,
+    ) -> Result<Vec<ShortcutEvent>, ShortcutError> {
         Ok(Vec::new())
     }
 
@@ -264,7 +264,7 @@ impl PortalClient for FakePortalClient {
             u32::from(pending.is_some()) + u32::from(active.is_some());
     }
 
-    fn take_event_receiver(&self) -> Option<mpsc::UnboundedReceiver<PortalEvent>> {
+    fn take_event_receiver(&self) -> Option<mpsc::UnboundedReceiver<ShortcutEvent>> {
         self.event_rx.lock().unwrap().take()
     }
 }
@@ -278,7 +278,7 @@ fn show_search_binding(preferred_trigger: &str) -> ShortcutBinding {
     }
 }
 
-async fn wait_for_recovering(adapter: &PortalShortcutAdapter) {
+async fn wait_for_recovering(adapter: &ShortcutAdapter) {
     for _ in 0..64 {
         if matches!(
             adapter.diagnostics().await.state,
@@ -299,8 +299,8 @@ async fn yield_runtime() {
 
 #[tokio::test]
 async fn explicit_configure_opens_a_fresh_session_after_any_prior_bind_attempt() {
-    let fake = Arc::new(FakePortalClient::with_listed(Vec::new()));
-    let adapter = PortalShortcutAdapter::new_with_client(sink(), fake.clone());
+    let fake = Arc::new(FakeShortcutClient::with_listed(Vec::new()));
+    let adapter = ShortcutAdapter::new_with_client(sink(), fake.clone());
 
     adapter.initialize().await.unwrap();
     adapter
@@ -319,8 +319,8 @@ async fn explicit_configure_opens_a_fresh_session_after_any_prior_bind_attempt()
 
 #[tokio::test]
 async fn reconnect_opens_and_lists_but_never_binds() {
-    let fake = Arc::new(FakePortalClient::with_listed(Vec::new()));
-    let adapter = PortalShortcutAdapter::new_with_client(sink(), fake.clone());
+    let fake = Arc::new(FakeShortcutClient::with_listed(Vec::new()));
+    let adapter = ShortcutAdapter::new_with_client(sink(), fake.clone());
 
     adapter.reconnect().await.unwrap();
 
@@ -330,10 +330,10 @@ async fn reconnect_opens_and_lists_but_never_binds() {
 
 #[tokio::test]
 async fn listed_show_search_enters_bound() {
-    let fake = Arc::new(FakePortalClient::with_listed(vec![show_search_binding(
+    let fake = Arc::new(FakeShortcutClient::with_listed(vec![show_search_binding(
         "Alt+Space",
     )]));
-    let adapter = PortalShortcutAdapter::new_with_client(sink(), fake);
+    let adapter = ShortcutAdapter::new_with_client(sink(), fake);
 
     let snapshot = adapter.initialize().await.unwrap();
 
@@ -344,11 +344,11 @@ async fn listed_show_search_enters_bound() {
 
 #[tokio::test]
 async fn denied_bind_enters_denied() {
-    let fake = Arc::new(FakePortalClient::with_bind_results(
+    let fake = Arc::new(FakeShortcutClient::with_bind_results(
         Vec::new(),
         vec![Err(ShortcutError::UserCancelled)],
     ));
-    let adapter = PortalShortcutAdapter::new_with_client(sink(), fake);
+    let adapter = ShortcutAdapter::new_with_client(sink(), fake);
     adapter.initialize().await.unwrap();
 
     assert!(matches!(
@@ -360,14 +360,14 @@ async fn denied_bind_enters_denied() {
 
 #[tokio::test]
 async fn a_later_explicit_configure_after_denial_uses_a_fresh_session() {
-    let fake = Arc::new(FakePortalClient::with_bind_results(
+    let fake = Arc::new(FakeShortcutClient::with_bind_results(
         Vec::new(),
         vec![
             Err(ShortcutError::UserCancelled),
             Ok(vec![show_search_binding("Ctrl+Space")]),
         ],
     ));
-    let adapter = PortalShortcutAdapter::new_with_client(sink(), fake.clone());
+    let adapter = ShortcutAdapter::new_with_client(sink(), fake.clone());
     adapter.initialize().await.unwrap();
 
     assert!(matches!(
@@ -386,11 +386,11 @@ async fn a_later_explicit_configure_after_denial_uses_a_fresh_session() {
 
 #[tokio::test]
 async fn bind_response_without_show_search_becomes_a_protocol_error() {
-    let fake = Arc::new(FakePortalClient::with_bind_results(
+    let fake = Arc::new(FakeShortcutClient::with_bind_results(
         Vec::new(),
         vec![Ok(Vec::new())],
     ));
-    let adapter = PortalShortcutAdapter::new_with_client(sink(), fake);
+    let adapter = ShortcutAdapter::new_with_client(sink(), fake);
     adapter.initialize().await.unwrap();
 
     assert!(matches!(
@@ -405,12 +405,12 @@ async fn bind_response_without_show_search_becomes_a_protocol_error() {
 
 #[tokio::test]
 async fn activation_of_another_id_is_ignored() {
-    let fake = Arc::new(FakePortalClient::with_listed(Vec::new()));
+    let fake = Arc::new(FakeShortcutClient::with_listed(Vec::new()));
     let intent_sink = sink();
-    let adapter = PortalShortcutAdapter::new_with_client(intent_sink.clone(), fake.clone());
+    let adapter = ShortcutAdapter::new_with_client(intent_sink.clone(), fake.clone());
     adapter.initialize().await.unwrap();
 
-    fake.emit(PortalEvent::Activated {
+    fake.emit(ShortcutEvent::Activated {
         session_id: fake.active_session_id(),
         shortcut_id: "other-shortcut".into(),
         activation_token: Some("unused".into()),
@@ -422,13 +422,13 @@ async fn activation_of_another_id_is_ignored() {
 
 #[tokio::test]
 async fn show_search_activation_creates_exactly_one_show_intent() {
-    let fake = Arc::new(FakePortalClient::with_listed(Vec::new()));
+    let fake = Arc::new(FakeShortcutClient::with_listed(Vec::new()));
     let intent_sink = sink();
-    let adapter = PortalShortcutAdapter::new_with_client(intent_sink.clone(), fake.clone());
+    let adapter = ShortcutAdapter::new_with_client(intent_sink.clone(), fake.clone());
     adapter.initialize().await.unwrap();
 
     let activation_observed = intent_sink.observe_next_intent();
-    fake.emit(PortalEvent::Activated {
+    fake.emit(ShortcutEvent::Activated {
         session_id: fake.active_session_id(),
         shortcut_id: toggle_search_shortcut_id().into(),
         activation_token: Some("activation-token".into()),
@@ -447,11 +447,11 @@ async fn show_search_activation_creates_exactly_one_show_intent() {
 
 #[tokio::test(start_paused = true)]
 async fn session_closed_schedules_recovery_without_binding() {
-    let fake = Arc::new(FakePortalClient::with_listed(Vec::new()));
-    let adapter = PortalShortcutAdapter::new_with_client(sink(), fake.clone());
+    let fake = Arc::new(FakeShortcutClient::with_listed(Vec::new()));
+    let adapter = ShortcutAdapter::new_with_client(sink(), fake.clone());
     adapter.initialize().await.unwrap();
 
-    fake.emit(PortalEvent::SessionClosed {
+    fake.emit(ShortcutEvent::SessionClosed {
         session_id: fake.active_session_id(),
     });
     wait_for_recovering(&adapter).await;
@@ -464,11 +464,11 @@ async fn session_closed_schedules_recovery_without_binding() {
 
 #[tokio::test]
 async fn diagnostics_retain_last_error_category_and_message() {
-    let fake = Arc::new(FakePortalClient::with_listed(Vec::new()));
-    let adapter = PortalShortcutAdapter::new_with_client(sink(), fake.clone());
+    let fake = Arc::new(FakeShortcutClient::with_listed(Vec::new()));
+    let adapter = ShortcutAdapter::new_with_client(sink(), fake.clone());
     adapter.initialize().await.unwrap();
 
-    fake.emit(PortalEvent::TransportError {
+    fake.emit(ShortcutEvent::TransportError {
         session_id: fake.active_session_id(),
         message: "D-Bus connection reset".into(),
     });
@@ -485,9 +485,9 @@ async fn diagnostics_retain_last_error_category_and_message() {
 
 #[tokio::test]
 async fn shutdown_closes_a_pending_opened_session_exactly_once() {
-    let fake = Arc::new(FakePortalClient::with_listed(Vec::new()));
+    let fake = Arc::new(FakeShortcutClient::with_listed(Vec::new()));
     fake.block_next_open_after_pending().await;
-    let adapter = PortalShortcutAdapter::new_with_client(sink(), fake.clone());
+    let adapter = ShortcutAdapter::new_with_client(sink(), fake.clone());
 
     let initialize = {
         let adapter = adapter.clone();
@@ -516,11 +516,11 @@ async fn shutdown_closes_a_pending_opened_session_exactly_once() {
 
 #[tokio::test(start_paused = true)]
 async fn shutdown_after_recovery_scheduling_prevents_later_open_and_is_idempotent() {
-    let fake = Arc::new(FakePortalClient::with_listed(Vec::new()));
-    let adapter = PortalShortcutAdapter::new_with_client(sink(), fake.clone());
+    let fake = Arc::new(FakeShortcutClient::with_listed(Vec::new()));
+    let adapter = ShortcutAdapter::new_with_client(sink(), fake.clone());
     adapter.initialize().await.unwrap();
 
-    fake.emit(PortalEvent::SessionClosed {
+    fake.emit(ShortcutEvent::SessionClosed {
         session_id: fake.active_session_id(),
     });
     wait_for_recovering(&adapter).await;
@@ -538,11 +538,11 @@ async fn shutdown_after_recovery_scheduling_prevents_later_open_and_is_idempoten
 
 #[tokio::test(start_paused = true)]
 async fn manual_reconnect_invalidates_pending_recovery_before_it_can_overwrite_state() {
-    let fake = Arc::new(FakePortalClient::with_listed(Vec::new()));
-    let adapter = PortalShortcutAdapter::new_with_client(sink(), fake.clone());
+    let fake = Arc::new(FakeShortcutClient::with_listed(Vec::new()));
+    let adapter = ShortcutAdapter::new_with_client(sink(), fake.clone());
     adapter.initialize().await.unwrap();
 
-    fake.emit(PortalEvent::SessionClosed {
+    fake.emit(ShortcutEvent::SessionClosed {
         session_id: fake.active_session_id(),
     });
     wait_for_recovering(&adapter).await;
@@ -561,9 +561,9 @@ async fn manual_reconnect_invalidates_pending_recovery_before_it_can_overwrite_s
 
 #[tokio::test]
 async fn session_close_while_bind_is_in_flight_cannot_publish_bound() {
-    let fake = Arc::new(FakePortalClient::with_listed(Vec::new()));
+    let fake = Arc::new(FakeShortcutClient::with_listed(Vec::new()));
     fake.block_next_bind().await;
-    let adapter = Arc::new(PortalShortcutAdapter::new_with_client(sink(), fake.clone()));
+    let adapter = Arc::new(ShortcutAdapter::new_with_client(sink(), fake.clone()));
     adapter.initialize().await.unwrap();
 
     let binding_adapter = adapter.clone();
@@ -574,7 +574,7 @@ async fn session_close_while_bind_is_in_flight_cannot_publish_bound() {
     });
     fake.wait_for_bind_start().await;
 
-    fake.emit(PortalEvent::SessionClosed {
+    fake.emit(ShortcutEvent::SessionClosed {
         session_id: fake.active_session_id(),
     });
     wait_for_recovering(&adapter).await;
@@ -592,9 +592,9 @@ async fn session_close_while_bind_is_in_flight_cannot_publish_bound() {
 
 #[tokio::test]
 async fn shutdown_cancels_a_blocked_bind_without_resurrecting_live_state() {
-    let fake = Arc::new(FakePortalClient::with_listed(Vec::new()));
+    let fake = Arc::new(FakeShortcutClient::with_listed(Vec::new()));
     fake.block_next_bind().await;
-    let adapter = Arc::new(PortalShortcutAdapter::new_with_client(sink(), fake.clone()));
+    let adapter = Arc::new(ShortcutAdapter::new_with_client(sink(), fake.clone()));
     adapter.initialize().await.unwrap();
 
     let configure_adapter = adapter.clone();
@@ -628,10 +628,10 @@ async fn shutdown_cancels_a_blocked_bind_without_resurrecting_live_state() {
 
 #[tokio::test]
 async fn toggle_search_trigger_reflects_listed_binding() {
-    let fake = Arc::new(FakePortalClient::with_listed(vec![show_search_binding(
+    let fake = Arc::new(FakeShortcutClient::with_listed(vec![show_search_binding(
         "Ctrl+Space",
     )]));
-    let adapter = PortalShortcutAdapter::new_with_client(sink(), fake);
+    let adapter = ShortcutAdapter::new_with_client(sink(), fake);
 
     // 未开会话前没有绑定。
     assert_eq!(adapter.toggle_search_trigger().await, None);
@@ -645,10 +645,10 @@ async fn toggle_search_trigger_reflects_listed_binding() {
 
 #[tokio::test]
 async fn release_session_unbinds_and_stays_usable() {
-    let fake = Arc::new(FakePortalClient::with_listed(vec![show_search_binding(
+    let fake = Arc::new(FakeShortcutClient::with_listed(vec![show_search_binding(
         "Alt+Space",
     )]));
-    let adapter = PortalShortcutAdapter::new_with_client(sink(), fake);
+    let adapter = ShortcutAdapter::new_with_client(sink(), fake);
 
     adapter.initialize().await.unwrap();
     assert!(matches!(adapter.state().await, ShortcutState::Bound));

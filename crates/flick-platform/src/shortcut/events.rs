@@ -1,27 +1,27 @@
 //! Portal 事件分发：激活转发与掉线进入恢复。
 
-use super::adapter::PortalShortcutAdapter;
+use super::adapter::ShortcutAdapter;
 #[cfg(test)]
-use super::state::ProcessedPortalEvent;
-use crate::portal_client::PortalEvent;
+use super::inner::ProcessedShortcutEvent;
+use super::client::ShortcutEvent;
 use tracing::debug;
 
-impl PortalShortcutAdapter {
-    pub(super) async fn handle_portal_event(&self, event: PortalEvent) {
+impl ShortcutAdapter {
+    pub(super) async fn handle_portal_event(&self, event: ShortcutEvent) {
         self.handle_portal_event_inner(event, false).await;
     }
 
     /// 处理客户端激活握手返回的事件，此时调用方已持有 `operation_lock`。
     /// 恢复调度不得再次尝试获取该不可重入的锁。
-    pub(super) async fn handle_portal_event_while_operation_locked(&self, event: PortalEvent) {
+    pub(super) async fn handle_portal_event_while_operation_locked(&self, event: ShortcutEvent) {
         self.handle_portal_event_inner(event, true).await;
     }
-    pub(super) async fn handle_portal_event_inner(&self, event: PortalEvent, operation_lock_held: bool) {
+    pub(super) async fn handle_portal_event_inner(&self, event: ShortcutEvent, operation_lock_held: bool) {
         #[cfg(test)]
-        let processed_event = ProcessedPortalEvent::from(&event);
+        let processed_event = ProcessedShortcutEvent::from(&event);
 
         match event {
-            PortalEvent::Activated {
+            ShortcutEvent::Activated {
                 session_id,
                 shortcut_id,
                 ..
@@ -32,7 +32,7 @@ impl PortalShortcutAdapter {
                     self.intent_sink.activate_shortcut(&shortcut_id);
                 }
             }
-            PortalEvent::SessionClosed { session_id } => {
+            ShortcutEvent::SessionClosed { session_id } => {
                 if operation_lock_held {
                     self.begin_recovery_for_session_while_operation_locked(
                         session_id,
@@ -51,7 +51,7 @@ impl PortalShortcutAdapter {
                     .await;
                 }
             }
-            PortalEvent::TransportError {
+            ShortcutEvent::TransportError {
                 session_id,
                 message,
             } => {
@@ -80,7 +80,7 @@ impl PortalShortcutAdapter {
     }
 
     #[cfg(test)]
-    pub(super) async fn notify_portal_event_processed(&self, event: ProcessedPortalEvent) {
+    pub(super) async fn notify_portal_event_processed(&self, event: ProcessedShortcutEvent) {
         let observer = self.state.lock().await.processed_event_observer.clone();
         if let Some(observer) = observer {
             let _ = observer.send(event);

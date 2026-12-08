@@ -3,6 +3,9 @@ name = "flick-platform"
 version.workspace = true
 edition.workspace = true
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
 [dependencies]
 flick-domain = { path = "../flick-domain" }
 tokio = { workspace = true }

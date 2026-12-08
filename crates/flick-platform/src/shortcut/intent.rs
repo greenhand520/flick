@@ -1,6 +1,6 @@
 //! UI 意图转发边界：宿主把 Portal 快捷键映射成 [`UiIntent`]。
 
-use crate::session::toggle_search_shortcut_id;
+use super::toggle_search_shortcut_id;
 use flick_domain::UiIntent;
 
 /// 用于转发 UI 意图（显示/隐藏搜索面板）的 trait。

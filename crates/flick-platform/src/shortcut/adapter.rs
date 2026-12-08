@@ -1,13 +1,13 @@
-//! [`PortalShortcutAdapter`]：构造、查询、绑定与关闭。
+//! [`ShortcutAdapter`]：构造、查询、绑定与关闭。
 
-use super::client::UnavailablePortalClient;
+use super::unavailable::UnavailableShortcutClient;
 use super::intent::IntentSink;
 #[cfg(test)]
-use super::state::ProcessedPortalEvent;
-use super::state::{abort_and_join, shutdown_error, PortalInner};
-use crate::portal_client::PortalClient;
-use crate::session::{ShortcutBinding, ShortcutError, toggle_search_shortcut_id};
-use crate::shortcut_state::{PortalDiagnosticError, PortalSnapshot, RecoveryBackoff, ShortcutState};
+use super::inner::ProcessedShortcutEvent;
+use super::inner::{abort_and_join, shutdown_error, ShortcutInner};
+use super::client::ShortcutClient;
+use super::{ShortcutBinding, ShortcutError, toggle_search_shortcut_id};
+use super::state::{PortalDiagnosticError, ShortcutSnapshot, RecoveryBackoff, ShortcutState};
 #[cfg(test)]
 use tokio::sync::mpsc;
 use std::sync::Arc;
@@ -20,28 +20,28 @@ use tracing::info;
 /// 它强制实施 Phase 0 的不变量：每个 Portal 会话最多尝试一次绑定；只有显式的
 /// 配置命令才能执行绑定；自动恢复仅创建会话并列出快捷键。
 #[derive(Clone)]
-pub struct PortalShortcutAdapter {
-    pub(super) state: Arc<Mutex<PortalInner>>,
+pub struct ShortcutAdapter {
+    pub(super) state: Arc<Mutex<ShortcutInner>>,
     /// 串行化生命周期操作的启动、恢复任务的注册以及关闭。状态互斥锁绝不会在
     /// 等待 Portal 客户端期间被持有。
     pub(super) operation_lock: Arc<Mutex<()>>,
     pub(super) lifecycle: CancellationToken,
     pub(super) intent_sink: Arc<dyn IntentSink>,
-    pub(super) client: Arc<dyn PortalClient>,
+    pub(super) client: Arc<dyn ShortcutClient>,
 }
 
-impl PortalShortcutAdapter {
+impl ShortcutAdapter {
     pub fn new(intent_sink: Arc<dyn IntentSink>) -> Self {
-        Self::new_with_client(intent_sink, Arc::new(UnavailablePortalClient::new()))
+        Self::new_with_client(intent_sink, Arc::new(UnavailableShortcutClient::new()))
     }
 
     /// 使用注入的平台客户端构造适配器。
     pub fn new_with_client(
         intent_sink: Arc<dyn IntentSink>,
-        client: Arc<dyn PortalClient>,
+        client: Arc<dyn ShortcutClient>,
     ) -> Self {
         Self {
-            state: Arc::new(Mutex::new(PortalInner {
+            state: Arc::new(Mutex::new(ShortcutInner {
                 state: ShortcutState::Unavailable {
                     reason: "Portal client is not configured".into(),
                 },
@@ -78,7 +78,7 @@ impl PortalShortcutAdapter {
     #[cfg(test)]
     pub(super) async fn observe_processed_portal_events(
         &self,
-    ) -> mpsc::UnboundedReceiver<ProcessedPortalEvent> {
+    ) -> mpsc::UnboundedReceiver<ProcessedShortcutEvent> {
         let (sender, receiver) = mpsc::unbounded_channel();
         self.state.lock().await.processed_event_observer = Some(sender);
         receiver
@@ -86,7 +86,7 @@ impl PortalShortcutAdapter {
 
     /// 启动一个 Portal 事件消费者，创建会话并列出绑定。
     /// 它绝不打开授权 UI，也不尝试执行绑定。
-    pub async fn initialize(&self) -> Result<PortalSnapshot, ShortcutError> {
+    pub async fn initialize(&self) -> Result<ShortcutSnapshot, ShortcutError> {
         let _operation = self.operation_lock.lock().await;
         self.ensure_running().await?;
         self.ensure_event_consumer_locked().await?;
@@ -100,7 +100,7 @@ impl PortalShortcutAdapter {
     ) -> Result<ShortcutBinding, ShortcutError> {
         let spec = ShortcutBinding {
             id: toggle_search_shortcut_id().to_string(),
-            description: crate::session::toggle_search_shortcut_description().to_string(),
+            description: super::toggle_search_shortcut_description().to_string(),
             preferred_trigger: preferred_trigger.to_string(),
             actual_trigger: None,
         };
@@ -249,7 +249,7 @@ impl PortalShortcutAdapter {
     ///
     /// 先清会话身份再关会话，确保 `close_session()` 触发的 `SessionClosed`
     /// 不会被当成掉线而安排自动恢复。
-    pub async fn release_session(&self) -> Result<PortalSnapshot, ShortcutError> {
+    pub async fn release_session(&self) -> Result<ShortcutSnapshot, ShortcutError> {
         let _operation = self.operation_lock.lock().await;
         if self.lifecycle.is_cancelled() {
             return Err(shutdown_error());
@@ -275,7 +275,7 @@ impl PortalShortcutAdapter {
 
     /// 显式打开一个新的 Portal 会话并列出当前绑定。
     /// 此方法有意绝不调用 `bind_toggle_search`。
-    pub async fn reconnect(&self) -> Result<PortalSnapshot, ShortcutError> {
+    pub async fn reconnect(&self) -> Result<ShortcutSnapshot, ShortcutError> {
         let _operation = self.operation_lock.lock().await;
         self.ensure_running().await?;
         self.invalidate_pending_recovery_locked().await;
@@ -284,7 +284,7 @@ impl PortalShortcutAdapter {
     }
 
     /// 返回当前面向操作员的诊断快照。
-    pub async fn diagnostics(&self) -> PortalSnapshot {
+    pub async fn diagnostics(&self) -> ShortcutSnapshot {
         self.state.lock().await.snapshot()
     }
 
@@ -331,4 +331,45 @@ impl PortalShortcutAdapter {
         self.client.close_session().await;
     }
 
+}
+
+/// 门面 trait 实现：只委托给上面的固有方法，状态机逻辑不重复。
+#[async_trait::async_trait]
+impl crate::shortcut::ShortcutService for ShortcutAdapter {
+    async fn state(&self) -> ShortcutState {
+        ShortcutAdapter::state(self).await
+    }
+    async fn initialize(&self) -> Result<ShortcutSnapshot, ShortcutError> {
+        ShortcutAdapter::initialize(self).await
+    }
+    async fn configure_search_shortcut(
+        &self,
+        preferred_trigger: &str,
+    ) -> Result<ShortcutBinding, ShortcutError> {
+        ShortcutAdapter::configure_search_shortcut(self, preferred_trigger).await
+    }
+    async fn bind_all(
+        &self,
+        specs: Vec<ShortcutBinding>,
+    ) -> Result<Vec<ShortcutBinding>, ShortcutError> {
+        ShortcutAdapter::bind_all(self, specs).await
+    }
+    async fn bindings(&self) -> Vec<ShortcutBinding> {
+        ShortcutAdapter::bindings(self).await
+    }
+    async fn toggle_search_trigger(&self) -> Option<String> {
+        ShortcutAdapter::toggle_search_trigger(self).await
+    }
+    async fn release_session(&self) -> Result<ShortcutSnapshot, ShortcutError> {
+        ShortcutAdapter::release_session(self).await
+    }
+    async fn reconnect(&self) -> Result<ShortcutSnapshot, ShortcutError> {
+        ShortcutAdapter::reconnect(self).await
+    }
+    async fn diagnostics(&self) -> ShortcutSnapshot {
+        ShortcutAdapter::diagnostics(self).await
+    }
+    async fn shutdown(&self) {
+        ShortcutAdapter::shutdown(self).await
+    }
 }

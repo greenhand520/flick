@@ -1,17 +1,17 @@
-//! 未接入 ashpd 时的占位 [`PortalClient`]。
+//! 未接入 ashpd 时的占位 [`ShortcutClient`]。
 
-use crate::portal_client::{PortalClient, PortalEvent, PortalSessionId};
-use crate::session::{ShortcutBinding, ShortcutError};
+use super::client::{ShortcutClient, ShortcutEvent, ShortcutSessionId};
+use super::{ShortcutBinding, ShortcutError};
 use std::sync::Mutex as StdMutex;
 use tokio::sync::mpsc;
 
-/// 故意不工作的客户端，由 [`PortalShortcutAdapter::new`] 使用，
-/// 直到 Task 7 将 [`crate::portal_client::AshpdPortalClient`] 接入守护进程。
-pub(crate) struct UnavailablePortalClient {
-    receiver: StdMutex<Option<mpsc::UnboundedReceiver<PortalEvent>>>,
+/// 故意不工作的客户端，由 [`ShortcutAdapter::new`] 使用，
+/// 直到消费方二进制注入真实的 ShortcutClient 实现。
+pub(crate) struct UnavailableShortcutClient {
+    receiver: StdMutex<Option<mpsc::UnboundedReceiver<ShortcutEvent>>>,
 }
 
-impl UnavailablePortalClient {
+impl UnavailableShortcutClient {
     pub(super) fn new() -> Self {
         let (_sender, receiver) = mpsc::unbounded_channel();
         Self {
@@ -21,10 +21,10 @@ impl UnavailablePortalClient {
 }
 
 #[async_trait::async_trait]
-impl PortalClient for UnavailablePortalClient {
+impl ShortcutClient for UnavailableShortcutClient {
     async fn open_session_and_list(
         &self,
-    ) -> Result<crate::portal_client::PortalSession, ShortcutError> {
+    ) -> Result<super::client::ShortcutSession, ShortcutError> {
         Err(ShortcutError::Unavailable {
             reason: "No Portal client is configured; ashpd integration is pending".into(),
         })
@@ -32,8 +32,8 @@ impl PortalClient for UnavailablePortalClient {
 
     async fn activate_session_events(
         &self,
-        _session_id: PortalSessionId,
-    ) -> Result<Vec<PortalEvent>, ShortcutError> {
+        _session_id: ShortcutSessionId,
+    ) -> Result<Vec<ShortcutEvent>, ShortcutError> {
         Err(ShortcutError::Unavailable {
             reason: "No Portal client is configured; ashpd integration is pending".into(),
         })
@@ -50,7 +50,7 @@ impl PortalClient for UnavailablePortalClient {
 
     async fn close_session(&self) {}
 
-    fn take_event_receiver(&self) -> Option<mpsc::UnboundedReceiver<PortalEvent>> {
+    fn take_event_receiver(&self) -> Option<mpsc::UnboundedReceiver<ShortcutEvent>> {
         self.receiver.lock().unwrap().take()
     }
 }

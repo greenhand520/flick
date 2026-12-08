@@ -1,11 +1,11 @@
 //! 会话与事件消费者生命周期：打开/列出、绑定代次校验与错误落账。
 
-use super::adapter::PortalShortcutAdapter;
-use super::state::{abort_and_join, shutdown_error};
-use crate::session::{ShortcutError, toggle_search_shortcut_id};
-use crate::shortcut_state::{PortalDiagnosticError, PortalSnapshot, ShortcutState};
+use super::adapter::ShortcutAdapter;
+use super::inner::{abort_and_join, shutdown_error};
+use super::{ShortcutError, toggle_search_shortcut_id};
+use super::state::{PortalDiagnosticError, ShortcutSnapshot, ShortcutState};
 
-impl PortalShortcutAdapter {
+impl ShortcutAdapter {
     pub(super) async fn ensure_running(&self) -> Result<(), ShortcutError> {
         if self.lifecycle.is_cancelled() || self.state.lock().await.shutting_down {
             return Err(shutdown_error());
@@ -73,7 +73,7 @@ impl PortalShortcutAdapter {
         Ok(())
     }
 
-    pub(super) async fn open_session_and_list(&self) -> Result<PortalSnapshot, ShortcutError> {
+    pub(super) async fn open_session_and_list(&self) -> Result<ShortcutSnapshot, ShortcutError> {
         let session_generation = {
             let mut inner = self.state.lock().await;
             if self.lifecycle.is_cancelled() || inner.shutting_down {

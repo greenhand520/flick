@@ -1,18 +1,18 @@
 //! 适配器内部状态、代次判定与测试事件投影。
 
 #[cfg(test)]
-use crate::portal_client::PortalEvent;
-use crate::portal_client::PortalSessionId;
-use crate::session::ShortcutBinding;
-use crate::session::ShortcutError;
-use crate::shortcut_state::{PortalDiagnosticError, PortalSnapshot, RecoveryBackoff, ShortcutState};
+use super::client::ShortcutEvent;
+use super::client::ShortcutSessionId;
+use super::ShortcutBinding;
+use super::ShortcutError;
+use super::state::{PortalDiagnosticError, ShortcutSnapshot, RecoveryBackoff, ShortcutState};
 #[cfg(test)]
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ProcessedPortalEventKind {
+pub(super) enum ProcessedShortcutEventKind {
     Activated,
     SessionClosed,
     TransportError,
@@ -20,32 +20,32 @@ pub(super) enum ProcessedPortalEventKind {
 
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct ProcessedPortalEvent {
-    pub(super) session_id: PortalSessionId,
-    pub(super) kind: ProcessedPortalEventKind,
+pub(super) struct ProcessedShortcutEvent {
+    pub(super) session_id: ShortcutSessionId,
+    pub(super) kind: ProcessedShortcutEventKind,
 }
 
 #[cfg(test)]
-impl From<&PortalEvent> for ProcessedPortalEvent {
-    fn from(event: &PortalEvent) -> Self {
+impl From<&ShortcutEvent> for ProcessedShortcutEvent {
+    fn from(event: &ShortcutEvent) -> Self {
         match event {
-            PortalEvent::Activated { session_id, .. } => Self {
+            ShortcutEvent::Activated { session_id, .. } => Self {
                 session_id: *session_id,
-                kind: ProcessedPortalEventKind::Activated,
+                kind: ProcessedShortcutEventKind::Activated,
             },
-            PortalEvent::SessionClosed { session_id } => Self {
+            ShortcutEvent::SessionClosed { session_id } => Self {
                 session_id: *session_id,
-                kind: ProcessedPortalEventKind::SessionClosed,
+                kind: ProcessedShortcutEventKind::SessionClosed,
             },
-            PortalEvent::TransportError { session_id, .. } => Self {
+            ShortcutEvent::TransportError { session_id, .. } => Self {
                 session_id: *session_id,
-                kind: ProcessedPortalEventKind::TransportError,
+                kind: ProcessedShortcutEventKind::TransportError,
             },
         }
     }
 }
 
-pub(super) struct PortalInner {
+pub(super) struct ShortcutInner {
     pub(super) state: ShortcutState,
     pub(super) session_active: bool,
     pub(super) shortcut_count: u32,
@@ -56,7 +56,7 @@ pub(super) struct PortalInner {
     /// 当前会话已注册的快捷键绑定快照，供宿主读取系统真实值。
     pub(super) bindings: Vec<ShortcutBinding>,
     /// 可能影响当前状态的会话的稳定宿主标识。
-    pub(super) active_portal_session_id: Option<PortalSessionId>,
+    pub(super) active_portal_session_id: Option<ShortcutSessionId>,
     /// 每当会话被打开或失效时都会变化。绑定完成操作必须与此代次匹配，
     /// 才能发布 `Bound` 状态。
     pub(super) session_generation: u64,
@@ -69,12 +69,12 @@ pub(super) struct PortalInner {
     pub(super) event_task: Option<JoinHandle<()>>,
     pub(super) recovery_task: Option<JoinHandle<()>>,
     #[cfg(test)]
-    pub(super) processed_event_observer: Option<mpsc::UnboundedSender<ProcessedPortalEvent>>,
+    pub(super) processed_event_observer: Option<mpsc::UnboundedSender<ProcessedShortcutEvent>>,
 }
 
-impl PortalInner {
-    pub(super) fn snapshot(&self) -> PortalSnapshot {
-        PortalSnapshot {
+impl ShortcutInner {
+    pub(super) fn snapshot(&self) -> ShortcutSnapshot {
+        ShortcutSnapshot {
             state: self.state.clone(),
             session_active: self.session_active,
             shortcut_count: self.shortcut_count,

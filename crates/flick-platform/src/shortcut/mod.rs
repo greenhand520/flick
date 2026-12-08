@@ -4,7 +4,20 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 pub mod client;
+pub mod intent;
 pub mod state;
+
+mod adapter;
+mod events;
+mod inner;
+mod recovery;
+mod session;
+mod unavailable;
+#[cfg(test)]
+mod tests;
+
+pub use adapter::ShortcutAdapter;
+pub use intent::IntentSink;
 
 pub use state::{ShortcutSnapshot, ShortcutState};
 
@@ -282,7 +295,7 @@ fn friendly_key_name(key: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+mod binding_tests {
     use super::*;
 
     #[test]

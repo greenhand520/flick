@@ -1,14 +1,14 @@
 //! 自动恢复：使会话失效、退避延迟后重新打开并列出绑定。
 
-use super::adapter::PortalShortcutAdapter;
-use crate::shortcut_state::{PortalDiagnosticError, ShortcutState};
-use crate::portal_client::PortalSessionId;
+use super::adapter::ShortcutAdapter;
+use super::state::{PortalDiagnosticError, ShortcutState};
+use super::client::ShortcutSessionId;
 use std::{future::Future, pin::Pin};
 use tokio::time::sleep;
 use tracing::warn;
 
-impl PortalShortcutAdapter {
-    pub(super) async fn event_matches_active_session(&self, session_id: PortalSessionId) -> bool {
+impl ShortcutAdapter {
+    pub(super) async fn event_matches_active_session(&self, session_id: ShortcutSessionId) -> bool {
         let inner = self.state.lock().await;
         !self.lifecycle.is_cancelled()
             && !inner.shutting_down
@@ -20,7 +20,7 @@ impl PortalShortcutAdapter {
     /// 进行中的绑定稍后发布 `Bound`。
     pub(super) async fn begin_recovery_for_session(
         &self,
-        session_id: PortalSessionId,
+        session_id: ShortcutSessionId,
         operation: &str,
         category: &str,
         message: &str,
@@ -40,7 +40,7 @@ impl PortalShortcutAdapter {
     /// 当调用方已持有 `operation_lock` 时，用于处理激活握手事件的变体。
     pub(super) async fn begin_recovery_for_session_while_operation_locked(
         &self,
-        session_id: PortalSessionId,
+        session_id: ShortcutSessionId,
         operation: &str,
         category: &str,
         message: &str,
@@ -58,7 +58,7 @@ impl PortalShortcutAdapter {
     /// 在一个状态临界区中执行身份检查以及所有对恢复可见的状态变更。
     async fn prepare_recovery_for_session(
         &self,
-        session_id: PortalSessionId,
+        session_id: ShortcutSessionId,
         operation: &str,
         category: &str,
         message: &str,
