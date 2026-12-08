@@ -341,7 +341,7 @@ fn strip_field_codes(exec: &str) -> String {
 }
 
 /// 应用搜索动作的稳定标识符。
-pub const APP_SEARCH_ACTION_ID: &str = "flick.builtin.apps.search";
+pub const APP_SEARCH_ACTION_ID: &str = "flick.builtin.apps.launch";
 
 /// 应用动态搜索来源的稳定标识符；UI 用它在结果区单独渲染「应用」小节。
 pub const APP_PROVIDER_ID: &str = "flick.builtin.apps.provider";
@@ -410,7 +410,7 @@ impl SearchProvider for AppsProvider {
     async fn search(
         &self,
         context: &InputContext,
-        _settings: &flick_domain::ConfigSnapshot,
+        _settings: &ConfigSnapshot,
     ) -> Vec<SearchResult> {
         let apps = self.state.read().unwrap();
         matching_apps(&apps, &context.raw_text)
@@ -451,7 +451,7 @@ impl SearchProvider for AppsProvider {
                     }),
                     facet: None,
                     source: None,
-                    group_kind: flick_domain::ResultGroupKind::InputType,
+                    group_kind: ResultGroupKind::InputType,
                 }
             })
             .collect()
@@ -487,9 +487,9 @@ impl Plugin for AppsPlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
             id: "flick.builtin.apps".into(),
-            name: "应用搜索".into(),
+            name: "应用管理".into(),
             author: "Flick".into(),
-            version: "1.0.0".into(),
+            version: "0.2.0".into(),
             kind: PluginKind::BuiltInRust,
             keywords: vec!["app".into(), "应用".into(), "launch".into(), "启动".into()],
             icon: None,
@@ -508,13 +508,13 @@ impl Plugin for AppsPlugin {
     fn actions(&self) -> Vec<ActionSpec> {
         let mut descriptor = ActionDescriptor::new(
             ActionId::from_static(APP_SEARCH_ACTION_ID),
-            "应用搜索",
-            vec!["app".into(), "应用".into(), "launch".into(), "启动".into()],
+            "应用启动",
+            vec![],
             ConcurrencyPolicy::Parallel,
         );
-        descriptor.version = "1.0.0".into();
-        descriptor.input_matchers = vec![flick_domain::InputMatcher::Over {
-            label: "应用搜索".into(),
+        descriptor.version = "0.2.0".into();
+        descriptor.input_matchers = vec![InputMatcher::Over {
+            label: "应用启动".into(),
             exclude: None,
             min_length: None,
             max_length: None,
@@ -673,7 +673,7 @@ mod tests {
 
     fn test_ctx() -> PluginContext {
         PluginContext::new(
-            flick_domain::uncancelable(),
+            uncancelable(),
             Arc::new(HostInfo::default()),
             ConfigSnapshot::empty(),
             "flick.builtin.apps",
@@ -681,7 +681,7 @@ mod tests {
         )
     }
 
-    fn write_desktop(dir: &std::path::Path, file: &str, body: &str) {
+    fn write_desktop(dir: &Path, file: &str, body: &str) {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join(file), body).unwrap();
     }
