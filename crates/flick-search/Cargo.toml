@@ -7,3 +7,5 @@ edition.workspace = true
 async-trait = { workspace = true }
 flick-domain = { path = "../flick-domain" }
 ib_pinyin = { workspace = true }
+regex = "1"
+tracing = { workspace = true }

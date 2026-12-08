@@ -940,8 +940,9 @@ impl ActionRuntime {
         let parent = self.begin_search_generation(generation);
 
         let action_ids = {
+            let context = InputContext::from_action_input(generation, &input);
             let reg = self.registry.read().await;
-            let mut action_ids = reg.search_invocable_actions(input.kind);
+            let mut action_ids = reg.search_invocable_for_input(&context);
             // 与 action 候选上限保持一致，避免插件过多时一次性并发打爆宿主（设计文档 §9 风险表）。
             action_ids.truncate(crate::registry::MAX_ACTION_RESULTS);
             action_ids
@@ -1256,13 +1257,9 @@ impl InvocationCore {
             let reg = self.registry.read().await;
             match reg.find_by_id(&request.action_id) {
                 Some((desc, h)) => {
-                    // 语义：`supported_inputs == [None]` 表示该动作不接受输入。
+                    // 语义：`input_matchers` 为空表示该动作不接受任何输入。
                     // 搜索框里的文本只用于路由，不应作为插件输入传入；这里统一归一化为空输入。
-                    let no_input = !desc.supported_inputs.is_empty()
-                        && desc
-                            .supported_inputs
-                            .iter()
-                            .all(|kind| *kind == InputType::None);
+                    let no_input = desc.input_matchers.is_empty();
                     let Some(plugin_id) = reg.plugin_id_for_action(&request.action_id) else {
                         return ActionOutcome::Error(ActionError::UnknownAction {
                             action_id: request.action_id.to_string(),
@@ -1607,7 +1604,7 @@ mod active_guard_tests {
                 vec![],
                 ConcurrencyPolicy::Parallel,
             );
-            descriptor.supported_inputs = vec![InputType::None];
+            descriptor.input_matchers = Vec::new();
             vec![ActionSpec {
                 descriptor,
                 handler: Arc::new(HangingHandler),
@@ -1705,8 +1702,16 @@ mod path_input_tests {
                 vec![],
                 ConcurrencyPolicy::Parallel,
             );
-            descriptor.supported_inputs =
-                vec![InputType::PathCandidate, InputType::File, InputType::Files];
+            descriptor.input_matchers = vec![
+                flick_domain::InputMatcher::Files {
+                    label: "打开路径".into(),
+                    file_type: None,
+                    extensions: vec![],
+                    match_pattern: None,
+                    min_length: None,
+                    max_length: None,
+                },
+            ];
             vec![ActionSpec {
                 descriptor,
                 handler: Arc::new(CapturingHandler {
@@ -1885,7 +1890,7 @@ mod concurrency_tests {
                 vec![],
                 self.concurrency,
             );
-            descriptor.supported_inputs = vec![InputType::None];
+            descriptor.input_matchers = Vec::new();
             vec![ActionSpec {
                 descriptor,
                 handler: Arc::clone(&self.handler),

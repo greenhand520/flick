@@ -469,9 +469,7 @@ pub struct ActionDescriptor {
     pub keywords: Vec<String>,              // 纯文本搜索召回关键词
     pub concurrency: ConcurrencyPolicy,     // Parallel | Exclusive
     pub search_invocable: bool,             // true：可被搜索阶段调用，Data 归一化为执行项
-    pub supported_inputs: Vec<InputType>,   // 空 = 接受全部输入类型
-    pub file_extensions: Vec<String>,       // 仅 InputType::File 有效；小写、不带点
-    pub output_types: Vec<OutputType>,      // Data | Text | Notice | Url | File | Surface | Error
+    pub input_matchers: Vec<InputMatcher>,  // 接受的输入入口；空 = 不接受任何输入
     pub visibility: ActionVisibility,       // Public | Internal
     pub permissions: Vec<String>,           // 动作额外权限（与插件权限合并去重）
 }
@@ -482,6 +480,40 @@ impl ActionDescriptor {
     pub fn effective_permissions(&self, plugin_permissions: &[String]) -> Vec<String>;
 }
 ```
+
+#### 6.3.1 输入匹配指令 `input_matchers`（对齐 uTools「匹配指令」）
+
+`input_matchers` 声明动作**接受哪些输入**，取代了旧的 `supported_inputs` / `file_extensions`。
+每个 matcher 带一个 `label`，**命中时作为结果标题展示**。
+
+- **空列表 = 不接受任何输入**。动作在搜索阶段会收到空输入（搜索框文本不传入）。
+- 命中入口决定结果分组：首词命中 `keywords` 的归「关键词结果组」，命中 `input_matchers` 的归「搜索结果组」。
+- 按声明顺序取**第一个**命中的 matcher。
+
+五种 matcher（`serde(tag = "type", rename_all = "snake_case")`）：
+
+| `type` | 字段 | 说明 |
+|---|---|---|
+| `over` | `label`, `exclude?`, `min_length?`, `max_length?` | 任意文本；普通纯文本动作用它 |
+| `regex` | `label`, `pattern?`, `min_length?`, `max_length?` | 正则匹配文本；`pattern` 为空或「万能正则」视为永不命中 |
+| `img` | `label` | 剪贴板/粘贴图片 |
+| `files` | `label`, `file_type?`(`file`/`directory`), `extensions?`, `match?`, `min_length?`, `max_length?` | 文件/文件夹；`extensions` 与 `match`（文件名正则）最多配一个 |
+| `window` | `label`, `app?`, `title?` | 匹配活动窗口（本轮仅占位，恒不命中） |
+
+JSON（`plugin.json` 中的动作声明）示例：
+
+```json
+{
+  "input_matchers": [
+    { "type": "over", "label": "计算" },
+    { "type": "regex", "label": "打开 URL", "pattern": "^https?://" },
+    { "type": "img", "label": "识别图片文字" },
+    { "type": "files", "label": "Rust 文件", "file_type": "file", "extensions": ["rs"] }
+  ]
+}
+```
+
+> 注册表在 `search_invoke` 阶段用每个描述符的 `input_matchers` 过滤候选：只有真正接受该输入的动作才会被执行，避免把图片等不兼容输入喂给仅文本动作。
 
 ### 6.4 `ActionRequest` / `ActionInput` / `InputType`
 

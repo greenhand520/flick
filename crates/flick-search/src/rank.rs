@@ -29,8 +29,8 @@ pub struct RankedAction<'a> {
     pub matched_field: MatchField,
     /// 最佳命中的字符区间。
     pub matched_range: Option<(usize, usize)>,
-    /// 输入首词是否命中了该动作的关键词（关键词结果组标记）。
-    pub keyword_trigger: bool,
+    /// 命中的入口（关键词或匹配指令）。
+    pub entry: crate::score::MatchedEntry,
     /// 动作标题长度，用于稳定排序。
     pub title_len: usize,
     /// 分类排序秩；越小越优先。
@@ -60,7 +60,7 @@ pub fn rank_candidates<'a>(
             facet: action_match.facet,
             matched_field: action_match.matched_field,
             matched_range: action_match.matched_range,
-            keyword_trigger: action_match.keyword_trigger,
+            entry: action_match.entry,
             title_len: action_match.title_len,
             category_rank: action_match.category_rank,
         });

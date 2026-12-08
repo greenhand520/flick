@@ -75,7 +75,7 @@ pub fn host_report_descriptor() -> ActionDescriptor {
         ],
         ConcurrencyPolicy::Parallel,
     );
-    descriptor.supported_inputs = vec![InputType::None];
+    descriptor.input_matchers = Vec::new();
     descriptor
 }
 
@@ -136,7 +136,7 @@ mod tests {
     #[test]
     fn probe_action_is_not_input_driven() {
         let descriptor = host_report_descriptor();
-        assert_eq!(descriptor.supported_inputs, vec![InputType::None]);
+        assert!(descriptor.input_matchers.is_empty());
         assert!(descriptor.id.as_str().starts_with(PROBE_PLUGIN_ID));
     }
 }

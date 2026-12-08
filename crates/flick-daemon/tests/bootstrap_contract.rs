@@ -827,7 +827,7 @@ impl flick_plugin::Plugin for BusyPlugin {
             vec![],
             ConcurrencyPolicy::Exclusive,
         );
-        descriptor.supported_inputs = vec![InputType::None];
+        descriptor.input_matchers = Vec::new();
         vec![flick_plugin::ActionSpec {
             descriptor,
             handler: Arc::new(BusyHandler),

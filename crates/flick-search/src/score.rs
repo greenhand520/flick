@@ -4,8 +4,8 @@
 //! 计算，不持有注册表，也不做任何 I/O。注册表负责遍历候选并应用确定性排序。
 
 use flick_domain::{
-    ActionDescriptor, Category, FileInput, InputContext, InputFacet, InputFacetKind, InputType,
-    MatchField, PluginManifest,
+    ActionDescriptor, Category, FileInput, FileMatchType, InputContext, InputFacet, InputFacetKind,
+    InputMatcher, MatchField, PluginManifest,
 };
 
 /// 原文匹配档位；数值越高越优先。
@@ -65,15 +65,32 @@ pub struct ActionMatch {
     pub matched_field: MatchField,
     /// 最佳命中的字符区间。
     pub matched_range: Option<(usize, usize)>,
-    /// 输入首词是否命中了该动作的关键词（uTools「功能指令」口径）。
-    ///
-    /// 仅当输入为纯文本、且第一个词 `trigger_matches` 任一 `descriptor.keywords`
-    /// 时为 `true`；用于把结果归入「关键词结果组」。
-    pub keyword_trigger: bool,
+    /// 命中的入口（关键词或匹配指令）。
+    pub entry: MatchedEntry,
     /// 动作标题长度，用于稳定排序。
     pub title_len: usize,
     /// 分类排序秩；越小越优先。
     pub category_rank: u32,
+}
+
+/// uTools cmds 的两种入口种类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    /// 功能指令命中（首词命中 keywords）。
+    Keyword,
+    /// 匹配指令命中（regex/over/img/files/window）。
+    InputType,
+}
+
+/// 命中一条入口的结果：入口名 + 消费的最具体 facet。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchedEntry {
+    /// 入口名（关键词入口=动作标题；匹配入口=matcher.label）。
+    pub label: String,
+    /// 该入口消费的 facet（可能为 `None`，如不需要输入的语境）。
+    pub facet: Option<InputFacetKind>,
+    /// 入口种类。
+    pub kind: EntryKind,
 }
 
 /// 单个字段上的文本命中。
@@ -102,7 +119,8 @@ pub fn score_action(
         return None;
     }
 
-    let facet = select_input(descriptor, context)?;
+    let entry = match_input(descriptor, context)?;
+    let facet = entry.facet;
     let allow_inner = !(query.chars().count() == 1 && query.is_ascii());
     let allow_subsequence =
         query.chars().count() >= 2 && query.chars().all(|ch| ch.is_ascii_alphanumeric());
@@ -121,82 +139,195 @@ pub fn score_action(
     let quality = quality_score(field_match.field, primary_name, query.chars().count());
     let score = field_match.tier.score() + quality + category_weight(plugin, scope);
 
-    // 关键词首词命中（uTools「功能指令」口径）：输入纯文本的第一词命中任一关键词。
-    let keyword_trigger = context.raw_text.split_whitespace().next().is_some_and(|first| {
-        descriptor.keywords.iter().any(|kw| trigger_matches(kw, first))
-    });
-
     Some(ActionMatch {
         score,
         facet,
         matched_field: field_match.field,
         matched_range: field_match.range,
-        keyword_trigger,
+        entry,
         title_len: descriptor.title.chars().count(),
         category_rank: category_rank(plugin, scope),
     })
 }
 
-/// 判断动作声明的输入类型是否兼容当前上下文，并选出最具体的 facet。
+/// 判断动作与当前输入的匹配入口；`None` 表示不召回。
 ///
-/// 返回 `None` 表示不兼容；返回 `Some(None)` 表示动作声明了 `InputType::None`
-/// （不需要输入）。
-pub fn select_input(
-    descriptor: &ActionDescriptor,
-    context: &InputContext,
-) -> Option<Option<InputFacetKind>> {
-    if descriptor.supported_inputs.len() == 1
-        && descriptor.supported_inputs.first() == Some(&InputType::None)
-    {
-        return Some(None);
+/// 顺序：① 首词命中 keywords → 功能指令入口（label=title）；
+/// ② 否则按 `input_matchers` 声明顺序取首个命中 → 匹配入口。
+pub fn match_input(descriptor: &ActionDescriptor, context: &InputContext) -> Option<MatchedEntry> {
+    // ① 功能指令
+    let first_word = context.raw_text.split_whitespace().next();
+    if let Some(first) = first_word {
+        if descriptor.keywords.iter().any(|kw| trigger_matches(kw, first)) {
+            return Some(MatchedEntry {
+                label: descriptor.title.clone(),
+                facet: most_specific_facet(context),
+                kind: EntryKind::Keyword,
+            });
+        }
     }
+    // ② 匹配指令（声明顺序，首个命中）
+    for matcher in &descriptor.input_matchers {
+        if let Some(facet) = matcher_hits(matcher, context) {
+            return Some(MatchedEntry {
+                label: matcher_label(matcher),
+                facet,
+                kind: EntryKind::InputType,
+            });
+        }
+    }
+    None
+}
 
-    let selected = if descriptor.supported_inputs.is_empty() {
-        most_specific_facet(context)
-    } else {
-        let mut matched = Vec::new();
-        let file_count = file_count(context);
-        for input_type in &descriptor.supported_inputs {
-            match input_type {
-                InputType::PlainText if context.has_facet(InputFacetKind::PlainText) => {
-                    matched.push(InputFacetKind::PlainText)
+fn matcher_label(matcher: &InputMatcher) -> String {
+    match matcher {
+        InputMatcher::Regex { label, .. }
+        | InputMatcher::Over { label, .. }
+        | InputMatcher::Img { label }
+        | InputMatcher::Files { label, .. }
+        | InputMatcher::Window { label, .. } => label.clone(),
+    }
+}
+
+/// 单个 matcher 是否命中；命中返回所选 facet（可能为 None）。
+fn matcher_hits(matcher: &InputMatcher, context: &InputContext) -> Option<Option<InputFacetKind>> {
+    match matcher {
+        InputMatcher::Regex { pattern, min_length, max_length, .. } => {
+            if !context.has_facet(InputFacetKind::PlainText) {
+                return None;
+            }
+            let text = context.raw_text.as_str();
+            if is_universal_regex(pattern) {
+                return None;
+            }
+            let re = match regex::Regex::new(pattern) {
+                Ok(re) => re,
+                Err(err) => {
+                    tracing::warn!("InputMatcher::Regex 正则编译失败 pattern={pattern:?}: {err}");
+                    return None;
                 }
-                InputType::Url if context.has_facet(InputFacetKind::Url) => {
-                    matched.push(InputFacetKind::Url)
-                }
-                InputType::PathCandidate if context.has_facet(InputFacetKind::PathLike) => {
-                    matched.push(InputFacetKind::PathLike)
-                }
-                InputType::MathExpression if context.has_facet(InputFacetKind::MathExpression) => {
-                    matched.push(InputFacetKind::MathExpression)
-                }
-                // `File` 只接受单个文件/文件夹；`Files` 接受一个或多个。
-                // 只声明 `File` 的动作不接受多文件，避免隐式截断（设计文档 §2.3）。
-                InputType::File if file_count == 1 => matched.push(InputFacetKind::File),
-                InputType::Files if file_count >= 1 => matched.push(InputFacetKind::File),
-                InputType::ClipboardImage if context.has_facet(InputFacetKind::ClipboardImage) => {
-                    matched.push(InputFacetKind::ClipboardImage)
-                }
-                InputType::None => {}
-                _ => {}
+            };
+            if !length_in_range(text.chars().count(), *min_length, *max_length, "Regex") {
+                return None;
+            }
+            if re.is_match(text) {
+                Some(Some(InputFacetKind::PlainText))
+            } else {
+                None
             }
         }
-        if matched.is_empty() {
-            return None;
+        InputMatcher::Over { exclude, min_length, max_length, .. } => {
+            if !context.has_facet(InputFacetKind::PlainText) {
+                return None;
+            }
+            let text = context.raw_text.as_str();
+            if !length_in_range(text.chars().count(), *min_length, *max_length, "Over") {
+                return None;
+            }
+            if let Some(ex) = exclude {
+                match regex::Regex::new(ex) {
+                    Ok(re) => {
+                        if re.is_match(text) {
+                            return None;
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!("InputMatcher::Over exclude 正则编译失败 exclude={ex:?}: {err}");
+                        return None;
+                    }
+                }
+            }
+            Some(Some(InputFacetKind::PlainText))
         }
-        matched.into_iter().max_by_key(facet_priority)
-    };
+        InputMatcher::Img { .. } => {
+            if context.has_facet(InputFacetKind::ClipboardImage) {
+                Some(Some(InputFacetKind::ClipboardImage))
+            } else {
+                None
+            }
+        }
+        InputMatcher::Files { file_type, extensions, match_pattern, min_length, max_length, .. } => {
+            let files: Vec<&FileInput> = context
+                .facets
+                .iter()
+                .filter_map(|f| match f {
+                    InputFacet::File { file } => Some(file),
+                    _ => None,
+                })
+                .collect();
+            if files.is_empty() {
+                return None;
+            }
+            if !length_in_range(files.len(), *min_length, *max_length, "Files") {
+                return None;
+            }
+            if !extensions.is_empty() && match_pattern.is_some() {
+                tracing::warn!("InputMatcher::Files 同时配置 extensions 与 match 时以 extensions 为准");
+            }
+            let type_ok = |file: &FileInput| match file_type {
+                Some(FileMatchType::File) => !file.is_dir,
+                Some(FileMatchType::Directory) => file.is_dir,
+                None => true,
+            };
+            let exts_ok = |file: &FileInput| {
+                if !extensions.is_empty() {
+                    file.extension
+                        .as_deref()
+                        .map(|e| e.trim_start_matches('.').to_ascii_lowercase())
+                        .is_some_and(|e| {
+                            extensions
+                                .iter()
+                                .any(|c| c.trim_start_matches('.').eq_ignore_ascii_case(&e))
+                        })
+                } else if let Some(pat) = match_pattern {
+                    match regex::Regex::new(pat) {
+                        Ok(re) => re.is_match(&file.display_name),
+                        Err(err) => {
+                            tracing::warn!("InputMatcher::Files match 正则编译失败 pattern={pat:?}: {err}");
+                            false
+                        }
+                    }
+                } else {
+                    true
+                }
+            };
+            if files.iter().any(|f| type_ok(f) && exts_ok(f)) {
+                Some(Some(InputFacetKind::File))
+            } else {
+                None
+            }
+        }
+        // 本轮 window 恒不命中（无系统窗口探测来源）。
+        InputMatcher::Window { .. } => None,
+    }
+}
 
-    // file_extensions 只对确实带了文件/文件夹的输入生效。
-    if let Some(file) = first_file(context) {
-        if !descriptor.file_extensions.is_empty()
-            && !file_extension_allowed(file, &descriptor.file_extensions)
-        {
-            return None;
+fn is_universal_regex(pattern: &str) -> bool {
+    let trimmed = pattern.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    matches!(trimmed, ".*" | "(.+)" | "(.)+" | "[\\s\\S]*" | "(?s).*") || trimmed == "^.*$"
+}
+
+fn length_in_range(len: usize, min: Option<usize>, max: Option<usize>, what: &str) -> bool {
+    if let (Some(min), Some(max)) = (min, max) {
+        if min > max {
+            tracing::warn!("InputMatcher::{what} min_length({min}) > max_length({max})，视为不命中");
+            return false;
         }
     }
-
-    Some(selected)
+    if let Some(min) = min {
+        if len < min {
+            return false;
+        }
+    }
+    if let Some(max) = max {
+        if len > max {
+            return false;
+        }
+    }
+    true
 }
 
 /// 文本 → 字段匹配；支持多词“所有词都命中同一字段”。
@@ -625,36 +756,6 @@ fn facet_priority(kind: &InputFacetKind) -> u8 {
     }
 }
 
-fn file_count(context: &InputContext) -> usize {
-    context
-        .facets
-        .iter()
-        .filter(|facet| matches!(facet, InputFacet::File { .. }))
-        .count()
-}
-
-fn first_file(context: &InputContext) -> Option<&FileInput> {
-    context.facets.iter().find_map(|facet| match facet {
-        InputFacet::File { file } => Some(file),
-        _ => None,
-    })
-}
-
-fn file_extension_allowed(file: &FileInput, allowed: &[String]) -> bool {
-    if file.is_dir {
-        return false;
-    }
-    let Some(extension) = file.extension.as_deref() else {
-        return false;
-    };
-    let extension = extension.trim_start_matches('.').to_ascii_lowercase();
-    allowed.iter().any(|candidate| {
-        candidate
-            .trim_start_matches('.')
-            .eq_ignore_ascii_case(&extension)
-    })
-}
-
 /// 选择两个字段匹配中更优的一个。
 fn choose_best(current: Option<FieldMatch>, candidate: FieldMatch) -> Option<FieldMatch> {
     match current {
@@ -714,21 +815,207 @@ mod tests {
     }
 
     #[test]
-    fn keyword_trigger_matches_first_word_only() {
+    fn keyword_entry_matches_first_word_only() {
         let d = descriptor("Demo", &["gg", "谷歌"]);
-        // 首词 "gg" 命中关键词 → true
-        assert!(score_action(&d, None, &context("gg")).unwrap().keyword_trigger);
+        // 首词 "gg" 命中关键词 → Keyword 入口
+        assert_eq!(
+            score_action(&d, None, &context("gg")).unwrap().entry.kind,
+            EntryKind::Keyword
+        );
         // 拼音 gu 命中 "谷歌"
-        assert!(score_action(&d, None, &context("gu")).unwrap().keyword_trigger);
-        // 首词 rust 不是关键词 → 该动作不被召回
+        assert_eq!(
+            score_action(&d, None, &context("gu")).unwrap().entry.kind,
+            EntryKind::Keyword
+        );
+        // 首词 rust 不是关键词、又无 matcher → 该动作不被召回
         assert!(score_action(&d, None, &context("rust")).is_none());
     }
 
     #[test]
-    fn keyword_trigger_false_when_only_title_matches() {
-        // 标题 "Demo"、关键词 "zzz"，输入 "demo" 只命中标题（非首词关键词）
+    fn keyword_entry_label_is_title_and_none_when_only_title_matches() {
+        // 标题 "Demo"、关键词 "zzz"，输入 "demo" 只命中标题（非首词关键词）→ 仍走 matcher 或 None
         let d = descriptor("Demo", &["zzz"]);
-        assert!(!score_action(&d, None, &context("demo")).unwrap().keyword_trigger);
+        // 无 matcher：标题命中也不召回（严格语义）
+        assert!(score_action(&d, None, &context("demo")).is_none());
+    }
+
+    fn desc_with(matchers: Vec<flick_domain::InputMatcher>) -> ActionDescriptor {
+        let mut d = ActionDescriptor::new(
+            ActionId::from_static("demo.m"),
+            "演示",
+            vec!["gg".into(), "谷歌".into()],
+            ConcurrencyPolicy::Parallel,
+        );
+        d.input_matchers = matchers;
+        d
+    }
+
+    #[test]
+    fn over_matches_plain_text_with_label() {
+        let d = desc_with(vec![InputMatcher::Over {
+            label: "百度一下".into(),
+            exclude: None,
+            min_length: None,
+            max_length: None,
+        }]);
+        let m = super::match_input(&d, &context("随便什么")).expect("over 应命中");
+        assert_eq!(m.label, "百度一下");
+        assert_eq!(m.kind, super::EntryKind::InputType);
+        assert_eq!(m.facet, Some(InputFacetKind::PlainText));
+    }
+
+    #[test]
+    fn over_exclude_blocks() {
+        let d = desc_with(vec![InputMatcher::Over {
+            label: "x".into(),
+            exclude: Some("\\n".into()),
+            min_length: None,
+            max_length: None,
+        }]);
+        assert!(super::match_input(&d, &context("a\nb")).is_none());
+    }
+
+    #[test]
+    fn regex_matches_and_respects_length() {
+        let d = desc_with(vec![InputMatcher::Regex {
+            label: "网址".into(),
+            pattern: "^https?://".into(),
+            min_length: None,
+            max_length: None,
+        }]);
+        assert!(super::match_input(&d, &context("https://a.com")).is_some());
+        assert!(super::match_input(&d, &context("ftp://a.com")).is_none());
+
+        let d2 = desc_with(vec![InputMatcher::Regex {
+            label: "短".into(),
+            pattern: ".*".into(),
+            min_length: Some(5),
+            max_length: Some(6),
+        }]);
+        // 万能正则 .* 视为不命中
+        assert!(super::match_input(&d2, &context("abcd")).is_none());
+        assert!(super::match_input(&d2, &context("abcdefgh")).is_none());
+    }
+
+    #[test]
+    fn universal_regex_is_ignored() {
+        for p in ["", ".*", "(.+)", "[\\s\\S]*"] {
+            let d = desc_with(vec![InputMatcher::Regex {
+                label: "u".into(),
+                pattern: p.into(),
+                min_length: None,
+                max_length: None,
+            }]);
+            assert!(
+                super::match_input(&d, &context("anything")).is_none(),
+                "pattern {p:?} 应被忽略"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_regex_does_not_panic_and_skips_to_next_matcher() {
+        let d = desc_with(vec![
+            InputMatcher::Regex {
+                label: "坏".into(),
+                pattern: "(".into(),
+                min_length: None,
+                max_length: None,
+            },
+            InputMatcher::Over {
+                label: "兜底".into(),
+                exclude: None,
+                min_length: None,
+                max_length: None,
+            },
+        ]);
+        let m = super::match_input(&d, &context("hello")).expect("坏正则跳过后 over 命中");
+        assert_eq!(m.label, "兜底");
+    }
+
+    #[test]
+    fn img_matches_clipboard_image() {
+        let d = desc_with(vec![InputMatcher::Img { label: "识别".into() }]);
+        let img = InputContext::from_snapshot(
+            QueryGeneration::INITIAL,
+            &SearchInputSnapshot::clipboard_image(
+                flick_domain::ImageData {
+                    mime: "image/png".into(),
+                    bytes: vec![1, 2],
+                },
+                InputSource::Manual,
+            ),
+        );
+        let m = super::match_input(&d, &img).expect("img 应命中图片");
+        assert_eq!(m.facet, Some(InputFacetKind::ClipboardImage));
+    }
+
+    #[test]
+    fn files_matches_by_extension_and_max_length() {
+        let mk = |n: usize| {
+            let files: Vec<FileInput> = (0..n)
+                .map(|i| FileInput {
+                    uri: format!("file:///a{i}.png"),
+                    display_name: format!("a{i}.png"),
+                    extension: Some("png".into()),
+                    is_dir: false,
+                    mime: None,
+                })
+                .collect();
+            InputContext::from_snapshot(
+                QueryGeneration::INITIAL,
+                &SearchInputSnapshot::files(files, InputSource::DragDrop),
+            )
+        };
+        let d = desc_with(vec![InputMatcher::Files {
+            label: "图片".into(),
+            file_type: Some(flick_domain::FileMatchType::File),
+            extensions: vec!["png".into()],
+            match_pattern: None,
+            min_length: None,
+            max_length: Some(1),
+        }]);
+        assert!(super::match_input(&d, &mk(1)).is_some(), "1 文件应命中");
+        assert!(super::match_input(&d, &mk(2)).is_none(), "2 文件超 max=1 不命中");
+
+        let d2 = desc_with(vec![InputMatcher::Files {
+            label: "图片".into(),
+            file_type: None,
+            extensions: vec!["png".into()],
+            match_pattern: None,
+            min_length: None,
+            max_length: None,
+        }]);
+        assert!(super::match_input(&d2, &mk(2)).is_some(), "不限个数应命中");
+    }
+
+    #[test]
+    fn window_never_matches() {
+        let d = desc_with(vec![InputMatcher::Window {
+            label: "置顶".into(),
+            app: vec!["x.exe".into()],
+            title: None,
+        }]);
+        assert!(super::match_input(&d, &context("anything")).is_none());
+    }
+
+    #[test]
+    fn keyword_entry_takes_priority_over_matcher() {
+        let d = desc_with(vec![InputMatcher::Over {
+            label: "搜索".into(),
+            exclude: None,
+            min_length: None,
+            max_length: None,
+        }]);
+        let m = super::match_input(&d, &context("gg 淘宝")).expect("首词 gg 命中关键词");
+        assert_eq!(m.kind, super::EntryKind::Keyword);
+        assert_eq!(m.label, "演示");
+    }
+
+    #[test]
+    fn empty_matchers_match_nothing() {
+        let d = desc_with(vec![]);
+        assert!(super::match_input(&d, &context("任何")).is_none());
     }
 
     #[test]
@@ -749,7 +1036,13 @@ mod tests {
         let found = match_text("a plugin that echoes text", "echo", true, true).unwrap();
         assert_eq!(found.tier, MatchTier::PrefixLiteral);
 
-        let descriptor = descriptor("Unrelated", &[]);
+        let mut descriptor = descriptor("Unrelated", &[]);
+        descriptor.input_matchers = vec![InputMatcher::Over {
+            label: "Unrelated".into(),
+            exclude: None,
+            min_length: None,
+            max_length: None,
+        }];
         let plugin = PluginManifest {
             id: "demo.plugin".into(),
             name: "Demo".into(),
@@ -777,12 +1070,19 @@ mod tests {
     #[test]
     fn plugin_keyword_does_not_recall_unrelated_actions() {
         // 用不含 `demo` 的 id，避免命中 Id 字段，确保测的是「插件字段不召回动作」。
-        let descriptor = ActionDescriptor::new(
+        let mut descriptor = ActionDescriptor::new(
             ActionId::from_static("other.plugin.v1.action"),
             "Unrelated",
             Vec::new(),
             ConcurrencyPolicy::Parallel,
         );
+        // 补 over matcher 让动作本身可被文本召回，从而真正验证「插件关键字不额外召回」。
+        descriptor.input_matchers = vec![InputMatcher::Over {
+            label: "Unrelated".into(),
+            exclude: None,
+            min_length: None,
+            max_length: None,
+        }];
         let plugin = PluginManifest {
             id: "demo.plugin".into(),
             name: "Demo".into(),
@@ -843,119 +1143,99 @@ mod tests {
         assert!(match_text("Search Notes", "search missing", true, true).is_none());
     }
 
-    #[test]
-    fn empty_supported_inputs_accept_all_contexts() {
-        let descriptor = descriptor("Echo", &["echo"]);
-        let text = context("echo");
-        assert_eq!(
-            select_input(&descriptor, &text),
-            Some(Some(InputFacetKind::PlainText))
-        );
-
-        let file = FileInput {
-            uri: "file:///tmp/a.txt".into(),
-            display_name: "a.txt".into(),
-            extension: Some("txt".into()),
+    fn file_input(name: &str) -> FileInput {
+        FileInput {
+            uri: format!("file:///tmp/{name}"),
+            display_name: name.into(),
+            extension: name.rsplit_once('.').map(|(_, ext)| ext.to_string()),
             is_dir: false,
-            mime: Some("text/plain".into()),
-        };
-        let files = InputContext::from_snapshot(
-            QueryGeneration::INITIAL,
-            &SearchInputSnapshot::files(vec![file], InputSource::DragDrop),
-        );
-        assert_eq!(
-            select_input(&descriptor, &files),
-            Some(Some(InputFacetKind::File))
-        );
-    }
-
-    #[test]
-    fn supported_input_filter_rejects_mismatch() {
-        let mut descriptor = descriptor("Open URL", &["url"]);
-        descriptor.supported_inputs = vec![InputType::Url];
-        assert!(select_input(&descriptor, &context("plain text")).is_none());
-        assert!(select_input(&descriptor, &context("https://example.com")).is_some());
-    }
-
-    #[test]
-    fn file_extensions_filter_only_affects_file_inputs() {
-        let mut descriptor = descriptor("Open Rust", &["rust"]);
-        descriptor.supported_inputs = vec![InputType::File];
-        descriptor.file_extensions = vec!["rs".into()];
-
-        let rs = FileInput {
-            uri: "file:///tmp/main.rs".into(),
-            display_name: "main.rs".into(),
-            extension: Some("rs".into()),
-            is_dir: false,
-            mime: Some("text/plain".into()),
-        };
-        let txt = FileInput {
-            uri: "file:///tmp/notes.txt".into(),
-            display_name: "notes.txt".into(),
-            extension: Some("txt".into()),
-            is_dir: false,
-            mime: Some("text/plain".into()),
-        };
-
-        let rs_context = InputContext::from_snapshot(
-            QueryGeneration::INITIAL,
-            &SearchInputSnapshot::files(vec![rs], InputSource::DragDrop),
-        );
-        let txt_context = InputContext::from_snapshot(
-            QueryGeneration::INITIAL,
-            &SearchInputSnapshot::files(vec![txt], InputSource::DragDrop),
-        );
-
-        assert!(select_input(&descriptor, &rs_context).is_some());
-        assert!(select_input(&descriptor, &txt_context).is_none());
-    }
-
-    /// `InputType::File` 只接受单个文件；多文件必须声明 `Files`；
-    /// 同时声明两者时多文件放行。
-    #[test]
-    fn file_requires_single_file_but_files_accepts_many() {
-        fn file_input(name: &str) -> FileInput {
-            FileInput {
-                uri: format!("file:///tmp/{name}"),
-                display_name: name.into(),
-                extension: name.rsplit_once('.').map(|(_, ext)| ext.to_string()),
-                is_dir: false,
-                mime: None,
-            }
+            mime: None,
         }
-        fn ctx(files: Vec<FileInput>) -> InputContext {
-            InputContext::from_snapshot(
-                QueryGeneration::INITIAL,
-                &SearchInputSnapshot::files(files, InputSource::DragDrop),
-            )
-        }
+    }
+    fn files_ctx(files: Vec<FileInput>) -> InputContext {
+        InputContext::from_snapshot(
+            QueryGeneration::INITIAL,
+            &SearchInputSnapshot::files(files, InputSource::DragDrop),
+        )
+    }
 
-        let one = ctx(vec![file_input("a.txt")]);
-        let many = ctx(vec![file_input("a.txt"), file_input("b.txt")]);
-
-        let mut only_file = descriptor("Open", &["open"]);
-        only_file.supported_inputs = vec![InputType::File];
-        assert!(
-            select_input(&only_file, &one).is_some(),
-            "单文件应匹配 File"
+    #[test]
+    fn over_matches_non_keyword_text() {
+        let mut d = descriptor("Echo", &["echo"]);
+        d.input_matchers = vec![InputMatcher::Over {
+            label: "Echo".into(),
+            exclude: None,
+            min_length: None,
+            max_length: None,
+        }];
+        // "hello" 不是关键词，走 Over 匹配入口
+        assert_eq!(
+            match_input(&d, &context("hello")),
+            Some(MatchedEntry {
+                label: "Echo".into(),
+                facet: Some(InputFacetKind::PlainText),
+                kind: EntryKind::InputType,
+            })
         );
-        assert!(
-            select_input(&only_file, &many).is_none(),
-            "只声明 File 的动作不接受多文件"
-        );
+    }
 
-        let mut only_files = descriptor("Open", &["open"]);
-        only_files.supported_inputs = vec![InputType::Files];
-        assert!(select_input(&only_files, &one).is_some());
-        assert!(select_input(&only_files, &many).is_some());
+    #[test]
+    fn regex_url_matcher_rejects_mismatch() {
+        let mut d = descriptor("Open URL", &["url"]);
+        d.input_matchers = vec![InputMatcher::Regex {
+            label: "网址".into(),
+            pattern: "^https?://".into(),
+            min_length: None,
+            max_length: None,
+        }];
+        assert!(match_input(&d, &context("plain text")).is_none());
+        assert!(match_input(&d, &context("https://example.com")).is_some());
+    }
 
-        let mut both = descriptor("Open", &["open"]);
-        both.supported_inputs = vec![InputType::File, InputType::Files];
-        assert!(
-            select_input(&both, &many).is_some(),
-            "同时声明 File 与 Files 时多文件放行"
-        );
+    #[test]
+    fn files_matcher_extension_filter() {
+        let mut d = descriptor("Open Rust", &["rust"]);
+        d.input_matchers = vec![InputMatcher::Files {
+            label: "Rust 文件".into(),
+            file_type: Some(flick_domain::FileMatchType::File),
+            extensions: vec!["rs".into()],
+            match_pattern: None,
+            min_length: None,
+            max_length: None,
+        }];
+        assert!(match_input(&d, &files_ctx(vec![file_input("main.rs")])).is_some());
+        assert!(match_input(&d, &files_ctx(vec![file_input("notes.txt")])).is_none());
+    }
+
+    #[test]
+    fn files_matcher_file_type_and_count_constraints() {
+        let one = files_ctx(vec![file_input("a.txt")]);
+        let many = files_ctx(vec![file_input("a.txt"), file_input("b.txt")]);
+
+        // file_type=File + max_length=1：单文件命中、多文件不命中
+        let mut single = descriptor("Open", &["open"]);
+        single.input_matchers = vec![InputMatcher::Files {
+            label: "单文件".into(),
+            file_type: Some(flick_domain::FileMatchType::File),
+            extensions: vec![],
+            match_pattern: None,
+            min_length: None,
+            max_length: Some(1),
+        }];
+        assert!(match_input(&single, &one).is_some(), "单文件应命中");
+        assert!(match_input(&single, &many).is_none(), "超 max=1 不命中");
+
+        // 不限个数：多文件也命中
+        let mut many_ok = descriptor("Open", &["open"]);
+        many_ok.input_matchers = vec![InputMatcher::Files {
+            label: "文件".into(),
+            file_type: None,
+            extensions: vec![],
+            match_pattern: None,
+            min_length: None,
+            max_length: None,
+        }];
+        assert!(match_input(&many_ok, &many).is_some());
     }
 
     #[test]
