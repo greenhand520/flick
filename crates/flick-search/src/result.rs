@@ -28,7 +28,7 @@ pub fn project_action_match(descriptor: &ActionDescriptor, matched: &ActionMatch
         facet: matched.facet,
         source: None,
         group_kind: match matched.entry.kind {
-            EntryKind::Keyword => ResultGroupKind::Keyword,
+            EntryKind::Keyword | EntryKind::PluginKeyword => ResultGroupKind::Keyword,
             EntryKind::InputType => ResultGroupKind::InputType,
         },
     }

@@ -80,6 +80,8 @@ pub enum EntryKind {
     Keyword,
     /// 匹配指令命中（regex/over/img/files/window）。
     InputType,
+    /// 插件名/关键词命中（展开该插件所有公开动作，优先级低于动作自身命中）。
+    PluginKeyword,
 }
 
 /// 命中一条入口的结果：入口名 + 消费的最具体 facet。
@@ -421,6 +423,26 @@ pub fn trigger_matches(trigger: &str, query: &str) -> bool {
         return true;
     }
     text_matches(trigger, first_word)
+}
+
+/// 把含下划线的纯 ASCII 英文词拆成子词 + 原词；中文/无下划线/非 ASCII 原样返回。
+/// 例：`web_search` → `["web_search", "web", "search"]`；`网页搜索` → `["网页搜索"]`。
+fn expand_underscore_words(word: &str) -> Vec<&str> {
+    if word.is_ascii() && word.contains('_') {
+        let mut out = vec![word];
+        out.extend(word.split('_').filter(|s| !s.is_empty()));
+        out
+    } else {
+        vec![word]
+    }
+}
+
+/// 候选词集（自动含下划线拆词）任一命中 query 首词。
+fn keywords_hit(candidates: &[&str], first_word: &str) -> bool {
+    candidates
+        .iter()
+        .flat_map(|c| expand_underscore_words(c))
+        .any(|w| trigger_matches(w, first_word))
 }
 
 
@@ -1254,5 +1276,30 @@ mod tests {
     #[test]
     fn subsequence_requires_order() {
         assert!(match_text("AppSearch", "rsap", true, true).is_none());
+    }
+
+    #[test]
+    fn expand_underscore_splits_ascii_words() {
+        let mut got = expand_underscore_words("web_search");
+        got.sort();
+        assert_eq!(got, vec!["search", "web", "web_search"]);
+    }
+
+    #[test]
+    fn expand_underscore_keeps_chinese_intact() {
+        assert_eq!(expand_underscore_words("网页搜索"), vec!["网页搜索"]);
+    }
+
+    #[test]
+    fn expand_underscore_keeps_plain_word() {
+        assert_eq!(expand_underscore_words("search"), vec!["search"]);
+    }
+
+    #[test]
+    fn keywords_hit_matches_subword_of_underscore_token() {
+        let candidates = ["web_search"];
+        assert!(keywords_hit(&candidates, "search"));
+        assert!(keywords_hit(&candidates, "web"));
+        assert!(!keywords_hit(&candidates, "zzz"));
     }
 }
