@@ -233,8 +233,8 @@ impl ApplicationCoordinator {
                 let tracker = Arc::clone(&self.query_tracker);
                 tokio::spawn(async move {
                     let execution_items = runtime.search_invoke(generation, action_input).await;
-                    // 落定信号：只有本代次仍是最新时才发；被更新查询取代则静默丢弃
-                    // （新代次会随后发出自己的 `Routes` + `SearchSettled`）。
+                    // 只有本代次仍是最新时才发执行结果；被更新查询取代则静默丢弃
+                    // （新代次会随后发出自己的 `Routes` + `ExecutionResults`）。
                     if !tracker.is_current(generation) {
                         return;
                     }

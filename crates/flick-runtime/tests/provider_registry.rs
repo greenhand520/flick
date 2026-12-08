@@ -106,6 +106,7 @@ impl SearchProvider for TestProvider {
                 execution: None,
                 facet: None,
                 source: None,
+                group_kind: flick_domain::ResultGroupKind::InputType,
             })
             .collect()
     }
