@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use flick_domain::{ActionId, UsageRecord, UsageStat, UsageStore};
+use flick_domain::{ActionId, UsageDisplay, UsageRecord, UsageStat, UsageStore};
 
 use crate::error::DataError;
 use crate::store::StorageManager;
@@ -35,6 +35,11 @@ impl SqliteUsageStore {
     pub fn record_use_at(&self, action_id: &ActionId, now_secs: u64) -> Result<(), DataError> {
         self.storage.record_usage_at(action_id, now_secs)
     }
+
+    /// 读取某条记录的 provider 句柄（无记录或空句柄返回 `None`）。
+    pub fn handle(&self, action_id: &ActionId, item_id: &str) -> Option<String> {
+        self.storage.usage_handle(action_id, item_id).ok().flatten()
+    }
 }
 
 impl UsageStore for SqliteUsageStore {
@@ -57,6 +62,21 @@ impl UsageStore for SqliteUsageStore {
             .record_usage_at(action_id, flick_domain::now_secs())
         {
             tracing::warn!(%error, "failed to persist usage stat");
+        }
+    }
+
+    fn record_use_with_display(&self, action_id: &ActionId, display: UsageDisplay) {
+        if let Err(error) =
+            self.storage
+                .record_usage_with_display(action_id, &display, flick_domain::now_secs())
+        {
+            tracing::warn!(%error, "failed to persist usage stat");
+        }
+    }
+
+    fn forget(&self, action_id: &ActionId, item_id: &str) {
+        if let Err(error) = self.storage.forget_usage(action_id, item_id) {
+            tracing::warn!(%error, "failed to forget usage record");
         }
     }
 
@@ -124,5 +144,30 @@ mod tests {
             .collect();
         // 时间降序，同秒按 count 降序，再按 id 升序（与 InMemoryUsageStore 一致）。
         assert_eq!(recent, vec!["demo.a", "demo.b", "demo.c"]);
+    }
+
+    #[test]
+    fn sqlite_store_records_display_and_forgets() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = store(&temp);
+        let action = ActionId::from_static("demo.search");
+        let display = flick_domain::UsageDisplay {
+            item_id: "engine:google".to_string(),
+            handle: Some("{\"engine\":\"google\"}".to_string()),
+            title: Some("Google".to_string()),
+            plugin_id: Some("demo.plugin".to_string()),
+            ..Default::default()
+        };
+        store.record_use_with_display(&action, display);
+        let recent = store.recent(10);
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].item_id, "engine:google");
+        assert_eq!(recent[0].title_override.as_deref(), Some("Google"));
+        assert_eq!(
+            store.handle(&action, "engine:google"),
+            Some("{\"engine\":\"google\"}".to_string())
+        );
+        store.forget(&action, "engine:google");
+        assert!(store.recent(10).is_empty());
     }
 }
