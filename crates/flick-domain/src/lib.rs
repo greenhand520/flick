@@ -41,7 +41,8 @@ pub use action::PluginContext;
 pub use cancellation::{Cancellation, Uncancelable, uncancelable};
 pub use action::{
     ActionDescriptor, ActionInput, ActionOutcome, ActionRequest, ActionVisibility,
-    ConcurrencyPolicy, Deadline, FileInput, FileRef, ImageData, InputType,
+    ConcurrencyPolicy, Deadline, FileInput, FileRef, ImageData, InputType, KeywordError,
+    KEYWORDS_MAX, KEYWORDS_MIN, normalize_keywords,
 };
 pub use capability::{
     CapabilityDependency, CapabilityDescriptor, CapabilityError, CapabilityId, CapabilityInvoker,

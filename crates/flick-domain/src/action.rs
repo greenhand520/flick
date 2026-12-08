@@ -9,6 +9,59 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+// ─── 动作关键词 ──────────────────────────────────────────────────────────
+
+/// 每个动作容许的最少关键词数。
+pub const KEYWORDS_MIN: usize = 1;
+/// 每个动作容许的最多关键词数（对齐 uTools 功能指令，按用户要求收敛为 3）。
+pub const KEYWORDS_MAX: usize = 3;
+
+/// 关键词规范化/校验错误。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeywordError {
+    /// 少于下限。
+    TooFew(usize),
+    /// 多于上限。
+    TooMany(usize),
+}
+
+impl std::fmt::Display for KeywordError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            KeywordError::TooFew(n) => {
+                write!(f, "关键词至少 {KEYWORDS_MIN} 个，当前 {n} 个")
+            }
+            KeywordError::TooMany(n) => {
+                write!(f, "关键词最多 {KEYWORDS_MAX} 个，当前 {n} 个")
+            }
+        }
+    }
+}
+
+impl std::error::Error for KeywordError {}
+
+/// 规范化关键词列表：去首尾空白、丢弃空串、去重（保留首次出现），
+/// 再校验个数落在 [`KEYWORDS_MIN`, `KEYWORDS_MAX`]。
+pub fn normalize_keywords(raw: &[String]) -> Result<Vec<String>, KeywordError> {
+    let mut out: Vec<String> = Vec::new();
+    for kw in raw {
+        let t = kw.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if !out.iter().any(|existing| existing == t) {
+            out.push(t.to_string());
+        }
+    }
+    if out.len() < KEYWORDS_MIN {
+        return Err(KeywordError::TooFew(out.len()));
+    }
+    if out.len() > KEYWORDS_MAX {
+        return Err(KeywordError::TooMany(out.len()));
+    }
+    Ok(out)
+}
+
 // ─── 描述符 ───────────────────────────────────────────────────────────────
 
 /// 描述已注册的动作，用于路由和展示。
@@ -526,6 +579,33 @@ impl ActionOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_keywords_dedups_and_trims() {
+        let out = normalize_keywords(&[" gg ".into(), "google".into(), "gg".into()]);
+        assert_eq!(out.unwrap(), vec!["gg".to_string(), "google".to_string()]);
+    }
+
+    #[test]
+    fn normalize_keywords_rejects_out_of_range() {
+        assert_eq!(normalize_keywords(&[]), Err(KeywordError::TooFew(0)));
+        let four: Vec<String> = (0..4).map(|i| format!("k{i}")).collect();
+        assert_eq!(normalize_keywords(&four), Err(KeywordError::TooMany(4)));
+    }
+
+    #[test]
+    fn normalize_keywords_accepts_one_to_three() {
+        assert_eq!(
+            normalize_keywords(&["a".into()]).unwrap(),
+            vec!["a".to_string()]
+        );
+        assert_eq!(
+            normalize_keywords(&["a".into(), "b".into(), "c".into()])
+                .unwrap()
+                .len(),
+            3
+        );
+    }
 
     #[test]
     fn effective_permissions_inherit_plugin_permissions_and_dedupe() {
