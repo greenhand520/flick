@@ -15,20 +15,7 @@
 //! 混合 DPI、负坐标、旋转（90°/270° 交换宽高）都在逻辑显示器这一层统一处理。
 //! 任一环节失败都返回 `None`，由调用方回退到「最大化」建窗方案。
 
-/// 一块显示器在逻辑坐标系中的矩形（单位：逻辑像素）。
-#[derive(Debug, Clone, PartialEq)]
-pub struct MonitorRect {
-    /// 连接器名，例如 `eDP-2`、`HDMI-1`。
-    pub name: String,
-    /// 逻辑原点的 X 坐标（可能为负值）。
-    pub x: f64,
-    /// 逻辑原点的 Y 坐标（可能为负值）。
-    pub y: f64,
-    /// 逻辑宽度。
-    pub width: f64,
-    /// 逻辑高度。
-    pub height: f64,
-}
+pub use flick_platform::screen::MonitorRect;
 
 /// 查询「鼠标所在屏」的逻辑矩形；探测失败返回 `None`。
 pub fn pointer_monitor() -> Option<MonitorRect> {
@@ -360,4 +347,17 @@ mod tests {
         let (w, h) = logical_size(2880.0, 1800.0, 2.0, 2);
         assert!((w - 900.0).abs() < 0.001 && (h - 1440.0).abs() < 0.001);
     }
+}
+
+/// Linux 显示器几何能力。
+#[derive(Debug, Default, Clone, Copy)]
+pub struct LinuxScreen;
+
+impl flick_platform::ScreenGeometry for LinuxScreen {
+    fn monitors(&self) -> Vec<flick_platform::MonitorRect> { monitors() }
+    fn primary_monitor(&self) -> Option<flick_platform::MonitorRect> { primary_monitor() }
+    fn pointer_monitor(&self) -> Option<flick_platform::MonitorRect> { pointer_monitor() }
+    fn monitor_at(&self, x: f64, y: f64) -> Option<flick_platform::MonitorRect> { monitor_at(x, y) }
+    fn monitor_with_origin(&self, x: f64, y: f64) -> Option<flick_platform::MonitorRect> { monitor_with_origin(x, y) }
+    fn cursor_position(&self) -> Option<(f64, f64)> { cursor_position() }
 }

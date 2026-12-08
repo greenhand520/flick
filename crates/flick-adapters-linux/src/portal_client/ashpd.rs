@@ -1,6 +1,6 @@
 //! 由 ashpd 支撑的真正 xdg-desktop-portal GlobalShortcuts 客户端。
 
-use crate::session::{
+use flick_platform::shortcut::{
     ShortcutBinding, ShortcutError, toggle_search_shortcut_description, toggle_search_shortcut_id,
 };
 use ashpd::desktop::{
@@ -21,18 +21,18 @@ use super::state::{
     ActivatedStream, ActiveSession, ClosedStream, ListenerContext, PendingSession,
     abort_and_join_all, close_active_session, close_pending_session, close_unregistered_session,
 };
-use super::types::{PortalClient, PortalEvent, PortalSession, PortalSessionId};
+use flick_platform::shortcut::client::{ShortcutClient, ShortcutEvent, ShortcutSession, ShortcutSessionId};
 
 /// 由 ashpd 支撑的真正 xdg-desktop-portal GlobalShortcuts 客户端。
 ///
 /// ashpd 和 zbus 的值被刻意限制在此实现内部；
-/// 调用方仅通过 [`PortalClient`] 的规范化类型进行交互。
+/// 调用方仅通过 [`ShortcutClient`] 的规范化类型进行交互。
 pub struct AshpdPortalClient {
     state: Arc<Mutex<super::state::AshpdPortalState>>,
     /// 串行化完整的公开 Portal 操作。特别是，替换会话不会与绑定或关闭操作产生竞态。
     operation_lock: Mutex<()>,
-    event_tx: mpsc::UnboundedSender<PortalEvent>,
-    event_rx: StdMutex<Option<mpsc::UnboundedReceiver<PortalEvent>>>,
+    event_tx: mpsc::UnboundedSender<ShortcutEvent>,
+    event_rx: StdMutex<Option<mpsc::UnboundedReceiver<ShortcutEvent>>>,
     /// 进程级只做一次 host-app 注册（写出 `.desktop` 并 `Register`）。
     app_id_registered: AtomicBool,
     /// 供 portal 注册与会话共享的**专用** D-Bus 连接。
@@ -178,7 +178,7 @@ impl AshpdPortalClient {
         session_handle: String,
         activated_stream: ActivatedStream,
         closed_stream: ClosedStream,
-    ) -> Result<PortalSessionId, ShortcutError> {
+    ) -> Result<ShortcutSessionId, ShortcutError> {
         let listener_cancel = tokio_util::sync::CancellationToken::new();
         let session_id = {
             let mut state = self.state.lock().await;
@@ -189,7 +189,7 @@ impl AshpdPortalClient {
                     state.pending = Some(pending);
                     None
                 } else {
-                    let session_id = PortalSessionId::new(state.next_session_id);
+                    let session_id = ShortcutSessionId::new(state.next_session_id);
                     state.next_session_id = state.next_session_id.wrapping_add(1);
                     state.active = Some(ActiveSession {
                         id: session_id,
@@ -282,8 +282,8 @@ impl Default for AshpdPortalClient {
 }
 
 #[async_trait::async_trait]
-impl PortalClient for AshpdPortalClient {
-    async fn open_session_and_list(&self) -> Result<PortalSession, ShortcutError> {
+impl ShortcutClient for AshpdPortalClient {
+    async fn open_session_and_list(&self) -> Result<ShortcutSession, ShortcutError> {
         let _operation = self.operation_lock.lock().await;
         self.close_registered_sessions().await;
         let connection = self.connection().await?;
@@ -339,7 +339,7 @@ impl PortalClient for AshpdPortalClient {
                         closed_stream,
                     )
                     .await?;
-                Ok(PortalSession { id, bindings })
+                Ok(ShortcutSession { id, bindings })
             }
             Err(error) => {
                 if !self.close_matching_pending_session(&session).await {
@@ -352,8 +352,8 @@ impl PortalClient for AshpdPortalClient {
 
     async fn activate_session_events(
         &self,
-        session_id: PortalSessionId,
-    ) -> Result<Vec<PortalEvent>, ShortcutError> {
+        session_id: ShortcutSessionId,
+    ) -> Result<Vec<ShortcutEvent>, ShortcutError> {
         let _operation = self.operation_lock.lock().await;
         let mut state = self.state.lock().await;
         let Some(active) = state.active.as_mut() else {
@@ -425,7 +425,7 @@ impl PortalClient for AshpdPortalClient {
         self.close_registered_sessions().await;
     }
 
-    fn take_event_receiver(&self) -> Option<mpsc::UnboundedReceiver<PortalEvent>> {
+    fn take_event_receiver(&self) -> Option<mpsc::UnboundedReceiver<ShortcutEvent>> {
         self.event_rx.lock().unwrap().take()
     }
 }

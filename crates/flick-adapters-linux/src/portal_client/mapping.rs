@@ -1,6 +1,6 @@
 //! ListShortcuts / BindShortcuts 结果映射与错误分类。
 
-use crate::session::{
+use flick_platform::shortcut::{
     ShortcutBinding, ShortcutError, portal_trigger_to_accelerator, toggle_search_shortcut_id,
 };
 use ashpd::desktop::{

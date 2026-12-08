@@ -70,3 +70,9 @@ fn detect_window_manager() -> Option<String> {
     };
     Some(wm.to_string())
 }
+
+pub struct LinuxHostInfo;
+
+impl flick_platform::HostInfoCollector for LinuxHostInfo {
+    fn collect_host_info(&self) -> flick_domain::HostInfo { collect_host_info() }
+}

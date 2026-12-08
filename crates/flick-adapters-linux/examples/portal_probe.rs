@@ -5,11 +5,8 @@
 //! 仅为诊断而打开并列出一个 GlobalShortcuts 会话。它不会调用 BindShortcuts，
 //! 也绝不转发 UI 意图。
 
-use flick_adapters_linux::{
-    portal::{IntentSink, PortalShortcutAdapter},
-    portal_client::AshpdPortalClient,
-    session::ShortcutError,
-};
+use flick_adapters_linux::portal_client::AshpdPortalClient;
+use flick_platform::shortcut::{IntentSink, ShortcutAdapter, ShortcutError};
 use flick_domain::UiIntent;
 use std::sync::Arc;
 
@@ -23,7 +20,7 @@ impl IntentSink for ProbeIntentSink {
 async fn main() {
     let client = Arc::new(AshpdPortalClient::new());
     let intent_sink: Arc<dyn IntentSink> = Arc::new(ProbeIntentSink);
-    let adapter = PortalShortcutAdapter::new_with_client(intent_sink, client);
+    let adapter = ShortcutAdapter::new_with_client(intent_sink, client);
 
     let snapshot = match adapter.initialize().await {
         Ok(snapshot) => snapshot,

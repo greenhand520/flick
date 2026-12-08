@@ -1,7 +1,7 @@
 //! 系统托盘（freedesktop StatusNotifierItem）适配。
 //!
 //! 只负责把 DBus 托盘事件翻译成 [`TrayEvent`]，不认识 daemon 的协调器与
-//! 生命周期类型；图标复用内置 SVG（见 [`crate::flick_icon`]）。
+//! 生命周期类型；图标复用内置 SVG（见 [`flick_platform::assets::FLICK_ICON_SVG`]）。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -19,95 +19,7 @@ pub const ICON_SIZE: u32 = 32;
 /// 应用版本号（取自 Cargo 包版本，用于「关于」菜单项展示）。
 pub const TRAY_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// 托盘图标触发的用户意图。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TrayEvent {
-    /// 左键单击图标：唤起搜索面板。
-    Activate,
-    /// 菜单「主页」（占位）。
-    Home,
-    /// 菜单「设置…」（占位）。
-    Settings,
-    /// 菜单「关于」。
-    About,
-    /// 菜单「退出」。
-    Quit,
-}
-
-/// 托盘菜单项描述：`id` 为 `None` 时表示分隔线。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MenuItemSpec {
-    /// 菜单项 id；`None` 表示分隔线。
-    pub id: Option<&'static str>,
-    /// 菜单项文本（部分项含动态内容，例如带版本号的「关于」）。
-    pub label: String,
-}
-
-/// 返回托盘菜单结构（与设计文档一致）。
-pub fn menu_spec() -> Vec<MenuItemSpec> {
-    vec![
-        // 有些桌面（如部分 GNOME 配置）不响应 SNI 左键点击，提供一个显式入口。
-        MenuItemSpec {
-            id: Some("show"),
-            label: "显示".to_string(),
-        },
-        MenuItemSpec {
-            id: None,
-            label: String::new(),
-        },
-        MenuItemSpec {
-            id: Some("home"),
-            label: "主页".to_string(),
-        },
-        MenuItemSpec {
-            id: Some("settings"),
-            label: "设置".to_string(),
-        },
-        MenuItemSpec {
-            id: Some("about"),
-            label: format!("关于（v{TRAY_VERSION}）"),
-        },
-        MenuItemSpec {
-            id: None,
-            label: String::new(),
-        },
-        MenuItemSpec {
-            id: Some("quit"),
-            label: "退出".to_string(),
-        },
-    ]
-}
-
-/// 把菜单 id 映射成托盘事件；未知 id（含分隔线）返回 `None`。
-pub fn map_menu_click(id: &str) -> Option<TrayEvent> {
-    match id {
-        "show" => Some(TrayEvent::Activate),
-        "home" => Some(TrayEvent::Home),
-        "settings" => Some(TrayEvent::Settings),
-        "about" => Some(TrayEvent::About),
-        "quit" => Some(TrayEvent::Quit),
-        _ => None,
-    }
-}
-
-/// 把 RGBA8888 像素转成 SNI 要求的 ARGB32（network byte order）。
-///
-/// 长度不匹配时返回空 `Vec`（调用方应视为「无图标」）。
-pub fn argb_from_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
-    let expected = width as usize * height as usize * 4;
-    if width == 0 || height == 0 || rgba.len() != expected {
-        return Vec::new();
-    }
-    let mut out = Vec::with_capacity(expected);
-    for pixel in rgba.chunks_exact(4) {
-        // [r, g, b, a] -> [a, r, g, b]，即 ARGB32 network byte order。
-        out.push(pixel[3]);
-        out.push(pixel[0]);
-        out.push(pixel[1]);
-        out.push(pixel[2]);
-    }
-    out
-}
+pub use flick_platform::tray::{argb_from_rgba, map_menu_click, menu_spec, MenuItemSpec, TrayEvent};
 
 /// 渲染托盘图标（32px，ARGB32），结果进程内缓存。
 pub fn render_tray_icon() -> Icon {
@@ -125,7 +37,7 @@ fn render_tray_icon_uncached() -> Icon {
     };
 
     let options = resvg::usvg::Options::default();
-    let tree = match resvg::usvg::Tree::from_str(crate::flick_icon::FLICK_ICON_SVG, &options) {
+    let tree = match resvg::usvg::Tree::from_str(flick_platform::assets::FLICK_ICON_SVG, &options) {
         Ok(tree) => tree,
         Err(error) => {
             tracing::warn!(%error, "failed to parse tray icon; continuing without icon");
@@ -160,19 +72,6 @@ fn render_tray_icon_uncached() -> Icon {
         height: size as i32,
         data: argb_from_rgba(size, size, pixmap.data()),
     }
-}
-
-/// 托盘启动失败的原因。
-#[derive(Debug, thiserror::Error)]
-pub enum TrayError {
-    /// 通过 `FLICK_DISABLE_TRAY` 显式禁用。
-    #[error("托盘已禁用（FLICK_DISABLE_TRAY）")]
-    Disabled,
-}
-
-/// 是否允许启动托盘：`FLICK_DISABLE_TRAY` 未设置时启用。
-pub fn tray_enabled() -> bool {
-    std::env::var_os("FLICK_DISABLE_TRAY").is_none()
 }
 
 /// 托盘实现：把 ksni 回调翻译成 [`TrayEvent`] 发送给 daemon。
@@ -263,6 +162,8 @@ pub fn spawn_tray(events: UnboundedSender<TrayEvent>) -> Result<(), TrayError> {
     });
     Ok(())
 }
+
+pub use flick_platform::tray::{tray_enabled, TrayError};
 
 #[cfg(test)]
 mod tests {
@@ -425,5 +326,13 @@ mod tests {
             .expect("the About item must exist");
         assert_eq!(about.label, format!("关于（v{TRAY_VERSION}）"));
         assert!(about.label.contains(env!("CARGO_PKG_VERSION")));
+    }
+}
+
+pub struct LinuxTray;
+
+impl flick_platform::TrayService for LinuxTray {
+    fn spawn(&self, events: tokio::sync::mpsc::UnboundedSender<flick_platform::TrayEvent>) -> Result<(), flick_platform::TrayError> {
+        spawn_tray(events)
     }
 }

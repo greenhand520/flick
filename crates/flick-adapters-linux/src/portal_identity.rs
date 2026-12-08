@@ -17,7 +17,7 @@ use std::{
     str::FromStr,
 };
 
-use crate::session::ShortcutError;
+use flick_platform::shortcut::ShortcutError;
 use ashpd::AppID;
 use flick_domain::APP_ID;
 
@@ -70,7 +70,7 @@ fn invalidate_icon_cache(data_home: &Path) -> io::Result<()> {
 
 fn ensure_icons_into(data_home: &Path, app_id: &str) -> io::Result<Vec<PathBuf>> {
     let options = resvg::usvg::Options::default();
-    let tree = resvg::usvg::Tree::from_str(crate::flick_icon::FLICK_ICON_SVG, &options)
+    let tree = resvg::usvg::Tree::from_str(flick_platform::assets::FLICK_ICON_SVG, &options)
         .map_err(|error| io::Error::other(format!("Failed to parse the built-in Flick icon SVG: {error}")))?;
     let source = tree.size();
     if source.width() <= 0.0 || source.height() <= 0.0 {
@@ -222,7 +222,7 @@ mod tests {
     #[test]
     fn embedded_icon_parses() {
         let tree = resvg::usvg::Tree::from_str(
-            crate::flick_icon::FLICK_ICON_SVG,
+            flick_platform::assets::FLICK_ICON_SVG,
             &resvg::usvg::Options::default(),
         )
         .expect("built-in SVG should resolve");

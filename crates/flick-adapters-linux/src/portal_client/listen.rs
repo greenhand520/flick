@@ -5,8 +5,8 @@ use futures_util::StreamExt;
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
 use super::state::{ClosedStream, ListenerContext};
-use super::types::PortalEvent;
-use crate::session::ShortcutError;
+use flick_platform::shortcut::client::ShortcutEvent;
+use flick_platform::shortcut::ShortcutError;
 
 pub(super) async fn session_closed_stream(
     portal: &GlobalShortcuts,
@@ -42,7 +42,7 @@ pub(super) async fn forward_activated(
                     if event.session_handle().as_str() == listener.session_handle {
                         queue_or_forward_event(
                             &listener,
-                            PortalEvent::Activated {
+                            ShortcutEvent::Activated {
                                 session_id: listener.session_id,
                                 shortcut_id: event.shortcut_id().to_owned(),
                                 // Portal 激活令牌有意不对外暴露。
@@ -72,7 +72,7 @@ pub(super) async fn forward_closed(
                 if !closed_sent.swap(true, Ordering::AcqRel) {
                     queue_or_forward_event(
                         &listener,
-                        PortalEvent::SessionClosed {
+                        ShortcutEvent::SessionClosed {
                             session_id: listener.session_id,
                         },
                     ).await;
@@ -87,7 +87,7 @@ pub(super) async fn forward_closed(
 }
 
 /// 在适配器尚未发布此会话期间追加事件。一旦收到宿主确认，实时事件便会流向适配器。
-pub(super) async fn queue_or_forward_event(listener: &ListenerContext, event: PortalEvent) {
+pub(super) async fn queue_or_forward_event(listener: &ListenerContext, event: ShortcutEvent) {
     if listener.cancellation.is_cancelled() {
         return;
     }
@@ -119,7 +119,7 @@ async fn send_transport_once(listener: &ListenerContext, message: &str) {
     {
         queue_or_forward_event(
             listener,
-            PortalEvent::TransportError {
+            ShortcutEvent::TransportError {
                 session_id: listener.session_id,
                 message: message.into(),
             },

@@ -3,52 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-/// 目标 GPU 厂商。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GpuVendor {
-    Amd,
-    Nvidia,
-    Intel,
-}
-
-impl GpuVendor {
-    /// 厂商小写名称（用于日志与匹配）。
-    pub fn name(self) -> &'static str {
-        match self {
-            GpuVendor::Amd => "amd",
-            GpuVendor::Nvidia => "nvidia",
-            GpuVendor::Intel => "intel",
-        }
-    }
-}
-
-/// 目标 GPU 的选择依据。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SelectionSource {
-    /// 由核显判定得出。
-    Integrated,
-    /// 无核显时跟随接了内置屏（或 boot_vga）的卡。
-    Display,
-    /// 由环境变量覆盖。
-    Override,
-    /// 无法判定，回退加载全部。
-    Fallback,
-}
-
-/// GPU 驱动选择结果（供日志与测试断言）。
-#[derive(Debug, Clone)]
-pub struct GpuSelection {
-    /// 选中的厂商；`None` 表示不做限制。
-    pub vendor: Option<GpuVendor>,
-    /// 选择依据。
-    pub source: SelectionSource,
-    /// 是否真的需要设置环境变量。
-    pub applied: bool,
-    /// 诊断备注（失败原因等）。
-    pub notes: Vec<String>,
-    /// 待设置的环境变量键值对。
-    pub env: Vec<(String, String)>,
-}
+pub use flick_platform::gpu::{GpuSelection, GpuVendor, SelectionSource};
 
 /// 单张 DRM 卡的关键属性。
 struct CardInfo {
@@ -522,4 +477,10 @@ mod tests {
         assert!(!selection_disabled(None, None));
         assert!(!selection_disabled(Some("amd"), None));
     }
+}
+
+pub struct LinuxGpuSelector;
+
+impl flick_platform::GpuSelector for LinuxGpuSelector {
+    fn apply_gpu_selection(&self) -> flick_platform::GpuSelection { apply_gpu_selection() }
 }

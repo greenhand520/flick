@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 flick-domain = { path = "../flick-domain" }
+flick-platform = { path = "../flick-platform" }
 flick-application = { path = "../flick-application" }
 ashpd = { workspace = true, features = ["global_shortcuts"] }
 zbus = { workspace = true }

@@ -1,39 +1,12 @@
 //! 会话环境诊断：探测 Wayland、Portal 和运行时条件。
 
-use serde::{Deserialize, Serialize};
 
 /// 无需打开桌面 Portal 会话即可收集的会话相关信息。
 ///
-/// Portal 状态属于 [`crate::portal::PortalShortcutAdapter`]，并由守护进程的
+/// Portal 状态属于 [`crate::portal::PortalShortcutAdapter`]（旧路径，见 `flick_platform::shortcut::ShortcutAdapter`），并由守护进程的
 /// 诊断单独报告。将探测限定在环境相关信息上，可避免呈现过期或模拟的
 /// Portal 信息。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SessionDiagnostics {
-    pub session_type: SessionType,
-    pub wayland_display: Presence,
-    pub runtime_dir: Presence,
-    pub session_bus: Presence,
-    pub current_desktop: ValueOrMissing,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum SessionType {
-    Wayland,
-    X11,
-    Unknown,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum Presence {
-    Present,
-    Missing,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum ValueOrMissing {
-    Value(String),
-    Missing,
-}
+pub use flick_platform::diagnostics::{Presence, SessionDiagnostics, SessionType, ValueOrMissing};
 
 /// 探测当前会话环境。
 pub fn probe_session() -> SessionDiagnostics {
@@ -76,4 +49,11 @@ fn env_value_or_missing(var: &str) -> ValueOrMissing {
         Ok(v) => ValueOrMissing::Value(v),
         Err(_) => ValueOrMissing::Missing,
     }
+}
+
+pub struct LinuxSessionProbe;
+
+impl flick_platform::SessionDiagnosticsProvider for LinuxSessionProbe {
+    fn probe_session(&self) -> flick_platform::SessionDiagnostics { probe_session() }
+    fn is_wayland_session(&self) -> bool { is_wayland_session() }
 }

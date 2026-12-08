@@ -12,7 +12,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
-use super::types::PortalSessionId;
+use flick_platform::shortcut::client::ShortcutSessionId;
 
 pub(super) type ActivatedStream =
     std::pin::Pin<Box<dyn futures_util::Stream<Item = ashpd::desktop::global_shortcuts::Activated> + Send>>;
@@ -31,7 +31,7 @@ pub(super) struct PendingSession {
 }
 
 pub(super) struct ActiveSession {
-    pub(super) id: PortalSessionId,
+    pub(super) id: ShortcutSessionId,
     /// 持有针对此会话进行的所有调用所使用的 global-shortcuts 代理。
     pub(super) portal: Arc<GlobalShortcuts>,
     /// 持有 ashpd 会话对象，直到它被替换或关闭。
@@ -42,14 +42,14 @@ pub(super) struct ActiveSession {
     /// 监听器流会立即被订阅，但其规范化事件会一直保留在这里，
     /// 直到适配器将此 id 发布为活跃状态。
     pub(super) events_activated: bool,
-    pub(super) pending_events: Vec<crate::portal_client::types::PortalEvent>,
+    pub(super) pending_events: Vec<flick_platform::shortcut::client::ShortcutEvent>,
 }
 
 #[derive(Clone)]
 pub(super) struct ListenerContext {
     pub(super) state: Arc<tokio::sync::Mutex<AshpdPortalState>>,
-    pub(super) event_tx: mpsc::UnboundedSender<crate::portal_client::types::PortalEvent>,
-    pub(super) session_id: PortalSessionId,
+    pub(super) event_tx: mpsc::UnboundedSender<flick_platform::shortcut::client::ShortcutEvent>,
+    pub(super) session_id: ShortcutSessionId,
     pub(super) session_handle: String,
     pub(super) cancellation: CancellationToken,
     pub(super) transport_sent: Arc<AtomicBool>,
