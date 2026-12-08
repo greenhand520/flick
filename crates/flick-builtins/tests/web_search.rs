@@ -228,6 +228,20 @@ async fn pinyin_keyword_hit_enters_search_mode() {
     assert_eq!(input.text, "", "拼音命中关键词也应剥离搜索词");
 }
 
+/// 命中关键词的引擎行应归入「关键词结果」组（group_kind=Keyword），
+/// 从而回车默认落到它，而不是被别的动作抢走。
+#[tokio::test]
+async fn keyword_hit_engine_row_is_keyword_group() {
+    let runtime = runtime().await;
+    let rows = runtime.search_providers(&context("goo")).await;
+    let google = row(&rows, "web:engine:google");
+    assert_eq!(
+        google.group_kind,
+        flick_domain::ResultGroupKind::Keyword,
+        "命中关键词的引擎行应进关键词组"
+    );
+}
+
 /// 未命中关键词（`rust` 且引擎常驻）：行里保留整条文本，点击直接开浏览器搜它。
 #[tokio::test]
 async fn non_keyword_engine_row_carries_full_text() {
@@ -238,4 +252,9 @@ async fn non_keyword_engine_row_carries_full_text() {
         panic!("引擎行应指向 Action");
     };
     assert_eq!(input.text, "rust", "真搜索词应原样保留");
+    assert_eq!(
+        google.group_kind,
+        flick_domain::ResultGroupKind::InputType,
+        "常驻引擎行不应进关键词组"
+    );
 }

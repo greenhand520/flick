@@ -58,47 +58,65 @@ pub struct ResultSection {
     pub positions: Vec<usize>,
 }
 
-/// 按来源把结果切成小节，顺序保持各来源第一次出现的顺序。
+/// 把结果切成小节，顺序固定为三段：
 ///
-/// 调用方必须先保证 `items` 已是展示顺序（runtime 已按 Grid→List、provider id 排序）。
+/// 1. **关键词命中段**（Grid）：首词命中动作/引擎关键词的结果（`group_kind == Keyword`）。
+/// 2. **匹配结果段**（Grid）：其余 Grid 视图结果；Provider 按 provider title 分小节。
+/// 3. **列表段**（List）：所有 List 视图结果，**不论来源**，按标题分小节。
+///
+/// 分组只依据每条结果自身的展示视图（`source.view`，普通动作视为 Grid），
+/// 不看来源，从而保证 Grid 永远在上、List 永远在下、绝不混行。
+///
+/// 调用方必须先保证 `items` 已是展示顺序。
 pub fn build_result_sections(items: &[SearchResult]) -> Vec<ResultSection> {
-    let mut keyword_actions: Vec<(usize, SearchResult)> = Vec::new();
-    let mut other_actions: Vec<(usize, SearchResult)> = Vec::new();
-    let mut providers: Vec<ResultSection> = Vec::new();
-    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut keyword: Vec<(usize, SearchResult)> = Vec::new();
+    let mut grid_actions: Vec<(usize, SearchResult)> = Vec::new();
+    // Grid 视图的 Provider 小节（key = provider id）。
+    let mut grid_providers: Vec<ResultSection> = Vec::new();
+    let mut grid_index: HashMap<String, usize> = HashMap::new();
+    // List 段：不论来源，一律按标题分小节（key = 标题）。
+    let mut list_sections: Vec<ResultSection> = Vec::new();
+    let mut list_index: HashMap<String, usize> = HashMap::new();
+
     for (position, item) in items.iter().enumerate() {
-        match &item.source {
-            None => match item.group_kind {
-                ResultGroupKind::Keyword => keyword_actions.push((position, item.clone())),
-                ResultGroupKind::InputType => other_actions.push((position, item.clone())),
-            },
-            Some(source) => {
-                if let Some(&at) = index.get(&source.provider_id) {
-                    providers[at].items.push(item.clone());
-                    providers[at].positions.push(position);
-                } else {
-                    let title = if !source.title.is_empty() {
-                        source.title.clone()
-                    } else if !source.provider_id.is_empty() {
-                        source.provider_id.clone()
-                    } else {
-                        ACTION_SECTION_TITLE.to_string()
-                    };
-                    index.insert(source.provider_id.clone(), providers.len());
-                    providers.push(ResultSection {
-                        key: SectionKey::Provider(source.provider_id.clone()),
-                        title,
-                        view: source.view,
-                        items: vec![item.clone()],
-                        positions: vec![position],
-                    });
-                }
+        let view = item
+            .source
+            .as_ref()
+            .map(|s| s.view)
+            .unwrap_or(SearchResultView::Grid);
+
+        if view == SearchResultView::List {
+            let (key, title) = item
+                .source
+                .as_ref()
+                .map(|s| (s.provider_id.clone(), source_title(s)))
+                .unwrap_or_else(|| (ACTION_SECTION_TITLE.to_string(), ACTION_SECTION_TITLE.to_string()));
+            push_into_section(&mut list_sections, &mut list_index, &key, &title, view, item, position);
+            continue;
+        }
+
+        match (&item.source, item.group_kind) {
+            (None, ResultGroupKind::Keyword) => keyword.push((position, item.clone())),
+            (None, ResultGroupKind::InputType) => grid_actions.push((position, item.clone())),
+            (Some(source), _) => {
+                let key = source.provider_id.clone();
+                let title = source_title(source);
+                push_into_section(
+                    &mut grid_providers,
+                    &mut grid_index,
+                    &key,
+                    &title,
+                    SearchResultView::Grid,
+                    item,
+                    position,
+                );
             }
         }
     }
+
     let mut sections = Vec::new();
-    if !keyword_actions.is_empty() {
-        let (positions, items) = keyword_actions.into_iter().unzip();
+    if !keyword.is_empty() {
+        let (positions, items) = keyword.into_iter().unzip();
         sections.push(ResultSection {
             key: SectionKey::KeywordActions,
             title: KEYWORD_SECTION_TITLE.to_string(),
@@ -107,8 +125,8 @@ pub fn build_result_sections(items: &[SearchResult]) -> Vec<ResultSection> {
             positions,
         });
     }
-    if !other_actions.is_empty() {
-        let (positions, items) = other_actions.into_iter().unzip();
+    if !grid_actions.is_empty() {
+        let (positions, items) = grid_actions.into_iter().unzip();
         sections.push(ResultSection {
             key: SectionKey::Actions,
             title: ACTION_SECTION_TITLE.to_string(),
@@ -117,8 +135,45 @@ pub fn build_result_sections(items: &[SearchResult]) -> Vec<ResultSection> {
             positions,
         });
     }
-    sections.extend(providers);
+    sections.extend(grid_providers);
+    sections.extend(list_sections);
     sections
+}
+
+/// Provider 小节标题：优先 title，退而 provider id，最后回落到通用标题。
+fn source_title(source: &flick_domain::SearchSource) -> String {
+    if !source.title.is_empty() {
+        source.title.clone()
+    } else if !source.provider_id.is_empty() {
+        source.provider_id.clone()
+    } else {
+        ACTION_SECTION_TITLE.to_string()
+    }
+}
+
+/// 按 key（标题）把结果追加进对应小节；首次出现时新建小节。
+fn push_into_section(
+    sections: &mut Vec<ResultSection>,
+    index: &mut HashMap<String, usize>,
+    key: &str,
+    title: &str,
+    view: SearchResultView,
+    item: &SearchResult,
+    position: usize,
+) {
+    if let Some(&at) = index.get(key) {
+        sections[at].items.push(item.clone());
+        sections[at].positions.push(position);
+    } else {
+        index.insert(key.to_string(), sections.len());
+        sections.push(ResultSection {
+            key: SectionKey::Provider(key.to_string()),
+            title: title.to_string(),
+            view,
+            items: vec![item.clone()],
+            positions: vec![position],
+        });
+    }
 }
 
 /// 每行可放多少个方块（按内容宽度与行间距计算，最多 8 列，至少 1 列）。
@@ -329,6 +384,26 @@ mod tests {
         assert_eq!(sections[2].key, SectionKey::Provider("files".into()));
         assert_eq!(sections[2].title, "文件搜索");
         assert_eq!(sections[2].view, SearchResultView::List);
+    }
+
+    #[test]
+    fn list_results_descend_below_all_grids_regardless_of_source() {
+        let sections = build_result_sections(&[
+            item("files1", Some(("files", "文件", SearchResultView::List))),
+            result_kind("k1", ResultGroupKind::Keyword),
+            item("apps1", Some(("apps", "应用", SearchResultView::Grid))),
+            item("files2", Some(("files", "文件", SearchResultView::List))),
+            item("act", None),
+        ]);
+        // 三段顺序：关键词 → 匹配Grid（动作+应用）→ List（文件）
+        assert_eq!(sections[0].key, SectionKey::KeywordActions);
+        assert_eq!(sections[1].key, SectionKey::Actions);
+        assert_eq!(sections[2].key, SectionKey::Provider("apps".into()));
+        assert_eq!(sections[3].key, SectionKey::Provider("files".into()));
+        assert_eq!(sections[3].view, SearchResultView::List);
+        assert_eq!(sections[3].items.len(), 2, "list 结果应合并成一个小节");
+        // 原始位置正确回指
+        assert_eq!(sections[3].positions, vec![0, 3]);
     }
 
     #[test]

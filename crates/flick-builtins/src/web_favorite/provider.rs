@@ -125,9 +125,10 @@ fn engine_row(engine: &Engine, query: &str) -> SearchResult {
     let mut fields = BTreeMap::new();
     fields.insert(ENGINE_FIELD.to_string(), engine.id.clone());
     let search_text = strip_keyword(engine, query);
+    let hit = keyword_hit(engine, query);
     let subtitle = if query.is_empty() {
         "搜索引擎".to_string()
-    } else if search_text.is_empty() && keyword_hit(engine, query) {
+    } else if search_text.is_empty() && hit {
         format!("在 {} 搜索", engine.title)
     } else {
         format!("在 {} 搜索「{search_text}」", engine.title)
@@ -147,7 +148,11 @@ fn engine_row(engine: &Engine, query: &str) -> SearchResult {
         execution: None,
         facet: None,
         source: None,
-        group_kind: flick_domain::ResultGroupKind::InputType,
+        group_kind: if hit {
+            flick_domain::ResultGroupKind::Keyword
+        } else {
+            flick_domain::ResultGroupKind::InputType
+        },
     }
 }
 
