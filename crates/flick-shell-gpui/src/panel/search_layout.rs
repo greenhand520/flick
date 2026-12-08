@@ -22,21 +22,21 @@ pub const GRID_TILE_MIN_SIZE: f32 = 56.0;
 pub const MAX_GRID_COLUMNS: usize = 8;
 /// 面板底边距屏幕底部的最小安全距离。
 pub const SEARCH_BOTTOM_SAFE: f32 = 24.0;
-/// 普通结果的固定小节标题。
-pub const ACTION_SECTION_TITLE: &str = "搜索结果";
-/// 关键词命中结果的小节标题。
-pub const KEYWORD_SECTION_TITLE: &str = "关键词结果";
+/// 「搜索结果」小节标题（关键词命中结果）。
+pub const SEARCH_SECTION_TITLE: &str = "搜索结果";
+/// 「匹配结果」小节标题（输入类型命中结果）。
+pub const MATCH_SECTION_TITLE: &str = "匹配结果";
 /// 「最近使用」的固定小节标题。
 pub const RECENT_SECTION_TITLE: &str = "最近使用";
 
-/// 小节身份：普通结果或某个 Provider。
+/// 小节身份：搜索结果段 / 匹配结果段 / 某个 Provider。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SectionKey {
-    /// 无来源的普通 Action 结果（类型组）。
-    Actions,
-    /// 关键词命中的 Action 结果（关键词组）。
-    KeywordActions,
-    /// 某个 SearchProvider 的结果。
+    /// 搜索结果段（关键词命中的结果，单一网格小节）。
+    Search,
+    /// 匹配结果段（输入类型命中的结果，单一网格小节）。
+    Match,
+    /// 某个 SearchProvider 的结果（按 Provider 标题分节，主要用于 List 结果）。
     Provider(String),
 }
 
@@ -58,82 +58,68 @@ pub struct ResultSection {
     pub positions: Vec<usize>,
 }
 
-/// 把结果切成小节，顺序固定为三段：
+/// 把结果切成小节，顺序固定为：
 ///
-/// 1. **关键词命中段**（Grid）：首词命中动作/引擎关键词的结果（`group_kind == Keyword`）。
-/// 2. **匹配结果段**（Grid）：其余 Grid 视图结果；Provider 按 provider title 分小节。
-/// 3. **列表段**（List）：所有 List 视图结果，**不论来源**，按标题分小节。
+/// 1. **搜索结果**（Grid）：关键词命中（`group_kind == Keyword`）的结果，合成单一小节。
+/// 2. **匹配结果**（Grid）：其余输入类型命中结果，合成单一小节，不再按来源标题拆分。
+/// 3. **列表结果**（List）：来自 List Provider 的结果，一律按 Provider 标题分小节，
+///    排在最后（不分「搜索结果/匹配结果」，也不看是否命中关键词）。
 ///
-/// 分组只依据每条结果自身的展示视图（`source.view`，普通动作视为 Grid），
-/// 不看来源，从而保证 Grid 永远在上、List 永远在下、绝不混行。
-///
+/// 分段判定统一走 [`SearchResult::section`]，与排序/选中口径一致。
 /// 调用方必须先保证 `items` 已是展示顺序。
 pub fn build_result_sections(items: &[SearchResult]) -> Vec<ResultSection> {
-    let mut keyword: Vec<(usize, SearchResult)> = Vec::new();
-    let mut grid_actions: Vec<(usize, SearchResult)> = Vec::new();
-    // Grid 视图的 Provider 小节（key = provider id）。
-    let mut grid_providers: Vec<ResultSection> = Vec::new();
-    let mut grid_index: HashMap<String, usize> = HashMap::new();
-    // List 段：不论来源，一律按标题分小节（key = 标题）。
+    let mut search: Vec<(usize, SearchResult)> = Vec::new();
+    let mut matched: Vec<(usize, SearchResult)> = Vec::new();
+    // List Provider 结果：按 provider id 分小节（key = provider id）。
     let mut list_sections: Vec<ResultSection> = Vec::new();
     let mut list_index: HashMap<String, usize> = HashMap::new();
 
     for (position, item) in items.iter().enumerate() {
         match item.section() {
-            // 关键词段：无论是否有来源，关键词命中一律优先落入关键词段。
-            ResultSectionKind::Keyword => keyword.push((position, item.clone())),
-            // 列表段：不论来源，一律按标题分小节。
+            ResultSectionKind::Search => search.push((position, item.clone())),
+            ResultSectionKind::Match => matched.push((position, item.clone())),
             ResultSectionKind::List => {
-                let (key, title) = item
-                    .source
-                    .as_ref()
-                    .map(|s| (s.provider_id.clone(), source_title(s)))
-                    .unwrap_or_else(|| (ACTION_SECTION_TITLE.to_string(), ACTION_SECTION_TITLE.to_string()));
-                push_into_section(&mut list_sections, &mut list_index, &key, &title, SearchResultView::List, item, position);
-            }
-            // 网格匹配段：无来源的普通动作合并成一个「搜索结果」小节；
-            // 有来源的按 provider title 分小节。
-            ResultSectionKind::Grid => match item.source.as_ref() {
-                None => grid_actions.push((position, item.clone())),
-                Some(source) => {
+                // List 段只应来自带来源的 Provider；无来源的 List 兜底到「匹配结果」。
+                if let Some(source) = item.source.as_ref() {
                     let key = source.provider_id.clone();
                     let title = source_title(source);
                     push_into_section(
-                        &mut grid_providers,
-                        &mut grid_index,
+                        &mut list_sections,
+                        &mut list_index,
                         &key,
                         &title,
-                        SearchResultView::Grid,
+                        SearchResultView::List,
                         item,
                         position,
                     );
+                } else {
+                    matched.push((position, item.clone()));
                 }
-            },
+            }
         }
     }
 
     let mut sections = Vec::new();
-    if !keyword.is_empty() {
-        let (positions, items) = keyword.into_iter().unzip();
+    if !search.is_empty() {
+        let (positions, items) = search.into_iter().unzip();
         sections.push(ResultSection {
-            key: SectionKey::KeywordActions,
-            title: KEYWORD_SECTION_TITLE.to_string(),
+            key: SectionKey::Search,
+            title: SEARCH_SECTION_TITLE.to_string(),
             view: SearchResultView::Grid,
             items,
             positions,
         });
     }
-    if !grid_actions.is_empty() {
-        let (positions, items) = grid_actions.into_iter().unzip();
+    if !matched.is_empty() {
+        let (positions, items) = matched.into_iter().unzip();
         sections.push(ResultSection {
-            key: SectionKey::Actions,
-            title: ACTION_SECTION_TITLE.to_string(),
+            key: SectionKey::Match,
+            title: MATCH_SECTION_TITLE.to_string(),
             view: SearchResultView::Grid,
             items,
             positions,
         });
     }
-    sections.extend(grid_providers);
     sections.extend(list_sections);
     sections
 }
@@ -145,7 +131,7 @@ fn source_title(source: &flick_domain::SearchSource) -> String {
     } else if !source.provider_id.is_empty() {
         source.provider_id.clone()
     } else {
-        ACTION_SECTION_TITLE.to_string()
+        SEARCH_SECTION_TITLE.to_string()
     }
 }
 
@@ -310,14 +296,14 @@ mod tests {
     }
 
     #[test]
-    fn splits_actions_into_keyword_and_type_sections() {
+    fn splits_actions_into_search_and_match_sections() {
         let sections = build_result_sections(&[
             result_kind("k1", ResultGroupKind::Keyword),
             result_kind("t1", ResultGroupKind::InputType),
             result_kind("k2", ResultGroupKind::Keyword),
         ]);
         assert_eq!(sections.len(), 2);
-        assert_eq!(sections[0].title, KEYWORD_SECTION_TITLE);
+        assert_eq!(sections[0].title, SEARCH_SECTION_TITLE);
         assert_eq!(
             sections[0]
                 .items
@@ -326,7 +312,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["k1", "k2"]
         );
-        assert_eq!(sections[1].title, ACTION_SECTION_TITLE);
+        assert_eq!(sections[1].title, MATCH_SECTION_TITLE);
         assert_eq!(
             sections[1]
                 .items
@@ -337,37 +323,44 @@ mod tests {
         );
     }
 
-    /// Bug1：带来源（如「搜索引擎」Provider）但命中关键词的行，必须归入「关键词结果」段，
-    /// 而不是被来源分组吞掉放进 Provider 小节。关键词命中优先于来源。
+    /// 带 Grid 来源（如「搜索引擎」「应用」Provider）但命中关键词的行，必须归入「搜索结果」，
+    /// 不再被来源分组拆成独立小节。
     #[test]
-    fn sourced_keyword_row_goes_to_keyword_section_not_provider() {
+    fn sourced_keyword_row_goes_to_search_section_not_provider() {
         let mut engine = item("google", Some(("web.engine", "搜索引擎", SearchResultView::Grid)));
         engine.group_kind = ResultGroupKind::Keyword;
         let sections = build_result_sections(&[engine]);
-        assert_eq!(sections.len(), 1, "关键词来源行应只有一个关键词段");
-        assert_eq!(sections[0].title, KEYWORD_SECTION_TITLE);
+        assert_eq!(sections.len(), 1, "关键词来源行应只有一个搜索结果段");
+        assert_eq!(sections[0].title, SEARCH_SECTION_TITLE);
         assert_eq!(sections[0].items.len(), 1);
         assert_eq!(sections[0].items[0].id, "google");
     }
 
-    /// 非关键词的 Grid 来源行仍按 Provider 分小节；List 来源行进列表段。
+    /// Grid 来源行不再按 Provider 分小节：全部并入「匹配结果」。
+    /// List 来源行仍按 Provider 标题分小节。
     #[test]
-    fn non_keyword_sourced_rows_group_by_provider_and_split_list() {
-        let grid = item("g1", Some(("apps", "应用", SearchResultView::Grid)));
+    fn grid_sources_merge_into_match_list_split_by_provider() {
+        let grid_app = item("g1", Some(("apps", "应用", SearchResultView::Grid)));
+        let grid_files = item("g2", Some(("filesgrid", "文件", SearchResultView::Grid)));
         let list = item("l1", Some(("recent", "最近", SearchResultView::List)));
-        let sections = build_result_sections(&[grid, list]);
+        let sections = build_result_sections(&[grid_app, grid_files, list]);
         assert_eq!(sections.len(), 2);
-        assert_eq!(sections[0].title, "应用");
+        assert_eq!(sections[0].title, MATCH_SECTION_TITLE);
         assert_eq!(sections[0].view, SearchResultView::Grid);
+        assert_eq!(
+            sections[0].items.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            vec!["g1", "g2"],
+            "Grid 来源应合并进同一「匹配结果」小节"
+        );
         assert_eq!(sections[1].title, "最近");
         assert_eq!(sections[1].view, SearchResultView::List);
     }
 
     #[test]
-    fn plain_results_become_action_section() {
+    fn plain_results_become_match_section() {
         let sections = build_result_sections(&[item("a", None), item("b", None)]);
         assert_eq!(sections.len(), 1);
-        assert_eq!(sections[0].title, ACTION_SECTION_TITLE);
+        assert_eq!(sections[0].title, MATCH_SECTION_TITLE);
         assert_eq!(sections[0].view, SearchResultView::Grid);
         assert_eq!(sections[0].items.len(), 2);
         assert_eq!(sections[0].positions, vec![0, 1]);
@@ -378,13 +371,13 @@ mod tests {
     #[test]
     fn sections_keep_original_route_positions_after_reordering() {
         let sections = build_result_sections(&[
-            item("apps1", Some(("apps", "应用", SearchResultView::Grid))),
+            item("apps1", Some(("apps", "应用", SearchResultView::List))),
             item("action1", None),
-            item("apps2", Some(("apps", "应用", SearchResultView::Grid))),
+            item("apps2", Some(("apps", "应用", SearchResultView::List))),
             item("action2", None),
         ]);
         assert_eq!(sections.len(), 2);
-        assert_eq!(sections[0].key, SectionKey::Actions);
+        assert_eq!(sections[0].key, SectionKey::Match);
         assert_eq!(sections[0].positions, vec![1, 3]);
         assert_eq!(sections[1].key, SectionKey::Provider("apps".into()));
         assert_eq!(sections[1].positions, vec![0, 2]);
@@ -394,15 +387,15 @@ mod tests {
     fn provider_results_group_by_provider_and_keep_first_seen_order() {
         let sections = build_result_sections(&[
             item("a", None),
-            item("apps1", Some(("apps", "应用", SearchResultView::Grid))),
+            item("apps1", Some(("apps", "应用", SearchResultView::List))),
             item(
                 "files1",
                 Some(("files", "文件搜索", SearchResultView::List)),
             ),
-            item("apps2", Some(("apps", "应用", SearchResultView::Grid))),
+            item("apps2", Some(("apps", "应用", SearchResultView::List))),
         ]);
         assert_eq!(sections.len(), 3);
-        assert_eq!(sections[0].key, SectionKey::Actions);
+        assert_eq!(sections[0].key, SectionKey::Match);
         assert_eq!(sections[1].key, SectionKey::Provider("apps".into()));
         assert_eq!(sections[1].items.len(), 2);
         assert_eq!(sections[2].key, SectionKey::Provider("files".into()));
@@ -419,22 +412,26 @@ mod tests {
             item("files2", Some(("files", "文件", SearchResultView::List))),
             item("act", None),
         ]);
-        // 三段顺序：关键词 → 匹配Grid（动作+应用）→ List（文件）
-        assert_eq!(sections[0].key, SectionKey::KeywordActions);
-        assert_eq!(sections[1].key, SectionKey::Actions);
-        assert_eq!(sections[2].key, SectionKey::Provider("apps".into()));
-        assert_eq!(sections[3].key, SectionKey::Provider("files".into()));
-        assert_eq!(sections[3].view, SearchResultView::List);
-        assert_eq!(sections[3].items.len(), 2, "list 结果应合并成一个小节");
+        // 顺序：搜索结果(关键词) → 匹配结果(普通动作+应用Grid) → List(文件)
+        assert_eq!(sections[0].key, SectionKey::Search);
+        assert_eq!(sections[1].key, SectionKey::Match);
+        assert_eq!(
+            sections[1].items.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            vec!["apps1", "act"],
+            "Grid 来源应用行应与普通动作同进「匹配结果」"
+        );
+        assert_eq!(sections[2].key, SectionKey::Provider("files".into()));
+        assert_eq!(sections[2].view, SearchResultView::List);
+        assert_eq!(sections[2].items.len(), 2, "list 结果应合并成一个小节");
         // 原始位置正确回指
-        assert_eq!(sections[3].positions, vec![0, 3]);
+        assert_eq!(sections[2].positions, vec![0, 3]);
     }
 
     #[test]
     fn empty_provider_title_falls_back_to_provider_id() {
         let sections = build_result_sections(&[item(
             "x",
-            Some(("demo.provider", "", SearchResultView::Grid)),
+            Some(("demo.provider", "", SearchResultView::List)),
         )]);
         assert_eq!(sections[0].title, "demo.provider");
     }

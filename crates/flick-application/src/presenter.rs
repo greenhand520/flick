@@ -855,6 +855,10 @@ impl PanelState {
                 prefill: prefill.clone(),
                 plugin_icon,
             });
+            // 进入补参搜索模式后，搜索框下方的结果应全部隐藏：
+            // 清空候选与选中，避免旧结果残留在补参输入框下方。
+            self.routes.clear();
+            self.selection.set_total(0);
             self.query.clone_from(prefill);
             self.pending_query.clone_from(prefill);
             self.input = SearchInputSnapshot::text(prefill.clone(), InputSource::Manual);
@@ -1664,6 +1668,9 @@ mod tests {
     fn needs_input_enters_search_mode_with_label_and_prefill() {
         let mut st = visible_manual_panel();
         st.query = "goo".into();
+        // 进入补参前，面板已有一批结果（图2：回车后这些结果应全部隐藏）。
+        st.routes = vec![action_route("demo.one", "One", 1.0), action_route("demo.two", "Two", 0.5)];
+        st.selection.set_total(2);
         // 模拟一次返回 NeedsInput 的调用（进入搜索模式）。
         let action_id = ActionId::from_static("flick.builtin.web_search.search");
         st.last_invoke_target = Some(InvocationTarget::action_with_input(
@@ -1695,6 +1702,9 @@ mod tests {
         assert_eq!(sm.label, "Google");
         assert_eq!(sm.field, "query");
         assert_eq!(sm.placeholder, "在 Google 搜索…");
+        // 图2：进入补参后搜索框下方结果应全部隐藏。
+        assert!(st.routes.is_empty(), "进入补参后应清空结果列表");
+        assert_eq!(st.selection.total, 0, "进入补参后选中态应清零");
         // 引擎字段必须保留在补参目标上，否则重提时动作会再次索要引擎。
         match &sm.target {
             InvocationTarget::Action { input, .. } => {
