@@ -202,7 +202,7 @@ impl RecentRefreshingSink {
 ///
 /// 通知是宿主的副作用，不该由外壳渲染：面板、主页、独立窗口都只显示
 /// 内容，`Notice` 一律走系统通知中心。
-pub fn notify_outcome(event: &HostToUi) {
+pub fn notify_outcome(event: &HostToUi, notifier: &Arc<dyn flick_platform::Notifier>) {
     let HostToUi::InvocationCompleted {
         outcome: ActionOutcome::Notice { message },
         ..
@@ -210,16 +210,17 @@ pub fn notify_outcome(event: &HostToUi) {
     else {
         return;
     };
-    notify_message(message);
+    notify_message(message, notifier);
 }
 
 /// 直接发一条系统通知（调用方已确认这是给人看的提示）。
 ///
 /// D-Bus 调用是阻塞的，离开异步执行器；失败只记日志。
-pub fn notify_message(message: &str) {
+pub fn notify_message(message: &str, notifier: &Arc<dyn flick_platform::Notifier>) {
     let message = message.to_string();
+    let notifier = Arc::clone(notifier);
     tokio::task::spawn_blocking(move || {
-        flick_adapters_linux::notification::notify(&message);
+        notifier.notify(&message);
     });
 }
 
@@ -237,8 +238,12 @@ pub fn surface_not_found_message(plugin_id: Option<&str>, surface_id: &str) -> S
 ///
 /// 动作结果有三条投递路径（协调器 sink、[`DaemonIpcDispatcher::invoke_cli`]、
 /// 主页 `InvokeAction`），后两条直接写通道，所以通知也在这里统一做。
-pub fn send_host_event(tx: &mpsc::UnboundedSender<HostToUi>, event: HostToUi) {
-    notify_outcome(&event);
+pub fn send_host_event(
+    tx: &mpsc::UnboundedSender<HostToUi>,
+    event: HostToUi,
+    notifier: &Arc<dyn flick_platform::Notifier>,
+) {
+    notify_outcome(&event, notifier);
     let _ = tx.send(event);
 }
 
@@ -248,18 +253,23 @@ pub fn send_host_event(tx: &mpsc::UnboundedSender<HostToUi>, event: HostToUi) {
 pub struct NotifyingSink {
     /// 真正的下游 sink。
     inner: Arc<dyn HostEventSink>,
+    /// 通知能力。
+    notifier: Arc<dyn flick_platform::Notifier>,
 }
 
 impl NotifyingSink {
     /// 构造。
-    pub fn new(inner: Arc<dyn HostEventSink>) -> Self {
-        Self { inner }
+    pub fn new(
+        inner: Arc<dyn HostEventSink>,
+        notifier: Arc<dyn flick_platform::Notifier>,
+    ) -> Self {
+        Self { inner, notifier }
     }
 }
 
 impl HostEventSink for NotifyingSink {
     fn send(&self, event: HostToUi) {
-        notify_outcome(&event);
+        notify_outcome(&event, &self.notifier);
         self.inner.send(event);
     }
 }
@@ -379,6 +389,8 @@ pub struct DaemonIpcDispatcher {
     pub host_event_tx: mpsc::UnboundedSender<HostToUi>,
     /// 快捷键持久化存储。
     pub hotkey_store: Option<Arc<HotkeyStore>>,
+    /// 通知能力。
+    pub notifier: Arc<dyn flick_platform::Notifier>,
     pub socket_path: PathBuf,
     pub lifecycle: DaemonLifecycle,
 }
@@ -737,7 +749,7 @@ impl DaemonIpcDispatcher {
         let result = self.invocation.invoke(request).await;
         // CLI 结果直接走 IPC 响应，不经过 sink，通知在这里补。
         if let InvocationResult::Completed(ActionOutcome::Notice { message }) = &result {
-            notify_message(message);
+            notify_message(message, &self.notifier);
         }
         if !data_only {
             if let InvocationResult::SurfaceOpened(open) = &result {
@@ -1230,6 +1242,7 @@ pub fn create_ipc_dispatcher(
     portal: Option<Arc<dyn ShortcutService>>,
     hotkeys: Option<Arc<HotkeyService>>,
     hotkey_store: Option<Arc<HotkeyStore>>,
+    notifier: Arc<dyn flick_platform::Notifier>,
     socket_path: PathBuf,
     lifecycle: DaemonLifecycle,
 ) -> Arc<DaemonIpcDispatcher> {
@@ -1245,6 +1258,7 @@ pub fn create_ipc_dispatcher(
         portal,
         hotkeys,
         hotkey_store,
+        notifier,
         socket_path,
         lifecycle,
     })
@@ -1376,6 +1390,7 @@ pub fn spawn_headless_event_worker(
 pub async fn run_headless(
     socket_path: PathBuf,
     host_info: Arc<dyn flick_platform::HostInfoCollector>,
+    notifier: Arc<dyn flick_platform::Notifier>,
 ) -> Result<(), String> {
     use crate::headless::HeadlessRuntime;
     use tokio::signal::unix::{SignalKind, signal};
@@ -1416,6 +1431,7 @@ pub async fn run_headless(
         None,
         None,
         None,
+        notifier,
         socket_path.clone(),
         lifecycle.clone(),
     );

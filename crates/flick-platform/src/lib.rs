@@ -17,7 +17,7 @@ pub mod tray;
 pub use diagnostics::{SessionDiagnostics, SessionDiagnosticsProvider, SessionType, Presence, ValueOrMissing};
 pub use gpu::{GpuSelection, GpuSelector, GpuVendor, SelectionSource};
 pub use host::{HostInfoCollector, NoopHostInfoCollector};
-pub use notification::Notifier;
+pub use notification::{NoopNotifier, Notifier};
 pub use screen::{MonitorRect, NoopScreenGeometry, ScreenGeometry};
 pub use tray::{
     MenuItemSpec, TrayError, TrayEvent, TrayService,

@@ -302,6 +302,7 @@ fn run_graphical(
                             Arc::clone(&home_service),
                             host_event_tx.clone(),
                         ),
+                        Arc::clone(&platform.notifier),
                     )));
 
                 let coordinator = Arc::new(ApplicationCoordinator::new_with_usage(
