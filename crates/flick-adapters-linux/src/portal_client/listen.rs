@@ -2,11 +2,14 @@
 
 use ashpd::desktop::global_shortcuts::GlobalShortcuts;
 use futures_util::StreamExt;
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use super::state::{ClosedStream, ListenerContext};
-use flick_platform::shortcut::client::ShortcutEvent;
 use flick_platform::shortcut::ShortcutError;
+use flick_platform::shortcut::client::ShortcutEvent;
 
 pub(super) async fn session_closed_stream(
     portal: &GlobalShortcuts,

@@ -1,17 +1,17 @@
 //! [`ShortcutAdapter`]：构造、查询、绑定与关闭。
 
-use super::unavailable::UnavailableShortcutClient;
-use super::intent::IntentSink;
+use super::client::ShortcutClient;
 #[cfg(test)]
 use super::inner::ProcessedShortcutEvent;
-use super::inner::{abort_and_join, shutdown_error, ShortcutInner};
-use super::client::ShortcutClient;
+use super::inner::{ShortcutInner, abort_and_join, shutdown_error};
+use super::intent::IntentSink;
+use super::state::{PortalDiagnosticError, RecoveryBackoff, ShortcutSnapshot, ShortcutState};
+use super::unavailable::UnavailableShortcutClient;
 use super::{ShortcutBinding, ShortcutError, toggle_search_shortcut_id};
-use super::state::{PortalDiagnosticError, ShortcutSnapshot, RecoveryBackoff, ShortcutState};
-#[cfg(test)]
-use tokio::sync::mpsc;
 use std::sync::Arc;
 use tokio::sync::Mutex;
+#[cfg(test)]
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
 
@@ -162,10 +162,7 @@ impl ShortcutAdapter {
                     .find(|spec| !bindings.iter().any(|binding| binding.id == spec.id))
                 {
                     let error = ShortcutError::RequestEnded {
-                        reason: format!(
-                            "BindShortcuts response did not include {}",
-                            missing.id
-                        ),
+                        reason: format!("BindShortcuts response did not include {}", missing.id),
                     };
                     self.record_error_for_session(
                         "BindShortcuts",
@@ -330,7 +327,6 @@ impl ShortcutAdapter {
         abort_and_join(recovery_task).await;
         self.client.close_session().await;
     }
-
 }
 
 /// 门面 trait 实现：只委托给上面的固有方法，状态机逻辑不重复。

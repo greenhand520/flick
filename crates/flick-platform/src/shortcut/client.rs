@@ -1,8 +1,6 @@
 //! 与 D-Bus 对象路径无关的规范化 Portal 类型。
 
-use super::{
-    ShortcutBinding, ShortcutError, toggle_search_shortcut_id,
-};
+use super::{ShortcutBinding, ShortcutError, toggle_search_shortcut_id};
 use tokio::sync::mpsc;
 
 /// Portal 快捷键会话的稳定宿主级标识。

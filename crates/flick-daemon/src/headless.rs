@@ -25,7 +25,10 @@ impl HeadlessRuntime {
             Some(dirs) => Arc::new(dirs.clone()),
             None => Arc::new(flick_domain::NoopPaths),
         };
-        let runtime = Arc::new(ActionRuntime::new(host_info.collect_host_info().into(), paths));
+        let runtime = Arc::new(ActionRuntime::new(
+            host_info.collect_host_info().into(),
+            paths,
+        ));
         // 内置插件注册失败只记录并跳过，不阻断 headless 启动。
         flick_builtins::register_builtin(&runtime).await;
         // 激活交给 `run_headless`：设置与插件数据存储注入之后才行，

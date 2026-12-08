@@ -1,5 +1,7 @@
 # flick-adapters-linux
 
+> 2026-12 起，平台无关类型与快捷键状态机已迁至 `flick-platform`；本 crate 只保留 ashpd/zbus/ksni 等 Linux 实现，并通过 ZST 适配器实现 `flick-platform` 的能力 trait。旧路径以 deprecated re-export 保留。
+
 Flick 的 Linux 平台适配器 crate：封装 xdg-desktop-portal 的 GlobalShortcuts、Portal 应用身份注册，以及会话诊断与快捷键状态管理。
 
 ## 在 workspace 中的位置与依赖

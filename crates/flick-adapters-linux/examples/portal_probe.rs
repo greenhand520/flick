@@ -6,8 +6,8 @@
 //! 也绝不转发 UI 意图。
 
 use flick_adapters_linux::portal_client::AshpdPortalClient;
-use flick_platform::shortcut::{IntentSink, ShortcutAdapter, ShortcutError};
 use flick_domain::UiIntent;
+use flick_platform::shortcut::{IntentSink, ShortcutAdapter, ShortcutError};
 use std::sync::Arc;
 
 struct ProbeIntentSink;

@@ -1,9 +1,9 @@
 //! Portal 事件分发：激活转发与掉线进入恢复。
 
 use super::adapter::ShortcutAdapter;
+use super::client::ShortcutEvent;
 #[cfg(test)]
 use super::inner::ProcessedShortcutEvent;
-use super::client::ShortcutEvent;
 use tracing::debug;
 
 impl ShortcutAdapter {
@@ -16,7 +16,11 @@ impl ShortcutAdapter {
     pub(super) async fn handle_portal_event_while_operation_locked(&self, event: ShortcutEvent) {
         self.handle_portal_event_inner(event, true).await;
     }
-    pub(super) async fn handle_portal_event_inner(&self, event: ShortcutEvent, operation_lock_held: bool) {
+    pub(super) async fn handle_portal_event_inner(
+        &self,
+        event: ShortcutEvent,
+        operation_lock_held: bool,
+    ) {
         #[cfg(test)]
         let processed_event = ProcessedShortcutEvent::from(&event);
 
@@ -86,5 +90,4 @@ impl ShortcutAdapter {
             let _ = observer.send(event);
         }
     }
-
 }

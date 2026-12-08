@@ -2,7 +2,7 @@
 
 Flick 的常驻后台进程：启动动作运行时、注册内置动作与插件、绑定全局快捷键、监听 Unix Socket 上的 IPC 请求，并在主线程把搜索面板 / 独立窗口（GPUI Shell）拉起为 UI。
 
-它把「宿主能力」（`ActionRuntime`、Portal、快捷键、剪贴板、设置）与「UI 呈现」解耦：在生产拓扑中 daemon 是唯一持有 `ActionRuntime` 与 `PortalShortcutAdapter` 的进程，UI 只通过两条无界通道收发消息。同一份代码既能跑图形会话，也能跑无头（`--headless`）模式供 CI / 端到端测试使用。
+它把「宿主能力」（`ActionRuntime`、Portal、快捷键、剪贴板、设置）与「UI 呈现」解耦：在生产拓扑中 daemon 是唯一持有 `ActionRuntime` 与 `ShortcutService` 的进程，UI 只通过两条无界通道收发消息。同一份代码既能跑图形会话，也能跑无头（`--headless`）模式供 CI / 端到端测试使用。
 
 ## 为什么设计这个 crate
 
@@ -35,9 +35,9 @@ IPC 客户端(flick-cli) ─► flick-daemon ─► ApplicationCoordinator ─�
 2. 建两条**无界 mpsc** 通道：`HostToUi`（daemon→UI）与 `UiToHost`（UI→daemon），见 [main.rs:119](src/main.rs#L119)；随后建 `DaemonLifecycle`（[main.rs:121](src/main.rs#L121)），并用 `Arc<Mutex<Option<String>>>` / `AtomicBool` 记录后台 panic（[main.rs:123](src/main.rs#L123)）。
 3. 后台线程 [main.rs:134](src/main.rs#L134) 用 `catch_unwind` 包裹并自建 Tokio Runtime（[main.rs:135](src/main.rs#L135)–[main.rs:136](src/main.rs#L136)）：先解析数据目录与宿主信息，再 `ActionRuntime::new(host_info, paths)` → `register_builtin` → `activate_all_plugins`（[main.rs:162](src/main.rs#L162)）；`host_info` 与插件目录在构造时注入，不再事后 setter。
 4. 用 `ChannelEventSink` / `RuntimeAdapter` / `ApplicationCoordinator::new` 组装协调器（[main.rs:148](src/main.rs#L148)–[main.rs:154](src/main.rs#L154)），并 tokio spawn 消费 `ui_cmd_rx` 的 `ui_worker`（[main.rs:158](src/main.rs#L158)）。
-5. 建 intent 通道 + `PortalShortcutAdapter`（`ChannelIntentSink` + `AshpdPortalClient`，[main.rs:171](src/main.rs#L171)–[main.rs:177](src/main.rs#L177)）；`portal.initialize()` 成功后 `spawn_startup_auto_bind`（[main.rs:185](src/main.rs#L185)，受 `FLICK_DISABLE_AUTO_BIND` 控制），失败时限次重试 10 次 × 3s（[main.rs:197](src/main.rs#L197)，受 `FLICK_DISABLE_PORTAL_RETRY` 控制）。
+5. 建 intent 通道 + `ShortcutService`（`ChannelIntentSink` + `AshpdPortalClient`，[main.rs:171](src/main.rs#L171)–[main.rs:177](src/main.rs#L177)）；`portal.initialize()` 成功后 `spawn_startup_auto_bind`（[main.rs:185](src/main.rs#L185)，受 `FLICK_DISABLE_AUTO_BIND` 控制），失败时限次重试 10 次 × 3s（[main.rs:197](src/main.rs#L197)，受 `FLICK_DISABLE_PORTAL_RETRY` 控制）。
 6. tokio spawn `intent_worker`（[main.rs:229](src/main.rs#L229)）→ `init_settings`（[main.rs:241](src/main.rs#L241)）→ `create_ipc_dispatcher` + `bind_and_run_ipc`（[main.rs:242](src/main.rs#L242)–[main.rs:252](src/main.rs#L252)），绑定失败以 `ShutdownReason::StartupFailed` 关停。
-7. 主线程加载初始主题（[main.rs:320](src/main.rs#L320)）后进入 `flick_shell_gpui::run_with_theme(ui_cmd_tx, host_event_rx, initial_theme)`（[main.rs:321](src/main.rs#L321)）——**不是** `run()`。UI 退出即 `request_shutdown(ShutdownReason::ShellExited)`（[main.rs:322](src/main.rs#L322)），随后 join 后台线程（[main.rs:323](src/main.rs#L323)）。
+7. 主线程加载初始主题（[main.rs:320](src/main.rs#L320)）后进入 `flick_shell_gpui::run_with_theme(ui_cmd_tx, host_event_rx, initial_theme, screen)`（[main.rs:321](src/main.rs#L321)）——**不是** `run()`；`screen` 来自 `platform.screen` 注入。UI 退出即 `request_shutdown(ShutdownReason::ShellExited)`（[main.rs:322](src/main.rs#L322)），随后 join 后台线程（[main.rs:323](src/main.rs#L323)）。
 8. SIGTERM / Ctrl-C 的 `tokio::select!` 在 [main.rs:268](src/main.rs#L268)：发 `HostToUi::Shutdown`（[main.rs:299](src/main.rs#L299)）→ `portal.shutdown()`（[main.rs:300](src/main.rs#L300)）→ `bootstrap::shutdown`（[main.rs:302](src/main.rs#L302)）→ join worker；IPC `Shutdown` 走同一令牌。后台线程 panic 时也会请求关停并清理 socket（[main.rs:309](src/main.rs#L309)–[main.rs:326](src/main.rs#L326)）。
 
 无头路径 [run_headless:595](src/bootstrap.rs#L595) 跳过 UI 与 Portal，只有 `HeadlessRuntime`（[headless.rs:10](src/headless.rs#L10)）+ 协调器 + IPC 服务 + 设置 + 留存清理，便于端到端测试。
@@ -95,8 +95,8 @@ cargo run -p flick-daemon -- --socket /tmp/flick.sock # 指定 socket
 ## 与其他 crate 的关系
 
 - `flick-application`：用其 `ApplicationCoordinator` 与 `HostEventSink` / `IntentSink` 端口；`flick-runtime`：真正执行动作。
-- `flick-adapters-linux`：`PortalShortcutAdapter` + `AshpdPortalClient` 提供 Linux 全局快捷键与 Portal 快照。
-- `flick-shell-gpui`：daemon 在主线程调用其 `run_with_theme(host_tx, host_rx, initial_theme)` 起 UI，是 daemon 唯一的 UI 后端。
+- `flick-adapters-linux`：`ShortcutService` + `AshpdPortalClient` 提供 Linux 全局快捷键与 Portal 快照。
+- `flick-shell-gpui`：daemon 在主线程调用其 `run_with_theme(host_tx, host_rx, initial_theme, screen)` 起 UI，是 daemon 唯一的 UI 后端。
 - `flick-ipc`：Unix Socket 服务端与 `IpcDispatcher` 契约；`flick-cli` 是通过该 socket 通信的运行时客户端，Cargo 层并不依赖本 crate。
 - `flick-builtins`：`register_builtin` 注册内置动作（如 echo、状态查询）。
 - `flick-settings` / `flick-data`：提供设置存储与数据目录 / 留存清理能力。

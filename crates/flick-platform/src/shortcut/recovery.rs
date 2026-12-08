@@ -1,8 +1,8 @@
 //! 自动恢复：使会话失效、退避延迟后重新打开并列出绑定。
 
 use super::adapter::ShortcutAdapter;
-use super::state::{PortalDiagnosticError, ShortcutState};
 use super::client::ShortcutSessionId;
+use super::state::{PortalDiagnosticError, ShortcutState};
 use std::{future::Future, pin::Pin};
 use tokio::time::sleep;
 use tracing::warn;
@@ -156,5 +156,4 @@ impl ShortcutAdapter {
             inner.recovery_task = None;
         }
     }
-
 }

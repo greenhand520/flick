@@ -1,21 +1,24 @@
 //! [`ShortcutAdapter`] 生命周期与事件路由单测。
 
 use super::adapter::ShortcutAdapter;
-use super::intent::IntentSink;
-use super::inner::{ProcessedShortcutEvent, ProcessedShortcutEventKind};
 use super::client::{ShortcutClient, ShortcutEvent, ShortcutSession, ShortcutSessionId};
+use super::inner::{ProcessedShortcutEvent, ProcessedShortcutEventKind};
+use super::intent::IntentSink;
+use super::state::ShortcutState;
 use super::{
     ShortcutBinding, ShortcutError, toggle_search_shortcut_description, toggle_search_shortcut_id,
 };
-use super::state::ShortcutState;
 use async_trait::async_trait;
 use flick_domain::UiIntent;
-use std::{collections::VecDeque, sync::{Arc, Mutex as StdMutex}};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex as StdMutex},
+};
+use tokio::sync::mpsc;
 use tokio::time::sleep;
-    use tokio::sync::mpsc;
 
 #[cfg(test)]
-mod tests {
+mod adapter_tests {
     use super::*;
 
     struct TestIntentSink {

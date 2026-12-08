@@ -1,11 +1,11 @@
 //! 由 ashpd 支撑的真正 xdg-desktop-portal GlobalShortcuts 客户端。
 
-use flick_platform::shortcut::{
-    ShortcutBinding, ShortcutError, toggle_search_shortcut_description, toggle_search_shortcut_id,
-};
 use ashpd::desktop::{
     Session,
     global_shortcuts::{GlobalShortcuts, NewShortcut},
+};
+use flick_platform::shortcut::{
+    ShortcutBinding, ShortcutError, toggle_search_shortcut_description, toggle_search_shortcut_id,
 };
 use std::sync::{
     Arc, Mutex as StdMutex,
@@ -21,7 +21,9 @@ use super::state::{
     ActivatedStream, ActiveSession, ClosedStream, ListenerContext, PendingSession,
     abort_and_join_all, close_active_session, close_pending_session, close_unregistered_session,
 };
-use flick_platform::shortcut::client::{ShortcutClient, ShortcutEvent, ShortcutSession, ShortcutSessionId};
+use flick_platform::shortcut::client::{
+    ShortcutClient, ShortcutEvent, ShortcutSession, ShortcutSessionId,
+};
 
 /// 由 ashpd 支撑的真正 xdg-desktop-portal GlobalShortcuts 客户端。
 ///
@@ -71,11 +73,12 @@ impl AshpdPortalClient {
         {
             return Ok(existing);
         }
-        let connection = zbus::Connection::session()
-            .await
-            .map_err(|error| ShortcutError::Unavailable {
-                reason: format!("Failed to connect to the session bus:{error}"),
-            })?;
+        let connection =
+            zbus::Connection::session()
+                .await
+                .map_err(|error| ShortcutError::Unavailable {
+                    reason: format!("Failed to connect to the session bus:{error}"),
+                })?;
         let mut slot = self
             .connection
             .lock()
@@ -230,8 +233,11 @@ impl AshpdPortalClient {
             activated_stream,
             listener.clone(),
         ));
-        let closed_task =
-            tokio::spawn(super::listen::forward_closed(closed_stream, listener, closed_sent));
+        let closed_task = tokio::spawn(super::listen::forward_closed(
+            closed_stream,
+            listener,
+            closed_sent,
+        ));
         let tasks = vec![activated_task, closed_task];
 
         let is_current = self
@@ -310,7 +316,8 @@ impl ShortcutClient for AshpdPortalClient {
             // 可见之前，两个信号都已完成注册。
             let activated_stream =
                 session_error("ReceiveActivated", portal.receive_activated().await)?;
-            let closed_stream = super::listen::session_closed_stream(&portal, &session_handle).await?;
+            let closed_stream =
+                super::listen::session_closed_stream(&portal, &session_handle).await?;
 
             let request = session_error(
                 "ListShortcuts",
@@ -429,4 +436,3 @@ impl ShortcutClient for AshpdPortalClient {
         self.event_rx.lock().unwrap().take()
     }
 }
-

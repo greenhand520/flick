@@ -20,7 +20,10 @@ struct CardInfo {
 fn read_hex_u16(path: &Path) -> Option<u16> {
     let raw = fs::read_to_string(path).ok()?;
     let s = raw.trim();
-    let s = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s);
+    let s = s
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .unwrap_or(s);
     u16::from_str_radix(s, 16).ok()
 }
 
@@ -98,7 +101,9 @@ fn read_cards(drm_root: &Path) -> Vec<CardInfo> {
         };
         let vram = read_u64(&device.join("mem_info_vram_total"));
         let gtt = read_u64(&device.join("mem_info_gtt_total"));
-        let boot_vga = read_u64(&device.join("boot_vga")).map(|v| v == 1).unwrap_or(false);
+        let boot_vga = read_u64(&device.join("boot_vga"))
+            .map(|v| v == 1)
+            .unwrap_or(false);
         cards.push(CardInfo {
             vendor,
             integrated: is_integrated(vendor, vram, gtt),
@@ -301,6 +306,14 @@ pub fn apply_gpu_selection() -> GpuSelection {
     selection
 }
 
+pub struct LinuxGpuSelector;
+
+impl flick_platform::GpuSelector for LinuxGpuSelector {
+    fn apply_gpu_selection(&self) -> flick_platform::GpuSelection {
+        apply_gpu_selection()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,7 +364,13 @@ mod tests {
     fn amd_apu_detected_as_integrated() {
         let drm = scratch("apu");
         make_card(&drm, "card0", "0x10de", None, 0);
-        make_card(&drm, "card1", "0x1002", Some((536_870_912, 16_391_151_616)), 1);
+        make_card(
+            &drm,
+            "card1",
+            "0x1002",
+            Some((536_870_912, 16_391_151_616)),
+            1,
+        );
         let cards = read_cards(&drm);
         let (vendor, source, _) = detect_target(&cards, None);
         assert_eq!(vendor, Some(GpuVendor::Amd));
@@ -385,7 +404,13 @@ mod tests {
     #[test]
     fn single_gpu_is_not_restricted() {
         let drm = scratch("single");
-        make_card(&drm, "card0", "0x1002", Some((536_870_912, 16_391_151_616)), 1);
+        make_card(
+            &drm,
+            "card0",
+            "0x1002",
+            Some((536_870_912, 16_391_151_616)),
+            1,
+        );
         let cards = read_cards(&drm);
         let (vendor, source, _) = detect_target(&cards, None);
         assert_eq!(vendor, None);
@@ -406,7 +431,9 @@ mod tests {
     fn make_icd(dir: &Path, file: &str, library_path: &str) {
         write(
             &dir.join(file),
-            &format!("{{\"file_format_version\":\"1.0.1\",\"ICD\":{{\"library_path\":\"{library_path}\"}}}}"),
+            &format!(
+                "{{\"file_format_version\":\"1.0.1\",\"ICD\":{{\"library_path\":\"{library_path}\"}}}}"
+            ),
         );
     }
 
@@ -417,7 +444,13 @@ mod tests {
         let icd = root.join("icd.d");
         let egl = root.join("egl_vendor.d");
         make_card(&drm, "card0", "0x10de", None, 0);
-        make_card(&drm, "card1", "0x1002", Some((536_870_912, 16_391_151_616)), 1);
+        make_card(
+            &drm,
+            "card1",
+            "0x1002",
+            Some((536_870_912, 16_391_151_616)),
+            1,
+        );
         make_icd(&icd, "radeon_icd.json", "libvulkan_radeon.so");
         make_icd(&icd, "nvidia_icd.json", "libGLX_nvidia.so.0");
         make_icd(&egl, "50_mesa.json", "libEGL_mesa.so.0");
@@ -434,8 +467,16 @@ mod tests {
                 .map(|(_, v)| v.clone())
         };
         assert!(get("VK_DRIVER_FILES").unwrap().ends_with("radeon_icd.json"));
-        assert!(get("VK_ICD_FILENAMES").unwrap().ends_with("radeon_icd.json"));
-        assert!(get("__EGL_VENDOR_LIBRARY_FILENAMES").unwrap().ends_with("50_mesa.json"));
+        assert!(
+            get("VK_ICD_FILENAMES")
+                .unwrap()
+                .ends_with("radeon_icd.json")
+        );
+        assert!(
+            get("__EGL_VENDOR_LIBRARY_FILENAMES")
+                .unwrap()
+                .ends_with("50_mesa.json")
+        );
         assert_eq!(get("__GLX_VENDOR_LIBRARY_NAME").as_deref(), Some("mesa"));
     }
 
@@ -446,7 +487,13 @@ mod tests {
         let icd = root.join("icd.d");
         let egl = root.join("egl_vendor.d");
         make_card(&drm, "card0", "0x10de", None, 0);
-        make_card(&drm, "card1", "0x1002", Some((536_870_912, 16_391_151_616)), 1);
+        make_card(
+            &drm,
+            "card1",
+            "0x1002",
+            Some((536_870_912, 16_391_151_616)),
+            1,
+        );
         make_icd(&icd, "nvidia_icd.json", "libGLX_nvidia.so.0");
 
         let selection = plan_selection(&drm, &icd, &egl, None);
@@ -462,7 +509,13 @@ mod tests {
         let drm = root.join("drm");
         let icd = root.join("icd.d");
         let egl = root.join("egl_vendor.d");
-        make_card(&drm, "card0", "0x1002", Some((536_870_912, 16_391_151_616)), 1);
+        make_card(
+            &drm,
+            "card0",
+            "0x1002",
+            Some((536_870_912, 16_391_151_616)),
+            1,
+        );
         make_icd(&icd, "radeon_icd.json", "libvulkan_radeon.so");
 
         let selection = plan_selection(&drm, &icd, &egl, None);
@@ -477,10 +530,4 @@ mod tests {
         assert!(!selection_disabled(None, None));
         assert!(!selection_disabled(Some("amd"), None));
     }
-}
-
-pub struct LinuxGpuSelector;
-
-impl flick_platform::GpuSelector for LinuxGpuSelector {
-    fn apply_gpu_selection(&self) -> flick_platform::GpuSelection { apply_gpu_selection() }
 }

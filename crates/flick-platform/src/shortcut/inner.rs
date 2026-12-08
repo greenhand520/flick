@@ -1,11 +1,11 @@
 //! 适配器内部状态、代次判定与测试事件投影。
 
+use super::ShortcutBinding;
+use super::ShortcutError;
 #[cfg(test)]
 use super::client::ShortcutEvent;
 use super::client::ShortcutSessionId;
-use super::ShortcutBinding;
-use super::ShortcutError;
-use super::state::{PortalDiagnosticError, ShortcutSnapshot, RecoveryBackoff, ShortcutState};
+use super::state::{PortalDiagnosticError, RecoveryBackoff, ShortcutSnapshot, ShortcutState};
 #[cfg(test)]
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -104,4 +104,3 @@ pub(super) fn shutdown_error() -> ShortcutError {
         reason: "Portal shortcut adapter is shutting down".into(),
     }
 }
-

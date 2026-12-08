@@ -76,6 +76,10 @@ impl Default for RecoveryBackoff {
     }
 }
 
+/// 旧名兼容别名。
+#[deprecated(note = "use ShortcutSnapshot instead")]
+pub type PortalSnapshot = ShortcutSnapshot;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,7 +105,3 @@ mod tests {
         );
     }
 }
-
-/// 旧名兼容别名。
-#[deprecated(note = "use ShortcutSnapshot instead")]
-pub type PortalSnapshot = ShortcutSnapshot;

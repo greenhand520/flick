@@ -3,10 +3,6 @@
 //! main.rs 共享的类型和函数，用于图形和无头两种模式。
 
 use crate::lifecycle::{DaemonLifecycle, ShutdownReason};
-use flick_adapters_linux::diagnostics::probe_session;
-use flick_platform::shortcut::{IntentSink, ShortcutService};
-use flick_platform::shortcut::ShortcutError;
-use flick_platform::shortcut::{ShortcutSnapshot, ShortcutState};
 use flick_application::coordinator::ApplicationCoordinator;
 use flick_application::hotkeys::HotkeyService;
 use flick_application::invocation::InvocationService;
@@ -16,12 +12,15 @@ use flick_domain::*;
 use flick_ipc::message::*;
 use flick_ipc::server::IpcServer;
 use flick_ipc::unix::{TransportError, UnixSocketServer};
+use flick_platform::shortcut::ShortcutError;
+use flick_platform::shortcut::{IntentSink, ShortcutService};
+use flick_platform::shortcut::{ShortcutSnapshot, ShortcutState};
 use flick_runtime::ActionRuntime;
-use flick_settings::core_schema::core_schema_with_themes;
+use flick_settings::SettingsService;
 #[cfg(test)]
 use flick_settings::core_schema::core_schema;
+use flick_settings::core_schema::core_schema_with_themes;
 use flick_settings::theme::ThemeLibrary;
-use flick_settings::SettingsService;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -259,10 +258,7 @@ pub struct NotifyingSink {
 
 impl NotifyingSink {
     /// 构造。
-    pub fn new(
-        inner: Arc<dyn HostEventSink>,
-        notifier: Arc<dyn flick_platform::Notifier>,
-    ) -> Self {
+    pub fn new(inner: Arc<dyn HostEventSink>, notifier: Arc<dyn flick_platform::Notifier>) -> Self {
         Self { inner, notifier }
     }
 }
@@ -391,6 +387,7 @@ pub struct DaemonIpcDispatcher {
     pub hotkey_store: Option<Arc<HotkeyStore>>,
     /// 通知能力。
     pub notifier: Arc<dyn flick_platform::Notifier>,
+    pub session: Arc<dyn flick_platform::SessionDiagnosticsProvider>,
     pub socket_path: PathBuf,
     pub lifecycle: DaemonLifecycle,
 }
@@ -403,9 +400,7 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                 self.coordinator.toggle_search_panel();
                 IpcResult::Ok(serde_json::json!({ "toggled": true }))
             }
-            IpcCommand::Invoke { target, data_only } => {
-                self.invoke_cli(target, data_only).await
-            }
+            IpcCommand::Invoke { target, data_only } => self.invoke_cli(target, data_only).await,
             IpcCommand::Trigger {
                 action_id,
                 text,
@@ -451,7 +446,7 @@ impl flick_ipc::server::IpcDispatcher for DaemonIpcDispatcher {
                     None => serde_json::json!({ "root": "", "size_bytes": 0 }),
                 };
                 IpcResult::Ok(serde_json::json!({
-                    "session": probe_session(),
+                    "session": self.session.probe_session(),
                     "portal": portal,
                     "ipc": { "socket": self.socket_path.display().to_string() },
                     "plugins": plugins,
@@ -1243,6 +1238,7 @@ pub fn create_ipc_dispatcher(
     hotkeys: Option<Arc<HotkeyService>>,
     hotkey_store: Option<Arc<HotkeyStore>>,
     notifier: Arc<dyn flick_platform::Notifier>,
+    session: Arc<dyn flick_platform::SessionDiagnosticsProvider>,
     socket_path: PathBuf,
     lifecycle: DaemonLifecycle,
 ) -> Arc<DaemonIpcDispatcher> {
@@ -1259,6 +1255,7 @@ pub fn create_ipc_dispatcher(
         hotkeys,
         hotkey_store,
         notifier,
+        session,
         socket_path,
         lifecycle,
     })
@@ -1432,6 +1429,7 @@ pub async fn run_headless(
         None,
         None,
         notifier,
+        Arc::new(flick_platform::NoopSessionProbe),
         socket_path.clone(),
         lifecycle.clone(),
     );
@@ -1724,9 +1722,7 @@ pub(crate) async fn apply_toggle_shortcut(
         Ok(bound) => {
             let actual = bound
                 .iter()
-                .find(|binding| {
-                    binding.id == flick_platform::shortcut::toggle_search_shortcut_id()
-                })
+                .find(|binding| binding.id == flick_platform::shortcut::toggle_search_shortcut_id())
                 .map(|binding| {
                     binding
                         .actual_trigger
@@ -2315,8 +2311,8 @@ mod init_settings_tests {
 
     #[test]
     fn adapter_snapshot_cache_tracks_revision_and_schema_generation() {
-        use settings::SettingValue;
         use flick_plugin::SettingsProvider;
+        use settings::SettingValue;
         let temp = tempfile::tempdir().unwrap();
         let service = adapter_service(&temp);
         service
@@ -2330,9 +2326,7 @@ mod init_settings_tests {
         assert_eq!(adapter.snapshot("flick.demo"), first);
 
         let key = SettingKey::new(SettingNamespace::Plugin("flick.demo".into()), "enabled");
-        service
-            .set(&key, SettingValue::Bool(false))
-            .unwrap();
+        service.set(&key, SettingValue::Bool(false)).unwrap();
         let updated = adapter.snapshot("flick.demo");
         assert_eq!(updated.bool("enabled"), Some(false));
         assert!(updated.revision > first.revision);
@@ -2353,9 +2347,7 @@ mod init_settings_tests {
             secret: false,
             unit: None,
         });
-        service
-            .register_schema(schema, "1.0.1", "1.0.1")
-            .unwrap();
+        service.register_schema(schema, "1.0.1", "1.0.1").unwrap();
         let regenerated = adapter.snapshot("flick.demo");
         assert_eq!(regenerated.i64("extra"), Some(3));
         assert_eq!(regenerated.bool("enabled"), Some(false));
@@ -2584,7 +2576,10 @@ mod ipc_mapping_tests {
 
         let anonymous = surface_not_found_message(None, "missing");
         assert!(anonymous.contains("missing"), "{anonymous}");
-        assert!(!anonymous.contains('/'), "无归属插件时不该出现斜杠: {anonymous}");
+        assert!(
+            !anonymous.contains('/'),
+            "无归属插件时不该出现斜杠: {anonymous}"
+        );
     }
 
     /// 目标不存在映射为 `action_not_found`。

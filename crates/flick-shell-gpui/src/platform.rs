@@ -12,9 +12,9 @@ pub fn platform() -> Arc<Platform> {
         use flick_adapters_linux::{LinuxHostInfo, LinuxScreen};
 
         Arc::new(Platform {
-            shortcuts: Arc::new(flick_platform::shortcut::ShortcutAdapter::new(
-                Arc::new(NoopIntentSink),
-            )),
+            shortcuts: Arc::new(flick_platform::shortcut::ShortcutAdapter::new(Arc::new(
+                NoopIntentSink,
+            ))),
             screen: Arc::new(LinuxScreen),
             tray: Arc::new(NoopTray),
             notifier: Arc::new(NoopNotifier),
@@ -51,7 +51,9 @@ impl flick_platform::TrayService for NoopTray {
 struct NoopNotifier;
 
 impl flick_platform::Notifier for NoopNotifier {
-    fn notify(&self, _body: &str) -> bool { false }
+    fn notify(&self, _body: &str) -> bool {
+        false
+    }
 }
 
 struct NoopSessionProbe;
@@ -67,7 +69,9 @@ impl flick_platform::SessionDiagnosticsProvider for NoopSessionProbe {
         }
     }
 
-    fn is_wayland_session(&self) -> bool { false }
+    fn is_wayland_session(&self) -> bool {
+        false
+    }
 }
 
 struct NoopGpuSelector;
@@ -89,10 +93,22 @@ impl flick_platform::GpuSelector for NoopGpuSelector {
 pub struct NoopScreenGeometry;
 
 impl ScreenGeometry for NoopScreenGeometry {
-    fn monitors(&self) -> Vec<flick_platform::MonitorRect> { Vec::new() }
-    fn primary_monitor(&self) -> Option<flick_platform::MonitorRect> { None }
-    fn pointer_monitor(&self) -> Option<flick_platform::MonitorRect> { None }
-    fn monitor_at(&self, _x: f64, _y: f64) -> Option<flick_platform::MonitorRect> { None }
-    fn monitor_with_origin(&self, _x: f64, _y: f64) -> Option<flick_platform::MonitorRect> { None }
-    fn cursor_position(&self) -> Option<(f64, f64)> { None }
+    fn monitors(&self) -> Vec<flick_platform::MonitorRect> {
+        Vec::new()
+    }
+    fn primary_monitor(&self) -> Option<flick_platform::MonitorRect> {
+        None
+    }
+    fn pointer_monitor(&self) -> Option<flick_platform::MonitorRect> {
+        None
+    }
+    fn monitor_at(&self, _x: f64, _y: f64) -> Option<flick_platform::MonitorRect> {
+        None
+    }
+    fn monitor_with_origin(&self, _x: f64, _y: f64) -> Option<flick_platform::MonitorRect> {
+        None
+    }
+    fn cursor_position(&self) -> Option<(f64, f64)> {
+        None
+    }
 }

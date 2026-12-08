@@ -31,7 +31,5 @@ pub mod shortcut_state {
 }
 #[deprecated(note = "use flick_platform::shortcut instead")]
 pub mod portal {
-    pub use flick_platform::shortcut::{
-        IntentSink, ShortcutAdapter as PortalShortcutAdapter,
-    };
+    pub use flick_platform::shortcut::{IntentSink, ShortcutAdapter as PortalShortcutAdapter};
 }

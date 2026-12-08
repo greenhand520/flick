@@ -74,5 +74,7 @@ fn detect_window_manager() -> Option<String> {
 pub struct LinuxHostInfo;
 
 impl flick_platform::HostInfoCollector for LinuxHostInfo {
-    fn collect_host_info(&self) -> flick_domain::HostInfo { collect_host_info() }
+    fn collect_host_info(&self) -> flick_domain::HostInfo {
+        collect_host_info()
+    }
 }

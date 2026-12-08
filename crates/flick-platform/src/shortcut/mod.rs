@@ -12,9 +12,9 @@ mod events;
 mod inner;
 mod recovery;
 mod session;
-mod unavailable;
 #[cfg(test)]
 mod tests;
+mod unavailable;
 
 pub use adapter::ShortcutAdapter;
 pub use intent::IntentSink;
@@ -166,7 +166,12 @@ pub fn accelerator_to_portal_trigger(accelerator: &str) -> Option<String> {
             canonical.push(name);
         }
     }
-    canonical.sort_by_key(|name| order.iter().position(|item| item == name).unwrap_or(order.len()));
+    canonical.sort_by_key(|name| {
+        order
+            .iter()
+            .position(|item| item == name)
+            .unwrap_or(order.len())
+    });
     let mut output: Vec<String> = canonical.into_iter().map(str::to_string).collect();
     output.push(portal_keysym_name(key)?);
     Some(output.join("+"))
@@ -223,7 +228,12 @@ pub fn portal_trigger_to_accelerator(trigger: &str) -> Option<String> {
             friendly.push(name);
         }
     }
-    friendly.sort_by_key(|name| order.iter().position(|item| item == name).unwrap_or(order.len()));
+    friendly.sort_by_key(|name| {
+        order
+            .iter()
+            .position(|item| item == name)
+            .unwrap_or(order.len())
+    });
     let mut result = friendly.join("+");
     if !result.is_empty() {
         result.push('+');
@@ -336,6 +346,9 @@ mod binding_tests {
     #[test]
     fn portal_trigger_round_trips_through_accelerator() {
         let portal = accelerator_to_portal_trigger("Ctrl+Alt+Space").unwrap();
-        assert_eq!(portal_trigger_to_accelerator(&portal).as_deref(), Some("Ctrl+Alt+Space"));
+        assert_eq!(
+            portal_trigger_to_accelerator(&portal).as_deref(),
+            Some("Ctrl+Alt+Space")
+        );
     }
 }

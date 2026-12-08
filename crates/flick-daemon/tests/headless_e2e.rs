@@ -94,7 +94,9 @@ impl IpcDispatcher for TestDispatcher {
                 self.coordinator.handle_intent(UiIntent::HideSearchPanel);
                 IpcResult::Ok(serde_json::json!({"hide": true}))
             }
-            IpcCommand::Trigger { action_id, text, .. } => {
+            IpcCommand::Trigger {
+                action_id, text, ..
+            } => {
                 let action_id = match ActionId::new(&action_id) {
                     Ok(id) => id,
                     Err(e) => {
@@ -143,9 +145,9 @@ impl IpcDispatcher for TestDispatcher {
                     ActionOutcome::File(file) => IpcResult::Ok(
                         serde_json::to_value(&file).unwrap_or(serde_json::Value::Null),
                     ),
-                    ActionOutcome::OpenSurface { surface_id, .. } => IpcResult::Ok(
-                        serde_json::json!({ "surface_id": surface_id }),
-                    ),
+                    ActionOutcome::OpenSurface { surface_id, .. } => {
+                        IpcResult::Ok(serde_json::json!({ "surface_id": surface_id }))
+                    }
                     ActionOutcome::NeedsInput { placeholder, .. } => IpcResult::Error {
                         code: IpcErrorCode::NeedsInput,
                         message: format!("缺少输入：{placeholder}"),
@@ -351,7 +353,11 @@ async fn e2e_doctor_returns_session_info() {
 async fn e2e_real_headless_daemon_stops_and_removes_socket_after_shutdown() {
     let tmpdir = TempDir::new().unwrap();
     let socket_path = tmpdir.path().join("daemon.sock");
-    let daemon = tokio::spawn(bootstrap::run_headless(socket_path.clone(), Arc::new(flick_platform::NoopHostInfoCollector), Arc::new(flick_platform::NoopNotifier)));
+    let daemon = tokio::spawn(bootstrap::run_headless(
+        socket_path.clone(),
+        Arc::new(flick_platform::NoopHostInfoCollector),
+        Arc::new(flick_platform::NoopNotifier),
+    ));
 
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {

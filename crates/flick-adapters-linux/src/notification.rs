@@ -52,5 +52,7 @@ fn send(summary: &str, body: &str) -> zbus::Result<()> {
 pub struct LinuxNotifier;
 
 impl flick_platform::Notifier for LinuxNotifier {
-    fn notify(&self, body: &str) -> bool { notify(body) }
+    fn notify(&self, body: &str) -> bool {
+        notify(body)
+    }
 }

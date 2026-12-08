@@ -36,13 +36,34 @@ pub struct MenuItemSpec {
 /// 从原 `tray.rs:47-79` 迁移。
 pub fn menu_spec() -> Vec<MenuItemSpec> {
     vec![
-        MenuItemSpec { id: Some("show"), label: "显示".to_string() },
-        MenuItemSpec { id: None, label: String::new() },
-        MenuItemSpec { id: Some("home"), label: "主页".to_string() },
-        MenuItemSpec { id: Some("settings"), label: "设置".to_string() },
-        MenuItemSpec { id: Some("about"), label: format!("关于（v{TRAY_VERSION}）") },
-        MenuItemSpec { id: None, label: String::new() },
-        MenuItemSpec { id: Some("quit"), label: "退出".to_string() },
+        MenuItemSpec {
+            id: Some("show"),
+            label: "显示".to_string(),
+        },
+        MenuItemSpec {
+            id: None,
+            label: String::new(),
+        },
+        MenuItemSpec {
+            id: Some("home"),
+            label: "主页".to_string(),
+        },
+        MenuItemSpec {
+            id: Some("settings"),
+            label: "设置".to_string(),
+        },
+        MenuItemSpec {
+            id: Some("about"),
+            label: format!("关于（v{TRAY_VERSION}）"),
+        },
+        MenuItemSpec {
+            id: None,
+            label: String::new(),
+        },
+        MenuItemSpec {
+            id: Some("quit"),
+            label: "退出".to_string(),
+        },
     ]
 }
 
@@ -65,7 +86,7 @@ pub fn argb_from_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
         return Vec::new();
     }
     let mut out = Vec::with_capacity(expected);
-    for pixel in rgba.chunks_exact(4) {
+    for pixel in rgba.as_chunks::<4>().0 {
         // [r, g, b, a] -> [a, r, g, b]，即 ARGB32 network byte order。
         out.push(pixel[3]);
         out.push(pixel[0]);

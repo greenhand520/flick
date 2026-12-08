@@ -10,5 +10,7 @@ pub trait Notifier: Send + Sync {
 pub struct NoopNotifier;
 
 impl Notifier for NoopNotifier {
-    fn notify(&self, _body: &str) -> bool { false }
+    fn notify(&self, _body: &str) -> bool {
+        false
+    }
 }

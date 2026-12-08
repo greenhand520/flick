@@ -1,11 +1,8 @@
 //! ListShortcuts / BindShortcuts 结果映射与错误分类。
 
+use ashpd::desktop::{ResponseError, global_shortcuts::Shortcut};
 use flick_platform::shortcut::{
     ShortcutBinding, ShortcutError, portal_trigger_to_accelerator, toggle_search_shortcut_id,
-};
-use ashpd::desktop::{
-    ResponseError,
-    global_shortcuts::Shortcut,
 };
 use tracing::debug;
 
@@ -16,11 +13,12 @@ pub(super) fn shortcut_bindings(shortcuts: &[Shortcut]) -> Vec<ShortcutBinding> 
             id: shortcut.id().to_owned(),
             description: shortcut.description().to_owned(),
             preferred_trigger: String::new(),
-            actual_trigger: portal_trigger_to_accelerator(shortcut.trigger_description())
-                .or_else(|| {
+            actual_trigger: portal_trigger_to_accelerator(shortcut.trigger_description()).or_else(
+                || {
                     let description = shortcut.trigger_description();
                     (!description.is_empty()).then(|| description.to_owned())
-                }),
+                },
+            ),
         })
         .collect()
 }

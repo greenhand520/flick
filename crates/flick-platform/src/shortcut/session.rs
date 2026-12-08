@@ -2,8 +2,8 @@
 
 use super::adapter::ShortcutAdapter;
 use super::inner::{abort_and_join, shutdown_error};
-use super::{ShortcutError, toggle_search_shortcut_id};
 use super::state::{PortalDiagnosticError, ShortcutSnapshot, ShortcutState};
+use super::{ShortcutError, toggle_search_shortcut_id};
 
 impl ShortcutAdapter {
     pub(super) async fn ensure_running(&self) -> Result<(), ShortcutError> {

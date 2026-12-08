@@ -19,7 +19,9 @@ pub const ICON_SIZE: u32 = 32;
 /// 应用版本号（取自 Cargo 包版本，用于「关于」菜单项展示）。
 pub const TRAY_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub use flick_platform::tray::{argb_from_rgba, map_menu_click, menu_spec, MenuItemSpec, TrayEvent};
+pub use flick_platform::tray::{
+    MenuItemSpec, TrayEvent, argb_from_rgba, map_menu_click, menu_spec,
+};
 
 /// 渲染托盘图标（32px，ARGB32），结果进程内缓存。
 pub fn render_tray_icon() -> Icon {
@@ -157,13 +159,26 @@ pub fn spawn_tray(events: UnboundedSender<TrayEvent>) -> Result<(), TrayError> {
                 let _keep_alive = handle;
                 std::future::pending::<()>().await;
             }
-            Err(error) => tracing::warn!(%error, "failed to start system tray; continuing without tray"),
+            Err(error) => {
+                tracing::warn!(%error, "failed to start system tray; continuing without tray")
+            }
         }
     });
     Ok(())
 }
 
-pub use flick_platform::tray::{tray_enabled, TrayError};
+pub use flick_platform::tray::{TrayError, tray_enabled};
+
+pub struct LinuxTray;
+
+impl flick_platform::TrayService for LinuxTray {
+    fn spawn(
+        &self,
+        events: tokio::sync::mpsc::UnboundedSender<flick_platform::TrayEvent>,
+    ) -> Result<(), flick_platform::TrayError> {
+        spawn_tray(events)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -326,13 +341,5 @@ mod tests {
             .expect("the About item must exist");
         assert_eq!(about.label, format!("关于（v{TRAY_VERSION}）"));
         assert!(about.label.contains(env!("CARGO_PKG_VERSION")));
-    }
-}
-
-pub struct LinuxTray;
-
-impl flick_platform::TrayService for LinuxTray {
-    fn spawn(&self, events: tokio::sync::mpsc::UnboundedSender<flick_platform::TrayEvent>) -> Result<(), flick_platform::TrayError> {
-        spawn_tray(events)
     }
 }

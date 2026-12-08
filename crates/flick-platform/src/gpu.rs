@@ -1,7 +1,11 @@
 //! GPU 选择结果的跨平台契约。
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GpuVendor { Amd, Nvidia, Intel }
+pub enum GpuVendor {
+    Amd,
+    Nvidia,
+    Intel,
+}
 
 impl GpuVendor {
     pub fn name(self) -> &'static str {
@@ -14,7 +18,12 @@ impl GpuVendor {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SelectionSource { Integrated, Display, Override, Fallback }
+pub enum SelectionSource {
+    Integrated,
+    Display,
+    Override,
+    Fallback,
+}
 
 #[derive(Debug, Clone)]
 pub struct GpuSelection {

@@ -1,22 +1,18 @@
 //! `AshpdPortalClient` 内部会话状态与关闭辅助。
 
 use ashpd::desktop::{Session, global_shortcuts::GlobalShortcuts};
-use std::sync::{
-    Arc,
-    atomic::AtomicBool,
-};
-use tokio::{
-    sync::mpsc,
-    task::JoinHandle,
-};
+use std::sync::{Arc, atomic::AtomicBool};
+use tokio::{sync::mpsc, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
 use flick_platform::shortcut::client::ShortcutSessionId;
 
-pub(super) type ActivatedStream =
-    std::pin::Pin<Box<dyn futures_util::Stream<Item = ashpd::desktop::global_shortcuts::Activated> + Send>>;
-pub(super) type ClosedStream = std::pin::Pin<Box<dyn futures_util::Stream<Item = zbus::Message> + Send>>;
+pub(super) type ActivatedStream = std::pin::Pin<
+    Box<dyn futures_util::Stream<Item = ashpd::desktop::global_shortcuts::Activated> + Send>,
+>;
+pub(super) type ClosedStream =
+    std::pin::Pin<Box<dyn futures_util::Stream<Item = zbus::Message> + Send>>;
 
 pub(super) struct AshpdPortalState {
     /// 已在远端创建但仍在准备其监听器流和 ListShortcuts 响应的会话。

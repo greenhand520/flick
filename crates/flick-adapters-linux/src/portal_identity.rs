@@ -17,9 +17,9 @@ use std::{
     str::FromStr,
 };
 
-use flick_platform::shortcut::ShortcutError;
 use ashpd::AppID;
 use flick_domain::APP_ID;
+use flick_platform::shortcut::ShortcutError;
 
 /// 返回固定的 app id（直接使用 [`flick_domain::APP_ID`]，不读取环境变量）。
 ///
@@ -60,7 +60,10 @@ pub fn ensure_icons(app_id: &str) -> io::Result<Vec<PathBuf>> {
 /// 又只在 `hicolor/` 目录本身被修改时才被认为过期。我们的写入发生在
 /// `<N>x<N>/apps/` 子目录里，所以必须显式作废。
 fn invalidate_icon_cache(data_home: &Path) -> io::Result<()> {
-    let cache = data_home.join("icons").join("hicolor").join("icon-theme.cache");
+    let cache = data_home
+        .join("icons")
+        .join("hicolor")
+        .join("icon-theme.cache");
     match fs::remove_file(&cache) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -71,7 +74,11 @@ fn invalidate_icon_cache(data_home: &Path) -> io::Result<()> {
 fn ensure_icons_into(data_home: &Path, app_id: &str) -> io::Result<Vec<PathBuf>> {
     let options = resvg::usvg::Options::default();
     let tree = resvg::usvg::Tree::from_str(flick_platform::assets::FLICK_ICON_SVG, &options)
-        .map_err(|error| io::Error::other(format!("Failed to parse the built-in Flick icon SVG: {error}")))?;
+        .map_err(|error| {
+            io::Error::other(format!(
+                "Failed to parse the built-in Flick icon SVG: {error}"
+            ))
+        })?;
     let source = tree.size();
     if source.width() <= 0.0 || source.height() <= 0.0 {
         return Err(io::Error::other("Built-in Flick icon size invalid"));
@@ -84,8 +91,9 @@ fn ensure_icons_into(data_home: &Path, app_id: &str) -> io::Result<Vec<PathBuf>>
         let dir = hicolor.join(format!("{size}x{size}")).join("apps");
         fs::create_dir_all(&dir)?;
 
-        let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size)
-            .ok_or_else(|| io::Error::other(format!("Failed to create {size}x{size} icon bitmap")))?;
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size).ok_or_else(|| {
+            io::Error::other(format!("Failed to create {size}x{size} icon bitmap"))
+        })?;
         let scale_x = size as f32 / source.width();
         let scale_y = size as f32 / source.height();
         resvg::render(
@@ -95,9 +103,9 @@ fn ensure_icons_into(data_home: &Path, app_id: &str) -> io::Result<Vec<PathBuf>>
         );
 
         let path = dir.join(format!("{app_id}.png"));
-        pixmap
-            .save_png(&path)
-            .map_err(|error| io::Error::other(format!("Writing {} failed: {error}", path.display())))?;
+        pixmap.save_png(&path).map_err(|error| {
+            io::Error::other(format!("Writing {} failed: {error}", path.display()))
+        })?;
         written.push(path);
     }
     invalidate_icon_cache(data_home)?;
@@ -134,8 +142,13 @@ fn prepare_identity_files() -> Result<String, ShortcutError> {
     let app_id_str = resolve_app_id();
 
     match ensure_icons(&app_id_str) {
-        Ok(paths) => tracing::info!(count = paths.len(), "The Flick icon has been installed in the hicolor theme."),
-        Err(error) => tracing::warn!(%error, "Failed to install the Flick icon; the system default icon will be used instead."),
+        Ok(paths) => tracing::info!(
+            count = paths.len(),
+            "The Flick icon has been installed in the hicolor theme."
+        ),
+        Err(error) => {
+            tracing::warn!(%error, "Failed to install the Flick icon; the system default icon will be used instead.")
+        }
     }
 
     if let Err(error) = ensure_desktop_entry(&app_id_str) {
@@ -235,7 +248,8 @@ mod tests {
         let base = env::temp_dir().join(format!("flick-icon-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
 
-        let paths = ensure_icons_into(&base, "io.github.flick").expect("Icon generation should succeed.");
+        let paths =
+            ensure_icons_into(&base, "io.github.flick").expect("Icon generation should succeed.");
         assert_eq!(paths.len(), ICON_SIZES.len());
 
         const PNG_SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
@@ -251,7 +265,12 @@ mod tests {
             );
             let bytes = fs::read(path).expect("Read PNG");
             assert!(bytes.len() > 8);
-            assert_eq!(&bytes[..8], &PNG_SIG, "{} is not invalid PNG", path.display());
+            assert_eq!(
+                &bytes[..8],
+                &PNG_SIG,
+                "{} is not invalid PNG",
+                path.display()
+            );
 
             // 背景必须透明：四角 alpha=0，中心不透明。
             let png = resvg::tiny_skia::Pixmap::load_png(path).expect("Decode PNG");
@@ -280,10 +299,14 @@ mod tests {
         fs::write(&cache, b"stale").expect("Write stale cache");
 
         ensure_icons_into(&base, "io.github.flick").expect("Icon generation should succeed.");
-        assert!(!cache.exists(), "旧的 icon-theme.cache 必须被删除，否则 GTK 看不到新图标");
+        assert!(
+            !cache.exists(),
+            "旧的 icon-theme.cache 必须被删除，否则 GTK 看不到新图标"
+        );
 
         // 缓存不存在时重复调用不应报错。
-        ensure_icons_into(&base, "io.github.flick").expect("Second run should tolerate a missing cache");
+        ensure_icons_into(&base, "io.github.flick")
+            .expect("Second run should tolerate a missing cache");
         let _ = fs::remove_dir_all(&base);
     }
 

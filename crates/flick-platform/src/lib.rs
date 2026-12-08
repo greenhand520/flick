@@ -14,14 +14,17 @@ pub mod screen;
 pub mod shortcut;
 pub mod tray;
 
-pub use diagnostics::{SessionDiagnostics, SessionDiagnosticsProvider, SessionType, Presence, ValueOrMissing};
+pub use diagnostics::{
+    NoopSessionProbe, Presence, SessionDiagnostics, SessionDiagnosticsProvider, SessionType,
+    ValueOrMissing,
+};
 pub use gpu::{GpuSelection, GpuSelector, GpuVendor, SelectionSource};
 pub use host::{HostInfoCollector, NoopHostInfoCollector};
 pub use notification::{NoopNotifier, Notifier};
 pub use screen::{MonitorRect, NoopScreenGeometry, ScreenGeometry};
 pub use tray::{
-    MenuItemSpec, TrayError, TrayEvent, TrayService,
-    argb_from_rgba, map_menu_click, menu_spec, tray_enabled,
+    MenuItemSpec, TrayError, TrayEvent, TrayService, argb_from_rgba, map_menu_click, menu_spec,
+    tray_enabled,
 };
 
 /// 消费方注入的能力集合。

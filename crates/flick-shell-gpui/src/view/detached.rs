@@ -8,24 +8,22 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use flick_domain::{
-    SurfacePosition, SurfaceSessionId, UiToHost, WindowControlStyle,
-};
+use flick_domain::{SurfacePosition, SurfaceSessionId, UiToHost, WindowControlStyle};
+use flick_ui::col;
 use flick_ui::native::{
     NativeSurface, NativeSurfaceHost, NativeSurfaceInit, NativeSurfaceRegistry,
 };
-use flick_ui::col;
 use flick_ui::style::SurfaceStyle;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::label::Label;
 
-use gpui_kit::*;
-use tokio::sync::mpsc;
+use super::CloseDetached;
 use crate::panel::plugin_icon_bytes;
 use crate::theme;
 use crate::view::title_bar::{SearchSlot, TitleBar, TitleBarActions, TitleIcon};
-use super::CloseDetached;
 use crate::window_controls;
+use gpui_kit::*;
+use tokio::sync::mpsc;
 
 /// 独立窗口可请求的最大边长。
 ///
@@ -197,7 +195,7 @@ pub struct DetachedSurfaceView {
 impl DetachedSurfaceView {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-            session_id: SurfaceSessionId,
+        session_id: SurfaceSessionId,
         needs_search: bool,
         search_placeholder: Option<String>,
         window_controls: WindowControlStyle,

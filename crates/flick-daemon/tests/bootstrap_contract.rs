@@ -7,18 +7,18 @@
 //! - Portal 不可用不会导致守护进程崩溃
 
 use async_trait::async_trait;
-use flick_platform::shortcut::{IntentSink, ShortcutAdapter};
-use flick_platform::shortcut::client::{
-    ShortcutClient, ShortcutEvent, ShortcutSession, ShortcutSessionId,
-};
-use flick_platform::shortcut::{
-    ShortcutBinding, ShortcutError, toggle_search_shortcut_description, toggle_search_shortcut_id,
-};
 use flick_application::coordinator::ApplicationCoordinator;
 use flick_application::ports::{HostEventSink, RuntimePort};
 use flick_domain::*;
 use flick_ipc::message::{IpcCommand, IpcErrorCode, IpcResult};
 use flick_ipc::server::IpcDispatcher;
+use flick_platform::shortcut::client::{
+    ShortcutClient, ShortcutEvent, ShortcutSession, ShortcutSessionId,
+};
+use flick_platform::shortcut::{IntentSink, ShortcutAdapter};
+use flick_platform::shortcut::{
+    ShortcutBinding, ShortcutError, toggle_search_shortcut_description, toggle_search_shortcut_id,
+};
 use flick_runtime::ActionRuntime;
 use std::sync::{
     Arc, Mutex,
@@ -200,6 +200,7 @@ async fn build_dispatcher_with_lifecycle(
             host_event_tx,
             hotkey_store: None,
             notifier: Arc::new(flick_platform::NoopNotifier),
+            session: Arc::new(flick_platform::NoopSessionProbe),
             socket_path: std::path::PathBuf::from("/tmp/flick-bootstrap-test.sock"),
             lifecycle,
         },
@@ -679,6 +680,7 @@ async fn hotkey_commands_manage_and_persist_bindings() {
         host_event_tx,
         hotkey_store: Some(Arc::clone(&store)),
         notifier: Arc::new(flick_platform::NoopNotifier),
+            session: Arc::new(flick_platform::NoopSessionProbe),
         socket_path: std::path::PathBuf::from("/tmp/flick-hotkeys-test.sock"),
         lifecycle: lifecycle::DaemonLifecycle::new(),
     };
@@ -694,7 +696,11 @@ async fn hotkey_commands_manage_and_persist_bindings() {
         .await;
     assert!(matches!(result, IpcResult::Ok(_)), "set failed: {result:?}");
     assert_eq!(hotkeys.bindings()[0].shortcut, "Ctrl+Alt+D");
-    assert_eq!(store.load().unwrap().len(), 1, "binding should be persisted");
+    assert_eq!(
+        store.load().unwrap().len(),
+        1,
+        "binding should be persisted"
+    );
 
     // 同一个快捷键绑到另一个目标必须被拒绝。
     let conflict = dispatcher
@@ -857,6 +863,7 @@ async fn busy_action_maps_to_busy_ipc_code() {
         host_event_tx,
         hotkey_store: None,
         notifier: Arc::new(flick_platform::NoopNotifier),
+            session: Arc::new(flick_platform::NoopSessionProbe),
         socket_path: std::path::PathBuf::from("/tmp/flick-busy-test.sock"),
         lifecycle: lifecycle::DaemonLifecycle::new(),
     };

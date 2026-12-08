@@ -34,15 +34,14 @@ static PLUGIN_DATA: std::sync::OnceLock<
 > = std::sync::OnceLock::new();
 
 /// 读取当前进程注入的插件数据存储（独立 demo 为 `None`）。
-pub(crate) fn plugin_data(
-) -> Option<std::sync::Arc<dyn flick_domain::plugin_data::PluginDataStore>> {
+pub(crate) fn plugin_data() -> Option<std::sync::Arc<dyn flick_domain::plugin_data::PluginDataStore>>
+{
     PLUGIN_DATA.get().cloned().flatten()
 }
 
 /// daemon 注入的显示器几何能力；独立 demo 使用 no-op 实现。
-static SCREEN: std::sync::OnceLock<
-    std::sync::Arc<dyn flick_platform::ScreenGeometry>,
-> = std::sync::OnceLock::new();
+static SCREEN: std::sync::OnceLock<std::sync::Arc<dyn flick_platform::ScreenGeometry>> =
+    std::sync::OnceLock::new();
 
 /// 读取当前进程注入的显示器几何能力。
 pub(crate) fn screen() -> std::sync::Arc<dyn flick_platform::ScreenGeometry> {
@@ -650,7 +649,8 @@ fn resolve_surface_display(
 
     let cursor = screen.cursor_position().map(|(x, y)| (x as f32, y as f32));
     let declared = geometry.and_then(SurfacePosition::monitor_origin);
-    let monitor = screen.pointer_monitor()
+    let monitor = screen
+        .pointer_monitor()
         .or_else(|| {
             declared.and_then(|(x, y)| screen.monitor_with_origin(f64::from(x), f64::from(y)))
         })

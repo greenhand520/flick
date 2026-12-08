@@ -22,9 +22,7 @@ impl UnavailableShortcutClient {
 
 #[async_trait::async_trait]
 impl ShortcutClient for UnavailableShortcutClient {
-    async fn open_session_and_list(
-        &self,
-    ) -> Result<super::client::ShortcutSession, ShortcutError> {
+    async fn open_session_and_list(&self) -> Result<super::client::ShortcutSession, ShortcutError> {
         Err(ShortcutError::Unavailable {
             reason: "No Portal client is configured; ashpd integration is pending".into(),
         })

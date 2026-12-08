@@ -107,12 +107,7 @@ async fn fake_host(
             } => {
                 let item_id = item_id.unwrap_or_default();
                 if let Some(outcome) = runtime
-                    .execution_event(
-                        parent_action_id,
-                        &item_id,
-                        event,
-                        ActionInput::none(),
-                    )
+                    .execution_event(parent_action_id, &item_id, event, ActionInput::none())
                     .await
                 {
                     let _ = host_tx.send(HostToUi::InvocationCompleted {

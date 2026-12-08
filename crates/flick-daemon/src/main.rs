@@ -124,10 +124,10 @@ fn run_graphical(
     // 后台线程会 move 走 `platform`；提前克隆本函数仍需使用的能力。
     let screen = Arc::clone(&platform.screen);
     use crate::lifecycle::{DaemonLifecycle, ShutdownReason};
-    use flick_platform::shortcut::ShortcutService;
     use flick_application::coordinator::ApplicationCoordinator;
     use flick_application::ports::RuntimePort;
     use flick_domain::*;
+    use flick_platform::shortcut::ShortcutService;
     use flick_runtime::ActionRuntime;
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::{
@@ -154,12 +154,9 @@ fn run_graphical(
                 None => match &settings {
                     Some(service) => crate::bootstrap::stored_toggle_shortcut(service)
                         .unwrap_or_else(|| {
-                            flick_platform::shortcut::toggle_search_preferred_trigger()
-                                .to_string()
+                            flick_platform::shortcut::toggle_search_preferred_trigger().to_string()
                         }),
-                    None => {
-                        flick_platform::shortcut::toggle_search_preferred_trigger().to_string()
-                    }
+                    None => flick_platform::shortcut::toggle_search_preferred_trigger().to_string(),
                 },
             };
             crate::bootstrap::apply_toggle_shortcut(
@@ -732,6 +729,7 @@ fn run_graphical(
                     Some(Arc::clone(&hotkeys)),
                     Some(Arc::clone(&hotkey_store)),
                     Arc::clone(&platform.notifier),
+                    Arc::clone(&platform.session),
                     socket_path.clone(),
                     lifecycle.clone(),
                 );
@@ -841,8 +839,8 @@ fn run_graphical(
 #[cfg(test)]
 mod tray_tests {
     use super::{TrayAction, tray_action};
-    use flick_platform::tray::TrayEvent;
     use flick_domain::HomeTab;
+    use flick_platform::tray::TrayEvent;
 
     #[test]
     fn activate_shows_panel() {

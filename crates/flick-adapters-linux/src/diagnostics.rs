@@ -1,6 +1,5 @@
 //! 会话环境诊断：探测 Wayland、Portal 和运行时条件。
 
-
 /// 无需打开桌面 Portal 会话即可收集的会话相关信息。
 ///
 /// Portal 状态属于 [`crate::portal::PortalShortcutAdapter`]（旧路径，见 `flick_platform::shortcut::ShortcutAdapter`），并由守护进程的
@@ -54,6 +53,10 @@ fn env_value_or_missing(var: &str) -> ValueOrMissing {
 pub struct LinuxSessionProbe;
 
 impl flick_platform::SessionDiagnosticsProvider for LinuxSessionProbe {
-    fn probe_session(&self) -> flick_platform::SessionDiagnostics { probe_session() }
-    fn is_wayland_session(&self) -> bool { is_wayland_session() }
+    fn probe_session(&self) -> flick_platform::SessionDiagnostics {
+        probe_session()
+    }
+    fn is_wayland_session(&self) -> bool {
+        is_wayland_session()
+    }
 }

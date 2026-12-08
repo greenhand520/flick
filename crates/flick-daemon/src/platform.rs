@@ -1,8 +1,8 @@
 //! 平台实现组装点；新增操作系统只需在此添加 cfg 分支。
 
-use std::sync::Arc;
-use flick_platform::shortcut::IntentSink;
 use flick_platform::Platform;
+use flick_platform::shortcut::IntentSink;
+use std::sync::Arc;
 
 /// 延迟绑定真实 IntentSink：组装点在 main 创建，而真实 sink 只有在
 /// background runtime 里拿到 `intent_tx` 和 `hotkeys` 后才能构造。
@@ -12,7 +12,9 @@ pub struct DeferredIntentSink {
 
 impl DeferredIntentSink {
     pub fn new() -> Self {
-        Self { inner: std::sync::OnceLock::new() }
+        Self {
+            inner: std::sync::OnceLock::new(),
+        }
     }
 
     pub fn set(&self, sink: Arc<dyn IntentSink>) {
@@ -39,8 +41,8 @@ pub fn platform(intents: Arc<dyn IntentSink>) -> Arc<Platform> {
     #[cfg(target_os = "linux")]
     {
         use flick_adapters_linux::{
-            AshpdPortalClient, LinuxGpuSelector, LinuxHostInfo, LinuxNotifier,
-            LinuxScreen, LinuxSessionProbe, LinuxTray,
+            AshpdPortalClient, LinuxGpuSelector, LinuxHostInfo, LinuxNotifier, LinuxScreen,
+            LinuxSessionProbe, LinuxTray,
         };
         use flick_platform::shortcut::ShortcutAdapter;
 

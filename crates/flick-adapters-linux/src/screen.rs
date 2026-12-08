@@ -292,6 +292,31 @@ fn logical_size(width: f64, height: f64, scale: f64, transform: u32) -> (f64, f6
     }
 }
 
+/// Linux 显示器几何能力。
+#[derive(Debug, Default, Clone, Copy)]
+pub struct LinuxScreen;
+
+impl flick_platform::ScreenGeometry for LinuxScreen {
+    fn monitors(&self) -> Vec<flick_platform::MonitorRect> {
+        monitors()
+    }
+    fn primary_monitor(&self) -> Option<flick_platform::MonitorRect> {
+        primary_monitor()
+    }
+    fn pointer_monitor(&self) -> Option<flick_platform::MonitorRect> {
+        pointer_monitor()
+    }
+    fn monitor_at(&self, x: f64, y: f64) -> Option<flick_platform::MonitorRect> {
+        monitor_at(x, y)
+    }
+    fn monitor_with_origin(&self, x: f64, y: f64) -> Option<flick_platform::MonitorRect> {
+        monitor_with_origin(x, y)
+    }
+    fn cursor_position(&self) -> Option<(f64, f64)> {
+        cursor_position()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,17 +372,4 @@ mod tests {
         let (w, h) = logical_size(2880.0, 1800.0, 2.0, 2);
         assert!((w - 900.0).abs() < 0.001 && (h - 1440.0).abs() < 0.001);
     }
-}
-
-/// Linux 显示器几何能力。
-#[derive(Debug, Default, Clone, Copy)]
-pub struct LinuxScreen;
-
-impl flick_platform::ScreenGeometry for LinuxScreen {
-    fn monitors(&self) -> Vec<flick_platform::MonitorRect> { monitors() }
-    fn primary_monitor(&self) -> Option<flick_platform::MonitorRect> { primary_monitor() }
-    fn pointer_monitor(&self) -> Option<flick_platform::MonitorRect> { pointer_monitor() }
-    fn monitor_at(&self, x: f64, y: f64) -> Option<flick_platform::MonitorRect> { monitor_at(x, y) }
-    fn monitor_with_origin(&self, x: f64, y: f64) -> Option<flick_platform::MonitorRect> { monitor_with_origin(x, y) }
-    fn cursor_position(&self) -> Option<(f64, f64)> { cursor_position() }
 }

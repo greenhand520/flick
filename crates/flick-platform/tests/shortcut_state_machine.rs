@@ -1,6 +1,7 @@
 //! 确定性的 Portal 快捷键生命周期测试。
 
 use async_trait::async_trait;
+use flick_domain::UiIntent;
 use flick_platform::shortcut::client::{
     ShortcutClient, ShortcutEvent, ShortcutSession, ShortcutSessionId,
 };
@@ -9,7 +10,6 @@ use flick_platform::shortcut::{
     IntentSink, ShortcutAdapter, ShortcutBinding, ShortcutError,
     toggle_search_shortcut_description, toggle_search_shortcut_id,
 };
-use flick_domain::UiIntent;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -567,11 +567,8 @@ async fn session_close_while_bind_is_in_flight_cannot_publish_bound() {
     adapter.initialize().await.unwrap();
 
     let binding_adapter = adapter.clone();
-    let binding = tokio::spawn(async move {
-        binding_adapter
-            .configure_search_shortcut("Alt+Space")
-            .await
-    });
+    let binding =
+        tokio::spawn(async move { binding_adapter.configure_search_shortcut("Alt+Space").await });
     fake.wait_for_bind_start().await;
 
     fake.emit(ShortcutEvent::SessionClosed {
@@ -654,10 +651,7 @@ async fn release_session_unbinds_and_stays_usable() {
     assert!(matches!(adapter.state().await, ShortcutState::Bound));
 
     adapter.release_session().await.unwrap();
-    assert!(matches!(
-        adapter.state().await,
-        ShortcutState::Unconfigured
-    ));
+    assert!(matches!(adapter.state().await, ShortcutState::Unconfigured));
     assert!(adapter.bindings().await.is_empty());
     // 释放是主动行为，不应被当成掉线触发恢复。
     yield_runtime().await;

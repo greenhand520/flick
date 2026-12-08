@@ -25,10 +25,22 @@ pub trait ScreenGeometry: Send + Sync {
 pub struct NoopScreenGeometry;
 
 impl ScreenGeometry for NoopScreenGeometry {
-    fn monitors(&self) -> Vec<MonitorRect> { Vec::new() }
-    fn primary_monitor(&self) -> Option<MonitorRect> { None }
-    fn pointer_monitor(&self) -> Option<MonitorRect> { None }
-    fn monitor_at(&self, _x: f64, _y: f64) -> Option<MonitorRect> { None }
-    fn monitor_with_origin(&self, _x: f64, _y: f64) -> Option<MonitorRect> { None }
-    fn cursor_position(&self) -> Option<(f64, f64)> { None }
+    fn monitors(&self) -> Vec<MonitorRect> {
+        Vec::new()
+    }
+    fn primary_monitor(&self) -> Option<MonitorRect> {
+        None
+    }
+    fn pointer_monitor(&self) -> Option<MonitorRect> {
+        None
+    }
+    fn monitor_at(&self, _x: f64, _y: f64) -> Option<MonitorRect> {
+        None
+    }
+    fn monitor_with_origin(&self, _x: f64, _y: f64) -> Option<MonitorRect> {
+        None
+    }
+    fn cursor_position(&self) -> Option<(f64, f64)> {
+        None
+    }
 }

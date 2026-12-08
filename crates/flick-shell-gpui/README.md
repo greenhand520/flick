@@ -14,7 +14,7 @@ Flick 的 GPUI 桌面外壳：用全屏透明 overlay 绘制一个可拖动的�
 ## 在 workspace 中的位置
 
 ```
-flick-daemon ──run_with_theme()──► flick-shell-gpui ──► flick-ui (gpui feature) ──► Surface 渲染/样式
+flick-daemon ──run_with_theme(screen)──► flick-shell-gpui ──► flick-ui (gpui feature) ──► Surface 渲染/样式
                                         │                     ▲
                                         ├─► flick-application::presenter（PanelState / UiEvent / Effect）
                                         ├─► flick-runtime（仅 demo 的 fake_host 用）
@@ -90,7 +90,7 @@ cargo run -p flick-shell-gpui --bin flick-gpui-demo   # 独立演示，不依赖
 
 ## 与其他 crate 的关系
 
-- `flick-daemon`：在主线程调用本 crate 的 `run_with_theme()` 起 UI，是唯一的生产者；两者靠 `UiToHost` / `HostToUi` 通道协作。
+- `flick-daemon`：在主线程调用本 crate 的 `run_with_theme(screen)` 起 UI，是唯一的生产者；两者靠 `UiToHost` / `HostToUi` 通道协作。
 - `flick-ui`：本 crate 启用其 `gpui` feature，用 `render_surface_with_inputs` / `SurfaceStyle` 渲染 Surface，布局字段共用以确保尺寸估算与渲染一致。
 - `flick-application`：复用 `presenter` 的 `PanelState` / `UiEvent` / `Effect`，状态机前移到这里，GPUI 只做呈现。
 - `flick-runtime` / `flick-builtins`：仅 `flick-gpui-demo` 的 `fake_host` 使用，用于独立演示。
