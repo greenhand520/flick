@@ -1601,7 +1601,7 @@ mod active_guard_tests {
             let mut descriptor = ActionDescriptor::new(
                 ActionId::from_static("flick.test.hang.v1.hang"),
                 "挂起",
-                vec![],
+                vec!["挂起".into()],
                 ConcurrencyPolicy::Parallel,
             );
             descriptor.input_matchers = Vec::new();
@@ -1699,7 +1699,7 @@ mod path_input_tests {
             let mut descriptor = ActionDescriptor::new(
                 ActionId::from_static("flick.test.path.v1.open"),
                 "打开路径",
-                vec![],
+                vec!["打开路径".into()],
                 ConcurrencyPolicy::Parallel,
             );
             descriptor.input_matchers = vec![
@@ -1887,7 +1887,7 @@ mod concurrency_tests {
             let mut descriptor = ActionDescriptor::new(
                 ActionId::from_static(self.action_id),
                 "策略动作",
-                vec![],
+                vec!["策略动作".into()],
                 self.concurrency,
             );
             descriptor.input_matchers = Vec::new();

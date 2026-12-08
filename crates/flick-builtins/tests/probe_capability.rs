@@ -73,7 +73,7 @@ impl Plugin for FakeHostReportPlugin {
             descriptor: ActionDescriptor::new(
                 ActionId::from_static("test.host_report.v1.run"),
                 "Run",
-                vec![],
+                vec!["kw".into()],
                 ConcurrencyPolicy::Parallel,
             ),
             handler: Arc::new(Noop),

@@ -31,7 +31,7 @@ impl Plugin for SurfacePlugin {
             descriptor: ActionDescriptor::new(
                 ActionId::new("demo.surface.open").unwrap(),
                 "Open",
-                vec![],
+                vec!["kw".into()],
                 ConcurrencyPolicy::Parallel,
             ),
             handler: Arc::new(OpenHandler),

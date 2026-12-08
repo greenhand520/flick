@@ -83,7 +83,7 @@ impl Plugin for DemoPlugin {
             descriptor: ActionDescriptor::new(
                 ActionId::new("demo.paths.act").unwrap(),
                 "Act",
-                vec![],
+                vec!["kw".into()],
                 ConcurrencyPolicy::Parallel,
             ),
             handler: Arc::new(Recorder {

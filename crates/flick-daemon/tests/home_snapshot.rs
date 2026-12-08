@@ -84,7 +84,7 @@ fn test_plugin(id: &str, name: &str, actions: &[(&str, &str)]) -> TestPlugin {
                 ActionDescriptor::new(
                     ActionId::new(*action_id).unwrap(),
                     *title,
-                    vec![],
+                    vec!["kw".into()],
                     ConcurrencyPolicy::Parallel,
                 )
             })
@@ -694,7 +694,7 @@ async fn dependency_failed_plugin_is_only_in_failure_section() {
         actions: vec![ActionDescriptor::new(
             ActionId::new("demo.dependent.run").unwrap(),
             "Run",
-            vec![],
+            vec!["kw".into()],
             ConcurrencyPolicy::Parallel,
         )],
     };

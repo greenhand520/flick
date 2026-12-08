@@ -53,7 +53,7 @@ impl Plugin for CountingPlugin {
             descriptor: ActionDescriptor::new(
                 ActionId::from_static("test.counting.noop"),
                 "Noop",
-                vec![],
+                vec!["kw".into()],
                 ConcurrencyPolicy::Parallel,
             ),
             handler: Arc::new(NoopHandler),

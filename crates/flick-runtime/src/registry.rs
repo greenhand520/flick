@@ -450,7 +450,9 @@ impl ActionRegistry {
                 );
                 item.title = ranked.entry.label.clone();
                 item.group_kind = match ranked.entry.kind {
-                    flick_search::EntryKind::Keyword => flick_domain::ResultGroupKind::Keyword,
+                    flick_search::EntryKind::Keyword | flick_search::EntryKind::PluginKeyword => {
+                        flick_domain::ResultGroupKind::Keyword
+                    }
                     flick_search::EntryKind::InputType => flick_domain::ResultGroupKind::InputType,
                 };
                 item.facet = ranked.facet;
@@ -556,7 +558,7 @@ mod tests {
         let mut short = ActionDescriptor::new(
             ActionId::from_static("demo.short"),
             "Demo A",
-            vec![],
+            vec!["kw".into()],
             ConcurrencyPolicy::Parallel,
         );
         short.input_matchers = vec![flick_domain::InputMatcher::Over {
@@ -569,7 +571,7 @@ mod tests {
         let mut long = ActionDescriptor::new(
             ActionId::from_static("demo.long"),
             "Demo B",
-            vec![],
+            vec!["kw".into()],
             ConcurrencyPolicy::Parallel,
         );
         long.input_matchers = vec![flick_domain::InputMatcher::Over {
@@ -776,7 +778,7 @@ mod tests {
         let mut descriptor = ActionDescriptor::new(
             ActionId::from_static("demo.plugin.v1.run"),
             "Unrelated",
-            vec![],
+            vec!["kw".into()],
             ConcurrencyPolicy::Parallel,
         );
         descriptor.input_matchers = vec![flick_domain::InputMatcher::Over {

@@ -90,7 +90,7 @@ async fn non_search_invocable_actions_are_not_executed() {
     let mut d = ActionDescriptor::new(
         ActionId::from_static("test.plain.noop"),
         "Noop",
-        vec![],
+        vec!["kw".into()],
         ConcurrencyPolicy::Parallel,
     );
     d.search_invocable = false;
@@ -322,7 +322,7 @@ impl Plugin for SearchablePlugin {
                 let mut d = ActionDescriptor::new(
                     id.clone(),
                     id.as_str(),
-                    vec![],
+                    vec!["kw".into()],
                     ConcurrencyPolicy::Parallel,
                 );
                 d.search_invocable = true;

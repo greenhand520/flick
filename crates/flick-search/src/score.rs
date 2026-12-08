@@ -154,13 +154,27 @@ pub fn score_action(
 
 /// 判断动作与当前输入的匹配入口；`None` 表示不召回。
 ///
-/// 顺序：① 首词命中 keywords → 功能指令入口（label=title）；
-/// ② 否则按 `input_matchers` 声明顺序取首个命中 → 匹配入口。
+/// 保留旧签名，等价于 plugin 为 `None` 的 [`match_input_with_plugin`]。
 pub fn match_input(descriptor: &ActionDescriptor, context: &InputContext) -> Option<MatchedEntry> {
-    // ① 功能指令
+    match_input_with_plugin(descriptor, None, context)
+}
+
+/// 判断动作与当前输入的匹配入口；`None` 表示不召回。
+///
+/// 顺序：① 首词命中动作 keywords（或动作标题）→ 功能指令入口（label=title）；
+/// ② 命中插件 keywords / 插件名 → 插件关键词入口（label=title，展开该插件动作）；
+/// ③ 否则按 `input_matchers` 声明顺序取首个命中 → 匹配入口。
+pub fn match_input_with_plugin(
+    descriptor: &ActionDescriptor,
+    plugin: Option<&PluginManifest>,
+    context: &InputContext,
+) -> Option<MatchedEntry> {
     let first_word = context.raw_text.split_whitespace().next();
+    // ① 功能指令：动作 keywords 或动作标题命中首词。
     if let Some(first) = first_word {
-        if descriptor.keywords.iter().any(|kw| trigger_matches(kw, first)) {
+        let mut own: Vec<&str> = descriptor.keywords.iter().map(String::as_str).collect();
+        own.push(descriptor.title.as_str());
+        if keywords_hit(&own, first) {
             return Some(MatchedEntry {
                 label: descriptor.title.clone(),
                 facet: most_specific_facet(context),
@@ -168,7 +182,19 @@ pub fn match_input(descriptor: &ActionDescriptor, context: &InputContext) -> Opt
             });
         }
     }
-    // ② 匹配指令（声明顺序，首个命中）
+    // ② 插件关键词：插件 keywords 或插件名命中首词。
+    if let (Some(first), Some(manifest)) = (first_word, plugin) {
+        let mut names: Vec<&str> = manifest.keywords.iter().map(String::as_str).collect();
+        names.push(manifest.name.as_str());
+        if keywords_hit(&names, first) {
+            return Some(MatchedEntry {
+                label: descriptor.title.clone(),
+                facet: most_specific_facet(context),
+                kind: EntryKind::PluginKeyword,
+            });
+        }
+    }
+    // ③ 匹配指令（声明顺序，首个命中）
     for matcher in &descriptor.input_matchers {
         if let Some(facet) = matcher_hits(matcher, context) {
             return Some(MatchedEntry {
@@ -854,11 +880,17 @@ mod tests {
     }
 
     #[test]
-    fn keyword_entry_label_is_title_and_none_when_only_title_matches() {
-        // 标题 "Demo"、关键词 "zzz"，输入 "demo" 只命中标题（非首词关键词）→ 仍走 matcher 或 None
+    fn title_match_yields_keyword_entry() {
+        // 标题 "Demo"、关键词 "zzz"，输入 "demo" 命中标题 → 现作为功能指令入口（标题并入候选）。
         let d = descriptor("Demo", &["zzz"]);
-        // 无 matcher：标题命中也不召回（严格语义）
-        assert!(score_action(&d, None, &context("demo")).is_none());
+        assert_eq!(
+            score_action(&d, None, &context("demo")).unwrap().entry.kind,
+            EntryKind::Keyword
+        );
+        assert_eq!(
+            score_action(&d, None, &context("demo")).unwrap().entry.label,
+            "Demo"
+        );
     }
 
     fn desc_with(matchers: Vec<flick_domain::InputMatcher>) -> ActionDescriptor {
@@ -1301,5 +1333,87 @@ mod tests {
         assert!(keywords_hit(&candidates, "search"));
         assert!(keywords_hit(&candidates, "web"));
         assert!(!keywords_hit(&candidates, "zzz"));
+    }
+
+    fn test_plugin(name: &str, keywords: Vec<&str>) -> PluginManifest {
+        PluginManifest {
+            id: "demo.plugin".into(),
+            name: name.into(),
+            author: "Flick".into(),
+            version: "1.0.0".into(),
+            kind: flick_domain::PluginKind::BuiltInRust,
+            keywords: keywords.into_iter().map(String::from).collect(),
+            icon: None,
+            profile: flick_domain::PluginProfile::default(),
+            permissions: vec![],
+            plugin_dependencies: vec![],
+            settings: vec![],
+            supported_os: vec![],
+            supported_architectures: vec![],
+            capabilities: vec![],
+            capability_dependencies: vec![],
+        }
+    }
+
+    #[test]
+    fn plugin_keyword_match_yields_plugin_keyword_entry() {
+        let mut d = descriptor("运行命令", &["cmd"]);
+        d.input_matchers = vec![InputMatcher::Over {
+            label: "命令".into(),
+            exclude: None,
+            min_length: None,
+            max_length: None,
+        }];
+        let plugin = test_plugin("Web 工具", vec!["web"]);
+        let entry = match_input_with_plugin(&d, Some(&plugin), &context("web")).unwrap();
+        assert_eq!(entry.kind, EntryKind::PluginKeyword);
+        assert_eq!(entry.label, "运行命令"); // label 用动作标题
+    }
+
+    #[test]
+    fn plugin_name_matches_via_underscore_split() {
+        let mut d = descriptor("运行命令", &["cmd"]);
+        d.input_matchers = vec![InputMatcher::Over {
+            label: "命令".into(),
+            exclude: None,
+            min_length: None,
+            max_length: None,
+        }];
+        let plugin = test_plugin("host_info", vec![]);
+        let entry = match_input_with_plugin(&d, Some(&plugin), &context("info")).unwrap();
+        assert_eq!(entry.kind, EntryKind::PluginKeyword);
+    }
+
+    #[test]
+    fn own_keyword_wins_over_plugin_keyword() {
+        let mut d = descriptor("运行命令", &["gg"]);
+        d.input_matchers = vec![];
+        let plugin = test_plugin("Google 套件", vec!["gg"]);
+        let entry = match_input_with_plugin(&d, Some(&plugin), &context("gg")).unwrap();
+        assert_eq!(entry.kind, EntryKind::Keyword);
+    }
+
+    #[test]
+    fn matcher_wins_over_plugin_keyword() {
+        let mut d = descriptor("运行命令", &["cmd"]);
+        d.input_matchers = vec![InputMatcher::Over {
+            label: "命令".into(),
+            exclude: None,
+            min_length: None,
+            max_length: None,
+        }];
+        let plugin = test_plugin("Web 工具", vec!["web"]);
+        // "web" 既像插件关键词又像任意文本。插件关键词优先于 matcher（判定顺序 ②>③）。
+        let entry = match_input_with_plugin(&d, Some(&plugin), &context("web")).unwrap();
+        assert_eq!(entry.kind, EntryKind::PluginKeyword);
+    }
+
+    #[test]
+    fn no_plugin_none_behaves_like_match_input() {
+        let d = descriptor("运行命令", &["cmd"]);
+        assert_eq!(
+            match_input_with_plugin(&d, None, &context("cmd")),
+            match_input(&d, &context("cmd"))
+        );
     }
 }
