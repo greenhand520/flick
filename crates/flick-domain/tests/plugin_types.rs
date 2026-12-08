@@ -73,8 +73,7 @@ fn action_descriptor_new_fills_phase1_defaults() {
         vec!["host".into(), "系统".into()],
         ConcurrencyPolicy::Parallel,
     );
-    assert!(d.supported_inputs.is_empty());
-    assert!(d.file_extensions.is_empty());
+    assert!(d.input_matchers.is_empty());
     assert_eq!(d.visibility, ActionVisibility::Public);
 }
 

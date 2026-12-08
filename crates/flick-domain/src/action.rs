@@ -76,9 +76,9 @@ pub struct ActionDescriptor {
     pub concurrency: ConcurrencyPolicy,
     /// 该动作是否可作为搜索阶段被调用，返回 `ActionOutcome::Data` 归一化为执行项。
     pub search_invocable: bool,
-    pub supported_inputs: Vec<InputType>,
-    /// 仅 `InputType::File` 有效；小写、不带点。
-    pub file_extensions: Vec<String>,
+    /// 该动作接受的输入入口；空列表表示不接受任何输入。
+    #[serde(default)]
+    pub input_matchers: Vec<InputMatcher>,
     pub visibility: ActionVisibility,
     /// 动作额外声明的权限；实际生效权限 = 插件权限 ∪ 动作权限。
     #[serde(default)]
@@ -99,9 +99,7 @@ impl ActionDescriptor {
             keywords,
             concurrency,
             search_invocable: false,
-            // 空列表表示该动作接受全部输入类型；具体过滤由 Runtime 的 route_input 完成。
-            supported_inputs: Vec::new(),
-            file_extensions: Vec::new(),
+            input_matchers: Vec::new(),
             visibility: ActionVisibility::Public,
             permissions: Vec::new(),
         }
@@ -233,6 +231,68 @@ pub enum InputType {
     ClipboardImage,
     /// 没有输入类型（动作不接受输入）
     None,
+}
+
+// ─── 输入匹配指令（对齐 uTools「匹配指令」）─────────────────────────────────
+
+/// uTools「匹配指令」的等价物。命中即召回动作；`label` 是命中时展示的入口名。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum InputMatcher {
+    /// 正则匹配特定文本。空串或「万能正则」视为永不匹配。
+    Regex {
+        label: String,
+        #[serde(default)]
+        pattern: String,
+        #[serde(default)]
+        min_length: Option<usize>,
+        #[serde(default)]
+        max_length: Option<usize>,
+    },
+    /// 匹配任意文本（可排除、可限长）。普通纯文本动作靠它召回。
+    Over {
+        label: String,
+        #[serde(default)]
+        exclude: Option<String>,
+        #[serde(default)]
+        min_length: Option<usize>,
+        #[serde(default)]
+        max_length: Option<usize>,
+    },
+    /// 匹配粘贴/拖入图像。
+    Img { label: String },
+    /// 匹配文件或文件夹。
+    Files {
+        label: String,
+        #[serde(default)]
+        file_type: Option<FileMatchType>,
+        /// 扩展名白名单（小写、不带点）。与 `match_pattern` 最多配置一个。
+        #[serde(default)]
+        extensions: Vec<String>,
+        /// 匹配文件名的正则（对应 uTools 的 `match` 字段）。
+        #[serde(default, rename = "match")]
+        match_pattern: Option<String>,
+        #[serde(default)]
+        min_length: Option<usize>,
+        #[serde(default)]
+        max_length: Option<usize>,
+    },
+    /// 匹配当前活动窗口。本轮仅占位，匹配恒不命中。
+    Window {
+        label: String,
+        #[serde(default)]
+        app: Vec<String>,
+        #[serde(default)]
+        title: Option<String>,
+    },
+}
+
+/// `Files` 的文件类型限定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileMatchType {
+    File,
+    Directory,
 }
 
 /// 指向文件的引用（仅接受 `file://` URI）。
