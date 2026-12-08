@@ -336,21 +336,22 @@ mod tests {
         assert_eq!(sections[0].items[0].id, "google");
     }
 
-    /// Grid 来源行不再按 Provider 分小节：全部并入「匹配结果」。
-    /// List 来源行仍按 Provider 标题分小节。
+    /// Grid 来源行与普通动作同归「搜索结果/匹配结果」两类，不再按 Provider 分小节；
+    /// List 来源行仍按 Provider 标题分小节。这里 Grid 来源行（非关键词）现归「搜索结果」，
+    /// 因为它们本质是「搜索来源命中的数据」。
     #[test]
-    fn grid_sources_merge_into_match_list_split_by_provider() {
+    fn grid_sources_merge_into_search_list_split_by_provider() {
         let grid_app = item("g1", Some(("apps", "应用", SearchResultView::Grid)));
         let grid_files = item("g2", Some(("filesgrid", "文件", SearchResultView::Grid)));
         let list = item("l1", Some(("recent", "最近", SearchResultView::List)));
         let sections = build_result_sections(&[grid_app, grid_files, list]);
         assert_eq!(sections.len(), 2);
-        assert_eq!(sections[0].title, MATCH_SECTION_TITLE);
+        assert_eq!(sections[0].key, SectionKey::Search);
         assert_eq!(sections[0].view, SearchResultView::Grid);
         assert_eq!(
             sections[0].items.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
             vec!["g1", "g2"],
-            "Grid 来源应合并进同一「匹配结果」小节"
+            "Grid 来源应合并进同一「搜索结果」小节"
         );
         assert_eq!(sections[1].title, "最近");
         assert_eq!(sections[1].view, SearchResultView::List);
@@ -412,13 +413,18 @@ mod tests {
             item("files2", Some(("files", "文件", SearchResultView::List))),
             item("act", None),
         ]);
-        // 顺序：搜索结果(关键词) → 匹配结果(普通动作+应用Grid) → List(文件)
+        // 顺序：搜索结果(关键词 + Grid 来源) → 匹配结果(普通动作) → List(文件)
         assert_eq!(sections[0].key, SectionKey::Search);
+        assert_eq!(
+            sections[0].items.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            vec!["k1", "apps1"],
+            "关键词行与 Grid 来源行同进「搜索结果」"
+        );
         assert_eq!(sections[1].key, SectionKey::Match);
         assert_eq!(
             sections[1].items.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
-            vec!["apps1", "act"],
-            "Grid 来源应用行应与普通动作同进「匹配结果」"
+            vec!["act"],
+            "普通动作进「匹配结果」"
         );
         assert_eq!(sections[2].key, SectionKey::Provider("files".into()));
         assert_eq!(sections[2].view, SearchResultView::List);
