@@ -13,7 +13,7 @@ use std::time::Duration;
 
 /// 每个动作容许的最少关键词数。
 pub const KEYWORDS_MIN: usize = 1;
-/// 每个动作容许的最多关键词数（对齐 uTools 功能指令，按用户要求收敛为 3）。
+/// 每个动作容许的最多关键词数（对齐 uTools 功能指令，最多 5 个）。
 pub const KEYWORDS_MAX: usize = 5;
 
 /// 关键词规范化/校验错误。

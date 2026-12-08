@@ -79,13 +79,14 @@ pub fn rank_candidates<'a>(
     ranked
 }
 
-/// 入口种类的排序秩：动作自身命中永远优先于插件名命中，后者又优先于纯 matcher。
+/// 入口种类的排序秩：动作自身命中 > 类型匹配（matcher）> 插件名/关键词展开。
+/// 插件展开排最后，避免通用词/拼音碰撞时整块插件动作压过图片/文件等类型匹配结果。
 fn entry_kind_rank(kind: crate::score::EntryKind) -> u8 {
     use crate::score::EntryKind;
     match kind {
         EntryKind::Keyword => 0,
-        EntryKind::PluginKeyword => 1,
-        EntryKind::InputType => 2,
+        EntryKind::InputType => 1,
+        EntryKind::PluginKeyword => 2,
     }
 }
 
@@ -167,12 +168,12 @@ mod tests {
     }
 
     #[test]
-    fn entry_kind_rank_orders_keyword_before_plugin_before_input_type() {
+    fn entry_kind_rank_orders_own_then_input_type_then_plugin() {
         use crate::score::EntryKind;
-        assert!(entry_kind_rank(EntryKind::Keyword) < entry_kind_rank(EntryKind::PluginKeyword));
-        assert!(entry_kind_rank(EntryKind::PluginKeyword) < entry_kind_rank(EntryKind::InputType));
+        assert!(entry_kind_rank(EntryKind::Keyword) < entry_kind_rank(EntryKind::InputType));
+        assert!(entry_kind_rank(EntryKind::InputType) < entry_kind_rank(EntryKind::PluginKeyword));
         assert_eq!(entry_kind_rank(EntryKind::Keyword), 0);
-        assert_eq!(entry_kind_rank(EntryKind::PluginKeyword), 1);
-        assert_eq!(entry_kind_rank(EntryKind::InputType), 2);
+        assert_eq!(entry_kind_rank(EntryKind::InputType), 1);
+        assert_eq!(entry_kind_rank(EntryKind::PluginKeyword), 2);
     }
 }

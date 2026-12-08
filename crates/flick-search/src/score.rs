@@ -1443,7 +1443,7 @@ mod tests {
     }
 
     #[test]
-    fn matcher_wins_over_plugin_keyword() {
+    fn plugin_keyword_precedes_matcher() {
         let mut d = descriptor("运行命令", &["cmd"]);
         d.input_matchers = vec![InputMatcher::Over {
             label: "命令".into(),
