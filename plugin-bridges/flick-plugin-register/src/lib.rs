@@ -11,13 +11,6 @@ use flick_runtime::ActionRuntime;
 pub async fn register_all(runtime: &ActionRuntime) -> usize {
     let mut registered = 0usize;
     // BEGIN GENERATED
-    for plugin in flick_plugin_bridge_flick_plugin_clipboard::plugins() {
-        let plugin_id = plugin.manifest().id;
-        match runtime.register_external_plugin(plugin.as_ref()).await {
-            Ok(()) => registered += 1,
-            Err(error) => tracing::warn!(%plugin_id, ?error, "failed to register external plugin"),
-        }
-    }
     for plugin in flick_plugin_bridge_flick_plugin_host_info::plugins() {
         let plugin_id = plugin.manifest().id;
         match runtime.register_external_plugin(plugin.as_ref()).await {
@@ -43,6 +36,6 @@ pub fn register_native(
         metadata.push((plugin_id.clone(), surface_id.clone(), meta.clone()));
         registry.register(&plugin_id, &surface_id, meta, factory);
     }
-    // END GENERATED NATIVE
+// END GENERATED NATIVE
     metadata
 }
