@@ -80,8 +80,7 @@ pub fn merge_execution_batch(accumulated: &mut Vec<RouteItem>, batch: Vec<RouteI
     truncate_by_score(accumulated);
 }
 
-    #[cfg(test)]
-
+#[cfg(test)]
 mod tests {
     use super::*;
     use flick_domain::{ActionId, ExecutionItem, InvocationId};

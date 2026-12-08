@@ -918,11 +918,14 @@ async fn surface_closed_forwards_to_runtime_without_emitting() {
 
 // ─── 搜索阶段 Execution 项 ─────────────────────────────────────────────
 
+/// `ExecutionRuntime` 记录的调用参数：`(动作 ID, 输入文本, 事件种类, 输入载荷)`。
+type ExecutionCalls = Arc<Mutex<Vec<(ActionId, String, ExecutionEventKind, ActionInput)>>>;
+
 /// 同时提供普通路由与搜索阶段执行结果的伪造 Runtime。
 struct ExecutionRuntime {
     parent: ActionId,
     execution: RouteItem,
-    calls: Arc<Mutex<Vec<(ActionId, String, ExecutionEventKind, ActionInput)>>>,
+    calls: ExecutionCalls,
 }
 
 impl ExecutionRuntime {

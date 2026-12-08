@@ -37,9 +37,9 @@ impl ThemeColor {
             return Err(format!("invalid theme color length: {text}"));
         }
         let mut channels = [255u8; 4];
-        for index in 0..(hex.len() / 2) {
+        for (index, channel) in channels.iter_mut().enumerate().take(hex.len() / 2) {
             let start = index * 2;
-            channels[index] = u8::from_str_radix(&hex[start..start + 2], 16)
+            *channel = u8::from_str_radix(&hex[start..start + 2], 16)
                 .map_err(|error| format!("invalid theme color {text}: {error}"))?;
         }
         Ok(Self {

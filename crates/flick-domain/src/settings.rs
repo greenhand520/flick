@@ -128,14 +128,14 @@ impl SettingKind {
                         max: *max,
                     });
                 }
-                if let Some(step) = step {
-                    if *step <= 0 || (v - min) % step != 0 {
-                        return Err(SettingValueError::IntegerStepMismatch {
-                            value: *v,
-                            min: *min,
-                            step: *step,
-                        });
-                    }
+                if let Some(step) = step
+                    && (*step <= 0 || (v - min) % step != 0)
+                {
+                    return Err(SettingValueError::IntegerStepMismatch {
+                        value: *v,
+                        min: *min,
+                        step: *step,
+                    });
                 }
                 Ok(())
             }
@@ -300,10 +300,10 @@ pub struct SettingSchema {
 impl SettingSchema {
     /// 校验整个 schema：命名空间、短 key 规则、短 key 唯一、逐条声明。
     pub fn validate(&self) -> Result<(), SettingValueError> {
-        if let SettingNamespace::Plugin(id) = &self.namespace {
-            if !is_valid_plugin_id(id) {
-                return Err(SettingValueError::InvalidNamespace { value: id.clone() });
-            }
+        if let SettingNamespace::Plugin(id) = &self.namespace
+            && !is_valid_plugin_id(id)
+        {
+            return Err(SettingValueError::InvalidNamespace { value: id.clone() });
         }
         let mut seen: Vec<&str> = Vec::with_capacity(self.declarations.len());
         for decl in &self.declarations {

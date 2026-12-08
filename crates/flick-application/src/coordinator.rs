@@ -365,10 +365,10 @@ impl ApplicationCoordinator {
                     return;
                 }
 
-                if pending.is_some() {
-                    if let Ok(mut slot) = self.pending_needs_input.lock() {
-                        *slot = None;
-                    }
+                if pending.is_some()
+                    && let Ok(mut slot) = self.pending_needs_input.lock()
+                {
+                    *slot = None;
                 }
                 tokio::spawn(complete_invocation(
                     Arc::clone(&self.runtime),
@@ -557,10 +557,10 @@ async fn complete_invocation(
         }
         InvocationResult::SurfaceOpened(_) => unreachable!("handled above"),
     };
-    if let Some(action_id) = action_id {
-        if !outcome_is_error(&outcome) {
-            record_use_if_public(&runtime, &usage, &action_id).await;
-        }
+    if let Some(action_id) = action_id
+        && !outcome_is_error(&outcome)
+    {
+        record_use_if_public(&runtime, &usage, &action_id).await;
     }
     sink.send(HostToUi::InvocationCompleted {
         invocation_id,

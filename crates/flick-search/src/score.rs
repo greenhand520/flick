@@ -349,21 +349,21 @@ fn is_universal_regex(pattern: &str) -> bool {
 }
 
 fn length_in_range(len: usize, min: Option<usize>, max: Option<usize>, what: &str) -> bool {
-    if let (Some(min), Some(max)) = (min, max) {
-        if min > max {
-            tracing::warn!("InputMatcher::{what} min_length({min}) > max_length({max})，视为不命中");
-            return false;
-        }
+    if let (Some(min), Some(max)) = (min, max)
+        && min > max
+    {
+        tracing::warn!("InputMatcher::{what} min_length({min}) > max_length({max})，视为不命中");
+        return false;
     }
-    if let Some(min) = min {
-        if len < min {
-            return false;
-        }
+    if let Some(min) = min
+        && len < min
+    {
+        return false;
     }
-    if let Some(max) = max {
-        if len > max {
-            return false;
-        }
+    if let Some(max) = max
+        && len > max
+    {
+        return false;
     }
     true
 }
@@ -442,39 +442,37 @@ fn match_action_fields(
         }
     }
 
-    if allow_inner {
-        if let Some(text_match) = match_text(descriptor.id.as_str(), query, true, allow_subsequence)
-        {
-            best = choose_best(
-                best,
-                FieldMatch {
-                    field: MatchField::Id,
-                    tier: text_match.tier,
-                    range: text_match.range,
-                },
-            );
-        }
+    if allow_inner
+        && let Some(text_match) = match_text(descriptor.id.as_str(), query, true, allow_subsequence)
+    {
+        best = choose_best(
+            best,
+            FieldMatch {
+                field: MatchField::Id,
+                tier: text_match.tier,
+                range: text_match.range,
+            },
+        );
     }
 
-    if let Some(manifest) = plugin {
-        if !manifest.profile.description.is_empty() {
-            if let Some(text_match) = match_text(
-                &manifest.profile.description,
-                query,
-                allow_inner,
-                allow_subsequence,
-            ) {
-                best = choose_best(
-                    best,
-                    FieldMatch {
-                        field: MatchField::Description,
-                        // 描述字段只作为兜底档，不参与 EXACT/PREFIX/INNER 排名。
-                        tier: MatchTier::Description,
-                        range: text_match.range,
-                    },
-                );
-            }
-        }
+    if let Some(manifest) = plugin
+        && !manifest.profile.description.is_empty()
+        && let Some(text_match) = match_text(
+            &manifest.profile.description,
+            query,
+            allow_inner,
+            allow_subsequence,
+        )
+    {
+        best = choose_best(
+            best,
+            FieldMatch {
+                field: MatchField::Description,
+                // 描述字段只作为兜底档，不参与 EXACT/PREFIX/INNER 排名。
+                tier: MatchTier::Description,
+                range: text_match.range,
+            },
+        );
     }
 
     best
@@ -548,7 +546,7 @@ fn match_text(
     let mut best: Option<TextMatch> = None;
     for term in terms {
         let found = match_single(&text_lower, term, allow_inner, allow_subsequence)?;
-        if best.map_or(true, |current| found.tier < current.tier) {
+        if best.is_none_or(|current| found.tier < current.tier) {
             best = Some(found);
         }
     }
@@ -581,27 +579,27 @@ fn match_single(
         return Some(TextMatch { tier, range: None });
     }
 
-    if allow_inner {
-        if let Some(byte_index) = text.find(query) {
-            let at_word_start = byte_index == 0
-                || text[..byte_index]
-                    .chars()
-                    .next_back()
-                    .map(|ch| !ch.is_alphanumeric())
-                    .unwrap_or(true);
-            let tier = if at_word_start {
-                MatchTier::PrefixLiteral
-            } else {
-                MatchTier::Inner
-            };
-            return Some(TextMatch {
-                tier,
-                range: Some((
-                    text[..byte_index].chars().count(),
-                    text[..byte_index + query.len()].chars().count(),
-                )),
-            });
-        }
+    if allow_inner
+        && let Some(byte_index) = text.find(query)
+    {
+        let at_word_start = byte_index == 0
+            || text[..byte_index]
+                .chars()
+                .next_back()
+                .map(|ch| !ch.is_alphanumeric())
+                .unwrap_or(true);
+        let tier = if at_word_start {
+            MatchTier::PrefixLiteral
+        } else {
+            MatchTier::Inner
+        };
+        return Some(TextMatch {
+            tier,
+            range: Some((
+                text[..byte_index].chars().count(),
+                text[..byte_index + query.len()].chars().count(),
+            )),
+        });
     }
 
     if allow_inner && allow_subsequence {
@@ -704,10 +702,10 @@ fn cached_pinyin(text: &str) -> (String, String) {
         std::sync::Mutex<std::collections::HashMap<String, (String, String)>>,
     > = std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-    if let Ok(map) = cache.lock() {
-        if let Some(found) = map.get(text) {
-            return found.clone();
-        }
+    if let Ok(map) = cache.lock()
+        && let Some(found) = map.get(text)
+    {
+        return found.clone();
     }
     let computed = compute_pinyin(text);
     if let Ok(mut map) = cache.lock() {
@@ -730,12 +728,12 @@ fn compute_pinyin(text: &str) -> (String, String) {
             let lower = ch.to_ascii_lowercase();
             full.push(lower);
             initials.push(lower);
-        } else if let Some(pinyin) = data.get_pinyins(ch).next() {
-            if let Some(ascii) = pinyin.notation(PinyinNotation::Ascii) {
-                full.push_str(ascii);
-                if let Some(first) = ascii.chars().next() {
-                    initials.push(first);
-                }
+        } else if let Some(pinyin) = data.get_pinyins(ch).next()
+            && let Some(ascii) = pinyin.notation(PinyinNotation::Ascii)
+        {
+            full.push_str(ascii);
+            if let Some(first) = ascii.chars().next() {
+                initials.push(first);
             }
         }
     }
