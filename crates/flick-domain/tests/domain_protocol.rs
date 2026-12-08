@@ -278,6 +278,7 @@ fn host_to_ui_round_trips() {
                 plugin_id: "demo.plugin".into(),
                 plugin_name: "Demo".into(),
                 plugin_icon: None,
+                item_id: None,
                 used_at_secs: 1_700_000_000,
             }],
         },

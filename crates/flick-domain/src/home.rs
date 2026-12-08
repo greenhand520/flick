@@ -101,6 +101,8 @@ pub struct RecentEntry {
     pub plugin_name: String,
     /// 所属插件图标（SVG 字符串或相对路径）。
     pub plugin_icon: Option<String>,
+    /// 该条目对应的 provider 结果 item id；普通动作（无 item）为 `None`。
+    pub item_id: Option<String>,
     /// 最近一次使用的 Unix 秒。
     pub used_at_secs: u64,
 }
@@ -161,5 +163,20 @@ mod tests {
     #[test]
     fn empty_plugin_size_has_zero_total() {
         assert_eq!(PluginSize::default().total(), 0);
+    }
+
+    /// `RecentEntry` 可携带 provider 结果的 item id。
+    #[test]
+    fn recent_entry_carries_optional_item() {
+        let entry = RecentEntry {
+            action_id: ActionId::from_static("flick.builtin.web_search.search"),
+            title: "Google".to_string(),
+            plugin_id: "flick.builtin.web_search".to_string(),
+            plugin_name: "网页收藏".to_string(),
+            plugin_icon: None,
+            item_id: Some("engine:google".to_string()),
+            used_at_secs: 1_000,
+        };
+        assert_eq!(entry.item_id.as_deref(), Some("engine:google"));
     }
 }
