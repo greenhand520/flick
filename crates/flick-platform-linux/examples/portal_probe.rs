@@ -1,11 +1,11 @@
 //! Portal 能力探测。
 //!
-//! 运行：`cargo run -p flick-adapters-linux --example portal_probe`
+//! 运行：`cargo run -p flick-platform-linux --example portal_probe`
 //!
 //! 仅为诊断而打开并列出一个 GlobalShortcuts 会话。它不会调用 BindShortcuts，
 //! 也绝不转发 UI 意图。
 
-use flick_adapters_linux::portal_client::AshpdPortalClient;
+use flick_platform_linux::portal_client::AshpdPortalClient;
 use flick_domain::UiIntent;
 use flick_platform::shortcut::{IntentSink, ShortcutAdapter, ShortcutError};
 use std::sync::Arc;

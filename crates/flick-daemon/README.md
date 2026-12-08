@@ -23,7 +23,7 @@ IPC 客户端(flick-cli) ─► flick-daemon ─► ApplicationCoordinator ─�
                    flick-shell-gpui（GPUI 主线程）              RuntimeAdapter(flick-daemon)
 ```
 
-依赖（见 [Cargo.toml](Cargo.toml)）：`flick-domain`、`flick-application`、`flick-runtime`、`flick-builtins`、`flick-settings`、`flick-data`、`flick-ipc`、`flick-adapters-linux`、`flick-shell-gpui`，外加 `tokio` / `tokio-util` / `clap` / `tracing` / `serde` / `serde_json` / `async-trait` / `thiserror`。它位于依赖图顶层，**没有任何 crate 在 Cargo 层反向依赖它**——`flick-cli` 只是在运行时通过 Unix Socket 与它通信的对等 IPC 客户端。
+依赖（见 [Cargo.toml](Cargo.toml)）：`flick-domain`、`flick-application`、`flick-runtime`、`flick-builtins`、`flick-settings`、`flick-data`、`flick-ipc`、`flick-platform-linux`、`flick-shell-gpui`，外加 `tokio` / `tokio-util` / `clap` / `tracing` / `serde` / `serde_json` / `async-trait` / `thiserror`。它位于依赖图顶层，**没有任何 crate 在 Cargo 层反向依赖它**——`flick-cli` 只是在运行时通过 Unix Socket 与它通信的对等 IPC 客户端。
 
 ## 如何运行
 
@@ -95,7 +95,7 @@ cargo run -p flick-daemon -- --socket /tmp/flick.sock # 指定 socket
 ## 与其他 crate 的关系
 
 - `flick-application`：用其 `ApplicationCoordinator` 与 `HostEventSink` / `IntentSink` 端口；`flick-runtime`：真正执行动作。
-- `flick-adapters-linux`：`ShortcutService` + `AshpdPortalClient` 提供 Linux 全局快捷键与 Portal 快照。
+- `flick-platform-linux`：`ShortcutService` + `AshpdPortalClient` 提供 Linux 全局快捷键与 Portal 快照。
 - `flick-shell-gpui`：daemon 在主线程调用其 `run_with_theme(host_tx, host_rx, initial_theme, screen)` 起 UI，是 daemon 唯一的 UI 后端。
 - `flick-ipc`：Unix Socket 服务端与 `IpcDispatcher` 契约；`flick-cli` 是通过该 socket 通信的运行时客户端，Cargo 层并不依赖本 crate。
 - `flick-builtins`：`register_builtin` 注册内置动作（如 echo、状态查询）。

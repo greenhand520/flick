@@ -1,5 +1,5 @@
 [package]
-name = "flick-adapters-linux"
+name = "flick-platform-linux"
 version.workspace = true
 edition.workspace = true
 

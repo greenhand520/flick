@@ -1,6 +1,6 @@
 //! 会话诊断测试。
 
-use flick_adapters_linux::diagnostics::{SessionType, probe_session};
+use flick_platform_linux::diagnostics::{SessionType, probe_session};
 
 #[test]
 fn probe_detects_session_type() {

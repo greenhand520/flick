@@ -40,7 +40,7 @@ impl IntentSink for DeferredIntentSink {
 pub fn platform(intents: Arc<dyn IntentSink>) -> Arc<Platform> {
     #[cfg(target_os = "linux")]
     {
-        use flick_adapters_linux::{
+        use flick_platform_linux::{
             AshpdPortalClient, LinuxGpuSelector, LinuxHostInfo, LinuxNotifier, LinuxScreen,
             LinuxSessionProbe, LinuxTray,
         };

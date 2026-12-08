@@ -9,7 +9,7 @@ use flick_platform::{Platform, ScreenGeometry};
 pub fn platform() -> Arc<Platform> {
     #[cfg(target_os = "linux")]
     {
-        use flick_adapters_linux::{LinuxHostInfo, LinuxScreen};
+        use flick_platform_linux::{LinuxHostInfo, LinuxScreen};
 
         Arc::new(Platform {
             shortcuts: Arc::new(flick_platform::shortcut::ShortcutAdapter::new(Arc::new(

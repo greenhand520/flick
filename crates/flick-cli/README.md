@@ -93,5 +93,5 @@ cargo clippy -p flick-cli --all-targets -- -D warnings
 ## 与其他 crate 的关系
 
 - **直接依赖**：`flick-ipc`（协议与传输）、`flick-domain`（领域类型）。
-- **通信对象**：`flick-daemon`——CLI 只是客户端，命令由 daemon 的 `IpcDispatcher` 处理；`shortcuts` 子命令最终转给 `flick-adapters-linux` 的 Portal 适配器。
-- 与 `flick-adapters-linux` 无直接代码依赖，二者通过 `flick-ipc` 的命令协议解耦。
+- **通信对象**：`flick-daemon`——CLI 只是客户端，命令由 daemon 的 `IpcDispatcher` 处理；`shortcuts` 子命令最终转给 `flick-platform-linux` 的 Portal 适配器。
+- 与 `flick-platform-linux` 无直接代码依赖，二者通过 `flick-ipc` 的命令协议解耦。

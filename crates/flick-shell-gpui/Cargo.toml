@@ -25,4 +25,4 @@ tracing = { workspace = true }
 serde_json = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-flick-adapters-linux = { path = "../flick-adapters-linux" }
+flick-platform-linux = { path = "../flick-platform-linux" }

@@ -18,7 +18,7 @@ Flick 是一个面向 **Wayland** 的桌面启动器 / 快速搜索面板：按�
 | `crates/flick-builtins` | 内置插件（echo / host / apps / web search / ocr / 插件页） |
 | `crates/flick-builtins-gui` | 需要原生的内置插件视图（插件页的 gpui 实现） |
 | `plugin-bridges/` / `xtask` | 外部插件桥接 crate（生成物）与 `cargo xtask` 工具 |
-| `crates/flick-adapters-linux` | Linux 适配（Portal 快捷键、托盘、host_info、显示器探测） |
+| `crates/flick-platform-linux` | Linux 适配（Portal 快捷键、托盘、host_info、显示器探测） |
 | `crates/flick-shell-gpui` / `flick-ui` | gpui 外壳与 UI 组件 |
 | `crates/flick-settings` / `flick-data` | 设置系统与持久化 |
 
@@ -55,7 +55,7 @@ Flick 是一个面向 **Wayland** 的桌面启动器 / 快速搜索面板：按�
 └─────────────────────────────────────────────────────────────┘
 
 横切：flick-domain（全部共享类型）、flick-data / flick-settings（持久化与设置）、
-      flick-ipc（Unix Socket 协议）、flick-adapters-linux（Portal / 托盘 / 系统信息）
+      flick-ipc（Unix Socket 协议）、flick-platform-linux（Portal / 托盘 / 系统信息）
 ```
 
 依赖方向严格单向：`domain ← plugin / search ← runtime ← application ← daemon / cli / shell`。UI 与 CLI 只认 `flick-domain` 协议和 `RuntimePort`，不直接触碰注册表；插件只依赖 `flick-plugin` / `flick-domain`，没有访问宿主内部状态的通道。

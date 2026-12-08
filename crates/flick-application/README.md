@@ -100,5 +100,5 @@ cargo clippy -p flick-application --all-targets -- -D warnings
 ## 与其他 crate 的关系
 
 - **依赖**：`flick-domain`（领域类型）；`tokio`、`async-trait`（基础设施）。
-- **被依赖**：`flick-daemon`（其 `RuntimeAdapter` 实现 `RuntimePort`）、`flick-shell-gpui`、`flick-adapters-linux`、`flick-testkit`。
+- **被依赖**：`flick-daemon`（其 `RuntimeAdapter` 实现 `RuntimePort`）、`flick-shell-gpui`、`flick-platform-linux`、`flick-testkit`。
 - `flick-runtime` 实现真正的路由/调用能力但不直接依赖本 crate；二者通过 `RuntimePort` 解耦，胶水在 `flick-daemon`。

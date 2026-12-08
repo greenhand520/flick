@@ -13,7 +13,7 @@ members = [
     "crates/flick-builtins-gui",
     "crates/flick-ipc",
     "crates/flick-platform",
-    "crates/flick-adapters-linux",
+    "crates/flick-platform-linux",
     "crates/flick-daemon",
     "crates/flick-cli",
     "crates/flick-testkit",

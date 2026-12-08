@@ -21,7 +21,7 @@ flick-daemon ──run_with_theme(screen)──► flick-shell-gpui ──► fl
                                         └─► gpui-kit 0.11（窗口 / Input / 组件）
 ```
 
-依赖（见 [Cargo.toml](Cargo.toml)）：`flick-domain`、`flick-application`、`flick-runtime`、`flick-builtins`、`flick-adapters-linux`、`flick-ui`（启用 `gpui` feature）、`gpui-kit 0.11`、`async-trait`、`tokio`。本 crate 通过 `HostToUi` / `UiToHost` 通道与 daemon 通信，没有 Cargo 层反向依赖。
+依赖（见 [Cargo.toml](Cargo.toml)）：`flick-domain`、`flick-application`、`flick-runtime`、`flick-builtins`、`flick-platform-linux`、`flick-ui`（启用 `gpui` feature）、`gpui-kit 0.11`、`async-trait`、`tokio`。本 crate 通过 `HostToUi` / `UiToHost` 通道与 daemon 通信，没有 Cargo 层反向依赖。
 
 ## 如何运行
 
@@ -94,4 +94,4 @@ cargo run -p flick-shell-gpui --bin flick-gpui-demo   # 独立演示，不依赖
 - `flick-ui`：本 crate 启用其 `gpui` feature，用 `render_surface_with_inputs` / `SurfaceStyle` 渲染 Surface，布局字段共用以确保尺寸估算与渲染一致。
 - `flick-application`：复用 `presenter` 的 `PanelState` / `UiEvent` / `Effect`，状态机前移到这里，GPUI 只做呈现。
 - `flick-runtime` / `flick-builtins`：仅 `flick-gpui-demo` 的 `fake_host` 使用，用于独立演示。
-- `flick-adapters-linux`：链入依赖但未直接在 UI 代码中使用（Portal 快捷键在 daemon 侧）。
+- `flick-platform-linux`：链入依赖但未直接在 UI 代码中使用（Portal 快捷键在 daemon 侧）。

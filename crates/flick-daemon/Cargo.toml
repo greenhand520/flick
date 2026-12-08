@@ -20,7 +20,7 @@ flick-settings = { path = "../flick-settings" }
 flick-data = { path = "../flick-data" }
 flick-ipc = { path = "../flick-ipc" }
 flick-platform = { path = "../flick-platform" }
-flick-adapters-linux = { path = "../flick-adapters-linux" }
+flick-platform-linux = { path = "../flick-platform-linux" }
 flick-shell-gpui = { path = "../flick-shell-gpui" }
 flick-ui = { path = "../flick-ui", features = ["gpui"] }
 tokio = { workspace = true }

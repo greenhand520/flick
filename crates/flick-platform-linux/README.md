@@ -1,4 +1,4 @@
-# flick-adapters-linux
+# flick-platform-linux
 
 > 2026-12 起，平台无关类型与快捷键状态机已迁至 `flick-platform`；本 crate 只保留 ashpd/zbus/ksni 等 Linux 实现，并通过 ZST 适配器实现 `flick-platform` 的能力 trait。旧路径以 deprecated re-export 保留。
 
@@ -97,11 +97,11 @@ Flick 的 Linux 平台适配器 crate：封装 xdg-desktop-portal 的 GlobalShor
 ## 测试与常用命令
 
 ```bash
-cargo test -p flick-adapters-linux                                # 全部测试
-cargo test -p flick-adapters-linux --test portal_state_machine     # 状态机测试（15 个）
-cargo test -p flick-adapters-linux --test session_diagnostics      # 会话探测测试
-cargo run -p flick-adapters-linux --example portal_probe           # 只读 Portal 诊断探针
-cargo clippy -p flick-adapters-linux --all-targets -- -D warnings
+cargo test -p flick-platform-linux                                # 全部测试
+cargo test -p flick-platform-linux --test portal_state_machine     # 状态机测试（15 个）
+cargo test -p flick-platform-linux --test session_diagnostics      # 会话探测测试
+cargo run -p flick-platform-linux --example portal_probe           # 只读 Portal 诊断探针
+cargo clippy -p flick-platform-linux --all-targets -- -D warnings
 ```
 
 `portal_probe` 只打开并列出 GlobalShortcuts 会话，不调用 `BindShortcuts`、不转发 UI 意图（[examples/portal_probe.rs](examples/portal_probe.rs)），适合在真实桌面上排查 Portal 授权问题。

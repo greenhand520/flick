@@ -116,6 +116,6 @@ cargo clippy -p flick-domain --all-targets -- -D warnings
 
 ## 与其他 crate 的关系
 
-- **被依赖**：几乎所有 crate——`flick-data`、`flick-application`、`flick-runtime`、`flick-plugin`、`flick-builtins`、`flick-ipc`、`flick-adapters-linux`、`flick-daemon`、`flick-cli`、`flick-ui`、`flick-shell-gpui`、`flick-testkit`。
+- **被依赖**：几乎所有 crate——`flick-data`、`flick-application`、`flick-runtime`、`flick-plugin`、`flick-builtins`、`flick-ipc`、`flick-platform-linux`、`flick-daemon`、`flick-cli`、`flick-ui`、`flick-shell-gpui`、`flick-testkit`。
 - **依赖**：无 workspace 内 crate，是依赖图的叶子。
 - `flick-plugin` 把本 crate 的类型再重导出给插件作者，使插件只需依赖 `flick-plugin`；设置数据的持久化在 `flick-data`，插件 manifest 的静态校验在 `flick-plugin`。
