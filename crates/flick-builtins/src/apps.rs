@@ -451,6 +451,7 @@ impl SearchProvider for AppsProvider {
                     }),
                     facet: None,
                     source: None,
+                    group_kind: flick_domain::ResultGroupKind::InputType,
                 }
             })
             .collect()

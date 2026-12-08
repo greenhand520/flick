@@ -106,7 +106,6 @@ impl SearchProvider for TestProvider {
                 execution: None,
                 facet: None,
                 source: None,
-                auto_invoke: false,
             })
             .collect()
     }

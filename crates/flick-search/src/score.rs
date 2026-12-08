@@ -65,6 +65,11 @@ pub struct ActionMatch {
     pub matched_field: MatchField,
     /// 最佳命中的字符区间。
     pub matched_range: Option<(usize, usize)>,
+    /// 输入首词是否命中了该动作的关键词（uTools「功能指令」口径）。
+    ///
+    /// 仅当输入为纯文本、且第一个词 `trigger_matches` 任一 `descriptor.keywords`
+    /// 时为 `true`；用于把结果归入「关键词结果组」。
+    pub keyword_trigger: bool,
     /// 动作标题长度，用于稳定排序。
     pub title_len: usize,
     /// 分类排序秩；越小越优先。
@@ -116,11 +121,17 @@ pub fn score_action(
     let quality = quality_score(field_match.field, primary_name, query.chars().count());
     let score = field_match.tier.score() + quality + category_weight(plugin, scope);
 
+    // 关键词首词命中（uTools「功能指令」口径）：输入纯文本的第一词命中任一关键词。
+    let keyword_trigger = context.raw_text.split_whitespace().next().is_some_and(|first| {
+        descriptor.keywords.iter().any(|kw| trigger_matches(kw, first))
+    });
+
     Some(ActionMatch {
         score,
         facet,
         matched_field: field_match.field,
         matched_range: field_match.range,
+        keyword_trigger,
         title_len: descriptor.title.chars().count(),
         category_rank: category_rank(plugin, scope),
     })
@@ -700,6 +711,24 @@ mod tests {
                 .collect(),
             ConcurrencyPolicy::Parallel,
         )
+    }
+
+    #[test]
+    fn keyword_trigger_matches_first_word_only() {
+        let d = descriptor("Demo", &["gg", "谷歌"]);
+        // 首词 "gg" 命中关键词 → true
+        assert!(score_action(&d, None, &context("gg")).unwrap().keyword_trigger);
+        // 拼音 gu 命中 "谷歌"
+        assert!(score_action(&d, None, &context("gu")).unwrap().keyword_trigger);
+        // 首词 rust 不是关键词 → 该动作不被召回
+        assert!(score_action(&d, None, &context("rust")).is_none());
+    }
+
+    #[test]
+    fn keyword_trigger_false_when_only_title_matches() {
+        // 标题 "Demo"、关键词 "zzz"，输入 "demo" 只命中标题（非首词关键词）
+        let d = descriptor("Demo", &["zzz"]);
+        assert!(!score_action(&d, None, &context("demo")).unwrap().keyword_trigger);
     }
 
     #[test]

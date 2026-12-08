@@ -305,6 +305,7 @@ fn execution_results_event_carries_generation_and_items() {
             execution: None,
             facet: None,
             source: None,
+            group_kind: flick_domain::ResultGroupKind::InputType,
         }],
     };
     let json = serde_json::to_string(&message).unwrap();

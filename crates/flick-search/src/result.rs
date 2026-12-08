@@ -1,7 +1,7 @@
 //! 把内部评分结果投影成对外统一的 `SearchResult`。
 
 use flick_domain::{
-    ActionDescriptor, InvocationTarget, RouteItem, SearchHighlight, SearchResult,
+    ActionDescriptor, InvocationTarget, ResultGroupKind, RouteItem, SearchHighlight, SearchResult,
 };
 
 use crate::score::ActionMatch;
@@ -27,6 +27,11 @@ pub fn project_action_match(descriptor: &ActionDescriptor, matched: &ActionMatch
         execution: None,
         facet: matched.facet,
         source: None,
+        group_kind: if matched.keyword_trigger {
+            ResultGroupKind::Keyword
+        } else {
+            ResultGroupKind::InputType
+        },
     }
 }
 
@@ -56,6 +61,7 @@ pub fn project_route_item(item: &RouteItem) -> SearchResult {
         execution: item.execution.clone(),
         facet: item.facet,
         source: None,
+        group_kind: ResultGroupKind::InputType,
     }
 }
 
@@ -114,6 +120,7 @@ mod tests {
             facet: None,
             matched_field: MatchField::Name,
             matched_range: range,
+            keyword_trigger: false,
             title_len: 4,
             category_rank: 0,
         }
@@ -132,6 +139,25 @@ mod tests {
         assert!(result.highlight.is_none());
         assert!(result.subtitle.is_none());
         assert!(result.group.is_none());
+    }
+
+    #[test]
+    fn project_sets_keyword_group_when_triggered() {
+        let mut m = matched(None);
+        m.keyword_trigger = true;
+        assert_eq!(
+            project_action_match(&descriptor(), &m).group_kind,
+            ResultGroupKind::Keyword
+        );
+    }
+
+    #[test]
+    fn project_sets_input_type_group_by_default() {
+        let m = matched(None);
+        assert_eq!(
+            project_action_match(&descriptor(), &m).group_kind,
+            ResultGroupKind::InputType
+        );
     }
 
     #[test]

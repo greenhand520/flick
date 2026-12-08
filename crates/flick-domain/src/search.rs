@@ -42,6 +42,16 @@ pub struct SearchSource {
     pub view: SearchResultView,
 }
 
+/// 搜索结果分组类别（对齐 uTools 的「关键词结果 / 类型结果」两组）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ResultGroupKind {
+    /// 输入首词命中了该动作的关键词（功能指令）。
+    Keyword,
+    /// 其余按输入类型/模糊匹配召回的结果。
+    #[default]
+    InputType,
+}
+
 /// 一条搜索结果。动态 Provider 与静态 Action 共用这一种结果模型。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchResult {
@@ -70,6 +80,9 @@ pub struct SearchResult {
     /// 结果来源；`None` 表示普通 Action 结果。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<SearchSource>,
+    /// 该结果属于哪个结果组；决定面板分组与回车优先顺序。
+    #[serde(default)]
+    pub group_kind: ResultGroupKind,
 }
 
 /// 搜索作用域。
@@ -124,6 +137,7 @@ mod tests {
             execution: None,
             facet: None,
             source: None,
+            group_kind: ResultGroupKind::InputType,
         }
     }
 
@@ -149,6 +163,7 @@ mod tests {
             execution: None,
             facet: None,
             source: None,
+            group_kind: ResultGroupKind::InputType,
         };
         let json = serde_json::to_string(&result).expect("序列化");
         let back: SearchResult = serde_json::from_str(&json).expect("反序列化");

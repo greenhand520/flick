@@ -147,6 +147,7 @@ fn engine_row(engine: &Engine, query: &str) -> SearchResult {
         execution: None,
         facet: None,
         source: None,
+        group_kind: flick_domain::ResultGroupKind::InputType,
     }
 }
 
@@ -221,6 +222,7 @@ fn site_row(site: &Site, query: &str) -> SearchResult {
         execution: None,
         facet: None,
         source: None,
+        group_kind: flick_domain::ResultGroupKind::InputType,
     }
 }
 
