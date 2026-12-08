@@ -138,6 +138,18 @@ pub trait RuntimePort: Send + Sync {
         None
     }
 
+    /// 返回某动作的可见性；未注册或未知返回 `None`。
+    ///
+    /// 用于「最近使用」判定：仅 `Public` 动作计入，`Internal`（如文件搜索 provider
+    /// 背后的内部动作）不进入最近使用。默认返回 `None`（视为不记录），
+    /// 便于测试替身省略；真实实现由 `RuntimeAdapter` 转发给 `ActionRuntime`。
+    async fn action_visibility(
+        &self,
+        _action_id: &ActionId,
+    ) -> Option<flick_domain::ActionVisibility> {
+        None
+    }
+
     /// 返回所有已注册插件 id（升序）。
     ///
     /// 默认返回空，供测试替身省略。

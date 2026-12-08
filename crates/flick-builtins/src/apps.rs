@@ -392,7 +392,7 @@ impl AppsProvider {
             descriptor: SearchProviderDescriptor {
                 id: APP_PROVIDER_ID.to_string(),
                 title: "应用".to_string(),
-                trigger: None,
+                enabled_by_default: true,
                 debounce_ms: 0,
                 max_results: MAX_RESULTS,
                 result_view: SearchResultView::Grid,

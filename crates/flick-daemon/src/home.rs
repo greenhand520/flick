@@ -325,41 +325,56 @@ impl HomeService {
         &self,
         catalog: &std::sync::Arc<flick_runtime::CatalogSnapshot>,
     ) -> Vec<RecentEntry> {
-        let mut titles: BTreeMap<String, (String, String, String, Option<String>)> = BTreeMap::new();
-        for plugin_id in catalog.plugin_ids() {
-            let Some(contributions) = catalog.contributions(&plugin_id) else {
-                continue;
-            };
-            for metadata in &contributions.actions {
-                titles.insert(
-                    metadata.id.as_str().to_string(),
-                    (
-                        metadata.title.clone(),
-                        plugin_id.clone(),
-                        contributions.name.clone(),
-                        contributions.icon.clone(),
-                    ),
-                );
-            }
-        }
-        // 每个 Action 单独成条：最近使用方块要能直接执行具体动作，不按插件去重。
-        self.usage
-            .recent(HOME_RECENT_LIMIT)
-            .into_iter()
-            .filter_map(|record| {
-                let (title, plugin_id, plugin_name, plugin_icon) =
-                    titles.get(record.action_id.as_str())?;
-                Some(RecentEntry {
-                    action_id: record.action_id.clone(),
-                    title: title.clone(),
-                    plugin_id: plugin_id.clone(),
-                    plugin_name: plugin_name.clone(),
-                    plugin_icon: plugin_icon.clone(),
-                    used_at_secs: record.last_used_secs,
-                })
-            })
-            .collect()
+        collect_recent_entries(self.usage.as_ref(), catalog)
     }
+}
+
+/// 从使用统计与插件目录聚合「最近使用」条目。
+///
+/// 只有 `Public` 动作参与：`Internal` 动作（如文件搜索 provider 背后的内部动作）
+/// 既不应记录也不应展示，这里在标题表构建阶段就跳过它们。
+pub(crate) fn collect_recent_entries(
+    usage: &dyn UsageStore,
+    catalog: &flick_runtime::CatalogSnapshot,
+) -> Vec<RecentEntry> {
+    let mut titles: BTreeMap<String, (String, String, String, Option<String>)> = BTreeMap::new();
+    for plugin_id in catalog.plugin_ids() {
+        let Some(contributions) = catalog.contributions(&plugin_id) else {
+            continue;
+        };
+        for metadata in &contributions.actions {
+            // Internal 动作（如文件搜索 provider 背后的内部动作）不进入最近使用。
+            if metadata.visibility != flick_domain::ActionVisibility::Public {
+                continue;
+            }
+            titles.insert(
+                metadata.id.as_str().to_string(),
+                (
+                    metadata.title.clone(),
+                    plugin_id.clone(),
+                    contributions.name.clone(),
+                    contributions.icon.clone(),
+                ),
+            );
+        }
+    }
+    // 每个 Action 单独成条：最近使用方块要能直接执行具体动作，不按插件去重。
+    usage
+        .recent(HOME_RECENT_LIMIT)
+        .into_iter()
+        .filter_map(|record| {
+            let (title, plugin_id, plugin_name, plugin_icon) =
+                titles.get(record.action_id.as_str())?;
+            Some(RecentEntry {
+                action_id: record.action_id.clone(),
+                title: title.clone(),
+                plugin_id: plugin_id.clone(),
+                plugin_name: plugin_name.clone(),
+                plugin_icon: plugin_icon.clone(),
+                used_at_secs: record.last_used_secs,
+            })
+        })
+        .collect()
 }
 
 /// 把设置快照转成主页分组：剔除 `secret` 值；非 Accelerator 项缺值时回填声明默认值；
@@ -413,6 +428,86 @@ fn namespace_label(
 mod tests {
     use super::*;
     use flick_settings::core_schema;
+
+    /// 固定返回预设最近使用记录的测试用 UsageStore。
+    struct FixedUsageStore {
+        records: Vec<flick_domain::UsageRecord>,
+    }
+
+    impl UsageStore for FixedUsageStore {
+        fn frecency_boost(&self, _action_id: &ActionId) -> f64 {
+            0.0
+        }
+        fn record_use(&self, _action_id: &ActionId) {}
+        fn recent(&self, limit: usize) -> Vec<flick_domain::UsageRecord> {
+            self.records.iter().take(limit).cloned().collect()
+        }
+    }
+
+    fn descriptor(
+        id: &'static str,
+        visibility: flick_domain::ActionVisibility,
+    ) -> flick_domain::ActionDescriptor {
+        let mut d = flick_domain::ActionDescriptor::new(
+            ActionId::from_static(id),
+            "标题",
+            vec!["kw".into()],
+            flick_domain::ConcurrencyPolicy::Parallel,
+        );
+        d.visibility = visibility;
+        d
+    }
+
+    #[test]
+    fn collect_recent_excludes_internal_actions() {
+        use flick_domain::{ActionVisibility, PluginManifest, PluginProfile};
+        let manifest = PluginManifest {
+            id: "demo.plugin".to_string(),
+            name: "Demo".to_string(),
+            author: "Flick".to_string(),
+            version: "0.0.0".to_string(),
+            kind: flick_domain::PluginKind::BuiltInRust,
+            keywords: Vec::new(),
+            icon: None,
+            profile: PluginProfile::default(),
+            permissions: Vec::new(),
+            plugin_dependencies: Vec::new(),
+            settings: Vec::new(),
+            supported_os: Vec::new(),
+            supported_architectures: Vec::new(),
+            capabilities: vec![],
+            capability_dependencies: vec![],
+        };
+        let public = descriptor("demo.plugin.v1.pub", ActionVisibility::Public);
+        let internal = descriptor("demo.plugin.v1.int", ActionVisibility::Internal);
+        let catalog = flick_runtime::CatalogSnapshot::build(
+            std::iter::once(&manifest),
+            vec![
+                ("demo.plugin", &public),
+                ("demo.plugin", &internal),
+            ]
+            .into_iter(),
+            std::iter::empty(),
+            Vec::new(),
+        );
+        let store = FixedUsageStore {
+            records: vec![
+                flick_domain::UsageRecord {
+                    action_id: ActionId::from_static("demo.plugin.v1.pub"),
+                    last_used_secs: 100,
+                    count: 1,
+                },
+                flick_domain::UsageRecord {
+                    action_id: ActionId::from_static("demo.plugin.v1.int"),
+                    last_used_secs: 90,
+                    count: 1,
+                },
+            ],
+        };
+        let entries = collect_recent_entries(&store, &catalog);
+        assert_eq!(entries.len(), 1, "仅 Public 动作进入最近使用");
+        assert_eq!(entries[0].action_id.as_str(), "demo.plugin.v1.pub");
+    }
 
     /// 未落库时：非 Accelerator 项回填声明默认值，Accelerator 项保持为空。
     #[test]

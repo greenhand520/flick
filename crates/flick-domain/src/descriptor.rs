@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::action::ActionVisibility;
 use crate::id::ActionId;
 use crate::plugin::{SurfaceKind, SurfacePlacement};
 use crate::schema::{IconRef, InputSchema};
@@ -26,6 +27,9 @@ pub struct ActionMetadata {
     pub icon: Option<IconRef>,
     /// 输入参数声明。
     pub input_schema: InputSchema,
+    /// 动作可见性；`Internal` 不进入最近使用。
+    #[serde(default)]
+    pub visibility: ActionVisibility,
 }
 
 /// 动态搜索贡献（如应用列表、网页搜索）的描述符。
@@ -38,8 +42,9 @@ pub struct SearchProviderDescriptor {
     pub id: String,
     /// 展示名称。
     pub title: String,
-    /// 触发词（例如 `duck`）；为空表示参与全部查询。
-    pub trigger: Option<String>,
+    /// 默认是否启用；用户可在设置里按 provider 覆盖。缺省 `true`。
+    #[serde(default = "default_true")]
+    pub enabled_by_default: bool,
     /// 建议的防抖毫秒数。
     pub debounce_ms: u32,
     /// 建议的结果上限。
@@ -47,6 +52,11 @@ pub struct SearchProviderDescriptor {
     /// 结果展示模式；默认聚合网格。
     #[serde(default)]
     pub result_view: SearchResultView,
+}
+
+/// serde 默认值：`true`（provider 缺省启用）。
+fn default_true() -> bool {
+    true
 }
 
 /// 插件 Surface 的描述符。
@@ -102,6 +112,7 @@ mod tests {
             category: Some("应用".to_string()),
             icon: Some(IconRef::Svg("<svg/>".to_string())),
             input_schema: InputSchema::empty(),
+            visibility: ActionVisibility::Public,
         };
         let json = serde_json::to_string(&metadata).expect("序列化");
         let back: ActionMetadata = serde_json::from_str(&json).expect("反序列化");
@@ -110,11 +121,29 @@ mod tests {
     }
 
     #[test]
-    fn search_provider_trigger_is_optional() {
+    fn action_metadata_carries_visibility() {
+        let metadata = ActionMetadata {
+            id: ActionId::from_static("x.v1.a"),
+            title: "A".to_string(),
+            description: String::new(),
+            keywords: vec![],
+            aliases: vec![],
+            category: None,
+            icon: None,
+            input_schema: InputSchema::empty(),
+            visibility: ActionVisibility::Internal,
+        };
+        let json = serde_json::to_string(&metadata).unwrap();
+        let back: ActionMetadata = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.visibility, ActionVisibility::Internal);
+    }
+
+    #[test]
+    fn provider_enabled_by_default_true_and_roundtrips() {
         let descriptor = SearchProviderDescriptor {
             id: "flick.builtin.web-search.provider".to_string(),
             title: "网页搜索".to_string(),
-            trigger: None,
+            enabled_by_default: true,
             debounce_ms: 120,
             max_results: 8,
             result_view: SearchResultView::Grid,
@@ -122,7 +151,23 @@ mod tests {
         let json = serde_json::to_string(&descriptor).expect("序列化");
         let back: SearchProviderDescriptor = serde_json::from_str(&json).expect("反序列化");
         assert_eq!(back, descriptor);
-        assert!(back.trigger.is_none());
+        assert!(back.enabled_by_default);
+    }
+
+    #[test]
+    fn provider_enabled_by_default_defaults_true_when_missing() {
+        // 旧序列化不含 enabled_by_default 字段时应默认启用。
+        let json = r#"{"id":"p","title":"P","debounce_ms":0,"max_results":5,"result_view":"Grid"}"#;
+        let back: SearchProviderDescriptor = serde_json::from_str(json).expect("反序列化");
+        assert!(back.enabled_by_default);
+    }
+
+    #[test]
+    fn provider_ignores_legacy_trigger_field() {
+        // 删字段后，旧 JSON 携带的 trigger 应被 serde 忽略。
+        let json = r#"{"id":"p","title":"P","trigger":"duck","debounce_ms":0,"max_results":5,"result_view":"Grid"}"#;
+        let back: SearchProviderDescriptor = serde_json::from_str(json).expect("反序列化");
+        assert!(back.enabled_by_default);
     }
 
     #[test]
@@ -130,7 +175,7 @@ mod tests {
         let descriptor = SearchProviderDescriptor {
             id: "demo.provider".to_string(),
             title: "Demo".to_string(),
-            trigger: None,
+            enabled_by_default: true,
             debounce_ms: 0,
             max_results: 10,
             result_view: SearchResultView::default(),

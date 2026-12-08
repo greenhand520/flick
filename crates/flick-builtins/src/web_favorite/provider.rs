@@ -48,7 +48,7 @@ impl EnginesProvider {
             descriptor: SearchProviderDescriptor {
                 id: ENGINE_PROVIDER_ID.into(),
                 title: "搜索引擎".into(),
-                trigger: None,
+                enabled_by_default: true,
                 debounce_ms: 0,
                 max_results: 20,
                 result_view: SearchResultView::Grid,
@@ -86,7 +86,7 @@ impl SitesProvider {
             descriptor: SearchProviderDescriptor {
                 id: SITE_PROVIDER_ID.into(),
                 title: "网站".into(),
-                trigger: None,
+                enabled_by_default: true,
                 debounce_ms: 0,
                 max_results: 20,
                 result_view: SearchResultView::Grid,
