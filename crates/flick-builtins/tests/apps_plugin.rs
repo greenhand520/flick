@@ -40,7 +40,7 @@ async fn register_builtin_continues_after_one_failure() {
             flick_domain::ActionDescriptor::new(
                 flick_domain::ActionId::from_static("flick.builtin.apps.search"),
                 "blocker",
-                vec![],
+                vec!["kw".into()],
                 flick_domain::ConcurrencyPolicy::Parallel,
             ),
             std::sync::Arc::new(BlockingHandler),

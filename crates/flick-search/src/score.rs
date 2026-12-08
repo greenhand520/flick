@@ -80,6 +80,8 @@ pub enum EntryKind {
     Keyword,
     /// 匹配指令命中（regex/over/img/files/window）。
     InputType,
+    /// 插件名/关键词命中（展开该插件所有公开动作，优先级低于动作自身命中）。
+    PluginKeyword,
 }
 
 /// 命中一条入口的结果：入口名 + 消费的最具体 facet。
@@ -119,18 +121,28 @@ pub fn score_action(
         return None;
     }
 
-    let entry = match_input(descriptor, context)?;
+    let entry = match_input_with_plugin(descriptor, plugin, context)?;
     let facet = entry.facet;
     let allow_inner = !(query.chars().count() == 1 && query.is_ascii());
     let allow_subsequence =
         query.chars().count() >= 2 && query.chars().all(|ch| ch.is_ascii_alphanumeric());
 
-    // 插件字段命中不再作为动作的召回依据：「插件」这一行由 `PluginIndex` 单独产出，
-    // 否则输入插件名会把该插件的所有动作全摊平出来，反而找不到插件本身。
-    // `MatchScope::PluginExpansion` 保留，供未来「插件展开分组」使用。
-    let field_match =
-        match_action_fields(descriptor, plugin, query, allow_inner, allow_subsequence)?;
-    let scope = MatchScope::Action;
+    // 插件关键词命中走 `PluginExpansion` 作用域：以插件名/关键词作为主字段参与打分，
+    // 展开该插件下的公开动作（扁平），优先级低于动作自身命中。
+    let scope = match entry.kind {
+        EntryKind::PluginKeyword => MatchScope::PluginExpansion,
+        _ => MatchScope::Action,
+    };
+
+    let field_match = match scope {
+        MatchScope::Action => {
+            match_action_fields(descriptor, plugin, query, allow_inner, allow_subsequence)?
+        }
+        MatchScope::PluginExpansion => {
+            let manifest = plugin?;
+            match_plugin_fields(manifest, query, allow_inner, allow_subsequence)?
+        }
+    };
 
     let primary_name = match scope {
         MatchScope::Action => descriptor.title.as_str(),
@@ -152,13 +164,27 @@ pub fn score_action(
 
 /// 判断动作与当前输入的匹配入口；`None` 表示不召回。
 ///
-/// 顺序：① 首词命中 keywords → 功能指令入口（label=title）；
-/// ② 否则按 `input_matchers` 声明顺序取首个命中 → 匹配入口。
+/// 保留旧签名，等价于 plugin 为 `None` 的 [`match_input_with_plugin`]。
 pub fn match_input(descriptor: &ActionDescriptor, context: &InputContext) -> Option<MatchedEntry> {
-    // ① 功能指令
+    match_input_with_plugin(descriptor, None, context)
+}
+
+/// 判断动作与当前输入的匹配入口；`None` 表示不召回。
+///
+/// 顺序：① 首词命中动作 keywords（或动作标题）→ 功能指令入口（label=title）；
+/// ② 命中插件 keywords / 插件名 → 插件关键词入口（label=title，展开该插件动作）；
+/// ③ 否则按 `input_matchers` 声明顺序取首个命中 → 匹配入口。
+pub fn match_input_with_plugin(
+    descriptor: &ActionDescriptor,
+    plugin: Option<&PluginManifest>,
+    context: &InputContext,
+) -> Option<MatchedEntry> {
     let first_word = context.raw_text.split_whitespace().next();
+    // ① 功能指令：动作 keywords 或动作标题命中首词。
     if let Some(first) = first_word {
-        if descriptor.keywords.iter().any(|kw| trigger_matches(kw, first)) {
+        let mut own: Vec<&str> = descriptor.keywords.iter().map(String::as_str).collect();
+        own.push(descriptor.title.as_str());
+        if keywords_hit(&own, first) {
             return Some(MatchedEntry {
                 label: descriptor.title.clone(),
                 facet: most_specific_facet(context),
@@ -166,7 +192,19 @@ pub fn match_input(descriptor: &ActionDescriptor, context: &InputContext) -> Opt
             });
         }
     }
-    // ② 匹配指令（声明顺序，首个命中）
+    // ② 插件关键词：插件 keywords 或插件名命中首词。
+    if let (Some(first), Some(manifest)) = (first_word, plugin) {
+        let mut names: Vec<&str> = manifest.keywords.iter().map(String::as_str).collect();
+        names.push(manifest.name.as_str());
+        if keywords_hit(&names, first) {
+            return Some(MatchedEntry {
+                label: descriptor.title.clone(),
+                facet: most_specific_facet(context),
+                kind: EntryKind::PluginKeyword,
+            });
+        }
+    }
+    // ③ 匹配指令（声明顺序，首个命中）
     for matcher in &descriptor.input_matchers {
         if let Some(facet) = matcher_hits(matcher, context) {
             return Some(MatchedEntry {
@@ -331,6 +369,46 @@ fn length_in_range(len: usize, min: Option<usize>, max: Option<usize>, what: &st
 }
 
 /// 文本 → 字段匹配；支持多词“所有词都命中同一字段”。
+/// 插件级字段命中：插件名 + 插件 keywords（含下划线拆词）。
+/// 用于 `MatchScope::PluginExpansion` 下为展开的动作计算主字段。
+fn match_plugin_fields(
+    manifest: &PluginManifest,
+    query: &str,
+    allow_inner: bool,
+    allow_subsequence: bool,
+) -> Option<FieldMatch> {
+    let mut best: Option<FieldMatch> = None;
+
+    if let Some(text_match) = match_text(&manifest.name, query, allow_inner, allow_subsequence) {
+        best = choose_best(
+            best,
+            FieldMatch {
+                field: MatchField::Name,
+                tier: text_match.tier,
+                range: text_match.range,
+            },
+        );
+    }
+
+    for keyword in &manifest.keywords {
+        // 插件关键词可能是 `web_search`，其子词命中也要计入。
+        for piece in expand_underscore_words(keyword) {
+            if let Some(text_match) = match_text(piece, query, allow_inner, allow_subsequence) {
+                best = choose_best(
+                    best,
+                    FieldMatch {
+                        field: MatchField::Keyword,
+                        tier: text_match.tier,
+                        range: text_match.range,
+                    },
+                );
+            }
+        }
+    }
+
+    best
+}
+
 fn match_action_fields(
     descriptor: &ActionDescriptor,
     plugin: Option<&PluginManifest>,
@@ -421,6 +499,26 @@ pub fn trigger_matches(trigger: &str, query: &str) -> bool {
         return true;
     }
     text_matches(trigger, first_word)
+}
+
+/// 把含下划线的纯 ASCII 英文词拆成子词 + 原词；中文/无下划线/非 ASCII 原样返回。
+/// 例：`web_search` → `["web_search", "web", "search"]`；`网页搜索` → `["网页搜索"]`。
+fn expand_underscore_words(word: &str) -> Vec<&str> {
+    if word.is_ascii() && word.contains('_') {
+        let mut out = vec![word];
+        out.extend(word.split('_').filter(|s| !s.is_empty()));
+        out
+    } else {
+        vec![word]
+    }
+}
+
+/// 候选词集（自动含下划线拆词）任一命中 query 首词。
+fn keywords_hit(candidates: &[&str], first_word: &str) -> bool {
+    candidates
+        .iter()
+        .flat_map(|c| expand_underscore_words(c))
+        .any(|w| trigger_matches(w, first_word))
 }
 
 
@@ -832,11 +930,17 @@ mod tests {
     }
 
     #[test]
-    fn keyword_entry_label_is_title_and_none_when_only_title_matches() {
-        // 标题 "Demo"、关键词 "zzz"，输入 "demo" 只命中标题（非首词关键词）→ 仍走 matcher 或 None
+    fn title_match_yields_keyword_entry() {
+        // 标题 "Demo"、关键词 "zzz"，输入 "demo" 命中标题 → 现作为功能指令入口（标题并入候选）。
         let d = descriptor("Demo", &["zzz"]);
-        // 无 matcher：标题命中也不召回（严格语义）
-        assert!(score_action(&d, None, &context("demo")).is_none());
+        assert_eq!(
+            score_action(&d, None, &context("demo")).unwrap().entry.kind,
+            EntryKind::Keyword
+        );
+        assert_eq!(
+            score_action(&d, None, &context("demo")).unwrap().entry.label,
+            "Demo"
+        );
     }
 
     fn desc_with(matchers: Vec<flick_domain::InputMatcher>) -> ActionDescriptor {
@@ -1068,15 +1172,14 @@ mod tests {
     }
 
     #[test]
-    fn plugin_keyword_does_not_recall_unrelated_actions() {
-        // 用不含 `demo` 的 id，避免命中 Id 字段，确保测的是「插件字段不召回动作」。
+    fn plugin_keyword_recalls_actions_as_plugin_keyword_entry() {
+        // 插件 keywords 命中 → 该插件动作以 PluginKeyword 入口召回（扁平展开）。
         let mut descriptor = ActionDescriptor::new(
             ActionId::from_static("other.plugin.v1.action"),
             "Unrelated",
-            Vec::new(),
+            vec!["kw".into()],
             ConcurrencyPolicy::Parallel,
         );
-        // 补 over matcher 让动作本身可被文本召回，从而真正验证「插件关键字不额外召回」。
         descriptor.input_matchers = vec![InputMatcher::Over {
             label: "Unrelated".into(),
             exclude: None,
@@ -1097,13 +1200,13 @@ mod tests {
             settings: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
-        
+
             capabilities: vec![],
             capability_dependencies: vec![],
-        }
-;
-        // 插件名/关键字命中不再召回动作（插件行改由 PluginIndex 产出）。
-        assert!(score_action(&descriptor, Some(&plugin), &context("demo")).is_none());
+        };
+        let m = score_action(&descriptor, Some(&plugin), &context("demo"))
+            .expect("插件关键词命中应召回动作");
+        assert_eq!(m.entry.kind, EntryKind::PluginKeyword);
     }
 
     #[test]
@@ -1254,5 +1357,112 @@ mod tests {
     #[test]
     fn subsequence_requires_order() {
         assert!(match_text("AppSearch", "rsap", true, true).is_none());
+    }
+
+    #[test]
+    fn expand_underscore_splits_ascii_words() {
+        let mut got = expand_underscore_words("web_search");
+        got.sort();
+        assert_eq!(got, vec!["search", "web", "web_search"]);
+    }
+
+    #[test]
+    fn expand_underscore_keeps_chinese_intact() {
+        assert_eq!(expand_underscore_words("网页搜索"), vec!["网页搜索"]);
+    }
+
+    #[test]
+    fn expand_underscore_keeps_plain_word() {
+        assert_eq!(expand_underscore_words("search"), vec!["search"]);
+    }
+
+    #[test]
+    fn keywords_hit_matches_subword_of_underscore_token() {
+        let candidates = ["web_search"];
+        assert!(keywords_hit(&candidates, "search"));
+        assert!(keywords_hit(&candidates, "web"));
+        assert!(!keywords_hit(&candidates, "zzz"));
+    }
+
+    fn test_plugin(name: &str, keywords: Vec<&str>) -> PluginManifest {
+        PluginManifest {
+            id: "demo.plugin".into(),
+            name: name.into(),
+            author: "Flick".into(),
+            version: "1.0.0".into(),
+            kind: flick_domain::PluginKind::BuiltInRust,
+            keywords: keywords.into_iter().map(String::from).collect(),
+            icon: None,
+            profile: flick_domain::PluginProfile::default(),
+            permissions: vec![],
+            plugin_dependencies: vec![],
+            settings: vec![],
+            supported_os: vec![],
+            supported_architectures: vec![],
+            capabilities: vec![],
+            capability_dependencies: vec![],
+        }
+    }
+
+    #[test]
+    fn plugin_keyword_match_yields_plugin_keyword_entry() {
+        let mut d = descriptor("运行命令", &["cmd"]);
+        d.input_matchers = vec![InputMatcher::Over {
+            label: "命令".into(),
+            exclude: None,
+            min_length: None,
+            max_length: None,
+        }];
+        let plugin = test_plugin("Web 工具", vec!["web"]);
+        let entry = match_input_with_plugin(&d, Some(&plugin), &context("web")).unwrap();
+        assert_eq!(entry.kind, EntryKind::PluginKeyword);
+        assert_eq!(entry.label, "运行命令"); // label 用动作标题
+    }
+
+    #[test]
+    fn plugin_name_matches_via_underscore_split() {
+        let mut d = descriptor("运行命令", &["cmd"]);
+        d.input_matchers = vec![InputMatcher::Over {
+            label: "命令".into(),
+            exclude: None,
+            min_length: None,
+            max_length: None,
+        }];
+        let plugin = test_plugin("host_info", vec![]);
+        let entry = match_input_with_plugin(&d, Some(&plugin), &context("info")).unwrap();
+        assert_eq!(entry.kind, EntryKind::PluginKeyword);
+    }
+
+    #[test]
+    fn own_keyword_wins_over_plugin_keyword() {
+        let mut d = descriptor("运行命令", &["gg"]);
+        d.input_matchers = vec![];
+        let plugin = test_plugin("Google 套件", vec!["gg"]);
+        let entry = match_input_with_plugin(&d, Some(&plugin), &context("gg")).unwrap();
+        assert_eq!(entry.kind, EntryKind::Keyword);
+    }
+
+    #[test]
+    fn plugin_keyword_precedes_matcher() {
+        let mut d = descriptor("运行命令", &["cmd"]);
+        d.input_matchers = vec![InputMatcher::Over {
+            label: "命令".into(),
+            exclude: None,
+            min_length: None,
+            max_length: None,
+        }];
+        let plugin = test_plugin("Web 工具", vec!["web"]);
+        // "web" 既像插件关键词又像任意文本。插件关键词优先于 matcher（判定顺序 ②>③）。
+        let entry = match_input_with_plugin(&d, Some(&plugin), &context("web")).unwrap();
+        assert_eq!(entry.kind, EntryKind::PluginKeyword);
+    }
+
+    #[test]
+    fn no_plugin_none_behaves_like_match_input() {
+        let d = descriptor("运行命令", &["cmd"]);
+        assert_eq!(
+            match_input_with_plugin(&d, None, &context("cmd")),
+            match_input(&d, &context("cmd"))
+        );
     }
 }

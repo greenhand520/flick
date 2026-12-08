@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use flick_domain::PluginManifest;
+use flick_domain::{PluginManifest, KEYWORDS_MAX, KEYWORDS_MIN};
 
 use crate::contract::{ActionSpec, PluginRegistrationError};
 
@@ -37,6 +37,32 @@ pub fn validate_manifest(
     }
     if actions.is_empty() {
         return Err(PluginRegistrationError::NoActions);
+    }
+    // 动作关键词数量必须在 [KEYWORDS_MIN, KEYWORDS_MAX] 内。
+    for spec in actions {
+        let n = spec.descriptor.keywords.len();
+        if !(KEYWORDS_MIN..=KEYWORDS_MAX).contains(&n) {
+            return Err(PluginRegistrationError::InvalidManifest {
+                reason: format!(
+                    "action {} 声明了 {} 个关键词，超出范围 [{}, {}]",
+                    spec.descriptor.id.as_str(),
+                    n,
+                    KEYWORDS_MIN,
+                    KEYWORDS_MAX
+                ),
+            });
+        }
+    }
+    // 插件关键词数量不得超过 KEYWORDS_MAX（允许为空）。
+    if manifest.keywords.len() > KEYWORDS_MAX {
+        return Err(PluginRegistrationError::InvalidManifest {
+            reason: format!(
+                "plugin {} 声明了 {} 个关键词，超过上限 {}",
+                manifest.id,
+                manifest.keywords.len(),
+                KEYWORDS_MAX
+            ),
+        });
     }
     // 所有动作必须落在插件自己的命名空间下。
     let prefix = format!("{}.", manifest.id);
@@ -220,5 +246,67 @@ mod tests {
             }
             e => panic!("expected invalid manifest, got {e:?}"),
         }
+    }
+
+    /// 构造一个带指定关键词列表的动作。
+    fn spec_kw(action_id: &str, keywords: Vec<&str>) -> ActionSpec {
+        ActionSpec {
+            descriptor: ActionDescriptor::new(
+                ActionId::new(action_id).unwrap(),
+                "T",
+                keywords.into_iter().map(String::from).collect(),
+                ConcurrencyPolicy::Parallel,
+            ),
+            handler: Arc::new(NoopHandler),
+        }
+    }
+
+    #[test]
+    fn six_action_keywords_rejected() {
+        let m = manifest("demo.plugin");
+        let a = spec_kw("demo.plugin.run", vec!["a", "b", "c", "d", "e", "f"]);
+        let err = validate_manifest(&m, &[a]).expect_err("6 个动作关键词应拒绝");
+        assert!(matches!(
+            err,
+            PluginRegistrationError::InvalidManifest { .. }
+        ));
+    }
+
+    #[test]
+    fn five_action_keywords_allowed() {
+        let m = manifest("demo.plugin");
+        let a = spec_kw("demo.plugin.run", vec!["a", "b", "c", "d", "e"]);
+        validate_manifest(&m, &[a]).expect("5 个应通过");
+    }
+
+    #[test]
+    fn zero_action_keywords_rejected() {
+        let m = manifest("demo.plugin");
+        let a = spec_kw("demo.plugin.run", vec![]);
+        let err = validate_manifest(&m, &[a]).expect_err("0 个动作关键词应拒绝");
+        assert!(matches!(
+            err,
+            PluginRegistrationError::InvalidManifest { .. }
+        ));
+    }
+
+    #[test]
+    fn six_plugin_keywords_rejected() {
+        let mut m = manifest("demo.plugin");
+        m.keywords = vec!["a", "b", "c", "d", "e", "f"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let err = validate_manifest(&m, &[spec("demo.plugin.run")]).expect_err("6 个插件关键词应拒绝");
+        assert!(matches!(
+            err,
+            PluginRegistrationError::InvalidManifest { .. }
+        ));
+    }
+
+    #[test]
+    fn zero_plugin_keywords_allowed() {
+        let m = manifest("demo.plugin"); // keywords 默认为空
+        validate_manifest(&m, &[spec("demo.plugin.run")]).expect("0 个插件关键词应通过");
     }
 }

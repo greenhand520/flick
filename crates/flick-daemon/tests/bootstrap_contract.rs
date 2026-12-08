@@ -824,7 +824,7 @@ impl flick_plugin::Plugin for BusyPlugin {
         let mut descriptor = ActionDescriptor::new(
             ActionId::from_static("flick.test.busy.v1.act"),
             "占用中",
-            vec![],
+            vec!["kw".into()],
             ConcurrencyPolicy::Exclusive,
         );
         descriptor.input_matchers = Vec::new();

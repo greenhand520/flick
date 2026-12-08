@@ -63,7 +63,7 @@ impl flick_runtime::Plugin for CallerPlugin {
             descriptor: ActionDescriptor::new(
                 ActionId::from_static("test.caller.v1.run"),
                 "Run",
-                vec![],
+                vec!["kw".into()],
                 ConcurrencyPolicy::Parallel,
             ),
             handler: Arc::new(Noop),
@@ -128,7 +128,7 @@ impl flick_runtime::Plugin for ProviderPlugin {
             descriptor: ActionDescriptor::new(
                 ActionId::from_static("test.provider.v1.run"),
                 "Run",
-                vec![],
+                vec!["kw".into()],
                 ConcurrencyPolicy::Parallel,
             ),
             handler: Arc::new(Noop),
@@ -327,7 +327,7 @@ impl flick_runtime::Plugin for RecordingProviderPlugin {
             descriptor: ActionDescriptor::new(
                 ActionId::from_static("test.recorder.v1.run"),
                 "Run",
-                vec![],
+                vec!["kw".into()],
                 ConcurrencyPolicy::Parallel,
             ),
             handler: Arc::new(Noop),
@@ -373,7 +373,7 @@ impl flick_runtime::Plugin for InvokerCallerPlugin {
             descriptor: ActionDescriptor::new(
                 ActionId::from_static("test.invoker.v1.run"),
                 "Run",
-                vec![],
+                vec!["kw".into()],
                 ConcurrencyPolicy::Parallel,
             ),
             handler: Arc::new(InvokerCaller),
@@ -552,7 +552,7 @@ impl flick_runtime::Plugin for RecursiveProviderPlugin {
             descriptor: ActionDescriptor::new(
                 ActionId::from_static("test.recursive.v1.run"),
                 "Run",
-                vec![],
+                vec!["kw".into()],
                 ConcurrencyPolicy::Parallel,
             ),
             handler: Arc::new(Noop),

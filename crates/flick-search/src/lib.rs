@@ -17,5 +17,6 @@ pub use provider::{ProviderHandle, ProviderRegistry, SearchProvider};
 pub use rank::{rank_candidates, RankCandidate, RankedAction};
 pub use result::{merge_execution_results, project_action_match, project_route_item};
 pub use score::{
-    ActionMatch, EntryKind, MatchScope, MatchTier, MatchedEntry, match_input, score_action,
+    ActionMatch, EntryKind, MatchScope, MatchTier, MatchedEntry, match_input,
+    match_input_with_plugin, score_action,
 };

@@ -52,7 +52,7 @@ impl Plugin for TwoSurfacePlugin {
             descriptor: ActionDescriptor::new(
                 ActionId::from_static("test.two.v1.run"),
                 "Run",
-                vec![],
+                vec!["kw".into()],
                 ConcurrencyPolicy::Parallel,
             ),
             handler: Arc::new(NoopAction),
@@ -148,7 +148,7 @@ impl Plugin for SharedPlugin {
             descriptor: ActionDescriptor::new(
                 ActionId::new(format!("{}.v1.run", self.id)).unwrap(),
                 "Run",
-                vec![],
+                vec!["kw".into()],
                 ConcurrencyPolicy::Parallel,
             ),
             handler: Arc::new(NoopAction),

@@ -13,8 +13,8 @@ use std::time::Duration;
 
 /// 每个动作容许的最少关键词数。
 pub const KEYWORDS_MIN: usize = 1;
-/// 每个动作容许的最多关键词数（对齐 uTools 功能指令，按用户要求收敛为 3）。
-pub const KEYWORDS_MAX: usize = 3;
+/// 每个动作容许的最多关键词数（对齐 uTools 功能指令，最多 5 个）。
+pub const KEYWORDS_MAX: usize = 5;
 
 /// 关键词规范化/校验错误。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -649,22 +649,49 @@ mod tests {
     #[test]
     fn normalize_keywords_rejects_out_of_range() {
         assert_eq!(normalize_keywords(&[]), Err(KeywordError::TooFew(0)));
-        let four: Vec<String> = (0..4).map(|i| format!("k{i}")).collect();
-        assert_eq!(normalize_keywords(&four), Err(KeywordError::TooMany(4)));
+        let six: Vec<String> = (0..6).map(|i| format!("k{i}")).collect();
+        assert_eq!(normalize_keywords(&six), Err(KeywordError::TooMany(6)));
     }
 
     #[test]
-    fn normalize_keywords_accepts_one_to_three() {
+    fn normalize_keywords_accepts_one_to_five() {
         assert_eq!(
             normalize_keywords(&["a".into()]).unwrap(),
             vec!["a".to_string()]
         );
         assert_eq!(
-            normalize_keywords(&["a".into(), "b".into(), "c".into()])
+            normalize_keywords(&["a".into(), "b".into(), "c".into(), "d".into(), "e".into()])
                 .unwrap()
                 .len(),
-            3
+            5
         );
+    }
+
+    #[test]
+    fn keyword_max_is_five() {
+        assert_eq!(KEYWORDS_MAX, 5);
+    }
+
+    #[test]
+    fn normalize_allows_five_keywords() {
+        let raw: Vec<String> = ["a", "b", "c", "d", "e"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let normalized = normalize_keywords(&raw).expect("5 个应通过");
+        assert_eq!(normalized.len(), 5);
+    }
+
+    #[test]
+    fn normalize_rejects_six_keywords() {
+        let raw: Vec<String> = ["a", "b", "c", "d", "e", "f"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        match normalize_keywords(&raw) {
+            Err(KeywordError::TooMany(6)) => {}
+            other => panic!("期望 TooMany(6)，实际 {:?}", other),
+        }
     }
 
     #[test]

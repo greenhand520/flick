@@ -31,6 +31,8 @@ pub struct RankedAction<'a> {
     pub matched_range: Option<(usize, usize)>,
     /// 命中的入口（关键词或匹配指令）。
     pub entry: crate::score::MatchedEntry,
+    /// 入口种类排序秩；越小越优先（Keyword=0 < InputType=1 < PluginKeyword=2）。
+    pub entry_kind_rank: u8,
     /// 动作标题长度，用于稳定排序。
     pub title_len: usize,
     /// 分类排序秩；越小越优先。
@@ -60,6 +62,7 @@ pub fn rank_candidates<'a>(
             facet: action_match.facet,
             matched_field: action_match.matched_field,
             matched_range: action_match.matched_range,
+            entry_kind_rank: entry_kind_rank(action_match.entry.kind),
             entry: action_match.entry,
             title_len: action_match.title_len,
             category_rank: action_match.category_rank,
@@ -67,13 +70,24 @@ pub fn rank_candidates<'a>(
     }
 
     ranked.sort_by(|left, right| {
-        right
-            .score
-            .total_cmp(&left.score)
+        left.entry_kind_rank
+            .cmp(&right.entry_kind_rank)
+            .then_with(|| right.score.total_cmp(&left.score))
             .then_with(|| left.category_rank.cmp(&right.category_rank))
             .then_with(|| left.title_len.cmp(&right.title_len))
     });
     ranked
+}
+
+/// 入口种类的排序秩：动作自身命中 > 类型匹配（matcher）> 插件名/关键词展开。
+/// 插件展开排最后，避免通用词/拼音碰撞时整块插件动作压过图片/文件等类型匹配结果。
+fn entry_kind_rank(kind: crate::score::EntryKind) -> u8 {
+    use crate::score::EntryKind;
+    match kind {
+        EntryKind::Keyword => 0,
+        EntryKind::InputType => 1,
+        EntryKind::PluginKeyword => 2,
+    }
 }
 
 #[cfg(test)]
@@ -151,5 +165,15 @@ mod tests {
         let ranked = rank_candidates(&[candidate(&echo), candidate(&other)], &context("echo"));
         assert_eq!(ranked.len(), 1);
         assert_eq!(ranked[0].descriptor.id.as_str(), "t.v1.echo");
+    }
+
+    #[test]
+    fn entry_kind_rank_orders_own_then_input_type_then_plugin() {
+        use crate::score::EntryKind;
+        assert!(entry_kind_rank(EntryKind::Keyword) < entry_kind_rank(EntryKind::InputType));
+        assert!(entry_kind_rank(EntryKind::InputType) < entry_kind_rank(EntryKind::PluginKeyword));
+        assert_eq!(entry_kind_rank(EntryKind::Keyword), 0);
+        assert_eq!(entry_kind_rank(EntryKind::InputType), 1);
+        assert_eq!(entry_kind_rank(EntryKind::PluginKeyword), 2);
     }
 }
