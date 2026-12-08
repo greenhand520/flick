@@ -7,7 +7,7 @@ pub mod apps;
 pub mod ocr;
 pub mod probe;
 pub mod symbol;
-pub mod web_search;
+pub mod web_favorite;
 
 use crate::apps::AppsPlugin;
 use crate::ocr::OcrPlugin;
@@ -15,7 +15,7 @@ use crate::probe::ProbePlugin;
 use crate::symbol::SymbolPlugin;
 use flick_runtime::{ActionRuntime, Plugin, PluginRegistrationError};
 
-pub use web_search::{PLUGIN_ID as WEB_SEARCH_PLUGIN_ID, WebSearchPlugin};
+pub use web_favorite::{PLUGIN_ID as WEB_SEARCH_PLUGIN_ID, WebFavoritePlugin};
 
 /// 将所有内置插件注册到给定的运行时。
 ///
@@ -29,7 +29,7 @@ pub use web_search::{PLUGIN_ID as WEB_SEARCH_PLUGIN_ID, WebSearchPlugin};
 /// 让整个 Flick 起不来）。
 ///
 /// 动态搜索来源（如网页搜索的 DuckDuckGo Provider）由各插件通过
-/// [`flick_runtime::Plugin::search_providers`] 自带，随插件注册一并收编，
+/// [`Plugin::search_providers`] 自带，随插件注册一并收编，
 /// 宿主不再手动注册。
 pub async fn register_builtin(runtime: &ActionRuntime) {
     // 单个内置插件注册失败只记录并跳过，不影响其余插件与宿主启动。
@@ -40,7 +40,7 @@ pub async fn register_builtin(runtime: &ActionRuntime) {
     let plugins: [&dyn Plugin; 5] = [
         &apps,
         &SymbolPlugin,
-        &WebSearchPlugin,
+        &WebFavoritePlugin,
         &OcrPlugin,
         &ProbePlugin,
     ];

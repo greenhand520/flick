@@ -1,4 +1,4 @@
-//! 网页搜索内置插件：搜索引擎与网站入口。
+//! 网页收藏内置插件：搜索引擎与网站入口。
 //!
 //! 三个部件：
 //!
@@ -31,19 +31,19 @@ pub const PLUGIN_ID: &str = "flick.builtin.web_search";
 /// 插件图标：放大镜徽标（内联 SVG，与引擎行同构）。
 pub const PLUGIN_ICON: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\"><rect x=\"0\" y=\"0\" width=\"24\" height=\"24\" rx=\"6\" fill=\"#4F46E5\"/><circle cx=\"11\" cy=\"10.5\" r=\"4.6\" fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"2\"/><line x1=\"14.6\" y1=\"14.1\" x2=\"18.4\" y2=\"17.9\" stroke=\"#FFFFFF\" stroke-width=\"2\" stroke-linecap=\"round\"/></svg>";
 
-/// 网页搜索插件。
-pub struct WebSearchPlugin;
+/// 网页收藏插件。
+pub struct WebFavoritePlugin;
 
-impl Plugin for WebSearchPlugin {
+impl Plugin for WebFavoritePlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
             id: PLUGIN_ID.into(),
-            name: "网页搜索".into(),
+            name: "网页收藏".into(),
             author: "Flick".into(),
-            version: "2.0.0".into(),
+            version: "0.2.0".into(),
             kind: PluginKind::BuiltInRust,
             icon: Some(PLUGIN_ICON.to_string()),
-            keywords: vec!["web".into(), "search".into(), "网页".into(), "搜索".into()],
+            keywords: vec!["web_favorite".into(), "网页收藏".into()],
             profile: PluginProfile {
                 description: "内置搜索引擎与常用网站入口；输入文字后点引擎即用该文字搜索。".into(),
                 ..Default::default()
