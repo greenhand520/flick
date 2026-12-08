@@ -17,9 +17,12 @@ flick-search = { path = "../flick-search" }
 flick-application = { path = "../flick-application" }
 flick-runtime = { path = "../flick-runtime" }
 flick-builtins = { path = "../flick-builtins" }
-flick-adapters-linux = { path = "../flick-adapters-linux" }
+flick-platform = { path = "../flick-platform" }
 flick-ui = { path = "../flick-ui", features = ["gpui"] }
 gpui-kit = "0.11"
 tokio = { workspace = true }
 tracing = { workspace = true }
 serde_json = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+flick-adapters-linux = { path = "../flick-adapters-linux" }

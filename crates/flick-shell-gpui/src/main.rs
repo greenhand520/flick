@@ -11,8 +11,9 @@ async fn fake_host(
     mut ui_rx: mpsc::UnboundedReceiver<UiToHost>,
 ) {
     // 使用与 daemon 相同的运行时与内置插件，让 demo 的路由/调用行为贴近真实。
+    let platform = flick_shell_gpui::platform::platform();
     let runtime = Arc::new(ActionRuntime::new(
-        Arc::new(flick_adapters_linux::host_info::collect_host_info()),
+        platform.host_info.collect_host_info().into(),
         Arc::new(NoopPaths),
     ));
     // 内置插件注册失败只记录并跳过，不阻断 demo 启动。
@@ -161,5 +162,6 @@ fn main() {
     });
 
     let initial = flick_shell_gpui::detect_initial_theme();
-    flick_shell_gpui::run_with_theme(ui_tx, host_rx, initial);
+    let platform = flick_shell_gpui::platform::platform();
+    flick_shell_gpui::run_with_theme(ui_tx, host_rx, initial, platform.screen.clone());
 }

@@ -71,7 +71,11 @@ fn main() {
 
     if args.headless {
         let rt = tokio::runtime::Runtime::new().expect("failed to create runtime");
-        match rt.block_on(bootstrap::run_headless(path, platform.host_info.clone())) {
+        match rt.block_on(bootstrap::run_headless(
+            path,
+            platform.host_info.clone(),
+            platform.notifier.clone(),
+        )) {
             Ok(()) => process::exit(0),
             Err(message) => {
                 eprintln!("Error: {message}");
@@ -117,6 +121,8 @@ fn run_graphical(
     platform: Arc<flick_platform::Platform>,
     intents: Arc<platform::DeferredIntentSink>,
 ) -> Result<(), String> {
+    // 后台线程会 move 走 `platform`；提前克隆本函数仍需使用的能力。
+    let screen = Arc::clone(&platform.screen);
     use crate::lifecycle::{DaemonLifecycle, ShutdownReason};
     use flick_platform::shortcut::ShortcutService;
     use flick_application::coordinator::ApplicationCoordinator;
@@ -294,16 +300,16 @@ fn run_graphical(
                 // 观察型 sink：每次面板唤出 / 调用完成都刷新「最近使用」一行；
                 // 最外层把动作结果里的 `Notice` 转成桌面通知。
                 let sink: Arc<dyn flick_application::HostEventSink> =
-                    Arc::new(bootstrap::NotifyingSink::new(Arc::new(
-                        bootstrap::RecentRefreshingSink::new(
+                    Arc::new(bootstrap::NotifyingSink::new(
+                        Arc::new(bootstrap::RecentRefreshingSink::new(
                             Arc::new(bootstrap::ChannelEventSink {
                                 tx: host_event_tx.clone(),
                             }),
                             Arc::clone(&home_service),
                             host_event_tx.clone(),
-                        ),
+                        )),
                         Arc::clone(&platform.notifier),
-                    )));
+                    ));
 
                 let coordinator = Arc::new(ApplicationCoordinator::new_with_usage(
                     Arc::clone(&runtime_port),
@@ -343,6 +349,7 @@ fn run_graphical(
                 let ui_settings = settings.clone();
                 let ui_home = Arc::clone(&home_service);
                 let ui_host_tx = host_event_tx.clone();
+                let ui_notifier = Arc::clone(&platform.notifier);
                 let ui_worker = tokio::spawn(async move {
                     let mut rx = ui_cmd_rx;
                     loop {
@@ -383,11 +390,12 @@ fn run_graphical(
                                 }) => {
                                     let service = Arc::clone(&ui_home);
                                     let tx = ui_host_tx.clone();
+                                    let notifier = Arc::clone(&ui_notifier);
                                     tokio::spawn(async move {
                                         let event =
                                             service.invoke_action(invocation_id, action_id, input).await;
                                         // 主页条目也可能返回 `Notice`：交给统一出口发系统通知。
-                                        crate::bootstrap::send_host_event(&tx, event);
+                                        crate::bootstrap::send_host_event(&tx, event, &notifier);
                                     });
                                 }
                                 Some(UiToHost::ActivateExecution {
@@ -397,11 +405,12 @@ fn run_graphical(
                                 }) => {
                                     let service = Arc::clone(&ui_home);
                                     let tx = ui_host_tx.clone();
+                                    let notifier = Arc::clone(&ui_notifier);
                                     tokio::spawn(async move {
                                         let event = service
                                             .invoke_activation(invocation_id, parent_action_id, item_id)
                                             .await;
-                                        crate::bootstrap::send_host_event(&tx, event);
+                                        crate::bootstrap::send_host_event(&tx, event, &notifier);
                                     });
                                 }
                                 // 设置写入统一走 `HomeService`：它与主页快照共用
@@ -513,11 +522,12 @@ fn run_graphical(
                                             plugin_id.as_deref(),
                                             &surface_id,
                                         ),
+                                        &ui_notifier,
                                     );
                                 }
                                 // 插件在 Surface 运行期请求的通知：统一走系统通知。
                                 Some(UiToHost::Notice { message }) => {
-                                    crate::bootstrap::notify_message(&message);
+                                    crate::bootstrap::notify_message(&message, &ui_notifier);
                                 }
                                 Some(command) => ui_coordinator.handle_ui(command).await,
                                 None => break,
@@ -721,6 +731,7 @@ fn run_graphical(
                     Some(Arc::clone(&portal)),
                     Some(Arc::clone(&hotkeys)),
                     Some(Arc::clone(&hotkey_store)),
+                    Arc::clone(&platform.notifier),
                     socket_path.clone(),
                     lifecycle.clone(),
                 );
@@ -809,6 +820,7 @@ fn run_graphical(
         shell_config,
         std::sync::Arc::new(native_registry),
         plugin_data,
+        Arc::clone(&screen),
     );
     lifecycle.request_shutdown(ShutdownReason::ShellExited);
     let background_thread_panicked = bg_thread.join().is_err();

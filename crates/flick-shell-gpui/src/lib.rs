@@ -6,6 +6,7 @@ pub mod detached {
 }
 pub mod home;
 pub mod panel;
+pub mod platform;
 pub mod theme;
 pub mod view;
 pub(crate) mod window_controls;
@@ -36,6 +37,19 @@ static PLUGIN_DATA: std::sync::OnceLock<
 pub(crate) fn plugin_data(
 ) -> Option<std::sync::Arc<dyn flick_domain::plugin_data::PluginDataStore>> {
     PLUGIN_DATA.get().cloned().flatten()
+}
+
+/// daemon 注入的显示器几何能力；独立 demo 使用 no-op 实现。
+static SCREEN: std::sync::OnceLock<
+    std::sync::Arc<dyn flick_platform::ScreenGeometry>,
+> = std::sync::OnceLock::new();
+
+/// 读取当前进程注入的显示器几何能力。
+pub(crate) fn screen() -> std::sync::Arc<dyn flick_platform::ScreenGeometry> {
+    SCREEN
+        .get()
+        .cloned()
+        .unwrap_or_else(|| std::sync::Arc::new(platform::NoopScreenGeometry))
 }
 
 /// 诊断：设置 `FLICK_MEM_TRACE=1` 时打印进程当前 RSS（单位 MB），
@@ -196,7 +210,7 @@ pub(crate) fn ensure_home_window(
     }
     // 优先落在鼠标所在屏（与搜索面板一致）；Wayland 下 `primary_display()` 恒为
     // None，直接取 `displays().next()` 在多显示器时可能落到非当前屏。
-    let bounds = match flick_adapters_linux::screen::pointer_monitor() {
+    let bounds = match crate::screen().pointer_monitor() {
         Some(monitor) => Bounds::new(
             point(px(monitor.x as f32), px(monitor.y as f32)),
             size(px(monitor.width as f32), px(monitor.height as f32)),
@@ -368,7 +382,12 @@ pub fn detect_initial_theme() -> ThemeMode {
 
 /// 用默认探测的主题运行。
 pub fn run(host_tx: mpsc::UnboundedSender<UiToHost>, host_rx: mpsc::UnboundedReceiver<HostToUi>) {
-    run_with_theme(host_tx, host_rx, detect_initial_theme());
+    run_with_theme(
+        host_tx,
+        host_rx,
+        detect_initial_theme(),
+        std::sync::Arc::new(platform::NoopScreenGeometry),
+    );
 }
 
 /// 显示搜索面板：无窗口则创建，然后激活、投递 `ShowSearchPanel` 并聚焦输入框。
@@ -577,7 +596,7 @@ fn open_panel_window(
 /// 探测失败时退化为最大化（落在工作区）。探测要读 Mutter `DisplayConfig`
 /// 与合成器侧光标位置，失败一律回退，不影响开窗。
 fn fallback_panel_window_bounds(bounds: Bounds<Pixels>) -> WindowBounds {
-    match flick_adapters_linux::screen::pointer_monitor() {
+    match crate::screen().pointer_monitor() {
         Some(monitor) => {
             tracing::debug!(
                 name = %monitor.name,
@@ -626,16 +645,16 @@ fn resolve_surface_display(
     app: &mut App,
     geometry: Option<flick_domain::SurfacePosition>,
 ) -> SurfaceDisplay {
-    use flick_adapters_linux::screen;
+    let screen = crate::screen();
     use flick_domain::SurfacePosition;
 
-    let cursor = screen::cursor_position().map(|(x, y)| (x as f32, y as f32));
+    let cursor = screen.cursor_position().map(|(x, y)| (x as f32, y as f32));
     let declared = geometry.and_then(SurfacePosition::monitor_origin);
-    let monitor = screen::pointer_monitor()
+    let monitor = screen.pointer_monitor()
         .or_else(|| {
-            declared.and_then(|(x, y)| screen::monitor_with_origin(f64::from(x), f64::from(y)))
+            declared.and_then(|(x, y)| screen.monitor_with_origin(f64::from(x), f64::from(y)))
         })
-        .or_else(screen::primary_monitor);
+        .or_else(|| screen.primary_monitor());
     if let Some(monitor) = monitor {
         tracing::debug!(
             name = %monitor.name,
@@ -770,6 +789,7 @@ pub fn run_with_theme(
     host_tx: mpsc::UnboundedSender<UiToHost>,
     host_rx: mpsc::UnboundedReceiver<HostToUi>,
     initial: ThemeMode,
+    screen: std::sync::Arc<dyn flick_platform::ScreenGeometry>,
 ) {
     run_with_config(
         host_tx,
@@ -780,6 +800,7 @@ pub fn run_with_theme(
         },
         std::sync::Arc::new(flick_ui::native::NativeSurfaceRegistry::new()),
         None,
+        screen,
     );
 }
 
@@ -822,9 +843,11 @@ pub fn run_with_config(
     config: ShellConfig,
     native_surfaces: std::sync::Arc<flick_ui::native::NativeSurfaceRegistry>,
     plugin_data: Option<std::sync::Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
+    screen: std::sync::Arc<dyn flick_platform::ScreenGeometry>,
 ) {
     // daemon 只注入一次；重复调用时保留首次注入的存储。
     let _ = PLUGIN_DATA.set(plugin_data);
+    let _ = SCREEN.set(screen);
     // 当前生效配置：窗口重建时用最新值。
     let mut current_config = config;
     application()

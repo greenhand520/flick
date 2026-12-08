@@ -199,6 +199,7 @@ async fn build_dispatcher_with_lifecycle(
             hotkeys: None,
             host_event_tx,
             hotkey_store: None,
+            notifier: Arc::new(flick_platform::NoopNotifier),
             socket_path: std::path::PathBuf::from("/tmp/flick-bootstrap-test.sock"),
             lifecycle,
         },
@@ -677,6 +678,7 @@ async fn hotkey_commands_manage_and_persist_bindings() {
         hotkeys: Some(Arc::clone(&hotkeys)),
         host_event_tx,
         hotkey_store: Some(Arc::clone(&store)),
+        notifier: Arc::new(flick_platform::NoopNotifier),
         socket_path: std::path::PathBuf::from("/tmp/flick-hotkeys-test.sock"),
         lifecycle: lifecycle::DaemonLifecycle::new(),
     };
@@ -854,6 +856,7 @@ async fn busy_action_maps_to_busy_ipc_code() {
         hotkeys: None,
         host_event_tx,
         hotkey_store: None,
+        notifier: Arc::new(flick_platform::NoopNotifier),
         socket_path: std::path::PathBuf::from("/tmp/flick-busy-test.sock"),
         lifecycle: lifecycle::DaemonLifecycle::new(),
     };

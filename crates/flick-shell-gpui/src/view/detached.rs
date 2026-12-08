@@ -32,8 +32,10 @@ use crate::window_controls;
 /// 取**光标所在显示器**的逻辑尺寸（探测失败退回主屏，再失败用 1920×1080）：
 /// 插件按自身内容算出的尺寸再大，也不该超过它实际显示的那块屏。
 pub(crate) fn max_surface_side() -> (f32, f32) {
-    let monitor = flick_adapters_linux::screen::pointer_monitor()
-        .or_else(flick_adapters_linux::screen::primary_monitor);
+    let screen = crate::screen();
+    let monitor = screen
+        .pointer_monitor()
+        .or_else(|| screen.primary_monitor());
     match monitor {
         Some(monitor) => (monitor.width as f32, monitor.height as f32),
         None => (1920.0, 1080.0),
