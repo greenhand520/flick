@@ -73,11 +73,17 @@ pub enum PanelAction {
 pub struct SelectionState {
     pub index: usize,
     pub total: usize,
+    /// 用户是否手动上下移动过；未移动时回车默认取关键词组第一条。
+    pub user_moved: bool,
 }
 
 impl SelectionState {
     pub fn new() -> Self {
-        Self { index: 0, total: 0 }
+        Self {
+            index: 0,
+            total: 0,
+            user_moved: false,
+        }
     }
 
     pub fn set_total(&mut self, total: usize) {
@@ -89,15 +95,31 @@ impl SelectionState {
         }
     }
 
+    /// 新一批结果到达时重置选中：清 `user_moved`，把 index 落到关键词组第一条
+    /// （没有关键词结果则落第 0 条）。
+    pub fn reset_for(&mut self, routes: &[SearchResult]) {
+        self.total = routes.len();
+        self.user_moved = false;
+        self.index = routes
+            .iter()
+            .position(|r| r.group_kind == ResultGroupKind::Keyword)
+            .unwrap_or(0);
+        if self.total == 0 {
+            self.index = 0;
+        }
+    }
+
     pub fn move_up(&mut self) {
         if self.total > 0 && self.index > 0 {
             self.index -= 1;
+            self.user_moved = true;
         }
     }
 
     pub fn move_down(&mut self) {
         if self.total > 0 && self.index + 1 < self.total {
             self.index += 1;
+            self.user_moved = true;
         }
     }
 
@@ -110,6 +132,14 @@ impl Default for SelectionState {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// 按结果组稳定排序：关键词组在前，类型组在后；组内保持原顺序（分数序）。
+fn sort_routes_by_group(routes: &mut [SearchResult]) {
+    routes.sort_by_key(|r| match r.group_kind {
+        ResultGroupKind::Keyword => 0u8,
+        ResultGroupKind::InputType => 1u8,
+    });
 }
 
 /// 进入 Surface 前的面板快照，用于退出时恢复。
@@ -537,6 +567,7 @@ impl PanelState {
                     .selection_index
                     .min(self.routes.len().saturating_sub(1)),
                 total: self.routes.len(),
+                user_moved: true,
             };
         }
         actions
@@ -729,8 +760,9 @@ impl PanelState {
         }
         // 替换语义：本批结果整体覆盖上一批，不做跨查询累积/去重。
         self.routes = items;
+        sort_routes_by_group(&mut self.routes);
         self.apply_display_limit();
-        self.selection.set_total(self.routes.len());
+        self.selection.reset_for(&self.routes);
         vec![]
     }
 
@@ -760,8 +792,14 @@ impl PanelState {
         }
         // 执行项属于同一代次，插到当前批次的父 Action 之后（不是跨查询累积）。
         merge_execution_results(&mut self.routes, items);
+        sort_routes_by_group(&mut self.routes);
         self.apply_display_limit();
-        self.selection.set_total(self.routes.len());
+        // 用户已手动选择时保留其选中项，否则把选中重落到关键词组第一条。
+        if self.selection.user_moved {
+            self.selection.set_total(self.routes.len());
+        } else {
+            self.selection.reset_for(&self.routes);
+        }
         vec![]
     }
 
@@ -1117,6 +1155,13 @@ mod tests {
         project_route_item(&RouteItem::action(ActionId::from_static(id), title, score))
     }
 
+    /// 构造一条带指定分组的结果行。
+    fn result_group(id: &'static str, kind: ResultGroupKind) -> SearchResult {
+        let mut r = action_route(id, id, 1.0);
+        r.group_kind = kind;
+        r
+    }
+
     /// 构造某父 Action 下的一条执行项。
     fn execution_route(parent: &'static str, title: &str, score: f64) -> SearchResult {
         let item = ExecutionItem {
@@ -1142,6 +1187,51 @@ mod tests {
             Instant::now(),
         );
         st
+    }
+
+    #[test]
+    fn enter_defaults_to_first_keyword_group_item() {
+        let mut st = visible_manual_panel();
+        st.update_at(PanelEvent::InputChanged("x".into()), Instant::now());
+        st.update_at(
+            PanelEvent::Routes {
+                generation: st.generation,
+                items: vec![
+                    result_group("t1", ResultGroupKind::InputType),
+                    result_group("k1", ResultGroupKind::Keyword),
+                    result_group("k2", ResultGroupKind::Keyword),
+                ],
+            },
+            Instant::now(),
+        );
+        let actions = st.update_at(PanelEvent::Submitted, Instant::now());
+        assert!(
+            matches!(actions.as_slice(), [PanelAction::SendToHost(UiToHost::Invoke { result_id, .. })] if result_id.ends_with("k1")),
+            "未移动选中时回车应执行关键词组第一条，实际 {actions:?}"
+        );
+    }
+
+    #[test]
+    fn enter_after_move_uses_selected_item() {
+        let mut st = visible_manual_panel();
+        st.update_at(PanelEvent::InputChanged("x".into()), Instant::now());
+        st.update_at(
+            PanelEvent::Routes {
+                generation: st.generation,
+                items: vec![
+                    result_group("t1", ResultGroupKind::InputType),
+                    result_group("k1", ResultGroupKind::Keyword),
+                ],
+            },
+            Instant::now(),
+        );
+        // 排序后 routes = [k1, t1]；初始选中 k1（关键词组第一条）。下移一次到 t1。
+        st.update_at(PanelEvent::SelectionDown, Instant::now());
+        let actions = st.update_at(PanelEvent::Submitted, Instant::now());
+        assert!(
+            matches!(actions.as_slice(), [PanelAction::SendToHost(UiToHost::Invoke { result_id, .. })] if result_id.ends_with("t1")),
+            "移动后回车应执行选中项，实际 {actions:?}"
+        );
     }
 
     #[test]
