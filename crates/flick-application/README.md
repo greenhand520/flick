@@ -18,11 +18,11 @@ Flick 的应用层 crate：以 `ApplicationCoordinator` 为枢纽，把 UI 事�
 
 GPUI Shell 设计规格规定「UI 与实现严格分离」：Shell 只做输入采集、渲染与意图翻译，不承载 Action 执行、路由或持久化，并且只能单向依赖 `flick-domain`，禁止依赖 `flick-runtime` / `flick-application` 的实现（`docs/2026-11-24-gpui-shell-design.md:14-18, 40-48`）。为此需要一个不绑定到任何窗口框架的用例层：项目把「用例、协调器接口、Port trait、入口编排」划归本 crate，明确它不承担具体 Linux API 与 GUI widget。
 
-拆出的另一个收益是**状态机可脱离 GUI 复用**：`presenter.rs` 只依赖 `flick-domain`，不引入 gpui 或窗口类型，因此 `PanelState` 能在无 GUI 环境单测，也可被其它外壳复用；Shell 设计也要求新外壳沿用同一套与框架无关的状态机（`docs/2026-11-24-gpui-shell-design.md:64-71`）。两阶段结果链路的设计又把职责切得更清楚：`route_input` 是纯内存微秒级计算、`search_invoke` 可耗至 150ms，首屏不能被慢插件拖住；而代次取消放在 Runtime 内部，协调器只传 `generation`、不持有令牌注册表，避免 `RuntimePort` 泄漏实现细节（`docs/superpowers/specs/2026-11-27-execution-pipeline-design.md:27-43`）。
+拆出的另一个收益是**状态机可脱离 GUI 复用**：`presenter` 模块只依赖 `flick-domain`，不引入 gpui 或窗口类型，因此 `PanelState` 能在无 GUI 环境单测，也可被其它外壳复用；Shell 设计也要求新外壳沿用同一套与框架无关的状态机。两阶段结果链路的设计又把职责切得更清楚：`route_input` 是纯内存微秒级计算、`search_invoke` 可耗至 150ms，首屏不能被慢插件拖住；而代次取消放在 Runtime 内部，协调器只传 `generation`、不持有令牌注册表，避免 `RuntimePort` 泄漏实现细节。
 
 ## 如何运行
 
-本 crate 是库，没有 `main`、不占进程也不自带事件循环。组合根（典型是 `flick-daemon`）构造 `ApplicationCoordinator::new(Arc<dyn RuntimePort>, Arc<dyn HostEventSink>)`（[coordinator.rs:86](src/coordinator.rs#L86)），并在自己的异步事件循环中 await `handle_ui(event: UiToHost)`（[coordinator.rs:111](src/coordinator.rs#L111)）；快捷键路径调用同步的 `handle_intent(UiIntent)`（[coordinator.rs:265](src/coordinator.rs#L265)）。`PanelState::update` / `update_at`（[presenter.rs:184](src/presenter.rs#L184) / [presenter.rs:189](src/presenter.rs#L189)）则由 UI 外壳直接驱动，与协调器互不持有。
+本 crate 是库，没有 `main`、不占进程也不自带事件循环。组合根（典型是 `flick-daemon`）构造 `ApplicationCoordinator::new(Arc<dyn RuntimePort>, Arc<dyn HostEventSink>)`（[coordinator.rs:86](src/coordinator.rs#L86)），并在自己的异步事件循环中 await `handle_ui(event: UiToHost)`（[coordinator.rs:111](src/coordinator.rs#L111)）；快捷键路径调用同步的 `handle_intent(UiIntent)`（[coordinator.rs:265](src/coordinator.rs#L265)）。`PanelState::update` / `update_at`（[presenter/state.rs](src/presenter/state.rs)）则由 UI 外壳直接驱动，与协调器互不持有。
 
 一次 `QueryChanged` 的调用链是：`QueryTracker::set_current`（[query.rs:33](src/query.rs#L33)）登记新代次 → `SearchInputSnapshot::to_action_input` 与 `InputContext::from_snapshot` 组装输入 → `await runtime.route_input(...)` 得到候选 → 回送 `HostToUi::Routes` 形成首屏 → `tokio::spawn` 后台任务调用 `runtime.search_invoke(generation, input)`，完成后再异步补发 `HostToUi::ExecutionResults`。这样首屏只等纯内存的路由，慢插件的子项稍后浮现。
 
@@ -38,7 +38,7 @@ GPUI Shell 设计规格规定「UI 与实现严格分离」：Shell 只做输入
 
 **累积与会话。** `merge_batch`（[accumulate.rs:19](src/accumulate.rs#L19)）按 `RouteItemKey` 去重、旧项保留原位、同 key 保留高分，超过 `MAX_ACCUMULATED_RESULTS = 200`（[L9](src/accumulate.rs#L9)）时用 `score.total_cmp` 稳定排序截断并恢复相对顺序。`merge_execution_batch`（[L59](src/accumulate.rs#L59)）把执行项插到父 Action 之后，继承父分；同 key 时后到者更新内容但分数钉在父分。`SearchSession`（[accumulate.rs:112](src/accumulate.rs#L112)）含 `accumulated / manual / kind / active`，`note_kind` 在种类或模式变化时清空，非手动输入批次直接替换，执行项合并则不受 `manual` 影响。
 
-**面板状态机。** `PanelState`（[presenter.rs:112](src/presenter.rs#L112)）是无窗口的纯状态，`update_at` 把 `PanelEvent`（[L21](src/presenter.rs#L21)）归约为 `PanelAction`（[L62](src/presenter.rs#L62)），后者只有 `SendToHost(UiToHost)` 与 `StartDebounce { revision }` 两种输出。`SelectionState`（[L68](src/presenter.rs#L68)）管理选中项；`PANEL_RESUME_WINDOW = 10s`（[L17](src/presenter.rs#L17)）让关闭后 10 秒内的重新打开复用会话，超时则 `reset_expired_session`；`on_hide` 递增 `debounce_revision` 使迟到的防抖结果无效，并发出 `SearchPanelClosed` 与 `SurfaceClosed`。
+**面板状态机。** `PanelState`（[presenter/state.rs](src/presenter/state.rs)）是无窗口的纯状态，`update_at` 把 `PanelEvent`（[presenter/events.rs](src/presenter/events.rs)）归约为 `PanelAction`（同文件），后者只有 `SendToHost(UiToHost)` 与 `StartDebounce { revision }` 两种输出。`SelectionState`（[presenter/selection.rs](src/presenter/selection.rs)）管理选中项；`autoclear` 窗口（`set_autoclear`）让关闭后的重新打开复用会话，超时则 `reset_expired_session`；`on_hide` 递增 `debounce_revision` 使迟到的防抖结果无效，并发出 `SearchPanelClosed` 与 `SurfaceClosed`。
 
 **frecency。** `InMemoryUsageStore`（[usage.rs:12](src/usage.rs#L12)）用 `Mutex<HashMap<ActionId, UsageStat>>` 在进程内保存使用统计，退出即丢失；`frecency_boost` 对从未使用的 Action 返回 0。
 
@@ -62,10 +62,10 @@ GPUI Shell 设计规格规定「UI 与实现严格分离」：Shell 只做输入
 
 `route_input`、`search_invoke`、`execution_event`、`dependency_status`、`registered_plugin_ids` 均有默认实现，便于测试替身逐步迁移。
 
-### 面板状态机与累积（[presenter.rs](src/presenter.rs)、[accumulate.rs](src/accumulate.rs)）
+### 面板状态机与累积（[presenter/](src/presenter/)、[accumulate.rs](src/accumulate.rs)）
 
-- `PanelState`（[presenter.rs:112](src/presenter.rs#L112)）是与原生窗口无关的逻辑状态；`update` / `update_at`（[L184](src/presenter.rs#L184) / [L189](src/presenter.rs#L189)）把 `PanelEvent`（[L21](src/presenter.rs#L21)）变成 `PanelAction`（[L62](src/presenter.rs#L62)）。`PANEL_RESUME_WINDOW = 10s`（[L17](src/presenter.rs#L17)）让隐藏后短暂保留会话。
-- `SelectionState`（[presenter.rs:68](src/presenter.rs#L68)）管理列表选中项。
+- `PanelState`（[presenter/state.rs](src/presenter/state.rs)）是与原生窗口无关的逻辑状态；`update` / `update_at` 把 `PanelEvent`（[presenter/events.rs](src/presenter/events.rs)）变成 `PanelAction`（同文件）。`autoclear` 让隐藏后短暂保留会话。
+- `SelectionState`（[presenter/selection.rs](src/presenter/selection.rs)）管理列表选中项。
 - `merge_batch`（[accumulate.rs:19](src/accumulate.rs#L19)）按 `RouteItemKey` 去重、保留旧项位置；`merge_execution_batch`（[L59](src/accumulate.rs#L59)）把执行项插到父项之后并继承父分。`MAX_ACCUMULATED_RESULTS = 200`（[L9](src/accumulate.rs#L9)）。
 - `SearchSession`（[accumulate.rs:112](src/accumulate.rs#L112)）对齐面板可见性；只有手动输入的批次才累积。
 
@@ -81,7 +81,7 @@ GPUI Shell 设计规格规定「UI 与实现严格分离」：Shell 只做输入
 | [src/lib.rs](src/lib.rs) | crate 根：模块声明与重导出 |
 | [src/coordinator.rs](src/coordinator.rs) | `ApplicationCoordinator`：UI / 意图分派与候选校验 |
 | [src/ports.rs](src/ports.rs) | `RuntimePort` / `HostEventSink` 窄端口 |
-| [src/presenter.rs](src/presenter.rs) | 面板状态机 `PanelState` / `PanelEvent` / `PanelAction` |
+| [src/presenter/](src/presenter/) | 面板状态机：`events.rs` 协议类型、`selection.rs` 选中态、`state.rs` `PanelState`、`tests.rs` 单测 |
 | [src/accumulate.rs](src/accumulate.rs) | 结果累积与会话 |
 | [src/query.rs](src/query.rs) | 查询代次跟踪 |
 | [src/usage.rs](src/usage.rs) | 内存 frecency 存储 |

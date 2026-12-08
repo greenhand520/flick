@@ -15,7 +15,6 @@
 //! 协调器是路由 / 调用逻辑的唯一所有者。
 //! UI 外壳和 CLI 适配器只是转发消息的薄封装。
 
-pub mod accumulate;
 pub mod invocation;
 pub mod coordinator;
 pub mod hotkeys;
@@ -24,7 +23,6 @@ pub mod presenter;
 pub mod query;
 pub mod usage;
 
-pub use accumulate::{MAX_RESULT_ROWS, merge_execution_batch};
 pub use invocation::InvocationService;
 pub use coordinator::ApplicationCoordinator;
 pub use hotkeys::{HotkeyService, HotkeyServiceError};
