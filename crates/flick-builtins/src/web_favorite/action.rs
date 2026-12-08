@@ -142,9 +142,10 @@ fn finish(plan: SearchPlan, field: &str, text: &str) -> Result<ActionOutcome, Ac
         SearchPlan::Open { url } => {
             flick_domain::open_url(&url)
                 .map_err(|message| ActionError::InvalidInput { message })?;
-            Ok(ActionOutcome::Notice {
-                message: format!("已在浏览器打开：{url}"),
-            })
+            // 打开浏览器属于「用完即走」：返回 `Url` 而非 `Notice`，
+            // 面板据此隐藏窗口、且不额外弹 flick 系统通知（对齐 uTools，
+            // 浏览器自身会给出系统级反馈）。
+            Ok(ActionOutcome::Url(url))
         }
     }
 }
