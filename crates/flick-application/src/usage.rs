@@ -3,15 +3,24 @@
 //! Application 层持有该存储并在动作成功调用后记录使用；Runtime 通过
 //! [`flick_domain::UsageStore`] 读取加成。第一版只保存在内存中，进程退出即丢失。
 
-use flick_domain::{ActionId, UsageRecord, UsageStat, UsageStore, now_secs};
+use flick_domain::{
+    ActionId, UsageDisplay, UsageRecord, UsageStat, UsageStore, now_secs,
+};
 use std::collections::HashMap;
 use std::sync::Mutex;
+
+/// 一条内存记录：每个 `(action_id, item_id)` 各占一项。
+#[derive(Clone, Default)]
+struct Entry {
+    display: UsageDisplay,
+    stat: UsageStat,
+}
 
 /// 内存中的使用频率存储。
 #[derive(Default)]
 pub struct InMemoryUsageStore {
-    /// 动作 id → 使用统计。
-    stats: Mutex<HashMap<ActionId, UsageStat>>,
+    /// (动作 id, item id) → 条目统计与展示信息。
+    stats: Mutex<HashMap<(ActionId, String), Entry>>,
 }
 
 impl InMemoryUsageStore {
@@ -20,18 +29,39 @@ impl InMemoryUsageStore {
         Self::default()
     }
 
-    /// 返回某个动作当前的原始统计快照（测试与诊断用）。
+    /// 返回某个动作当前的原始统计快照（测试与诊断用）；多 item 聚合。
     pub fn stat(&self, action_id: &ActionId) -> Option<UsageStat> {
-        self.stats
+        let stats = self
+            .stats
             .lock()
-            .ok()
-            .and_then(|stats| stats.get(action_id).cloned())
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut agg = UsageStat::default();
+        let mut any = false;
+        for ((id, _item), entry) in stats.iter() {
+            if id != action_id {
+                continue;
+            }
+            any = true;
+            agg.count += entry.stat.count;
+            agg.score += entry.stat.score;
+            agg.last_used_secs = agg.last_used_secs.max(entry.stat.last_used_secs);
+        }
+        any.then_some(agg)
     }
 
-    /// 以指定时间戳记录一次使用；`record_use` 与测试共用这一条写入路径。
+    /// 以指定时间戳记录一次使用（普通动作，item 为空串）；`record_use` 与测试共用。
     pub fn record_use_at(&self, action_id: &ActionId, now_secs: u64) {
+        self.record_display_at(action_id, UsageDisplay::action_only(), now_secs);
+    }
+
+    /// 以指定时间戳记录一次带展示信息的使用。
+    pub fn record_display_at(&self, action_id: &ActionId, display: UsageDisplay, now_secs: u64) {
         if let Ok(mut stats) = self.stats.lock() {
-            stats.entry(action_id.clone()).or_default().record(now_secs);
+            let entry = stats
+                .entry((action_id.clone(), display.item_id.clone()))
+                .or_default();
+            entry.display = display;
+            entry.stat.record(now_secs);
         }
     }
 }
@@ -39,15 +69,23 @@ impl InMemoryUsageStore {
 impl UsageStore for InMemoryUsageStore {
     fn frecency_boost(&self, action_id: &ActionId) -> f64 {
         let now = now_secs();
-        self.stats
-            .lock()
-            .ok()
-            .and_then(|stats| stats.get(action_id).map(|stat| stat.frecency_boost(now)))
+        self.stat(action_id)
+            .map(|stat| stat.frecency_boost(now))
             .unwrap_or(0.0)
     }
 
     fn record_use(&self, action_id: &ActionId) {
         self.record_use_at(action_id, now_secs());
+    }
+
+    fn record_use_with_display(&self, action_id: &ActionId, display: UsageDisplay) {
+        self.record_display_at(action_id, display, now_secs());
+    }
+
+    fn forget(&self, action_id: &ActionId, item_id: &str) {
+        if let Ok(mut stats) = self.stats.lock() {
+            stats.remove(&(action_id.clone(), item_id.to_string()));
+        }
     }
 
     fn recent(&self, limit: usize) -> Vec<UsageRecord> {
@@ -57,23 +95,30 @@ impl UsageStore for InMemoryUsageStore {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut records: Vec<UsageRecord> = stats
             .iter()
-            .filter_map(|(action_id, stat)| {
-                // 只统计真正用过的动作（`record` 一定会写 `last_used_secs`）。
-                let last_used_secs = stat.last_used_secs?;
+            .filter_map(|((action_id, item_id), entry)| {
+                // 只统计真正用过的条目（`record` 一定会写 `last_used_secs`）。
+                let last_used_secs = entry.stat.last_used_secs?;
                 Some(UsageRecord {
                     action_id: action_id.clone(),
+                    item_id: item_id.clone(),
+                    handle: entry.display.handle.clone(),
+                    title_override: entry.display.title.clone(),
+                    icon_override: entry.display.icon.clone(),
+                    plugin_id_override: entry.display.plugin_id.clone(),
+                    plugin_name_override: entry.display.plugin_name.clone(),
                     last_used_secs,
-                    count: stat.count,
+                    count: entry.stat.count,
                 })
             })
             .collect();
-        // 时间降序；同一秒内再按次数降序、最后按 id 升序，
+        // 时间降序；同一秒内再按次数降序、最后按 id+item 升序，
         // 保证排序结果与 `HashMap` 的迭代顺序无关（否则测试会偶发失败）。
         records.sort_by(|a, b| {
             b.last_used_secs
                 .cmp(&a.last_used_secs)
                 .then_with(|| b.count.cmp(&a.count))
                 .then_with(|| a.action_id.as_str().cmp(b.action_id.as_str()))
+                .then_with(|| a.item_id.cmp(&b.item_id))
         });
         records.truncate(limit);
         records
@@ -157,5 +202,38 @@ mod tests {
         assert_eq!(ids, ["demo.b", "demo.a", "demo.c"]);
         assert_eq!(recent[0].count, 2);
         assert_eq!(recent[0].last_used_secs, 1_000);
+    }
+
+    /// 不同 item 各占一条；同 action 的 frecency 按 item 合并。
+    #[test]
+    fn items_recorded_separately_but_frecency_aggregates() {
+        let store = InMemoryUsageStore::new();
+        let action = ActionId::from_static("demo.search");
+        store.record_use_with_display(
+            &action,
+            UsageDisplay {
+                item_id: "engine:google".to_string(),
+                title: Some("Google".to_string()),
+                handle: Some("{\"engine\":\"google\"}".to_string()),
+                ..Default::default()
+            },
+        );
+        store.record_use_with_display(
+            &action,
+            UsageDisplay {
+                item_id: "engine:bing".to_string(),
+                title: Some("Bing".to_string()),
+                ..Default::default()
+            },
+        );
+        let recent = store.recent(10);
+        assert_eq!(recent.len(), 2);
+        assert!(recent.iter().any(|r| r.item_id == "engine:google"));
+        // 两次使用同一 action（不同 item）→ 聚合 count=2。
+        assert_eq!(store.stat(&action).map(|s| s.count), Some(2));
+        store.forget(&action, "engine:google");
+        let recent = store.recent(10);
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].item_id, "engine:bing");
     }
 }
