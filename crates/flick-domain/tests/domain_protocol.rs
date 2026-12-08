@@ -159,6 +159,11 @@ fn ui_to_host_round_trips() {
             action_id: ActionId::from_static("flick.builtin.echo.v1.echo"),
             input: flick_domain::ActionInput::plain_text("demo.plugin"),
         },
+        UiToHost::ActivateExecution {
+            invocation_id: InvocationId::new(),
+            parent_action_id: ActionId::from_static("flick.builtin.web_search.search"),
+            item_id: "engine:google".to_string(),
+        },
         UiToHost::SetSetting {
             key: flick_domain::SettingKey::new(
                 flick_domain::SettingNamespace::Core,

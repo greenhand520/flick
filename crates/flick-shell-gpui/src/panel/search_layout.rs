@@ -526,6 +526,7 @@ mod tests {
             plugin_id: "demo.plugin".into(),
             plugin_name: "Demo".into(),
             plugin_icon: None,
+            item_id: None,
             used_at_secs: 1,
         }];
         let m = Metrics::default();
@@ -546,6 +547,7 @@ mod tests {
             plugin_id: "demo.plugin".into(),
             plugin_name: "Demo".into(),
             plugin_icon: None,
+            item_id: None,
             used_at_secs: 1,
         }];
         let m = Metrics::default();

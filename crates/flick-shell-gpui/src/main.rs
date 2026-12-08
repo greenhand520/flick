@@ -139,6 +139,7 @@ async fn fake_host(
             // demo 不实现主页。
             UiToHost::HomeRequest { .. }
             | UiToHost::InvokeAction { .. }
+            | UiToHost::ActivateExecution { .. }
             | UiToHost::SetSetting { .. }
             | UiToHost::ResetSetting { .. }
             | UiToHost::ImportTheme { .. }

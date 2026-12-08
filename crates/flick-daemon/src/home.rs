@@ -358,19 +358,37 @@ pub(crate) fn collect_recent_entries(
             );
         }
     }
-    // 每个 Action 单独成条：最近使用方块要能直接执行具体动作，不按插件去重。
+    // 每条记录对应一个可执行方块：普通动作按 action 去重；provider 结果按
+    // `(action, item)` 各成一条，点击时重新激活该 item。
     usage
         .recent(HOME_RECENT_LIMIT)
         .into_iter()
         .filter_map(|record| {
-            let (title, plugin_id, plugin_name, plugin_icon) =
-                titles.get(record.action_id.as_str())?;
+            let has_item = !record.item_id.is_empty();
+            // 展示信息优先取记录自带覆盖（provider 结果），否则回退插件目录。
+            let resolved = match (
+                &record.title_override,
+                &record.plugin_id_override,
+                &record.plugin_name_override,
+            ) {
+                (Some(title), Some(plugin_id), Some(plugin_name)) => Some((
+                    title.clone(),
+                    plugin_id.clone(),
+                    plugin_name.clone(),
+                    record.icon_override.clone(),
+                )),
+                _ => titles.get(record.action_id.as_str()).cloned(),
+            };
+            // provider 结果即使父动作是 Internal 也允许展示（内部动作本身不可见，
+            // 但用户点过的具体结果可见）；解析不到标题的动作直接丢弃。
+            let (title, plugin_id, plugin_name, plugin_icon) = resolved?;
             Some(RecentEntry {
                 action_id: record.action_id.clone(),
-                title: title.clone(),
-                plugin_id: plugin_id.clone(),
-                plugin_name: plugin_name.clone(),
-                plugin_icon: plugin_icon.clone(),
+                title,
+                plugin_id,
+                plugin_name,
+                plugin_icon,
+                item_id: has_item.then(|| record.item_id.clone()),
                 used_at_secs: record.last_used_secs,
             })
         })
@@ -494,11 +512,23 @@ mod tests {
             records: vec![
                 flick_domain::UsageRecord {
                     action_id: ActionId::from_static("demo.plugin.v1.pub"),
+                    item_id: String::new(),
+                    handle: None,
+                    title_override: None,
+                    icon_override: None,
+                    plugin_id_override: None,
+                    plugin_name_override: None,
                     last_used_secs: 100,
                     count: 1,
                 },
                 flick_domain::UsageRecord {
                     action_id: ActionId::from_static("demo.plugin.v1.int"),
+                    item_id: String::new(),
+                    handle: None,
+                    title_override: None,
+                    icon_override: None,
+                    plugin_id_override: None,
+                    plugin_name_override: None,
                     last_used_secs: 90,
                     count: 1,
                 },

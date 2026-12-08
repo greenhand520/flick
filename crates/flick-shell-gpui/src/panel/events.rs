@@ -238,6 +238,7 @@ mod tests {
             plugin_id: "demo.plugin".into(),
             plugin_name: "Demo".into(),
             plugin_icon: None,
+            item_id: None,
             used_at_secs: 1_700_000_000,
         }];
         let effects = s.update(UiEvent::Host(HostToUi::RecentUsed { items: first }));
@@ -251,6 +252,7 @@ mod tests {
                 plugin_id: "demo.plugin".into(),
                 plugin_name: "Demo".into(),
                 plugin_icon: None,
+                item_id: None,
                 used_at_secs: 1_700_000_100,
             },
             flick_domain::RecentEntry {
@@ -259,6 +261,7 @@ mod tests {
                 plugin_id: "demo.plugin".into(),
                 plugin_name: "Demo".into(),
                 plugin_icon: None,
+                item_id: None,
                 used_at_secs: 1_700_000_050,
             },
         ];

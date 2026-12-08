@@ -286,6 +286,19 @@ pub enum UiToHost {
         /// 携带的输入（最近使用入口用插件 id 作为纯文本输入）。
         input: ActionInput,
     },
+    /// 从主页「最近使用」重新激活一条 provider 结果。
+    ///
+    /// 没有查询代次，但目标是父动作下的某个 execution item：宿主用
+    /// `(parent_action_id, item_id)` 从存储取回 provider 句柄并调用
+    /// `execution_event(Activate, ..)`。句柄不下发 UI（防泄漏/防篡改）。
+    ActivateExecution {
+        /// 本次调用标识。
+        invocation_id: InvocationId,
+        /// 产出该条目的父动作。
+        parent_action_id: ActionId,
+        /// 条目在父动作内的稳定 id。
+        item_id: String,
+    },
     /// 主页偏好设置页写入一个设置值。
     SetSetting {
         /// 目标设置项。

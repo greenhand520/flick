@@ -1883,6 +1883,7 @@ mod init_settings_tests {
             plugin_id: "demo.plugin".to_string(),
             plugin_name: "Demo".to_string(),
             plugin_icon: None,
+            item_id: None,
             used_at_secs: 1_700_000_000,
         }
     }

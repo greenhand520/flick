@@ -396,6 +396,7 @@ impl ApplicationCoordinator {
             // 这里显式列出来保持 match 穷尽。
             UiToHost::HomeRequest { .. }
             | UiToHost::InvokeAction { .. }
+            | UiToHost::ActivateExecution { .. }
             | UiToHost::SetSetting { .. }
             | UiToHost::ResetSetting { .. }
             | UiToHost::ImportTheme { .. }
