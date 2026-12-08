@@ -862,7 +862,9 @@ impl PanelState {
             self.query.clone_from(prefill);
             self.pending_query.clone_from(prefill);
             self.input = SearchInputSnapshot::text(prefill.clone(), InputSource::Manual);
-            self.last_outcome = Some(outcome);
+            // 进入补参搜索模式后，提示已由搜索框占位文字 + 作用域身份 chip 表达，
+            // 不再在搜索框下方渲染「需要输入：…」这一行（与 uTools 借输入框补参一致）。
+            self.last_outcome = None;
             return vec![];
         }
 
@@ -874,12 +876,42 @@ impl PanelState {
         self.surface_session = None;
         self.surface_search = false;
 
+        // 「用完即走」的结果（打开浏览器/外部程序/文件）执行完应隐藏面板，
+        // 对齐 uTools：面板让位给前台应用。返回内容给面板展示的结果
+        //（Data/Text/Error 等）仍留在面板可见。
+        if let Some(actions) = self.hide_after_execution(&outcome, _now) {
+            return actions;
+        }
+
         // `Notice` 由守护进程转成系统通知，面板不显示；若留在 `last_outcome`，
         // 布局会按「有结果」预留一行高度却渲染不出内容。
         if !matches!(outcome, ActionOutcome::Notice { .. }) {
             self.last_outcome = Some(outcome);
         }
         vec![]
+    }
+
+    /// 「用完即走」类结果的退场处理：`Notice`/`Url`/`File` 属于打开外部
+    /// 目标的副作用，执行完不应再占面板，直接隐藏窗口让位给前台应用。
+    ///
+    /// 返回 `Some(actions)` 表示已隐藏面板（调用方应立即返回这些动作）；
+    /// 返回 `None` 表示该结果需要在面板内继续展示，按常态写入 `last_outcome`。
+    fn hide_after_execution(
+        &mut self,
+        outcome: &ActionOutcome,
+        now: Instant,
+    ) -> Option<Vec<PanelAction>> {
+        let fire_and_forget = matches!(
+            outcome,
+            ActionOutcome::Notice { .. }
+                | ActionOutcome::Url(_)
+                | ActionOutcome::File(_)
+        );
+        if !fire_and_forget || !self.visible {
+            return None;
+        }
+        // 复用与 Esc/失焦一致的隐藏路径（发 SearchPanelClosed、释放 Surface 会话等）。
+        Some(self.on_hide(now))
     }
 
     fn reset_expired_session(&mut self) {
@@ -2238,5 +2270,91 @@ mod tests {
             }
             other => panic!("目标应为 Action，实际 {other:?}"),
         }
+    }
+
+    /// 图1：进入补参搜索模式后，不应在搜索框下方留下「需要输入」那一行。
+    /// 即 `last_outcome` 必须清空（该行由它驱动渲染）。
+    #[test]
+    fn needs_input_search_mode_does_not_leave_hint_outcome() {
+        let mut st = visible_manual_panel();
+        let action_id = ActionId::from_static("flick.builtin.web_search.search");
+        st.last_invoke_target = Some(InvocationTarget::action_with_input(
+            action_id.clone(),
+            ActionInput::plain_text(""),
+        ));
+        let invocation_id = InvocationId::new();
+        st.active_invocation = Some(invocation_id);
+
+        st.update_at(
+            PanelEvent::InvocationCompleted {
+                invocation_id,
+                outcome: ActionOutcome::NeedsInput {
+                    field: "query".into(),
+                    label: "Google".into(),
+                    placeholder: "在 Google 搜索…".into(),
+                    prefill: String::new(),
+                },
+                plugin_icon: None,
+            },
+            Instant::now(),
+        );
+        assert!(st.search_mode().is_some(), "应进入搜索模式");
+        assert!(
+            st.last_outcome.is_none(),
+            "进入补参后不应保留 NeedsInput 结果，否则下方会渲染提示行"
+        );
+        assert!(st.routes.is_empty(), "进入补参后结果区应清空");
+    }
+
+    /// 图2：打开浏览器（Notice）执行完成后应隐藏面板，让位给前台应用。
+    #[test]
+    fn notice_completion_hides_panel_after_execution() {
+        let (mut st, invocation_id) = panel_with_active_invocation();
+
+        let actions = st.update_at(
+            PanelEvent::InvocationCompleted {
+                invocation_id,
+                outcome: ActionOutcome::Notice {
+                    message: "已在浏览器打开：https://www.google.com/search?q=rust".into(),
+                },
+                plugin_icon: None,
+            },
+            Instant::now(),
+        );
+        assert!(
+            !st.visible,
+            "Notice 执行完成后面板应隐藏，对齐 uTools 隐藏窗口"
+        );
+        assert!(
+            actions.contains(&PanelAction::SendToHost(UiToHost::SearchPanelClosed)),
+            "隐藏面板应上报 SearchPanelClosed，实际 {actions:?}"
+        );
+        assert!(
+            st.last_outcome.is_none(),
+            "Notice 不应残留在 last_outcome"
+        );
+    }
+
+    /// 返回数据给面板展示的结果（Text）执行完成后，面板保持可见。
+    #[test]
+    fn text_completion_keeps_panel_visible() {
+        let (mut st, invocation_id) = panel_with_active_invocation();
+
+        let actions = st.update_at(
+            PanelEvent::InvocationCompleted {
+                invocation_id,
+                outcome: ActionOutcome::Text("结果文本".into()),
+                plugin_icon: None,
+            },
+            Instant::now(),
+        );
+        assert!(st.visible, "Text 结果应留在面板展示，不应隐藏");
+        assert!(
+            !actions
+                .iter()
+                .any(|a| matches!(a, PanelAction::SendToHost(UiToHost::SearchPanelClosed))),
+            "不应上报关闭，实际 {actions:?}"
+        );
+        assert!(matches!(st.last_outcome, Some(ActionOutcome::Text(_))));
     }
 }
