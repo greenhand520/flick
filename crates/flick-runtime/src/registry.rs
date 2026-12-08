@@ -2,7 +2,7 @@
 
 use flick_domain::{
     ActionDescriptor, ActionId, DependencyStatus, InputContext, InputType, PluginKind,
-    PluginManifest, PluginProfile, RouteItem,
+    PluginManifest, PluginProfile, RouteItem, SettingDecl, SettingKind, SettingValue,
 };
 use flick_plugin::{
     ActionHandler, Plugin, PluginLifecycle, PluginRegistrationError, validate_manifest,
@@ -130,6 +130,25 @@ impl ActionRegistry {
         manifest.kind = kind;
         let lifecycle = plugin.lifecycle();
         let actions = plugin.actions();
+        let providers = plugin.search_providers();
+
+        // 为每个 provider 注入一条启用的设置声明（供设置页展示与 ConfigSnapshot 读取）。
+        for provider in &providers {
+            let desc = provider.descriptor();
+            let key = format!("provider_enabled_{}", desc.id);
+            if !manifest.settings.iter().any(|d| d.key == key) {
+                manifest.settings.push(SettingDecl {
+                    key,
+                    renamed_from: None,
+                    label: format!("启用 {}", desc.title),
+                    description: "关闭后该搜索来源不再参与搜索。".to_string(),
+                    kind: SettingKind::Bool,
+                    default: Some(SettingValue::Bool(desc.enabled_by_default)),
+                    secret: false,
+                    unit: None,
+                });
+            }
+        }
 
         // 1. 纯静态校验（不依赖其它插件信息）。
         validate_manifest(&manifest, &actions)?;
@@ -151,7 +170,6 @@ impl ActionRegistry {
         }
         // 3. Provider 预检：id 全局唯一。任何一个冲突都整体拒绝，避免半注册状态；
         //    同一插件在同一次返回里重复声明也算冲突。
-        let providers = plugin.search_providers();
         let mut seen_provider_ids: HashSet<&str> = HashSet::new();
         for provider in &providers {
             let provider_id = provider.descriptor().id.as_str();
@@ -1113,6 +1131,7 @@ mod tests {
     struct TestPlugin {
         manifest: PluginManifest,
         actions: Vec<ActionSpec>,
+        providers: Vec<Arc<dyn flick_domain::SearchProvider>>,
     }
 
     impl Plugin for TestPlugin {
@@ -1128,6 +1147,65 @@ mod tests {
                 })
                 .collect()
         }
+        fn search_providers(&self) -> Vec<Arc<dyn flick_domain::SearchProvider>> {
+            self.providers.clone()
+        }
+    }
+
+    /// 固定返回空结果、可配置 enabled_by_default 的测试 Provider。
+    struct StubProvider {
+        descriptor: flick_domain::SearchProviderDescriptor,
+    }
+
+    #[async_trait::async_trait]
+    impl flick_domain::SearchProvider for StubProvider {
+        fn descriptor(&self) -> &flick_domain::SearchProviderDescriptor {
+            &self.descriptor
+        }
+        async fn search(
+            &self,
+            _context: &flick_domain::InputContext,
+            _settings: &flick_domain::ConfigSnapshot,
+        ) -> Vec<flick_domain::SearchResult> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn provider_registration_declares_enabled_setting() {
+        let mut reg = ActionRegistry::new();
+        let plugin = TestPlugin {
+            manifest: plugin_manifest("demo.withprovider", Vec::new()),
+            actions: vec![ActionSpec {
+                descriptor: ActionDescriptor::new(
+                    ActionId::from_static("demo.withprovider.v1.run"),
+                    "Run",
+                    vec!["run".into()],
+                    ConcurrencyPolicy::Parallel,
+                ),
+                handler: Arc::new(NoopHandler),
+            }],
+            providers: vec![Arc::new(StubProvider {
+                descriptor: flick_domain::SearchProviderDescriptor {
+                    id: "px".to_string(),
+                    title: "PX".to_string(),
+                    enabled_by_default: false,
+                    debounce_ms: 0,
+                    max_results: 5,
+                    result_view: flick_domain::SearchResultView::Grid,
+                },
+            })],
+        };
+        reg.register_plugin(&plugin).unwrap();
+
+        let manifest = reg.manifest("demo.withprovider").expect("manifest");
+        let decl = manifest
+            .settings
+            .iter()
+            .find(|d| d.key == "provider_enabled_px")
+            .expect("provider_enabled_px setting declared");
+        assert_eq!(decl.kind, SettingKind::Bool);
+        assert_eq!(decl.default, Some(SettingValue::Bool(false)));
     }
 
     #[test]
@@ -1168,6 +1246,7 @@ mod tests {
                 ),
                 handler: Arc::new(NoopHandler),
             }],
+            providers: vec![],
         };
         reg.register_plugin(&dependent).unwrap();
         let action_id = ActionId::from_static("demo.dependent.v1.run");
@@ -1205,6 +1284,7 @@ mod tests {
                 ),
                 handler: Arc::new(NoopHandler),
             }],
+            providers: vec![],
         };
         reg.register_plugin(&dependent).unwrap();
         let first = reg.resolve_dependencies();
