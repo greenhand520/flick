@@ -86,6 +86,9 @@ pub struct RouteItem {
     /// 最佳匹配在字段中的字符区间，供 UI 高亮使用。
     #[serde(default)]
     pub matched_range: Option<(usize, usize)>,
+    /// 该候选所属的结果组（关键词组 / 输入类型组）。
+    #[serde(default)]
+    pub group_kind: crate::search::ResultGroupKind,
 }
 
 impl RouteItem {
@@ -105,6 +108,7 @@ impl RouteItem {
             facet: None,
             matched_field: None,
             matched_range: None,
+            group_kind: crate::search::ResultGroupKind::InputType,
         }
     }
 
@@ -123,6 +127,7 @@ impl RouteItem {
             facet: None,
             matched_field: None,
             matched_range: None,
+            group_kind: crate::search::ResultGroupKind::InputType,
         }
     }
 

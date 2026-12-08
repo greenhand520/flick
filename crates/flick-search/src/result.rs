@@ -4,7 +4,7 @@ use flick_domain::{
     ActionDescriptor, InvocationTarget, ResultGroupKind, RouteItem, SearchHighlight, SearchResult,
 };
 
-use crate::score::ActionMatch;
+use crate::score::{ActionMatch, EntryKind};
 
 /// 把一个 Action 的评分结果投影成统一的 `SearchResult`。
 ///
@@ -13,7 +13,7 @@ use crate::score::ActionMatch;
 pub fn project_action_match(descriptor: &ActionDescriptor, matched: &ActionMatch) -> SearchResult {
     SearchResult {
         id: descriptor.id.as_str().to_string(),
-        title: descriptor.title.clone(),
+        title: matched.entry.label.clone(),
         subtitle: None,
         icon: None,
         score: matched.score,
@@ -27,10 +27,9 @@ pub fn project_action_match(descriptor: &ActionDescriptor, matched: &ActionMatch
         execution: None,
         facet: matched.facet,
         source: None,
-        group_kind: if matched.keyword_trigger {
-            ResultGroupKind::Keyword
-        } else {
-            ResultGroupKind::InputType
+        group_kind: match matched.entry.kind {
+            EntryKind::Keyword => ResultGroupKind::Keyword,
+            EntryKind::InputType => ResultGroupKind::InputType,
         },
     }
 }
@@ -61,7 +60,7 @@ pub fn project_route_item(item: &RouteItem) -> SearchResult {
         execution: item.execution.clone(),
         facet: item.facet,
         source: None,
-        group_kind: ResultGroupKind::InputType,
+        group_kind: item.group_kind,
     }
 }
 
@@ -103,6 +102,7 @@ pub fn merge_execution_results(rows: &mut Vec<SearchResult>, batch: Vec<SearchRe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::score::{EntryKind, MatchedEntry};
     use flick_domain::{ActionId, ExecutionItem, MatchField};
 
     fn descriptor() -> ActionDescriptor {
@@ -120,7 +120,11 @@ mod tests {
             facet: None,
             matched_field: MatchField::Name,
             matched_range: range,
-            keyword_trigger: false,
+            entry: MatchedEntry {
+                label: "Echo".into(),
+                facet: None,
+                kind: EntryKind::InputType,
+            },
             title_len: 4,
             category_rank: 0,
         }
@@ -142,13 +146,16 @@ mod tests {
     }
 
     #[test]
-    fn project_sets_keyword_group_when_triggered() {
+    fn project_sets_keyword_group_when_entry_is_keyword() {
         let mut m = matched(None);
-        m.keyword_trigger = true;
-        assert_eq!(
-            project_action_match(&descriptor(), &m).group_kind,
-            ResultGroupKind::Keyword
-        );
+        m.entry = MatchedEntry {
+            label: "演示".into(),
+            facet: None,
+            kind: EntryKind::Keyword,
+        };
+        let r = project_action_match(&descriptor(), &m);
+        assert_eq!(r.group_kind, ResultGroupKind::Keyword);
+        assert_eq!(r.title, "演示");
     }
 
     #[test]
