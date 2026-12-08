@@ -172,17 +172,7 @@ mod tests {
         assert!(entry_kind_rank(EntryKind::Keyword) < entry_kind_rank(EntryKind::PluginKeyword));
         assert!(entry_kind_rank(EntryKind::PluginKeyword) < entry_kind_rank(EntryKind::InputType));
         assert_eq!(entry_kind_rank(EntryKind::Keyword), 0);
-    }
-
-    #[test]
-    fn own_keyword_ranks_before_plugin_keyword_at_equal_score() {
-        // 构造一个动作在插件关键词场景下得分相同但入口不同，验证降档排序。
-        use crate::score::MatchTier;
-        // 直接比较排序闭包逻辑：相同 score 下 entry_kind_rank 小者优先。
-        let keyword_rank = entry_kind_rank(crate::score::EntryKind::Keyword);
-        let plugin_rank = entry_kind_rank(crate::score::EntryKind::PluginKeyword);
-        assert!(keyword_rank < plugin_rank);
-        // 引用 MatchTier 以保证此测试与 score 模块同步存在。
-        let _ = MatchTier::ExactLiteral;
+        assert_eq!(entry_kind_rank(EntryKind::PluginKeyword), 1);
+        assert_eq!(entry_kind_rank(EntryKind::InputType), 2);
     }
 }

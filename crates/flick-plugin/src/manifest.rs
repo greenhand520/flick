@@ -41,7 +41,7 @@ pub fn validate_manifest(
     // 动作关键词数量必须在 [KEYWORDS_MIN, KEYWORDS_MAX] 内。
     for spec in actions {
         let n = spec.descriptor.keywords.len();
-        if n < KEYWORDS_MIN || n > KEYWORDS_MAX {
+        if !(KEYWORDS_MIN..=KEYWORDS_MAX).contains(&n) {
             return Err(PluginRegistrationError::InvalidManifest {
                 reason: format!(
                     "action {} 声明了 {} 个关键词，超出范围 [{}, {}]",
