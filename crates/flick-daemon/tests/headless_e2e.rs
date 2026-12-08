@@ -351,7 +351,7 @@ async fn e2e_doctor_returns_session_info() {
 async fn e2e_real_headless_daemon_stops_and_removes_socket_after_shutdown() {
     let tmpdir = TempDir::new().unwrap();
     let socket_path = tmpdir.path().join("daemon.sock");
-    let daemon = tokio::spawn(bootstrap::run_headless(socket_path.clone()));
+    let daemon = tokio::spawn(bootstrap::run_headless(socket_path.clone(), Arc::new(flick_platform::NoopHostInfoCollector)));
 
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {

@@ -3,6 +3,7 @@
 //! 用于 CI、本地开发和测试。不需要
 //! Wayland 会话。
 
+use flick_platform::HostInfoCollector;
 use flick_runtime::ActionRuntime;
 use std::sync::Arc;
 
@@ -18,16 +19,13 @@ impl HeadlessRuntime {
     ///
     /// 内置插件注册失败时返回错误而不是 panic：这样 `--headless` 会把启动
     /// 错误打印成日志并正常退出，而不是抛出一个只有调用栈的 panic。
-    pub async fn new() -> Result<Self, String> {
+    pub async fn new(host_info: Arc<dyn HostInfoCollector>) -> Result<Self, String> {
         let dirs = flick_data::DataDirectories::discover().ok();
         let paths: Arc<dyn flick_domain::PluginPaths> = match &dirs {
             Some(dirs) => Arc::new(dirs.clone()),
             None => Arc::new(flick_domain::NoopPaths),
         };
-        let runtime = Arc::new(ActionRuntime::new(
-            Arc::new(flick_adapters_linux::host_info::collect_host_info()),
-            paths,
-        ));
+        let runtime = Arc::new(ActionRuntime::new(host_info.collect_host_info().into(), paths));
         // 内置插件注册失败只记录并跳过，不阻断 headless 启动。
         flick_builtins::register_builtin(&runtime).await;
         // 激活交给 `run_headless`：设置与插件数据存储注入之后才行，

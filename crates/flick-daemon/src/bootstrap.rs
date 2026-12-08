@@ -4,9 +4,9 @@
 
 use crate::lifecycle::{DaemonLifecycle, ShutdownReason};
 use flick_adapters_linux::diagnostics::probe_session;
-use flick_adapters_linux::portal::{IntentSink, PortalShortcutAdapter};
-use flick_adapters_linux::session::ShortcutError;
-use flick_adapters_linux::shortcut_state::{PortalSnapshot, ShortcutState};
+use flick_platform::shortcut::{IntentSink, ShortcutService};
+use flick_platform::shortcut::ShortcutError;
+use flick_platform::shortcut::{ShortcutSnapshot, ShortcutState};
 use flick_application::coordinator::ApplicationCoordinator;
 use flick_application::hotkeys::HotkeyService;
 use flick_application::invocation::InvocationService;
@@ -310,7 +310,7 @@ impl IntentSink for ChannelIntentSink {
 
     fn activate_shortcut(&self, shortcut_id: &str) {
         // show-search 保持切换面板语义，不进入快捷键服务。
-        if shortcut_id == flick_adapters_linux::session::toggle_search_shortcut_id() {
+        if shortcut_id == flick_platform::shortcut::toggle_search_shortcut_id() {
             let _ = self.tx.send(UiIntent::ToggleSearchPanel);
             return;
         }
@@ -335,8 +335,8 @@ impl IntentSink for ChannelIntentSink {
 pub fn shortcut_specs(
     bindings: &[HotkeyBinding],
     toggle_search_trigger: &str,
-) -> Vec<flick_adapters_linux::session::ShortcutBinding> {
-    use flick_adapters_linux::session::{
+) -> Vec<flick_platform::shortcut::ShortcutBinding> {
+    use flick_platform::shortcut::{
         ShortcutBinding, accelerator_to_portal_trigger, toggle_search_shortcut_description,
         toggle_search_shortcut_id,
     };
@@ -372,7 +372,7 @@ pub struct DaemonIpcDispatcher {
     pub coordinator: Arc<ApplicationCoordinator>,
     #[allow(dead_code)]
     pub intent_tx: mpsc::UnboundedSender<UiIntent>,
-    pub portal: Option<Arc<PortalShortcutAdapter>>,
+    pub portal: Option<Arc<dyn ShortcutService>>,
     /// 快捷键绑定服务；`None` 表示未启用。
     pub hotkeys: Option<Arc<HotkeyService>>,
     /// 把 UI 事件投递给界面（CLI 完整调用时用它唤起面板并投递打开的表面）。
@@ -704,9 +704,9 @@ impl DaemonIpcDispatcher {
         // 用户显式配置优先，未配置回落默认。
         let desired = match &self.settings {
             Some(service) => stored_toggle_shortcut(service).unwrap_or_else(|| {
-                flick_adapters_linux::session::toggle_search_preferred_trigger().to_string()
+                flick_platform::shortcut::toggle_search_preferred_trigger().to_string()
             }),
-            None => flick_adapters_linux::session::toggle_search_preferred_trigger().to_string(),
+            None => flick_platform::shortcut::toggle_search_preferred_trigger().to_string(),
         };
         apply_toggle_shortcut(
             portal.as_ref(),
@@ -1119,7 +1119,7 @@ fn shortcut_configuration_error(error: ShortcutError) -> IpcResult {
     }
 }
 
-fn portal_snapshot_value(snapshot: &PortalSnapshot) -> serde_json::Value {
+fn portal_snapshot_value(snapshot: &ShortcutSnapshot) -> serde_json::Value {
     let (state, state_detail) = match &snapshot.state {
         ShortcutState::Unavailable { reason } => {
             ("unavailable", serde_json::json!({ "reason": reason }))
@@ -1227,7 +1227,7 @@ pub fn create_ipc_dispatcher(
     coordinator: Arc<ApplicationCoordinator>,
     host_event_tx: mpsc::UnboundedSender<HostToUi>,
     intent_tx: mpsc::UnboundedSender<UiIntent>,
-    portal: Option<Arc<PortalShortcutAdapter>>,
+    portal: Option<Arc<dyn ShortcutService>>,
     hotkeys: Option<Arc<HotkeyService>>,
     hotkey_store: Option<Arc<HotkeyStore>>,
     socket_path: PathBuf,
@@ -1373,14 +1373,17 @@ pub fn spawn_headless_event_worker(
     })
 }
 
-pub async fn run_headless(socket_path: PathBuf) -> Result<(), String> {
+pub async fn run_headless(
+    socket_path: PathBuf,
+    host_info: Arc<dyn flick_platform::HostInfoCollector>,
+) -> Result<(), String> {
     use crate::headless::HeadlessRuntime;
     use tokio::signal::unix::{SignalKind, signal};
 
     info!("Starting in headless mode");
 
     let lifecycle = DaemonLifecycle::new();
-    let headless = HeadlessRuntime::new().await?;
+    let headless = HeadlessRuntime::new(host_info).await?;
     let runtime = headless.runtime;
 
     let (host_event_tx, host_event_rx) = mpsc::unbounded_channel::<HostToUi>();
@@ -1683,7 +1686,7 @@ fn mirror_toggle_shortcut(settings: Option<&SettingsService>, actual: &str) {
 /// - 系统当前已注册值与期望一致时只做镜像、不重复绑定（避免重复弹授权）。
 /// - 绑定失败时清空库值，让设置页显示为空（注册失败即真相）。
 pub(crate) async fn apply_toggle_shortcut(
-    portal: &PortalShortcutAdapter,
+    portal: &dyn ShortcutService,
     hotkeys: Option<&HotkeyService>,
     settings: Option<&SettingsService>,
     desired: Option<String>,
@@ -1706,7 +1709,7 @@ pub(crate) async fn apply_toggle_shortcut(
             let actual = bound
                 .iter()
                 .find(|binding| {
-                    binding.id == flick_adapters_linux::session::toggle_search_shortcut_id()
+                    binding.id == flick_platform::shortcut::toggle_search_shortcut_id()
                 })
                 .map(|binding| {
                     binding

@@ -4,12 +4,14 @@ mod bootstrap;
 mod headless;
 mod home;
 mod lifecycle;
+mod platform;
 mod theme;
 
 use clap::Parser;
 use flick_domain::HomeTab;
 use std::path::PathBuf;
 use std::process;
+use std::sync::Arc;
 
 #[derive(Parser)]
 #[command(name = "flick-daemon", about = "Flick launcher daemon")]
@@ -30,7 +32,11 @@ fn socket_path(
 }
 
 fn main() {
-    let gpu_selection = flick_adapters_linux::gpu::apply_gpu_selection();
+    use std::sync::Arc;
+
+    let intents = Arc::new(platform::DeferredIntentSink::new());
+    let platform = platform::platform(intents.clone());
+    let gpu_selection = platform.gpu.apply_gpu_selection();
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -65,7 +71,7 @@ fn main() {
 
     if args.headless {
         let rt = tokio::runtime::Runtime::new().expect("failed to create runtime");
-        match rt.block_on(bootstrap::run_headless(path)) {
+        match rt.block_on(bootstrap::run_headless(path, platform.host_info.clone())) {
             Ok(()) => process::exit(0),
             Err(message) => {
                 eprintln!("Error: {message}");
@@ -73,7 +79,7 @@ fn main() {
             }
         }
     } else {
-        match run_graphical(path) {
+        match run_graphical(path, platform, intents) {
             Ok(()) => process::exit(0),
             Err(msg) => {
                 eprintln!("Error: {msg}");
@@ -95,8 +101,8 @@ enum TrayAction {
 }
 
 /// 把托盘事件映射成 daemon 动作（纯函数，便于单测）。
-fn tray_action(event: flick_adapters_linux::tray::TrayEvent) -> TrayAction {
-    use flick_adapters_linux::tray::TrayEvent;
+fn tray_action(event: flick_platform::tray::TrayEvent) -> TrayAction {
+    use flick_platform::tray::TrayEvent;
     match event {
         TrayEvent::Activate => TrayAction::ShowPanel,
         TrayEvent::Quit => TrayAction::Shutdown,
@@ -106,12 +112,13 @@ fn tray_action(event: flick_adapters_linux::tray::TrayEvent) -> TrayAction {
     }
 }
 
-fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
-    use flick_adapters_linux::diagnostics::is_wayland_session;
-
+fn run_graphical(
+    socket_path: PathBuf,
+    platform: Arc<flick_platform::Platform>,
+    intents: Arc<platform::DeferredIntentSink>,
+) -> Result<(), String> {
     use crate::lifecycle::{DaemonLifecycle, ShutdownReason};
-    use flick_adapters_linux::portal::PortalShortcutAdapter;
-    use flick_adapters_linux::portal_client::AshpdPortalClient;
+    use flick_platform::shortcut::ShortcutService;
     use flick_application::coordinator::ApplicationCoordinator;
     use flick_application::ports::RuntimePort;
     use flick_domain::*;
@@ -127,7 +134,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
     /// 启动时把 toggle-search 快捷键同步到 Portal（system-first：系统已注册优先），
     /// 并把系统实际值镜像回设置库。可用 FLICK_DISABLE_AUTO_BIND=1 关闭。
     fn spawn_startup_shortcut_sync(
-        portal: Arc<PortalShortcutAdapter>,
+        portal: Arc<dyn ShortcutService>,
         hotkeys: Arc<flick_application::HotkeyService>,
         settings: Option<Arc<flick_settings::SettingsService>>,
     ) {
@@ -141,11 +148,11 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                 None => match &settings {
                     Some(service) => crate::bootstrap::stored_toggle_shortcut(service)
                         .unwrap_or_else(|| {
-                            flick_adapters_linux::session::toggle_search_preferred_trigger()
+                            flick_platform::shortcut::toggle_search_preferred_trigger()
                                 .to_string()
                         }),
                     None => {
-                        flick_adapters_linux::session::toggle_search_preferred_trigger().to_string()
+                        flick_platform::shortcut::toggle_search_preferred_trigger().to_string()
                     }
                 },
             };
@@ -159,8 +166,8 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
         });
     }
 
-    if !is_wayland_session() {
-        let diag = flick_adapters_linux::diagnostics::probe_session();
+    if !platform.session.is_wayland_session() {
+        let diag = platform.session.probe_session();
         return Err(format!(
             "UnsupportedSession: requires Wayland. Session: {:?}. Use --headless.",
             diag.session_type
@@ -207,7 +214,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                 };
                 let paths: Arc<dyn PluginPaths> = Arc::new(dirs.clone());
                 let runtime = Arc::new(ActionRuntime::new(
-                    Arc::new(flick_adapters_linux::host_info::collect_host_info()),
+                    platform.host_info.collect_host_info().into(),
                     paths,
                 ));
                 // 内置插件注册失败只记录并跳过，不阻断宿主启动。
@@ -325,7 +332,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
 
                 // Portal 前延迟注入槽：ui_worker 需要在捕获快捷键时访问 portal，
                 // 而 portal 依赖稍后才创建的 intent_tx，故先建槽、构造后回填。
-                let portal_slot: Arc<tokio::sync::Mutex<Option<Arc<PortalShortcutAdapter>>>> =
+                let portal_slot: Arc<tokio::sync::Mutex<Option<Arc<dyn ShortcutService>>>> =
                     Arc::new(tokio::sync::Mutex::new(None));
                 let ui_portal_slot = Arc::clone(&portal_slot);
                 let ui_hotkeys = Arc::clone(&hotkeys);
@@ -477,12 +484,12 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                             Some(service) => {
                                                 crate::bootstrap::stored_toggle_shortcut(service)
                                                     .unwrap_or_else(|| {
-                                                        flick_adapters_linux::session::
+                                                        flick_platform::shortcut::
                                                             toggle_search_preferred_trigger()
                                                             .to_string()
                                                     })
                                             }
-                                            None => flick_adapters_linux::session::
+                                            None => flick_platform::shortcut::
                                                 toggle_search_preferred_trigger()
                                                 .to_string(),
                                         };
@@ -521,9 +528,9 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                 let (intent_tx, mut intent_rx) = mpsc::unbounded_channel::<UiIntent>();
 
                 // 系统托盘：与全局快捷键共用 `intent_tx` 唤起面板。
-                if flick_adapters_linux::tray::tray_enabled() {
+                if flick_platform::tray::tray_enabled() {
                     let (tray_tx, mut tray_rx) = mpsc::unbounded_channel();
-                    match flick_adapters_linux::tray::spawn_tray(tray_tx) {
+                    match platform.tray.spawn(tray_tx) {
                         Ok(()) => {
                             let tray_lifecycle = lifecycle.clone();
                             let tray_intents = intent_tx.clone();
@@ -556,13 +563,11 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                         Err(error) => tracing::warn!(%error, "system tray not started"),
                     }
                 }
-                let portal = Arc::new(PortalShortcutAdapter::new_with_client(
-                    Arc::new(bootstrap::ChannelIntentSink {
-                        tx: intent_tx.clone(),
-                        hotkeys: Some(Arc::clone(&hotkeys)),
-                    }),
-                    Arc::new(AshpdPortalClient::new()),
-                ));
+                intents.set(Arc::new(bootstrap::ChannelIntentSink {
+                    tx: intent_tx.clone(),
+                    hotkeys: Some(Arc::clone(&hotkeys)),
+                }));
+                let portal = platform.shortcuts.clone();
                 *portal_slot.lock().await = Some(Arc::clone(&portal));
                 match portal.initialize().await {
                     Ok(snapshot) => {
@@ -592,10 +597,10 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                         let desired = match &worker_settings {
                             Some(service) => crate::bootstrap::stored_toggle_shortcut(service)
                                 .unwrap_or_else(|| {
-                                    flick_adapters_linux::session::toggle_search_preferred_trigger()
+                                    flick_platform::shortcut::toggle_search_preferred_trigger()
                                         .to_string()
                                 }),
-                            None => flick_adapters_linux::session::toggle_search_preferred_trigger()
+                            None => flick_platform::shortcut::toggle_search_preferred_trigger()
                                 .to_string(),
                         };
                         crate::bootstrap::apply_toggle_shortcut(
@@ -655,11 +660,11 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                                         Some(service) => {
                                                             crate::bootstrap::stored_toggle_shortcut(service)
                                                                 .unwrap_or_else(|| {
-                                                                    flick_adapters_linux::session::toggle_search_preferred_trigger()
+                                                                    flick_platform::shortcut::toggle_search_preferred_trigger()
                                                                         .to_string()
                                                                 })
                                                         }
-                                                        None => flick_adapters_linux::session::
+                                                        None => flick_platform::shortcut::
                                                             toggle_search_preferred_trigger()
                                                             .to_string(),
                                                     };
@@ -823,7 +828,7 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
 #[cfg(test)]
 mod tray_tests {
     use super::{TrayAction, tray_action};
-    use flick_adapters_linux::tray::TrayEvent;
+    use flick_platform::tray::TrayEvent;
     use flick_domain::HomeTab;
 
     #[test]

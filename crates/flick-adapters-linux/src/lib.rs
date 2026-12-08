@@ -12,6 +12,14 @@ pub mod portal_identity;
 pub mod screen;
 pub mod tray;
 
+pub use diagnostics::LinuxSessionProbe;
+pub use gpu::LinuxGpuSelector;
+pub use host_info::LinuxHostInfo;
+pub use notification::LinuxNotifier;
+pub use portal_client::AshpdPortalClient;
+pub use screen::LinuxScreen;
+pub use tray::LinuxTray;
+
 /// 旧路径兼容；新代码请直接使用 `flick_platform::shortcut`。
 #[deprecated(note = "use flick_platform::shortcut instead")]
 pub mod session {

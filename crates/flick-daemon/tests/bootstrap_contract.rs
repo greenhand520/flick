@@ -7,11 +7,11 @@
 //! - Portal 不可用不会导致守护进程崩溃
 
 use async_trait::async_trait;
-use flick_adapters_linux::portal::{IntentSink, PortalShortcutAdapter};
-use flick_adapters_linux::portal_client::{
-    PortalClient, PortalEvent, PortalSession, PortalSessionId,
+use flick_platform::shortcut::{IntentSink, ShortcutAdapter};
+use flick_platform::shortcut::client::{
+    ShortcutClient, ShortcutEvent, ShortcutSession, ShortcutSessionId,
 };
-use flick_adapters_linux::session::{
+use flick_platform::shortcut::{
     ShortcutBinding, ShortcutError, toggle_search_shortcut_description, toggle_search_shortcut_id,
 };
 use flick_application::coordinator::ApplicationCoordinator;
@@ -86,7 +86,7 @@ impl HostEventSink for TestEventSink {
 
 struct ConfigurePortalClient {
     bind_result: Mutex<Result<Vec<ShortcutBinding>, ShortcutError>>,
-    event_rx: Mutex<Option<mpsc::UnboundedReceiver<PortalEvent>>>,
+    event_rx: Mutex<Option<mpsc::UnboundedReceiver<ShortcutEvent>>>,
     bind_triggers: Mutex<Vec<String>>,
     open_and_list_calls: AtomicUsize,
     bind_calls: AtomicUsize,
@@ -118,19 +118,19 @@ impl ConfigurePortalClient {
 }
 
 #[async_trait]
-impl PortalClient for ConfigurePortalClient {
-    async fn open_session_and_list(&self) -> Result<PortalSession, ShortcutError> {
+impl ShortcutClient for ConfigurePortalClient {
+    async fn open_session_and_list(&self) -> Result<ShortcutSession, ShortcutError> {
         self.open_and_list_calls.fetch_add(1, Ordering::SeqCst);
-        Ok(PortalSession {
-            id: PortalSessionId::new(1),
+        Ok(ShortcutSession {
+            id: ShortcutSessionId::new(1),
             bindings: Vec::new(),
         })
     }
 
     async fn activate_session_events(
         &self,
-        _session_id: PortalSessionId,
-    ) -> Result<Vec<PortalEvent>, ShortcutError> {
+        _session_id: ShortcutSessionId,
+    ) -> Result<Vec<ShortcutEvent>, ShortcutError> {
         Ok(Vec::new())
     }
 
@@ -148,7 +148,7 @@ impl PortalClient for ConfigurePortalClient {
 
     async fn close_session(&self) {}
 
-    fn take_event_receiver(&self) -> Option<mpsc::UnboundedReceiver<PortalEvent>> {
+    fn take_event_receiver(&self) -> Option<mpsc::UnboundedReceiver<ShortcutEvent>> {
         self.event_rx.lock().unwrap().take()
     }
 }
@@ -169,7 +169,7 @@ fn show_search_binding(actual_trigger: &str) -> ShortcutBinding {
 }
 
 async fn build_dispatcher(
-    portal: Option<Arc<PortalShortcutAdapter>>,
+    portal: Option<Arc<dyn flick_platform::shortcut::ShortcutService>>,
 ) -> (
     bootstrap::DaemonIpcDispatcher,
     mpsc::UnboundedReceiver<HostToUi>,
@@ -178,7 +178,7 @@ async fn build_dispatcher(
 }
 
 async fn build_dispatcher_with_lifecycle(
-    portal: Option<Arc<PortalShortcutAdapter>>,
+    portal: Option<Arc<dyn flick_platform::shortcut::ShortcutService>>,
     lifecycle: lifecycle::DaemonLifecycle,
 ) -> (
     bootstrap::DaemonIpcDispatcher,
@@ -401,7 +401,7 @@ async fn shortcuts_configure_awaits_portal_and_returns_bound_state_without_showi
     let fake = Arc::new(ConfigurePortalClient::new(Ok(vec![show_search_binding(
         "Ctrl+Space",
     )])));
-    let portal = Arc::new(PortalShortcutAdapter::new_with_client(
+    let portal = Arc::new(ShortcutAdapter::new_with_client(
         Arc::new(NoopIntentSink),
         fake.clone(),
     ));
@@ -431,7 +431,7 @@ async fn shortcuts_configure_awaits_portal_and_returns_bound_state_without_showi
 #[tokio::test]
 async fn shortcuts_reconnect_recreates_and_lists_without_binding_or_showing_panel() {
     let fake = Arc::new(ConfigurePortalClient::new(Ok(Vec::new())));
-    let portal = Arc::new(PortalShortcutAdapter::new_with_client(
+    let portal = Arc::new(ShortcutAdapter::new_with_client(
         Arc::new(NoopIntentSink),
         fake.clone(),
     ));
@@ -457,7 +457,7 @@ async fn shortcuts_reconnect_recreates_and_lists_without_binding_or_showing_pane
 #[tokio::test]
 async fn doctor_merges_session_portal_and_ipc_facts() {
     let fake = Arc::new(ConfigurePortalClient::new(Ok(Vec::new())));
-    let portal = Arc::new(PortalShortcutAdapter::new_with_client(
+    let portal = Arc::new(ShortcutAdapter::new_with_client(
         Arc::new(NoopIntentSink),
         fake,
     ));
@@ -526,7 +526,7 @@ async fn shortcuts_configure_returns_safe_errors_without_a_portal_or_after_cance
         "configure must not show the panel"
     );
 
-    let portal = Arc::new(PortalShortcutAdapter::new_with_client(
+    let portal = Arc::new(ShortcutAdapter::new_with_client(
         Arc::new(NoopIntentSink),
         Arc::new(ConfigurePortalClient::new(Err(
             ShortcutError::UserCancelled,
