@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use flick_domain::{SearchResult, SearchResultView};
+use flick_domain::{ResultGroupKind, SearchResult, SearchResultView};
 
 use crate::theme::Metrics;
 
@@ -24,14 +24,18 @@ pub const MAX_GRID_COLUMNS: usize = 8;
 pub const SEARCH_BOTTOM_SAFE: f32 = 24.0;
 /// 普通结果的固定小节标题。
 pub const ACTION_SECTION_TITLE: &str = "搜索结果";
+/// 关键词命中结果的小节标题。
+pub const KEYWORD_SECTION_TITLE: &str = "关键词结果";
 /// 「最近使用」的固定小节标题。
 pub const RECENT_SECTION_TITLE: &str = "最近使用";
 
 /// 小节身份：普通结果或某个 Provider。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SectionKey {
-    /// 无来源的普通 Action 结果。
+    /// 无来源的普通 Action 结果（类型组）。
     Actions,
+    /// 关键词命中的 Action 结果（关键词组）。
+    KeywordActions,
     /// 某个 SearchProvider 的结果。
     Provider(String),
 }
@@ -58,12 +62,16 @@ pub struct ResultSection {
 ///
 /// 调用方必须先保证 `items` 已是展示顺序（runtime 已按 Grid→List、provider id 排序）。
 pub fn build_result_sections(items: &[SearchResult]) -> Vec<ResultSection> {
-    let mut actions: Vec<(usize, SearchResult)> = Vec::new();
+    let mut keyword_actions: Vec<(usize, SearchResult)> = Vec::new();
+    let mut other_actions: Vec<(usize, SearchResult)> = Vec::new();
     let mut providers: Vec<ResultSection> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     for (position, item) in items.iter().enumerate() {
         match &item.source {
-            None => actions.push((position, item.clone())),
+            None => match item.group_kind {
+                ResultGroupKind::Keyword => keyword_actions.push((position, item.clone())),
+                ResultGroupKind::InputType => other_actions.push((position, item.clone())),
+            },
             Some(source) => {
                 if let Some(&at) = index.get(&source.provider_id) {
                     providers[at].items.push(item.clone());
@@ -89,8 +97,18 @@ pub fn build_result_sections(items: &[SearchResult]) -> Vec<ResultSection> {
         }
     }
     let mut sections = Vec::new();
-    if !actions.is_empty() {
-        let (positions, items) = actions.into_iter().unzip();
+    if !keyword_actions.is_empty() {
+        let (positions, items) = keyword_actions.into_iter().unzip();
+        sections.push(ResultSection {
+            key: SectionKey::KeywordActions,
+            title: KEYWORD_SECTION_TITLE.to_string(),
+            view: SearchResultView::Grid,
+            items,
+            positions,
+        });
+    }
+    if !other_actions.is_empty() {
+        let (positions, items) = other_actions.into_iter().unzip();
         sections.push(ResultSection {
             key: SectionKey::Actions,
             title: ACTION_SECTION_TITLE.to_string(),
@@ -228,7 +246,42 @@ mod tests {
                 title: title.to_string(),
                 view,
             }),
+            group_kind: ResultGroupKind::InputType,
         }
+    }
+
+    fn result_kind(id: &str, kind: ResultGroupKind) -> SearchResult {
+        let mut r = item(id, None);
+        r.group_kind = kind;
+        r
+    }
+
+    #[test]
+    fn splits_actions_into_keyword_and_type_sections() {
+        let sections = build_result_sections(&[
+            result_kind("k1", ResultGroupKind::Keyword),
+            result_kind("t1", ResultGroupKind::InputType),
+            result_kind("k2", ResultGroupKind::Keyword),
+        ]);
+        assert_eq!(sections.len(), 2);
+        assert_eq!(sections[0].title, KEYWORD_SECTION_TITLE);
+        assert_eq!(
+            sections[0]
+                .items
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["k1", "k2"]
+        );
+        assert_eq!(sections[1].title, ACTION_SECTION_TITLE);
+        assert_eq!(
+            sections[1]
+                .items
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["t1"]
+        );
     }
 
     #[test]
