@@ -7,7 +7,7 @@
 
 use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionOutcome, ActionRequest, ActionVisibility,
-    ConcurrencyPolicy, ConfigSnapshot, InputType, PluginContext,
+    ConcurrencyPolicy, ConfigSnapshot, PluginContext,
 };
 use flick_runtime::ActionHandler;
 
@@ -158,7 +158,12 @@ pub fn search_descriptor() -> ActionDescriptor {
         ConcurrencyPolicy::Parallel,
     );
     descriptor.visibility = ActionVisibility::Internal;
-    descriptor.supported_inputs = vec![InputType::PlainText];
+    descriptor.input_matchers = vec![flick_domain::InputMatcher::Over {
+        label: "网页搜索".into(),
+        exclude: None,
+        min_length: None,
+        max_length: None,
+    }];
     descriptor
 }
 
@@ -171,7 +176,12 @@ pub fn site_descriptor() -> ActionDescriptor {
         ConcurrencyPolicy::Parallel,
     );
     descriptor.visibility = ActionVisibility::Internal;
-    descriptor.supported_inputs = vec![InputType::PlainText];
+    descriptor.input_matchers = vec![flick_domain::InputMatcher::Over {
+        label: "网页搜索".into(),
+        exclude: None,
+        min_length: None,
+        max_length: None,
+    }];
     descriptor
 }
 

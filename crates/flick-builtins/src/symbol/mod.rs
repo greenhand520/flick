@@ -84,7 +84,7 @@ pub fn emoji_descriptor() -> ActionDescriptor {
         ],
         ConcurrencyPolicy::Parallel,
     );
-    descriptor.supported_inputs = vec![InputType::None];
+    descriptor.input_matchers = Vec::new();
     descriptor
 }
 
@@ -102,7 +102,7 @@ pub fn symbol_descriptor() -> ActionDescriptor {
         ],
         ConcurrencyPolicy::Parallel,
     );
-    descriptor.supported_inputs = vec![InputType::None];
+    descriptor.input_matchers = Vec::new();
     descriptor
 }
 
@@ -168,7 +168,7 @@ mod tests {
     fn action_ids_are_namespaced() {
         for descriptor in [emoji_descriptor(), symbol_descriptor()] {
             assert!(descriptor.id.as_str().starts_with(&format!("{PLUGIN_ID}.")));
-            assert_eq!(descriptor.supported_inputs, vec![InputType::None]);
+            assert!(descriptor.input_matchers.is_empty());
         }
     }
 

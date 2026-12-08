@@ -8,7 +8,7 @@ use std::sync::Arc;
 use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionOutcome, ActionRequest, CapabilityDescriptor,
     CapabilityId, CapabilityRequest, CapabilityResponse, CapabilityVersion, ConcurrencyPolicy,
-    InputSchema, InputType, PluginContext, PluginKind, PluginManifest, PluginProfile,
+    InputSchema, PluginContext, PluginKind, PluginManifest, PluginProfile,
 };
 use flick_runtime::{ActionHandler, ActionSpec, CapabilityHandler, CapabilitySpec, Plugin};
 
@@ -136,14 +136,17 @@ impl Plugin for OcrPlugin {
 
     fn actions(&self) -> Vec<ActionSpec> {
         vec![ActionSpec {
-            descriptor: ActionDescriptor {
-                supported_inputs: vec![InputType::ClipboardImage],
-                ..ActionDescriptor::new(
+            descriptor: {
+                let mut d = ActionDescriptor::new(
                     ActionId::from_static(OCR_ACTION_ID),
                     "识别图片文字",
                     vec!["ocr".into(), "识别".into(), "文字".into()],
                     ConcurrencyPolicy::Exclusive,
-                )
+                );
+                d.input_matchers = vec![flick_domain::InputMatcher::Img {
+                    label: "识别图片文字".into(),
+                }];
+                d
             },
             handler: Arc::new(OcrHandler),
         }]

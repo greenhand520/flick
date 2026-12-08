@@ -513,7 +513,12 @@ impl Plugin for AppsPlugin {
             ConcurrencyPolicy::Parallel,
         );
         descriptor.version = "1.0.0".into();
-        descriptor.supported_inputs = vec![InputType::PlainText];
+        descriptor.input_matchers = vec![flick_domain::InputMatcher::Over {
+            label: "应用搜索".into(),
+            exclude: None,
+            min_length: None,
+            max_length: None,
+        }];
         // 应用列表改由动态 Provider 提供；该 Action 只保留 `execution_event`
         // 作为激活入口，避免同一应用同时以 Action 执行项与 Provider 结果出现。
         descriptor.search_invocable = false;
