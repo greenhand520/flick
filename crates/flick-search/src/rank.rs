@@ -70,10 +70,9 @@ pub fn rank_candidates<'a>(
     }
 
     ranked.sort_by(|left, right| {
-        right
-            .score
-            .total_cmp(&left.score)
-            .then_with(|| left.entry_kind_rank.cmp(&right.entry_kind_rank))
+        left.entry_kind_rank
+            .cmp(&right.entry_kind_rank)
+            .then_with(|| right.score.total_cmp(&left.score))
             .then_with(|| left.category_rank.cmp(&right.category_rank))
             .then_with(|| left.title_len.cmp(&right.title_len))
     });

@@ -121,18 +121,28 @@ pub fn score_action(
         return None;
     }
 
-    let entry = match_input(descriptor, context)?;
+    let entry = match_input_with_plugin(descriptor, plugin, context)?;
     let facet = entry.facet;
     let allow_inner = !(query.chars().count() == 1 && query.is_ascii());
     let allow_subsequence =
         query.chars().count() >= 2 && query.chars().all(|ch| ch.is_ascii_alphanumeric());
 
-    // 插件字段命中不再作为动作的召回依据：「插件」这一行由 `PluginIndex` 单独产出，
-    // 否则输入插件名会把该插件的所有动作全摊平出来，反而找不到插件本身。
-    // `MatchScope::PluginExpansion` 保留，供未来「插件展开分组」使用。
-    let field_match =
-        match_action_fields(descriptor, plugin, query, allow_inner, allow_subsequence)?;
-    let scope = MatchScope::Action;
+    // 插件关键词命中走 `PluginExpansion` 作用域：以插件名/关键词作为主字段参与打分，
+    // 展开该插件下的公开动作（扁平），优先级低于动作自身命中。
+    let scope = match entry.kind {
+        EntryKind::PluginKeyword => MatchScope::PluginExpansion,
+        _ => MatchScope::Action,
+    };
+
+    let field_match = match scope {
+        MatchScope::Action => {
+            match_action_fields(descriptor, plugin, query, allow_inner, allow_subsequence)?
+        }
+        MatchScope::PluginExpansion => {
+            let manifest = plugin?;
+            match_plugin_fields(manifest, query, allow_inner, allow_subsequence)?
+        }
+    };
 
     let primary_name = match scope {
         MatchScope::Action => descriptor.title.as_str(),
@@ -359,6 +369,46 @@ fn length_in_range(len: usize, min: Option<usize>, max: Option<usize>, what: &st
 }
 
 /// 文本 → 字段匹配；支持多词“所有词都命中同一字段”。
+/// 插件级字段命中：插件名 + 插件 keywords（含下划线拆词）。
+/// 用于 `MatchScope::PluginExpansion` 下为展开的动作计算主字段。
+fn match_plugin_fields(
+    manifest: &PluginManifest,
+    query: &str,
+    allow_inner: bool,
+    allow_subsequence: bool,
+) -> Option<FieldMatch> {
+    let mut best: Option<FieldMatch> = None;
+
+    if let Some(text_match) = match_text(&manifest.name, query, allow_inner, allow_subsequence) {
+        best = choose_best(
+            best,
+            FieldMatch {
+                field: MatchField::Name,
+                tier: text_match.tier,
+                range: text_match.range,
+            },
+        );
+    }
+
+    for keyword in &manifest.keywords {
+        // 插件关键词可能是 `web_search`，其子词命中也要计入。
+        for piece in expand_underscore_words(keyword) {
+            if let Some(text_match) = match_text(piece, query, allow_inner, allow_subsequence) {
+                best = choose_best(
+                    best,
+                    FieldMatch {
+                        field: MatchField::Keyword,
+                        tier: text_match.tier,
+                        range: text_match.range,
+                    },
+                );
+            }
+        }
+    }
+
+    best
+}
+
 fn match_action_fields(
     descriptor: &ActionDescriptor,
     plugin: Option<&PluginManifest>,
@@ -1122,15 +1172,14 @@ mod tests {
     }
 
     #[test]
-    fn plugin_keyword_does_not_recall_unrelated_actions() {
-        // 用不含 `demo` 的 id，避免命中 Id 字段，确保测的是「插件字段不召回动作」。
+    fn plugin_keyword_recalls_actions_as_plugin_keyword_entry() {
+        // 插件 keywords 命中 → 该插件动作以 PluginKeyword 入口召回（扁平展开）。
         let mut descriptor = ActionDescriptor::new(
             ActionId::from_static("other.plugin.v1.action"),
             "Unrelated",
-            Vec::new(),
+            vec!["kw".into()],
             ConcurrencyPolicy::Parallel,
         );
-        // 补 over matcher 让动作本身可被文本召回，从而真正验证「插件关键字不额外召回」。
         descriptor.input_matchers = vec![InputMatcher::Over {
             label: "Unrelated".into(),
             exclude: None,
@@ -1151,13 +1200,13 @@ mod tests {
             settings: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
-        
+
             capabilities: vec![],
             capability_dependencies: vec![],
-        }
-;
-        // 插件名/关键字命中不再召回动作（插件行改由 PluginIndex 产出）。
-        assert!(score_action(&descriptor, Some(&plugin), &context("demo")).is_none());
+        };
+        let m = score_action(&descriptor, Some(&plugin), &context("demo"))
+            .expect("插件关键词命中应召回动作");
+        assert_eq!(m.entry.kind, EntryKind::PluginKeyword);
     }
 
     #[test]

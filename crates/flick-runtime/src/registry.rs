@@ -775,25 +775,43 @@ mod tests {
             capabilities: vec![],
             capability_dependencies: vec![],
         };
-        let mut descriptor = ActionDescriptor::new(
-            ActionId::from_static("demo.plugin.v1.run"),
-            "Unrelated",
-            vec!["kw".into()],
-            ConcurrencyPolicy::Parallel,
-        );
-        descriptor.input_matchers = vec![flick_domain::InputMatcher::Over {
-            label: "Unrelated".into(),
-            exclude: None,
-            min_length: None,
-            max_length: None,
-        }];
+        let mk = |id: &'static str, title: &str| {
+            let mut d = ActionDescriptor::new(
+                ActionId::from_static(id),
+                title,
+                vec!["kw".into()],
+                ConcurrencyPolicy::Parallel,
+            );
+            d.input_matchers = vec![flick_domain::InputMatcher::Over {
+                label: title.into(),
+                exclude: None,
+                min_length: None,
+                max_length: None,
+            }];
+            d
+        };
         let mut entries = HashMap::new();
+        for d in [
+            mk("demo.plugin.v1.run", "Run"),
+            mk("demo.plugin.v1.stop", "Stop"),
+        ] {
+            entries.insert(
+                d.id.clone(),
+                Entry {
+                    descriptor: d,
+                    handler: Arc::new(NoopHandler),
+                    plugin_id: "demo.plugin".into(),
+                },
+            );
+        }
+        // 另一个插件的动作，不应被 demo 的关键词展开。
+        let other = mk("other.plugin.v1.do", "Other");
         entries.insert(
-            descriptor.id.clone(),
+            other.id.clone(),
             Entry {
-                descriptor,
+                descriptor: other,
                 handler: Arc::new(NoopHandler),
-                plugin_id: "demo.plugin".into(),
+                plugin_id: "other.plugin".into(),
             },
         );
         let mut plugins = PluginIndex::new();
@@ -810,8 +828,80 @@ mod tests {
         };
 
         let results = reg.search_input(&text_context("demo"));
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].title, "Unrelated");
+        let titles: Vec<&str> = results.iter().map(|r| r.title.as_str()).collect();
+        // 命中插件关键词 demo → 展开该插件下两个公开动作，且不含其他插件的动作。
+        assert_eq!(results.len(), 2, "got {titles:?}");
+        assert!(titles.contains(&"Run"));
+        assert!(titles.contains(&"Stop"));
+        assert!(!titles.contains(&"Other"));
+    }
+
+    #[test]
+    fn own_keyword_outranks_plugin_keyword() {
+        // 插件关键词 "demo"；动作 A 自身关键词 "demo"，动作 B 仅靠插件展开。
+        let manifest = PluginManifest {
+            id: "demo.plugin".into(),
+            name: "Demo".into(),
+            author: "Demo".into(),
+            version: "1.0.0".into(),
+            kind: flick_domain::PluginKind::BuiltInRust,
+            keywords: vec!["demo".into()],
+            icon: None,
+            profile: flick_domain::PluginProfile::default(),
+            permissions: vec![],
+            plugin_dependencies: vec![],
+            settings: vec![],
+            supported_os: vec![],
+            supported_architectures: vec![],
+
+            capabilities: vec![],
+            capability_dependencies: vec![],
+        };
+        let dir = |id: &'static str, title: &str, keywords: Vec<&str>| {
+            let mut d = ActionDescriptor::new(
+                ActionId::from_static(id),
+                title,
+                keywords.into_iter().map(String::from).collect(),
+                ConcurrencyPolicy::Parallel,
+            );
+            d.input_matchers = vec![flick_domain::InputMatcher::Over {
+                label: title.into(),
+                exclude: None,
+                min_length: None,
+                max_length: None,
+            }];
+            d
+        };
+        let mut entries = HashMap::new();
+        for d in [
+            dir("demo.plugin.v1.own", "Own", vec!["demo"]),
+            dir("demo.plugin.v1.other", "Derived", vec!["zzz"]),
+        ] {
+            entries.insert(
+                d.id.clone(),
+                Entry {
+                    descriptor: d,
+                    handler: Arc::new(NoopHandler),
+                    plugin_id: "demo.plugin".into(),
+                },
+            );
+        }
+        let mut plugins = PluginIndex::new();
+        plugins.insert(manifest);
+        let reg = ActionRegistry {
+            entries,
+            plugins,
+            providers: ProviderRegistry::new(),
+            lifecycles: HashMap::new(),
+            dependency_status: HashMap::new(),
+            unavailable: HashSet::new(),
+            capabilities: HashMap::new(),
+            usage: None,
+        };
+        let results = reg.search_input(&text_context("demo"));
+        assert_eq!(results.len(), 2);
+        // 自身关键词命中（Own）排第一，插件展开（Derived）排后。
+        assert_eq!(results[0].title, "Own");
     }
 
     /// 构造一个带依赖声明的最小插件 manifest。
