@@ -556,6 +556,36 @@ pub enum ActionOutcome {
 
 > **`OpenSurface` 只表达「打开哪个 Surface、带什么参数」。** 运行时按 `(动作所属 plugin_id, surface_id)` 找到处理器，调用 `SurfaceHandler::render` 生成首帧，再创建会话；成功后对外返回 `InvokeOutcome::SurfaceOpened(SurfaceOpen { surface_id, session_id, content, needs_search, plugin_id, params })`。若目标没有注册处理器，返回 `ActionError::UnknownSurface { plugin_id, surface_id }`（code `UNKNOWN_SURFACE`）。因此想让动作直接打开一个 Surface，必须为该 Surface 实现 `render`；只想「打开插件页」这类通用页面时，页面处理器已经实现好了。
 
+> **`NeedsInput` 就是「借搜索输入框补参」的正式契约——不需要自建 Surface。** 动作的 `invoke` 返回 `ActionOutcome::NeedsInput { field, label, placeholder, prefill }` 时，面板进入**搜索模式**：输入框左侧显示 `label`（可配 `plugin_icon`），占位符显示 `placeholder`，并预填 `prefill`。用户在输入框补完并回车后，面板会**用保留的 `fields`（引擎/站点 id 等）+ 新文本重新调用同一个动作**，动作再根据 `field` 是否已填决定继续或产出结果。
+> - 典型用法（网页收藏的搜索引擎）：动作首次被调用时引擎已定、查询为空 → 返回 `NeedsInput`；用户在搜索框里打出搜索词回车 → 动作带齐 `engine` + `query` 再次被调用 → 直接 `Url` 打开浏览器。
+> - 约束：`NeedsInput` 的 `field` 必须与 `InputSchema` 中该字段名一致；`label` 会作为作用域提示常驻显示；不要用它做「结果页」，它是**模态补参**，补完即退出搜索模式。
+> - 面板**永不自动执行**结果：无论召回几条，都需要用户按回车或点击才触发（对齐 uTools）。因此返回 `NeedsInput` 的动作不会被"猜着自动执行"，用户补参后回车才会推进。
+
+#### 6.5.1 回车执行、结果分组与受管关键词
+
+**搜索结果永不自动执行。** 按回车执行当前选中项；用户未手动上下移动过时，默认执行**「关键词结果组」的第一条**（无关键词结果则为列表第一条）。结果在前端分两小节：
+
+- **关键词结果组**：输入是纯文本、且**第一个词**命中该动作某个关键词（`trigger_matches`，含拼音/首字母）的动作；
+- **搜索结果组**：其余按输入类型/facet（图片、文件、URL、正则片段等）或模糊包含匹配到的结果。
+
+**受管关键词（每动作 1–3 个）。** 动作描述符 `ActionDescriptor.keywords` 即其关键词集合，约束 `KEYWORDS_MIN = 1`、`KEYWORDS_MAX = 3`（`flick_domain::{KEYWORDS_MIN, KEYWORDS_MAX, normalize_keywords}`）：
+
+```rust
+/// 去空白、去重（保序）后校验个数 ∈ [1, 3]。
+pub fn normalize_keywords(raw: &[String]) -> Result<Vec<String>, KeywordError>;
+```
+
+- 网页收藏的每个搜索引擎是一个「虚拟功能项」，其关键词存为 `Engine.keywords`（1–3 个，可从设置 JSON 覆盖），输入首词命中即剥离该词、余下作为搜索词（`谷歌搜索 rust` → 搜 `rust`；`goo` → 空，进入补参搜索模式）。
+
+**`SearchResult.group_kind`。** 每条结果标注属于哪个组，决定分组与回车优先顺序：
+
+```rust
+pub enum ResultGroupKind { Keyword, InputType } // 默认 InputType
+pub struct SearchResult { /* …既有字段… */ pub group_kind: ResultGroupKind }
+```
+
+> 说明：关键词组判定走首词 `trigger_matches`（严格），不用标题/描述的模糊包含，避免普通词命中标题被误归关键词组。
+
 ### 6.6 `PluginContext`（调用期上下文）
 
 ```rust
