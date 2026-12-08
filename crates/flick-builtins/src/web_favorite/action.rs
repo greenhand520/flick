@@ -210,7 +210,7 @@ fn finish(plan: SearchPlan, field: &str, text: &str) -> Result<ActionOutcome, Ac
             prefill: text.trim().to_string(),
         }),
         SearchPlan::Open { url } => {
-            flick_domain::open_url(&url)
+            flick_platform::open_url(&url)
                 .map_err(|message| ActionError::InvalidInput { message })?;
             // 打开浏览器属于「用完即走」：返回 `Url` 而非 `Notice`，
             // 面板据此隐藏窗口、且不额外弹 flick 系统通知（对齐 uTools，

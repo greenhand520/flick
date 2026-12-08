@@ -9,6 +9,7 @@ mod theme;
 
 use clap::Parser;
 use flick_domain::HomeTab;
+use flick_platform::PluginPlatformFacade;
 use std::path::PathBuf;
 use std::process;
 use std::sync::Arc;
@@ -220,6 +221,9 @@ fn run_graphical(
                     platform.host_info.collect_host_info().into(),
                     paths,
                 ));
+                runtime.set_platform(Arc::new(PluginPlatformFacade::new(Arc::clone(
+                    &platform.notifier,
+                ))));
                 // 内置插件注册失败只记录并跳过，不阻断宿主启动。
                 flick_builtins::register_builtin(&runtime).await;
                 // 外部插件（cargo xtask plugins sync 生成的桥接 crate）。

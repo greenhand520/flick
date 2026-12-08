@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 flick-domain = { path = "../flick-domain" }
+flick-platform = { path = "../flick-platform" }
 flick-runtime = { path = "../flick-runtime" }
 flick-search = { path = "../flick-search" }
 serde = { workspace = true, features = ["derive"] }

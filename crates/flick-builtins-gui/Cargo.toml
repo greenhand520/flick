@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 flick-builtins = { path = "../flick-builtins" }
 flick-domain = { path = "../flick-domain" }
+flick-platform = { path = "../flick-platform" }
 flick-ui = { path = "../flick-ui", features = ["gpui"] }
 gpui-kit = "0.11"
 serde_json = { workspace = true }

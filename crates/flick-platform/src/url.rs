@@ -1,7 +1,6 @@
 //! 跨平台宿主能力：用系统默认程序打开外部链接。
 //!
-//! 插件通过 [`crate::action::PluginContext::open_url`] 调用，避免各自硬编码
-//! `xdg-open` 等平台命令。
+//! 领域层只保留契约；这里封装各平台的命令选择。
 
 /// 根据 URL 返回应执行的程序与参数；不支持的平台返回 `None`。
 fn open_command(url: &str) -> Option<(&'static str, Vec<String>)> {

@@ -10,9 +10,11 @@ pub mod diagnostics;
 pub mod gpu;
 pub mod host;
 pub mod notification;
+pub mod plugin_platform;
 pub mod screen;
 pub mod shortcut;
 pub mod tray;
+pub mod url;
 
 pub use diagnostics::{
     NoopSessionProbe, Presence, SessionDiagnostics, SessionDiagnosticsProvider, SessionType,
@@ -21,11 +23,15 @@ pub use diagnostics::{
 pub use gpu::{GpuSelection, GpuSelector, GpuVendor, SelectionSource};
 pub use host::{HostInfoCollector, NoopHostInfoCollector};
 pub use notification::{NoopNotifier, Notifier};
+pub use plugin_platform::PluginPlatformFacade;
+pub use url::open_url;
 pub use screen::{MonitorRect, NoopScreenGeometry, ScreenGeometry};
 pub use tray::{
     MenuItemSpec, TrayError, TrayEvent, TrayService, argb_from_rgba, map_menu_click, menu_spec,
     tray_enabled,
 };
+
+pub use flick_domain::PluginPlatform;
 
 /// 消费方注入的能力集合。
 #[derive(Clone)]

@@ -389,6 +389,8 @@ pub struct PluginContext {
     ///
     /// 只表达「调用哪个能力、传什么输入」，调用方身份由宿主绑定。
     capability_invoker: Option<std::sync::Arc<dyn crate::capability::CapabilityInvoker>>,
+    /// 宿主注入的平台能力；未注入时插件应自行降级。
+    platform: Option<std::sync::Arc<dyn crate::plugin_platform::PluginPlatform>>,
 }
 
 impl PluginContext {
@@ -414,6 +416,7 @@ impl PluginContext {
             theme: crate::ui::ThemeMode::Dark,
             data: None,
             capability_invoker: None,
+            platform: None,
         }
     }
 
@@ -444,6 +447,22 @@ impl PluginContext {
     ) -> Self {
         self.data = Some(data);
         self
+    }
+
+    /// 注入平台能力（链式）。
+    ///
+    /// 宿主未注入时插件拿不到入口，应由插件自行降级。
+    pub fn with_platform(
+        mut self,
+        platform: Option<std::sync::Arc<dyn crate::plugin_platform::PluginPlatform>>,
+    ) -> Self {
+        self.platform = platform;
+        self
+    }
+
+    /// 取得平台能力；宿主未注入时为 `None`。
+    pub fn platform(&self) -> Option<&dyn crate::plugin_platform::PluginPlatform> {
+        self.platform.as_deref()
     }
 
     /// 注入能力调用器（链式）。
@@ -515,13 +534,6 @@ impl PluginContext {
         self.data
             .as_ref()
             .ok_or(crate::plugin_data::PluginDataError::Unavailable)
-    }
-
-    /// 宿主能力：用系统默认浏览器打开外部链接。
-    ///
-    /// 仅允许 `http://`、`https://`、`mailto:`，其余协议直接返回错误。
-    pub fn open_url(&self, url: &str) -> Result<(), String> {
-        crate::platform::open_url(url)
     }
 
     /// 读取插件目录快照；宿主未注入时为 `None`。

@@ -5,8 +5,8 @@ use flick_domain::settings::{ConfigSnapshot, SettingSecretReader};
 use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionInput, ActionOutcome, ActionRequest,
     ConcurrencyPolicy, DependencyStatus, InputContext, InputType, InvocationId, PluginContext,
-    PluginPaths, PluginRegistrationFailure, QueryGeneration, RouteItem, SearchProviderDescriptor,
-    SurfaceSessionId,
+    PluginPaths, PluginPlatform, PluginRegistrationFailure, QueryGeneration, RouteItem,
+    SearchProviderDescriptor, SurfaceSessionId,
 };
 use flick_search::ProviderHandle;
 use flick_plugin::{
@@ -191,6 +191,8 @@ pub struct ActionRuntime {
     theme: std::sync::RwLock<flick_domain::ThemeMode>,
     /// 可选插件数据存储；注入后每个上下文都会携带。
     plugin_data: std::sync::RwLock<Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>>,
+    /// 宿主注入的平台能力；可在运行时追加，构造上下文时取快照。
+    platform: std::sync::RwLock<Option<Arc<dyn PluginPlatform>>>,
     /// 设置变更监听的守护任务；重复激活时先取消旧的，避免叠加订阅。
     lifecycle_watchers: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// 本次进程内的插件注册失败记录。
@@ -223,6 +225,8 @@ struct InvocationCore {
     theme: flick_domain::ThemeMode,
     /// 插件数据存储快照。
     plugin_data: Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
+    /// 宿主平台能力快照。
+    platform: Option<Arc<dyn PluginPlatform>>,
 }
 
 /// 单次能力调用链的最大嵌套层数。
@@ -253,6 +257,8 @@ struct CapabilityKernel {
     theme: flick_domain::ThemeMode,
     /// 插件数据存储快照。
     plugin_data: Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
+    /// 宿主平台能力快照。
+    platform: Option<Arc<dyn PluginPlatform>>,
 }
 
 /// 绑定到某个调用方插件的能力调用器。
@@ -304,6 +310,9 @@ impl CapabilityKernel {
         })));
         if let Some(data) = self.plugin_data.clone() {
             context = context.with_data(data);
+        }
+        if let Some(platform) = self.platform.clone() {
+            context = context.with_platform(Some(platform));
         }
         context
     }
@@ -408,6 +417,7 @@ impl ActionRuntime {
             native_surface_meta: Arc::new(std::sync::RwLock::new(HashMap::new())),
             theme: std::sync::RwLock::new(flick_domain::ThemeMode::Dark),
             plugin_data: std::sync::RwLock::new(None),
+            platform: std::sync::RwLock::new(None),
             lifecycle_watchers: std::sync::Mutex::new(Vec::new()),
             registration_failures: std::sync::Mutex::new(Vec::new()),
         }
@@ -425,6 +435,7 @@ impl ActionRuntime {
             catalog: Arc::clone(&self.catalog),
             theme: self.theme(),
             plugin_data: self.plugin_data_store(),
+            platform: self.platform(),
         }
     }
 
@@ -439,7 +450,23 @@ impl ActionRuntime {
             catalog: Arc::clone(&self.catalog),
             theme: self.theme(),
             plugin_data: self.plugin_data_store(),
+            platform: self.platform(),
         }
+    }
+
+    /// 注入宿主平台能力；随后新建的插件上下文即可通过 `ctx.platform()` 使用。
+    pub fn set_platform(&self, platform: Arc<dyn PluginPlatform>) {
+        if let Ok(mut current) = self.platform.write() {
+            *current = Some(platform);
+        }
+    }
+
+    /// 读取宿主平台能力快照。
+    fn platform(&self) -> Option<Arc<dyn PluginPlatform>> {
+        self.platform
+            .read()
+            .map(|guard| guard.clone())
+            .unwrap_or(None)
     }
 
     /// 更新宿主主题；随后新建的插件上下文会使用新主题。
@@ -1236,6 +1263,7 @@ impl InvocationCore {
             catalog: Arc::clone(&self.catalog),
             theme: self.theme,
             plugin_data: self.plugin_data.clone(),
+            platform: self.platform.clone(),
         }
     }
     /// 调用一个动作。
