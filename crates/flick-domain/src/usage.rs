@@ -55,10 +55,46 @@ impl UsageStat {
 pub struct UsageRecord {
     /// 被使用的动作。
     pub action_id: ActionId,
+    /// 该条记录在父动作内的稳定 item id；普通动作（无 item）为空串。
+    pub item_id: String,
+    /// Provider 自定义的不透明 JSON 句柄；宿主不解析，重执行时原样透传。
+    pub handle: Option<String>,
+    /// 结果自带标题（覆盖 catalog 回退）。
+    pub title_override: Option<String>,
+    /// 结果自带图标。
+    pub icon_override: Option<String>,
+    /// 结果所属插件 id（覆盖）。
+    pub plugin_id_override: Option<String>,
+    /// 结果所属插件名（覆盖）。
+    pub plugin_name_override: Option<String>,
     /// 最近一次使用的 Unix 秒。
     pub last_used_secs: u64,
     /// 累计使用次数。
     pub count: u64,
+}
+
+/// 记录「一次使用」时可携带的条目/展示信息；普通动作全部留空。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UsageDisplay {
+    /// 结果在父动作内的稳定 id；普通动作为空串。
+    pub item_id: String,
+    /// Provider 自定义的不透明 JSON 句柄；宿主不解析。
+    pub handle: Option<String>,
+    /// 结果自带标题（覆盖 catalog 回退）。
+    pub title: Option<String>,
+    /// 结果自带图标。
+    pub icon: Option<String>,
+    /// 结果所属插件 id（覆盖）。
+    pub plugin_id: Option<String>,
+    /// 结果所属插件名（覆盖）。
+    pub plugin_name: Option<String>,
+}
+
+impl UsageDisplay {
+    /// 普通动作（无 item/handle/override）。
+    pub fn action_only() -> Self {
+        Self::default()
+    }
 }
 
 /// 当前 Unix 秒。
@@ -77,6 +113,12 @@ pub trait UsageStore: Send + Sync {
     fn frecency_boost(&self, action_id: &ActionId) -> f64;
     /// 记录一次成功使用。
     fn record_use(&self, action_id: &ActionId);
+    /// 记录一次成功使用，可携带条目/展示信息（默认忽略 display，退化为 `record_use`）。
+    fn record_use_with_display(&self, action_id: &ActionId, _display: UsageDisplay) {
+        self.record_use(action_id);
+    }
+    /// 删除一条最近使用记录（失效清理）；默认 no-op。
+    fn forget(&self, _action_id: &ActionId, _item_id: &str) {}
     /// 返回最近使用过的动作，按时间降序。
     ///
     /// 默认实现返回空列表：未接入持久化统计时主页显示空态，
@@ -139,5 +181,58 @@ mod tests {
             fn record_use(&self, _: &ActionId) {}
         }
         assert!(NullStore.recent(10).is_empty());
+    }
+
+    /// `UsageRecord` 携带 item 与展示覆盖字段，可往返序列化。
+    #[test]
+    fn usage_record_carries_item_and_overrides() {
+        let record = UsageRecord {
+            action_id: ActionId::from_static("demo.a"),
+            item_id: "engine:google".to_string(),
+            handle: Some("{\"engine\":\"google\",\"query\":\"rust\"}".to_string()),
+            title_override: Some("Google".to_string()),
+            icon_override: None,
+            plugin_id_override: Some("flick.builtin.web_search".to_string()),
+            plugin_name_override: Some("网页收藏".to_string()),
+            last_used_secs: 1_000,
+            count: 1,
+        };
+        let json = serde_json::to_string(&record).unwrap();
+        let back: UsageRecord = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, record);
+        assert_eq!(back.item_id, "engine:google");
+    }
+
+    /// `UsageDisplay::action_only` 是空 item、无 handle/override 的默认形态。
+    #[test]
+    fn usage_display_action_only_has_empty_item() {
+        let display = UsageDisplay::action_only();
+        assert_eq!(display.item_id, "");
+        assert!(display.handle.is_none());
+        assert!(display.title.is_none());
+    }
+
+    /// 默认 trait 实现：`record_use_with_display` 退化为 `record_use`，`forget` 为 no-op。
+    #[test]
+    fn default_display_and_forget_are_noops() {
+        struct Counter(std::sync::Mutex<u32>);
+        impl UsageStore for Counter {
+            fn frecency_boost(&self, _: &ActionId) -> f64 {
+                0.0
+            }
+            fn record_use(&self, _: &ActionId) {
+                *self.0.lock().unwrap() += 1;
+            }
+        }
+        let store = Counter(std::sync::Mutex::new(0));
+        store.record_use_with_display(
+            &ActionId::from_static("demo.a"),
+            UsageDisplay {
+                item_id: "x".to_string(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(*store.0.lock().unwrap(), 1);
+        store.forget(&ActionId::from_static("demo.a"), "x");
     }
 }
