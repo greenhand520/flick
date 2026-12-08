@@ -1,6 +1,6 @@
 ---
 name: plugin-development
-description: 为 Flick 开发内置或外部（plugins.toml）插件时使用。覆盖 Plugin/ActionHandler/SearchProvider/SurfaceHandler/Capability 契约、manifest 与设置声明、依赖声明（C3）、xtask 桥接流程、测试与常见陷阱。触发词：开发插件、写插件、plugin、plugins.toml、flick-plugin、ActionHandler、SearchProvider、SurfaceHandler。
+description: 为 Flick 开发内置或外部（plugins.toml）插件时使用。覆盖 Plugin/ActionHandler/SearchProvider/NativeSurfaceFactory/Capability 契约、manifest 与设置声明、依赖声明（C3）、xtask 桥接流程、测试与常见陷阱。触发词：开发插件、写插件、plugin、plugins.toml、flick-plugin、ActionHandler、SearchProvider、NativeSurfaceFactory。
 ---
 
 # Flick 插件开发 Skill
@@ -12,14 +12,14 @@ description: 为 Flick 开发内置或外部（plugins.toml）插件时使用。
 
 - 要给 Flick 增加一个动作/命令；
 - 要用 `plugins/plugins.toml` 接入一个独立的外部 Rust 插件；
-- 要给插件写动态搜索 Provider、数据驱动 Surface、或对外 Capability；
+- 要给插件写动态搜索 Provider、原生 GPUI Surface、或对外 Capability；
 - 要排查插件注册失败（`NamespaceViolation` / `NoActions` / `InvalidManifest` 等）。
 
 ## 先分清两种形态
 
 | | 内置插件 | 外部插件 |
 | --- | --- | --- |
-| 位置 | `crates/flick-builtins/src/*.rs`（动作 + 数据驱动 Surface） | 独立仓库 → `plugins/<name>/` |
+| 位置 | `crates/flick-builtins/src/*.rs`（动作与数据） | 独立仓库 → `plugins/<name>/` |
 | 原生视图 | `crates/flick-builtins-gui`（仅 GPUI 工厂） | 插件桥接层 `native_factories()`（`native = true`） |
 | 依赖 | `flick-runtime`（re-export 契约） | `flick-plugin`（+ 按需 `flick-domain`） |
 | `PluginKind` | `BuiltInRust` | `ExtRust` |
@@ -45,7 +45,7 @@ description: 为 Flick 开发内置或外部（plugins.toml）插件时使用。
    ```
 4. 实现 `Plugin`：`manifest()`（id/name/**author 非空**/version/kind/profile/...）+ `actions()`（≥1 个 `ActionSpec`）。
 5. 在 `crates/flick-builtins/src/lib.rs` 加 `pub mod my_plugin;` 并在 `register_builtin` 注册。
-6. 需要原生视图时，在 `crates/flick-builtins-gui/src/` 加工厂并挂到 `register_native`（动作/数据驱动部分仍留在 `flick-builtins`）。
+6. 需要视图时，在 `crates/flick-builtins-gui/src/` 写 `NativeSurfaceFactory` 并挂到 `register_native`（动作与数据仍留在 `flick-builtins`）。
 7. 验证：`cargo test -p flick-builtins` + `cargo check --workspace --all-targets`。
 
 ## 操作流程（外部插件）
@@ -70,15 +70,15 @@ description: 为 Flick 开发内置或外部（plugins.toml）插件时使用。
 
 ## 关键契约（速查）
 
-- `Plugin`：`manifest()`, `actions()`，可选 `lifecycle()`, `surface_handler()`, `surface_handlers()`, `capabilities()`, `search_providers()`, `ui()`。
+- `Plugin`：`manifest()`, `actions()`，可选 `lifecycle()`, `capabilities()`, `search_providers()`。**没有 Surface 方法**：Surface 由宿主侧 `NativeSurfaceRegistry` 按 `(plugin_id, surface_id)` 注册原生工厂。
 - `ActionHandler`：`invoke(request, ctx)`；可选 `execution_event(parent_action_id, item_id, event, input, ctx)`（执行项点击）。
-- `SearchProvider`：`descriptor() -> &SearchProviderDescriptor`，`search(&InputContext) -> Vec<SearchResult>`；**每行必须带 `target: InvocationTarget`**。
-- `SurfaceHandler`：`on_event(session, event, ctx) -> Result<SurfaceContent, SurfaceError>`；需要从当前 Surface 跳到另一个 Surface 时改实现 `on_event_reply(session, event, ctx) -> Result<SurfaceReply, SurfaceError>`（默认把 `on_event` 结果包成 `SurfaceReply::Content`，两者只实现一个）。`render(session, params, ctx)` 生成**直接打开**时的首帧；另有可选 `on_open` / `on_close`。Surface 只产出数据（`SurfaceNode` 树），渲染由宿主负责。
+- `SearchProvider`：`descriptor() -> &SearchProviderDescriptor`，`search(&InputContext, &ConfigSnapshot) -> Vec<SearchResult>`；**每行必须带 `target: InvocationTarget`**。设置不要缓存在 Provider 里，用入参快照（`search_providers()` 在注册期跑，那时拿不到设置）。
+- `NativeSurfaceFactory`：`create(init, cx) -> NativeSurface`（`crates/flick-ui/src/native.rs`）；`NativeSurfaceInit` 带 `params` / `theme_snapshot` / `style` / `catalog` / `host` / `data` / `from_*`；`NativeSurfaceHost` 提供 `close` / `navigate` / `back` / `resize` / `notice`。声明式 Surface（`SurfaceNode`/`SurfaceHandler`/`SurfaceReply`）**已整体删除**。
 - `ctx.cancellation`：领域层 `Cancellation` trait（无 tokio），方法 `cancel()` / `is_cancelled()` / `cancelled().await`；长任务轮询它并返回 `ActionError::Cancelled`。
 - `ctx.theme()`：每次调用期由宿主刷新，返回 `ThemeMode::{Dark, Light}`；**不要缓存**。
 - `ctx.data_get/set/delete/list/clear`：按 `plugin_id` 隔离的私有键值存储；未注入时返回 `PluginDataError::Unavailable`（当「不持久化」处理，不要当致命错误）。
 - `CapabilityHandler`：`invoke(CapabilityRequest, ctx) -> Result<CapabilityResponse, CapabilityError>`。
-- `PluginLifecycle`：`activate(ctx)`（一次性初始化放这里）、`deactivate()`、`idle_timeout()`。
+- `PluginLifecycle`：`activate(ctx)`（一次性初始化放这里，此时 `ctx.settings()` 与 `ctx.data_store()` 已就绪）、`deactivate()`（宿主退出时调用）、`on_settings_changed(snapshot)`（设置变更提示，默认空实现）、`idle_timeout()`。
 
 ## 数据与执行语义
 
@@ -87,14 +87,16 @@ description: 为 Flick 开发内置或外部（plugins.toml）插件时使用。
 - `InputType`：`PlainText|Url|PathCandidate|MathExpression|File|Files|ClipboardImage|None`；多文件放 `ActionInput.files`。
 - 缺参数 → `ActionOutcome::NeedsInput{…}` 让面板收集后再次 invoke。
 
-## Surface：数据驱动 / 导航 / 原生视图
+## Surface：只有原生 GPUI 视图
 
-- **默认用数据驱动**：动作返回 `ActionOutcome::open_surface("surface.id")`（纯跳转请求）；运行时调用该 Surface 的 `render` 生成首帧 `SurfaceContent`，宿主渲染 `SurfaceNode` 树。列表、表单、详情、设置页都够用。没有注册处理器 → `ActionError::UnknownSurface`。
-- **要跳转**：`on_event_reply` 返回 `SurfaceReply::Navigate { plugin_id, surface_id, params }`（`plugin_id` 必填）。返回栈由宿主维护，**插件不要自己维护栈**；目标 Surface 必须在 `plugin_id` 对应插件的 `manifest.surfaces` 里声明。`surface_id` 只在该插件内唯一。
-- **要自绘**：提供原生 GPUI 视图 —— 外部插件 crate 导出 `native_factories() -> Vec<(plugin_id, surface_id, Arc<dyn NativeSurfaceFactory>)>` 并在 `plugins.toml` 设 `native = true`；内置插件把工厂放 `flick-builtins-gui` 并挂到 `register_native`。原生视图**不能跨 IPC**，只在进程内可用。
-- 原生视图的主题：创建时读 `NativeSurfaceInit.theme`，热更新走 `NativeSurface::apply_theme` 回调；`NativeSurfaceHost` 提供 `close` / `navigate` / `back`。
+- **打开方式**：动作返回 `ActionOutcome::open_surface("surface.id")` 或 `open_surface_with_params("surface.id", params)`。这只是「请求打开」，运行时按 `(plugin_id, surface_id)` 建会话，外壳用工厂 `create` 视图。
+- **视图来源**：外部插件 crate 导出 `native_factories() -> Vec<(plugin_id, surface_id, Arc<dyn NativeSurfaceFactory>)>` 并在 `plugins.toml` 设 `native = true`；内置插件把工厂放 `flick-builtins-gui` 并挂到 `register_native`。原生视图**不能跨 IPC**，只在进程内可用。
+- **主题**：创建时读 `NativeSurfaceInit.theme_snapshot`（优先）/`style`，热更新走 `NativeSurface::apply_theme` 或 `apply_theme_snapshot` 回调；**不要缓存主题**。
+- **宿主动作**：`NativeSurfaceHost` 提供 `close` / `navigate(plugin_id, surface_id, params)` / `back` / `resize(position, size)` / `notice(message)`。`resize`/`notice` 内部 `cx.defer`，不要在 `render` 里无条件调 `resize`。
+- **导航**：`host.navigate` 的 `plugin_id` 必填，`surface_id` 只在该插件内唯一。返回栈由宿主维护，插件不持有栈。
+- **未注册的 Surface**：运行时仍会建会话，外壳渲染「页面不可用」占位并发 `UiToHost::SurfaceNotFound` 事件（守护进程负责转成桌面通知）。
 - 面板内的 Surface 可被用户分离成独立窗口，宿主会重新 `create` 视图，插件不需要写分支。
-- **为什么以数据驱动为主**：节点树可序列化、可跨 IPC，主题/密度/尺寸由宿主统一保证，插件不依赖 UI 栈；`Plugin::ui()` 只是早期占位 trait，**不要实现**。
+- **`Plugin::ui()` 不要实现**：它只是早期 Plan 的占位 trait，Surface 一律走 `NativeSurfaceRegistry` 注册的原生工厂。
 
 ## 设置读取
 
@@ -140,13 +142,12 @@ description: 为 Flick 开发内置或外部（plugins.toml）插件时使用。
 | 插件未出现在列表 | `enabled=false` 或 `plugins=[…]` 类型名错 | 检查配置 |
 | 搜索卡顿 | Provider/构造函数里做了 I/O | 移到 `activate` 或缓存 |
 | 主题不跟随 | 插件缓存了主题 | 每次调用期读 `ctx.theme()` |
-| `on_event_reply` 栈溢出 | 两个方法互相调用 | 只实现一个 |
 | `data_*` 返回 `Unavailable` | 宿主没注入存储（headless/测试） | 降级为「不持久化」，不要当致命错误 |
-| 原生 Surface 跨 IPC 空白 | 原生视图只支持进程内 | 改用数据驱动 `SurfaceContent` |
-| `UnknownSurface` | 动作开了没有 `render` 的 Surface | 为该 Surface 实现 `SurfaceHandler::render` |
+| 原生 Surface 跨 IPC 空白 | 原生视图只支持进程内 | 跨进程只能传 `ActionOutcome` 数据 |
+| 打开 Surface 弹「页面不可用」 | 工厂没注册到 `NativeSurfaceRegistry` | 检查 `(plugin_id, surface_id)` 是否一致 |
 | `OpenSurface` 传 `content` 编译失败 | 已收窄为纯跳转请求 | 只传 `surface_id` + `params` |
-| 导航找错 Surface | `surface_id` 只在插件内唯一 | `SurfaceReply::Navigate` 必须带 `plugin_id` |
+| 导航找错 Surface | `surface_id` 只在插件内唯一 | `host.navigate` 必须带 `plugin_id` |
 
 ## 参考实现
 
-`crates/flick-builtins/src/` 下：`symbol/mod.rs`（Emoji/符号：search_invocable + 数据驱动 Surface）、`apps.rs`（search_invocable+execution_event+附件）、`web_search.rs`（SearchProvider+NeedsInput）、`ocr.rs`（Capability+ClipboardImage）、`plugin_page.rs`（SurfaceHandler::render+ctx.catalog）。原生工厂：`crates/flick-builtins-gui/src/{plugin_page,symbol}.rs`。外部示例：`plugins/flick-plugin-clipboard/`、`plugins/flick-plugin-host_info/`（原生 GPUI Surface + `native_factories()` + 主题回调）。
+`crates/flick-builtins/src/` 下：`symbol/mod.rs`（Emoji/符号：search_invocable）、`apps.rs`（search_invocable+execution_event+附件）、`web_search/`（常驻 SearchProvider + NeedsInput + 内部 Action）、`ocr.rs`（Capability+ClipboardImage）、`probe.rs`（能力调用探针）。原生工厂：`crates/flick-builtins-gui/src/symbol.rs`。外部示例：`plugins/flick-plugin-host_info/`（原生 GPUI Surface + `native_factories()` + 提供 `com.flick.host_info.system_report` 能力）。
