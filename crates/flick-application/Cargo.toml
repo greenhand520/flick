@@ -9,3 +9,4 @@ flick-search = { path = "../flick-search" }
 tokio = { workspace = true }
 async-trait = { workspace = true }
 tracing = { workspace = true }
+serde_json = { workspace = true }

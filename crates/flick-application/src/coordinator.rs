@@ -31,7 +31,7 @@ pub struct ApplicationCoordinator {
     sink: Arc<dyn HostEventSink>,
     query_tracker: Arc<QueryTracker>,
     /// 最近一次发出的路由快照（同步锁，临界区内不做 `.await`）。
-    routes: Mutex<RouteSnapshot>,
+    routes: Arc<Mutex<RouteSnapshot>>,
     panel_visible: AtomicBool,
     /// 使用频率存储（frecency）；与注入 Runtime 的是同一份。
     usage: Arc<dyn flick_domain::UsageStore>,
@@ -48,6 +48,8 @@ struct SnapshotEntry {
     result_id: String,
     /// 该行点击后应执行的目标（记录时不含具体输入）。
     target: InvocationTarget,
+    /// 该行若为 execution 项，随行携带的原始执行信息（供最近使用记录句柄）。
+    execution: Option<flick_domain::ExecutionItem>,
 }
 
 /// 本面板会话内已发出的候选集合，用于校验 UI 回传的候选身份。
@@ -112,11 +114,15 @@ impl RouteSnapshot {
                 .iter_mut()
                 .find(|entry| entry.generation == generation && entry.result_id == item.id)
             {
-                Some(entry) => entry.target = item.target.clone(),
+                Some(entry) => {
+                    entry.target = item.target.clone();
+                    entry.execution = item.execution.clone();
+                }
                 None => self.entries.push(SnapshotEntry {
                     generation,
                     result_id: item.id.clone(),
                     target: item.target.clone(),
+                    execution: item.execution.clone(),
                 }),
             }
         }
@@ -150,6 +156,24 @@ impl RouteSnapshot {
         }
     }
 
+    /// 按代次与条目 id 取回该 execution 项原始信息（供最近使用记录句柄）。
+    fn execution_item(
+        &self,
+        generation: QueryGeneration,
+        item_id: &str,
+    ) -> Option<flick_domain::ExecutionItem> {
+        self.entries
+            .iter()
+            .find(|entry| {
+                entry.generation == generation
+                    && entry
+                        .execution
+                        .as_ref()
+                        .is_some_and(|exec| exec.item_id == item_id)
+            })
+            .and_then(|entry| entry.execution.clone())
+    }
+
     /// 面板会话结束时清空。
     fn clear(&mut self) {
         self.entries.clear();
@@ -176,7 +200,7 @@ impl ApplicationCoordinator {
             runtime: Arc::clone(&runtime),
             sink,
             query_tracker: Arc::new(QueryTracker::new()),
-            routes: Mutex::new(RouteSnapshot::default()),
+            routes: Arc::new(Mutex::new(RouteSnapshot::default())),
             panel_visible: AtomicBool::new(false),
             usage,
             pending_needs_input: Arc::new(Mutex::new(None)),
@@ -231,6 +255,7 @@ impl ApplicationCoordinator {
                 let runtime = Arc::clone(&self.runtime);
                 let sink = Arc::clone(&self.sink);
                 let tracker = Arc::clone(&self.query_tracker);
+                let routes = Arc::clone(&self.routes);
                 tokio::spawn(async move {
                     let execution_items = runtime.search_invoke(generation, action_input).await;
                     // 只有本代次仍是最新时才发执行结果；被更新查询取代则静默丢弃
@@ -241,6 +266,11 @@ impl ApplicationCoordinator {
                     if !execution_items.is_empty() {
                         let results: Vec<flick_domain::SearchResult> =
                             execution_items.iter().map(project_route_item).collect();
+                        // 执行项也要进快照：`ExecutionActivated` 靠它取回该 item 的
+                        // 原始 output（最近使用句柄）与标题/图标。仅记录，不影响校验。
+                        if let Ok(mut snapshot) = routes.lock() {
+                            snapshot.record(generation, &results);
+                        }
                         sink.send(HostToUi::ExecutionResults {
                             generation,
                             items: results,
@@ -269,6 +299,13 @@ impl ApplicationCoordinator {
                     .ok()
                     .and_then(|snapshot| snapshot.input_for(generation))
                     .unwrap_or_else(ActionInput::none);
+                // 取该 execution 项的原始信息（标题/图标/结构化句柄），供成功后
+                // 以「该具体结果」记入最近使用；取不到时退化为仅记 action_id。
+                let item_info = self
+                    .routes
+                    .lock()
+                    .ok()
+                    .and_then(|snapshot| snapshot.execution_item(generation, &item_id));
                 let runtime = Arc::clone(&self.runtime);
                 let sink = Arc::clone(&self.sink);
                 let usage = Arc::clone(&self.usage);
@@ -279,7 +316,7 @@ impl ApplicationCoordinator {
                         .await
                     {
                         if !outcome_is_error(&outcome) {
-                            record_use_if_public(&runtime, &usage, &usage_action_id).await;
+                            record_activation_use(&usage, &usage_action_id, &item_id, item_info);
                         }
                         sink.send(HostToUi::InvocationCompleted {
                             invocation_id,
@@ -549,4 +586,28 @@ async fn record_use_if_public(
     ) {
         usage.record_use(action_id);
     }
+}
+
+/// 记录一次 execution 项激活：以「父动作 + 该具体 item」记入最近使用，并携带
+/// 展示覆盖（标题/图标）与不透明句柄（`output` 的 JSON），供最近使用重执行。
+///
+/// 与 [`record_use_if_public`] 不同，这里**不检查可见性**：provider 结果即使父
+/// 动作是 `Internal` 也要记录——用户点过的是具体结果，而非内部动作本身。
+fn record_activation_use(
+    usage: &Arc<dyn flick_domain::UsageStore>,
+    parent_action_id: &ActionId,
+    item_id: &str,
+    item: Option<flick_domain::ExecutionItem>,
+) {
+    let display = flick_domain::UsageDisplay {
+        item_id: item_id.to_string(),
+        handle: item
+            .as_ref()
+            .and_then(|exec| serde_json::to_string(&exec.output).ok()),
+        title: item.as_ref().map(|exec| exec.title.clone()),
+        icon: item.as_ref().and_then(|exec| exec.icon.clone()),
+        plugin_id: None,
+        plugin_name: None,
+    };
+    usage.record_use_with_display(parent_action_id, display);
 }

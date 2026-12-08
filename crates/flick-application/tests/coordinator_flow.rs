@@ -1112,6 +1112,41 @@ async fn execution_activated_receives_attachment_input_of_its_generation() {
     assert_eq!(input.files, vec![file]);
 }
 
+/// 执行项激活成功后：以「父动作 + 具体 item」记入最近使用，带展示覆盖与句柄，
+/// 且即便父动作不可见（默认 `action_visibility=None`）也照样记录。
+#[tokio::test]
+async fn execution_activated_records_item_with_handle_even_if_internal() {
+    let runtime = Arc::new(ExecutionRuntime::new());
+    let parent = runtime.parent.clone();
+    let (sink, events) = FakeSink::new();
+    let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
+    let usage = coord.usage_store();
+
+    coord
+        .handle_ui(text_query(QueryGeneration::INITIAL, "fire"))
+        .await;
+    // 先等阶段二的 ExecutionResults 到齐（执行项进入快照），再激活。
+    wait_events(&events, 2).await;
+    coord
+        .handle_ui(UiToHost::ExecutionActivated {
+            generation: QueryGeneration::INITIAL,
+            parent_action_id: parent.clone(),
+            invocation_id: InvocationId::new(),
+            item_id: Some("app:firefox".into()),
+            event: ExecutionEventKind::Activate,
+        })
+        .await;
+    wait_events(&events, 3).await;
+
+    let records = usage.recent(10);
+    let record = records
+        .iter()
+        .find(|record| record.action_id == parent && record.item_id == "app:firefox")
+        .expect("应记录该 execution 项");
+    assert_eq!(record.title_override.as_deref(), Some("Firefox"));
+    assert!(record.handle.is_some(), "应带不透明句柄");
+}
+
 /// 代次被新查询取代后，旧代次的执行项激活必须被拦在协调器入口。
 #[tokio::test]
 async fn execution_activated_after_new_generation_gets_empty_input() {
