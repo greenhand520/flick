@@ -101,6 +101,7 @@ fn action_metadata(descriptor: &ActionDescriptor) -> ActionMetadata {
         category: None,
         icon: None::<IconRef>,
         input_schema: InputSchema::empty(),
+        visibility: descriptor.visibility,
     }
 }
 
@@ -133,7 +134,7 @@ mod tests {
         SearchProviderDescriptor {
             id: id.to_string(),
             title: id.to_string(),
-            trigger: None,
+            enabled_by_default: true,
             debounce_ms: 0,
             max_results: 10,
             result_view: flick_domain::SearchResultView::Grid,

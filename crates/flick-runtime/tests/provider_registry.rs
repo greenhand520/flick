@@ -42,7 +42,7 @@ impl TestProvider {
             descriptor: SearchProviderDescriptor {
                 id: id.to_string(),
                 title: id.to_string(),
-                trigger: None,
+                enabled_by_default: true,
                 debounce_ms: 0,
                 max_results: 10,
                 result_view: SearchResultView::Grid,
@@ -51,6 +51,11 @@ impl TestProvider {
             delay: std::time::Duration::ZERO,
             panics: false,
         }
+    }
+
+    fn with_enabled_by_default(mut self, enabled: bool) -> Self {
+        self.descriptor.enabled_by_default = enabled;
+        self
     }
 
     fn with_max_results(mut self, max_results: usize) -> Self {
@@ -193,6 +198,31 @@ async fn plugin_providers_are_registered_and_searchable() {
     let rows = runtime.search_providers(&context("hello")).await;
     assert!(rows.iter().any(|row| row.id == "demo.provider:0"));
     assert!(rows.iter().any(|row| row.id == "demo.provider:1"));
+}
+
+#[tokio::test]
+async fn disabled_by_default_provider_is_skipped() {
+    // enabled_by_default=false 且无设置覆盖 → 该 provider 不参与搜索。
+    let runtime = ActionRuntime::default();
+    runtime
+        .register_plugin(&plugin(
+            "demo.plugin",
+            vec![Arc::new(
+                TestProvider::new("off.provider", 2).with_enabled_by_default(false),
+            )],
+        ))
+        .await
+        .expect("register plugin");
+
+    let rows = runtime.search_providers(&context("hello")).await;
+    assert!(
+        rows.iter().all(|row| row
+            .source
+            .as_ref()
+            .map(|s| s.provider_id.as_str())
+            != Some("off.provider")),
+        "disabled provider must not contribute rows"
+    );
 }
 
 #[tokio::test]

@@ -158,7 +158,7 @@ async fn providers_are_registered_through_plugin() {
         ]
     );
     for provider in &contributions.providers {
-        assert!(provider.trigger.is_none());
+        assert!(provider.enabled_by_default);
     }
     let actions: Vec<&str> = contributions
         .actions

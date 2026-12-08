@@ -5,8 +5,10 @@ use flick_domain::settings::{ConfigSnapshot, SettingSecretReader};
 use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionInput, ActionOutcome, ActionRequest,
     ConcurrencyPolicy, DependencyStatus, InputContext, InputType, InvocationId, PluginContext,
-    PluginPaths, PluginRegistrationFailure, QueryGeneration, RouteItem, SurfaceSessionId,
+    PluginPaths, PluginRegistrationFailure, QueryGeneration, RouteItem, SearchProviderDescriptor,
+    SurfaceSessionId,
 };
+use flick_search::ProviderHandle;
 use flick_plugin::{
     ActionHandler, Plugin, PluginLifecycle, PluginRegistrationError, SettingsProvider,
     SurfaceSession,
@@ -1386,10 +1388,20 @@ impl ActionRuntime {
         // ③单任务 panic/超时只让自己缺席（`join_next` 的 `Err` 被跳过）；
         // ④结果按 `descriptor.max_results` 截断，数量不受插件控制。
         let mut providers = self.registry.read().await.providers_for_query(context);
+        // 按用户启用开关过滤：禁用的 Provider 不 spawn、也不再读设置快照。
+        let mut enabled: Vec<(ProviderHandle, ConfigSnapshot)> = Vec::new();
+        for handle in providers.drain(..) {
+            let settings = self.snapshot_for(&handle.owner);
+            let desc = handle.provider.descriptor();
+            if provider_enabled(&settings, desc) {
+                enabled.push((handle, settings));
+            }
+        }
+        let mut providers = enabled;
         // 展示顺序：聚合（Grid）在前、列表（List）在后；同模式按 Provider id 升序。
         providers.sort_by(|a, b| {
-            let a = a.provider.descriptor();
-            let b = b.provider.descriptor();
+            let a = a.0.provider.descriptor();
+            let b = b.0.provider.descriptor();
             let rank_a = u8::from(!matches!(
                 a.result_view,
                 flick_domain::SearchResultView::Grid
@@ -1403,12 +1415,10 @@ impl ActionRuntime {
         let mut rows: Vec<flick_domain::SearchResult> = Vec::new();
         if !providers.is_empty() {
             let mut set = tokio::task::JoinSet::new();
-            for (order, handle) in providers.into_iter().enumerate() {
+            for (order, (handle, settings)) in providers.into_iter().enumerate() {
                 let context = context.clone();
                 let descriptor = handle.provider.descriptor().clone();
                 let limit = descriptor.max_results;
-                // 每个 Provider 读自己插件的设置快照：清单/模板从这里来。
-                let settings = self.snapshot_for(&handle.owner);
                 let provider = handle.provider;
                 let source = flick_domain::SearchSource {
                     provider_id: descriptor.id.clone(),
@@ -1452,6 +1462,16 @@ impl ActionRuntime {
         }
         rows
     }
+}
+
+/// 该 provider 是否被用户启用：读 `provider_enabled_{id}`，缺省用 descriptor 默认值。
+pub(crate) fn provider_enabled(
+    settings: &ConfigSnapshot,
+    desc: &SearchProviderDescriptor,
+) -> bool {
+    settings
+        .bool(&format!("provider_enabled_{}", desc.id))
+        .unwrap_or(desc.enabled_by_default)
 }
 
 impl Default for ActionRuntime {

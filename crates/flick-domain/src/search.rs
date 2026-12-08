@@ -79,6 +79,10 @@ impl SearchResult {
         if matches!(self.source.as_ref().map(|s| s.view), Some(SearchResultView::List)) {
             return ResultSectionKind::List;
         }
+        // 任何 provider 来源的结果归「搜索结果」段（不因 group_kind=InputType 落入匹配段）。
+        if self.source.is_some() {
+            return ResultSectionKind::Search;
+        }
         if self.group_kind == ResultGroupKind::Keyword {
             ResultSectionKind::Search
         } else {
@@ -246,5 +250,44 @@ mod tests {
         let back: SearchSource = serde_json::from_str(&json).expect("反序列化");
         assert_eq!(back, source);
         assert_eq!(SearchResultView::default(), SearchResultView::Grid);
+    }
+
+    fn with_source(view: SearchResultView, group_kind: ResultGroupKind) -> SearchResult {
+        let mut r = sample_result();
+        r.source = Some(SearchSource {
+            provider_id: "p".into(),
+            title: "P".into(),
+            view,
+        });
+        r.group_kind = group_kind;
+        r
+    }
+
+    #[test]
+    fn provider_grid_result_lands_in_search_section() {
+        let r = with_source(SearchResultView::Grid, ResultGroupKind::InputType);
+        assert_eq!(r.section(), ResultSectionKind::Search);
+    }
+
+    #[test]
+    fn provider_list_result_lands_in_list_section() {
+        let r = with_source(SearchResultView::List, ResultGroupKind::InputType);
+        assert_eq!(r.section(), ResultSectionKind::List);
+    }
+
+    #[test]
+    fn plain_action_input_type_still_match_section() {
+        let mut r = sample_result();
+        r.source = None;
+        r.group_kind = ResultGroupKind::InputType;
+        assert_eq!(r.section(), ResultSectionKind::Match);
+    }
+
+    #[test]
+    fn plain_action_keyword_still_search_section() {
+        let mut r = sample_result();
+        r.source = None;
+        r.group_kind = ResultGroupKind::Keyword;
+        assert_eq!(r.section(), ResultSectionKind::Search);
     }
 }

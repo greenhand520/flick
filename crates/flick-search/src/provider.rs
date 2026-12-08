@@ -96,10 +96,9 @@ impl ProviderRegistry {
 
     /// 返回本次查询应参与的 Provider（按 id 升序，保证确定性）。
     ///
-    /// - `trigger: Some(t)`：只有当查询的第一个词命中 `t`（字面或拼音/首字母）时参与；
-    /// - `trigger: None`：始终参与。
-    ///
-    /// 空查询不查任何 Provider：宿主在无输入时根本不会走到这里。
+    /// 本函数只筛空查询：空查询不查任何 Provider（宿主在无输入时根本不会走到这里）。
+    /// 「是否真正参与」由 `flick-runtime::ActionRuntime::search_providers` 按用户的
+    /// provider 启用开关（`provider_enabled_{id}`）二次过滤。
     pub fn for_query(&self, context: &InputContext) -> Vec<ProviderHandle> {
         let query = context.raw_text.trim();
         if query.is_empty() {
@@ -107,13 +106,6 @@ impl ProviderRegistry {
         }
         self.entries
             .values()
-            .filter(|entry| {
-                let descriptor = entry.provider.descriptor();
-                match descriptor.trigger.as_deref() {
-                    Some(trigger) => crate::score::trigger_matches(trigger, query),
-                    None => true,
-                }
-            })
             .map(|entry| ProviderHandle {
                 owner: entry.owner.clone(),
                 provider: Arc::clone(&entry.provider),
@@ -127,18 +119,18 @@ mod tests {
     use super::*;
     use flick_domain::{InputSource, SearchInputSnapshot, SearchResult, SearchResultView};
 
-    /// 固定返回空结果、可指定 trigger 的最小 Provider。
+    /// 固定返回空结果的最小 Provider。
     struct StubProvider {
         descriptor: SearchProviderDescriptor,
     }
 
     impl StubProvider {
-        fn new(id: &str, trigger: Option<&str>) -> Self {
+        fn new(id: &str) -> Self {
             Self {
                 descriptor: SearchProviderDescriptor {
                     id: id.to_string(),
                     title: id.to_string(),
-                    trigger: trigger.map(|value| value.to_string()),
+                    enabled_by_default: true,
                     debounce_ms: 0,
                     max_results: 10,
                     result_view: SearchResultView::Grid,
@@ -185,51 +177,34 @@ mod tests {
     }
 
     #[test]
-    fn untriggered_provider_is_skipped() {
+    fn for_query_returns_all_providers_for_nonempty() {
         let registry = registry(
             "demo.plugin",
-            vec![Arc::new(StubProvider::new("apps", Some("apps")))],
+            vec![
+                Arc::new(StubProvider::new("apps")),
+                Arc::new(StubProvider::new("web")),
+            ],
         );
-        assert!(registry.for_query(&context("echo")).is_empty());
-    }
-
-    #[test]
-    fn triggered_provider_participates() {
-        let registry = registry(
-            "demo.plugin",
-            vec![Arc::new(StubProvider::new("apps", Some("apps")))],
-        );
-        assert_eq!(ids(registry.for_query(&context("apps"))), vec!["apps"]);
+        assert_eq!(ids(registry.for_query(&context("anything"))), vec!["apps", "web"]);
         assert_eq!(
             ids(registry.for_query(&context("apps firefox"))),
-            vec!["apps"]
+            vec!["apps", "web"]
         );
     }
 
     #[test]
-    fn trigger_matches_chinese_pinyin_initials() {
-        let registry = registry(
-            "demo.plugin",
-            vec![Arc::new(StubProvider::new("huohu", Some("火狐")))],
-        );
-        assert_eq!(ids(registry.for_query(&context("hh"))), vec!["huohu"]);
-    }
-
-    #[test]
-    fn always_on_provider_always_participates() {
-        let registry = registry("demo.plugin", vec![Arc::new(StubProvider::new("all", None))]);
-        assert_eq!(ids(registry.for_query(&context("anything"))), vec!["all"]);
+    fn for_query_returns_empty_for_blank() {
+        let registry = registry("demo.plugin", vec![Arc::new(StubProvider::new("all"))]);
         assert!(registry.for_query(&context("  ")).is_empty());
     }
-
 
     #[test]
     fn duplicate_provider_id_is_rejected() {
         let mut registry = ProviderRegistry::new();
         registry
-            .register("demo.plugin", Arc::new(StubProvider::new("apps", None)))
+            .register("demo.plugin", Arc::new(StubProvider::new("apps")))
             .expect("first");
-        let second = registry.register("other.plugin", Arc::new(StubProvider::new("apps", None)));
+        let second = registry.register("other.plugin", Arc::new(StubProvider::new("apps")));
         assert!(second.is_err());
         assert_eq!(registry.descriptors().len(), 1);
         assert!(registry.contains("apps"));
@@ -241,10 +216,10 @@ mod tests {
     fn unregister_plugin_removes_only_that_owner() {
         let mut registry = ProviderRegistry::new();
         registry
-            .register("demo.plugin", Arc::new(StubProvider::new("apps", None)))
+            .register("demo.plugin", Arc::new(StubProvider::new("apps")))
             .expect("a");
         registry
-            .register("other.plugin", Arc::new(StubProvider::new("web", None)))
+            .register("other.plugin", Arc::new(StubProvider::new("web")))
             .expect("b");
         registry.unregister_plugin("demo.plugin");
         assert_eq!(registry.descriptors().len(), 1);
@@ -257,7 +232,7 @@ mod tests {
     fn descriptors_report_owner() {
         let registry = registry(
             "demo.plugin",
-            vec![Arc::new(StubProvider::new("apps", None))],
+            vec![Arc::new(StubProvider::new("apps"))],
         );
         let descriptors = registry.descriptors();
         assert_eq!(descriptors.len(), 1);

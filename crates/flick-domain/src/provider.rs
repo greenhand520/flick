@@ -53,7 +53,7 @@ mod tests {
                 descriptor: SearchProviderDescriptor {
                     id: "demo.provider".to_string(),
                     title: "Demo".to_string(),
-                    trigger: None,
+                    enabled_by_default: true,
                     debounce_ms: 0,
                     max_results: 10,
                     result_view: SearchResultView::Grid,
