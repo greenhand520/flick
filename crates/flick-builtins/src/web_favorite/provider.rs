@@ -181,21 +181,18 @@ fn strip_keyword(engine: &Engine, query: &str) -> String {
     rest.trim().to_string()
 }
 
-/// 一个引擎的关键词集合：展示名 + 稳定 id + 内置别名。
+/// 一个引擎的关键词集合：受管关键词（1–3 个）+ 展示名 + 稳定 id。
 ///
-/// 别名只覆盖内置项；自定义引擎靠名称本身（gettext 匹配仍支持拼音）。
-fn engine_keywords(engine: &Engine) -> Vec<&str> {
-    let mut keywords = vec![engine.title.as_str(), engine.id.as_str()];
-    let aliases: &[&str] = match engine.id.as_str() {
-        "google" => &["谷歌", "goo"],
-        "bing" => &["必应"],
-        "duckduckgo" => &["duck", "ddg"],
-        "github" => &["gh"],
-        "zhihu" => &["知乎", "zh"],
-        _ => &[],
-    };
-    keywords.extend_from_slice(aliases);
-    keywords
+/// 受管关键词来自 `Engine.keywords`（内置项有默认值，自定义引擎可配置）；
+/// 名称与 id 补在后面，保证 `google`/`Google` 等仍能触发。
+fn engine_keywords(engine: &Engine) -> Vec<String> {
+    let mut out: Vec<String> = engine.keywords.clone();
+    for extra in [&engine.title, &engine.id] {
+        if !out.iter().any(|k| k == extra) {
+            out.push(extra.clone());
+        }
+    }
+    out
 }
 
 /// 网站行：`fields.site` 决定打开哪个站；`text` 非空且站点支持站内搜索时

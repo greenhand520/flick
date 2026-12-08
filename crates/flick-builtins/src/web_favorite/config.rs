@@ -32,6 +32,8 @@ pub struct Engine {
     pub template: String,
     /// 徽标底色；`None` 用中性色。
     pub color: Option<&'static str>,
+    /// 受管关键词（1–3 个）；输入首词命中即剥离并作为搜索词。
+    pub keywords: Vec<String>,
 }
 
 impl Engine {
@@ -74,36 +76,41 @@ impl Site {
 const NEUTRAL_COLOR: &str = "#6B7280";
 
 /// 内置搜索引擎：id、名称、模板、徽标底色。
-const BUILTIN_ENGINES: [(&str, &str, &str, &str); 5] = [
+const BUILTIN_ENGINES: [(&str, &str, &str, &str, &[&str]); 5] = [
     (
         "google",
         "Google",
         "https://www.google.com/search?q={query}",
         "#4285F4",
+        &["谷歌", "goo"],
     ),
     (
         "bing",
         "必应",
         "https://www.bing.com/search?q={query}",
         "#00809D",
+        &["必应"],
     ),
     (
         "duckduckgo",
         "DuckDuckGo",
         "https://duckduckgo.com/?q={query}",
         "#DE5833",
+        &["duck", "ddg"],
     ),
     (
         "github",
         "GitHub",
         "https://github.com/search?q={query}&type=repositories",
         "#24292F",
+        &["gh"],
     ),
     (
         "zhihu",
         "知乎",
         "https://www.zhihu.com/search?type=content&q={query}",
         "#0066FF",
+        &["知乎", "zh"],
     ),
 ];
 
@@ -130,11 +137,12 @@ const BUILTIN_SITES: [(&str, &str, &str, Option<&str>); 5] = [
 pub fn builtin_engines() -> Vec<Engine> {
     BUILTIN_ENGINES
         .iter()
-        .map(|(id, title, template, color)| Engine {
+        .map(|(id, title, template, color, keywords)| Engine {
             id: (*id).to_string(),
             title: (*title).to_string(),
             template: (*template).to_string(),
             color: Some(color),
+            keywords: keywords.iter().map(|k| (*k).to_string()).collect(),
         })
         .collect()
 }
@@ -244,11 +252,22 @@ fn custom_engines(settings: &ConfigSnapshot) -> Vec<Engine> {
             if title.is_empty() || template.is_empty() {
                 return None;
             }
+            let keywords = item
+                .get("keywords")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect::<Vec<_>>()
+                })
+                .and_then(|raw| flick_domain::normalize_keywords(&raw).ok())
+                .unwrap_or_default();
             Some(Engine {
                 id: format!("custom-{index}"),
                 title,
                 template,
                 color: None,
+                keywords,
             })
         })
         .collect()
@@ -292,7 +311,7 @@ fn json_items(settings: &ConfigSnapshot, key: &str) -> Vec<serde_json::Value> {
 /// 插件设置声明：内置项逐个可改，外加两组自定义列表与常驻开关。
 pub fn settings_declarations() -> Vec<SettingDecl> {
     let mut declarations = Vec::new();
-    for (id, title, template, _) in BUILTIN_ENGINES {
+    for (id, title, template, _, _keywords) in BUILTIN_ENGINES {
         declarations.push(string_decl(
             format!("{ENGINE_KEY_PREFIX}{id}"),
             format!("{title} 搜索模板"),
@@ -370,6 +389,24 @@ mod tests {
                 .iter()
                 .map(|(key, value)| ((*key).to_string(), value.clone()))
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn builtin_engines_have_managed_keywords() {
+        let google = builtin_engines()
+            .into_iter()
+            .find(|e| e.id == "google")
+            .expect("google 内置");
+        assert!(google.keywords.iter().any(|k| k == "谷歌"));
+        assert!(google.keywords.iter().any(|k| k == "goo"));
+        for e in builtin_engines() {
+            assert!(
+                !e.keywords.is_empty() && e.keywords.len() <= 3,
+                "engine {} keywords {:?}",
+                e.id,
+                e.keywords
+            );
         }
     }
 
