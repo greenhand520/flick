@@ -57,6 +57,8 @@ async fn fake_host(
                         items: results,
                     });
                 }
+                // 与协调器一致：两批都送达后宣告落定，供面板「唯一结果自动执行」。
+                let _ = host_tx.send(HostToUi::SearchSettled { generation });
             }
             UiToHost::Invoke {
                 invocation_id,

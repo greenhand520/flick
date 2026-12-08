@@ -233,15 +233,22 @@ impl ApplicationCoordinator {
                 let tracker = Arc::clone(&self.query_tracker);
                 tokio::spawn(async move {
                     let execution_items = runtime.search_invoke(generation, action_input).await;
-                    if execution_items.is_empty() || !tracker.is_current(generation) {
+                    // 落定信号：只有本代次仍是最新时才发；被更新查询取代则静默丢弃
+                    // （新代次会随后发出自己的 `Routes` + `SearchSettled`）。
+                    if !tracker.is_current(generation) {
                         return;
                     }
-                    let results: Vec<flick_domain::SearchResult> =
-                        execution_items.iter().map(project_route_item).collect();
-                    sink.send(HostToUi::ExecutionResults {
-                        generation,
-                        items: results,
-                    });
+                    if !execution_items.is_empty() {
+                        let results: Vec<flick_domain::SearchResult> =
+                            execution_items.iter().map(project_route_item).collect();
+                        sink.send(HostToUi::ExecutionResults {
+                            generation,
+                            items: results,
+                        });
+                    }
+                    // 两批结果都已送达（执行项为空时只此一批），宣告落定，
+                    // 供面板在「唯一结果」时自动执行。
+                    sink.send(HostToUi::SearchSettled { generation });
                 });
             }
 

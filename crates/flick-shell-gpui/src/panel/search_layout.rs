@@ -228,6 +228,7 @@ mod tests {
                 title: title.to_string(),
                 view,
             }),
+            auto_invoke: false,
         }
     }
 

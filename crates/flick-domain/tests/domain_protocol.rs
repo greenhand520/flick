@@ -305,6 +305,7 @@ fn execution_results_event_carries_generation_and_items() {
             execution: None,
             facet: None,
             source: None,
+            auto_invoke: false,
         }],
     };
     let json = serde_json::to_string(&message).unwrap();

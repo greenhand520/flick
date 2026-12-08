@@ -5,8 +5,14 @@
 //! 统一短路，任何 Provider 都不会被调用。
 //!
 //! 每一行自带 `InvocationTarget::Action { input }`，`input.fields` 里放
-//! `engine` / `site` 的 id；`text` 放当前查询——用户点引擎时既有文字就是
-//! 搜索词，没有文字则动作回 `NeedsInput`，面板进入补参模式并显示引擎名。
+//! `engine` / `site` 的 id。引擎行的 `text` 是**真正要搜的词**：
+//!
+//! - 查询的第一个词命中该引擎的关键词（名称 / id / 别名，含拼音与首字母）时，
+//!   这一行是「选这个引擎」的入口，`text` 只留关键词之后的内容（`goo` → 空、
+//!   `goo rust` → `rust`）。为空时动作回 `NeedsInput`，面板进入补参模式并显示
+//!   引擎名；非空则直接搜剩余内容。
+//! - 未命中关键词（如 `rust`，引擎只是常驻列出）时 `text` 保留整条输入，
+//!   动作直接打开浏览器搜它。
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -62,7 +68,7 @@ impl SearchProvider for EnginesProvider {
         let pinned = config::engines_pinned(settings);
         config::engines(settings)
             .into_iter()
-            .filter(|engine| pinned || engine_matches(engine, query))
+            .filter(|engine| pinned || keyword_hit(engine, query))
             .map(|engine| engine_row(&engine, query))
             .collect()
     }
@@ -105,14 +111,26 @@ impl SearchProvider for SitesProvider {
     }
 }
 
-/// 引擎行：`fields.engine` 决定搜哪个引擎，`text` 是当前查询。
+/// 引擎行：`fields.engine` 决定搜哪个引擎，`text` 是真正要搜的词。
+///
+/// 关键词命中（`goo`/`谷歌`/`google` 等首词命中引擎名，含拼音）与「真搜索词」
+/// 要分开处理，否则点命中行会直接把关键词当搜索词开浏览器：
+///
+/// - 命中关键词：这一行是「选这个引擎」的入口，`text` 剥掉关键词本身，
+///   只剩后面的搜索内容（如 `goo rust` → `rust`，`goo` → 空）。动作用空/剩余
+///   文本调 [`super::action::plan_search`]，空则回 `NeedsInput` 进入搜索模式。
+/// - 未命中关键词（如 `rust`，引擎只是常驻列出）：`text` 保留整条输入，
+///   动作直接打开浏览器搜它。
 fn engine_row(engine: &Engine, query: &str) -> SearchResult {
     let mut fields = BTreeMap::new();
     fields.insert(ENGINE_FIELD.to_string(), engine.id.clone());
+    let search_text = strip_keyword(engine, query);
     let subtitle = if query.is_empty() {
         "搜索引擎".to_string()
+    } else if search_text.is_empty() && keyword_hit(engine, query) {
+        format!("在 {} 搜索", engine.title)
     } else {
-        format!("在 {} 搜索「{query}」", engine.title)
+        format!("在 {} 搜索「{search_text}」", engine.title)
     };
     SearchResult {
         id: format!("web:engine:{}", engine.id),
@@ -122,14 +140,65 @@ fn engine_row(engine: &Engine, query: &str) -> SearchResult {
         score: ENGINE_SCORE,
         target: InvocationTarget::action_with_input(
             ActionId::from_static(WEB_SEARCH_ACTION_ID),
-            ActionInput::plain_text(query).with_fields(fields),
+            ActionInput::plain_text(search_text).with_fields(fields),
         ),
         group: None,
         highlight: None,
         execution: None,
         facet: None,
         source: None,
+        // 关键词直接命中（如 `goo`/`谷歌`）是强意图召回：唯一命中时允许面板
+        // 自动执行（进入搜索模式或直接打开浏览器）。常驻列出（未命中，如
+        // `rust`）只是入口行，不自动执行，交给用户点选。
+        auto_invoke: keyword_hit(engine, query),
     }
+}
+
+/// 查询的第一个词是否命中该引擎的关键词（字面或拼音/首字母）。
+///
+/// 复用 `flick_search::trigger_matches`：只比较第一个词，且支持中文触发词的
+/// 拼音全拼与首字母缩写（如「谷歌」可被 `gu`/`guge`/`gg` 命中）。
+fn keyword_hit(engine: &Engine, query: &str) -> bool {
+    let query = query.trim();
+    if query.is_empty() {
+        return false;
+    }
+    engine_keywords(engine)
+        .iter()
+        .any(|keyword| flick_search::score::trigger_matches(keyword, query))
+}
+
+/// 剥掉查询里的「关键词」部分，返回真正要搜的词。
+///
+/// 命中关键词时只保留关键词之后的内容（去掉中间空白）；未命中时原样返回
+/// 整条查询（作为真搜索词）。
+fn strip_keyword(engine: &Engine, query: &str) -> String {
+    let query = query.trim();
+    if !keyword_hit(engine, query) {
+        return query.to_string();
+    }
+    let (_, rest) = match query.split_once(char::is_whitespace) {
+        Some((first, rest)) => (first, rest),
+        None => (query, ""),
+    };
+    rest.trim().to_string()
+}
+
+/// 一个引擎的关键词集合：展示名 + 稳定 id + 内置别名。
+///
+/// 别名只覆盖内置项；自定义引擎靠名称本身（gettext 匹配仍支持拼音）。
+fn engine_keywords(engine: &Engine) -> Vec<&str> {
+    let mut keywords = vec![engine.title.as_str(), engine.id.as_str()];
+    let aliases: &[&str] = match engine.id.as_str() {
+        "google" => &["谷歌", "goo"],
+        "bing" => &["必应"],
+        "duckduckgo" => &["duck", "ddg"],
+        "github" => &["gh"],
+        "zhihu" => &["知乎", "zh"],
+        _ => &[],
+    };
+    keywords.extend_from_slice(aliases);
+    keywords
 }
 
 /// 网站行：`fields.site` 决定打开哪个站；`text` 非空且站点支持站内搜索时
@@ -156,30 +225,12 @@ fn site_row(site: &Site, query: &str) -> SearchResult {
         execution: None,
         facet: None,
         source: None,
+        // 站点行是入口，不自动执行。
+        auto_invoke: false,
     }
 }
 
-/// 引擎是否被查询词命中：名称与别名的大小写无关前缀/子串匹配。
-///
-/// 别名只覆盖内置项；自定义引擎靠名称本身。
-fn engine_matches(engine: &Engine, query: &str) -> bool {
-    let query = query.to_lowercase();
-    let aliases: &[&str] = match engine.id.as_str() {
-        "google" => &["谷歌", "goo"],
-        "bing" => &["必应"],
-        "duckduckgo" => &["duck", "ddg"],
-        "github" => &["gh"],
-        "zhihu" => &["知乎", "zh"],
-        _ => &[],
-    };
-    title_matches(&engine.title, &query)
-        || query.starts_with(&engine.id)
-        || aliases
-            .iter()
-            .any(|alias| alias.starts_with(&query) || query.starts_with(alias))
-}
-
-/// 名称是否包含查询词（大小写无关）。
+/// 名称是否包含查询词（大小写无关，用于网站行的名称收窄）。
 fn title_matches(title: &str, query: &str) -> bool {
     !query.is_empty() && title.to_lowercase().contains(query)
 }
@@ -202,7 +253,7 @@ mod tests {
     use flick_domain::{InputSource, QueryGeneration, SearchInputSnapshot, SettingValue};
 
     use super::*;
-    use crate::web_search::config::{ENGINES_PINNED_KEY, builtin_engines, builtin_sites};
+    use crate::web_favorite::config::{ENGINES_PINNED_KEY, builtin_engines, builtin_sites};
 
     fn context(text: &str) -> InputContext {
         let snapshot = SearchInputSnapshot::text(text, InputSource::Manual);
@@ -288,5 +339,55 @@ mod tests {
         let by_name = block_on(EnginesProvider::new().search(&context("goo"), &unpinned));
         assert_eq!(by_name.len(), 1, "按名称仍能搜到");
         assert_eq!(by_name[0].title, "Google");
+    }
+}
+
+#[cfg(test)]
+mod keyword_tests {
+    use super::*;
+    use crate::web_favorite::config::builtin_engines;
+
+    fn google() -> Engine {
+        builtin_engines()
+            .into_iter()
+            .find(|e| e.id == "google")
+            .expect("google 内置")
+    }
+
+    #[test]
+    fn keyword_hit_matches_alias_name_and_pinyin() {
+        let g = google();
+        // 字面别名 / id / 展示名
+        assert!(keyword_hit(&g, "goo"));
+        assert!(keyword_hit(&g, "谷歌"));
+        assert!(keyword_hit(&g, "google"));
+        // 拼音全拼 / 首字母
+        assert!(keyword_hit(&g, "gu"));
+        assert!(keyword_hit(&g, "guge"));
+        assert!(keyword_hit(&g, "gg"));
+        // 真搜索词不命中
+        assert!(!keyword_hit(&g, "rust"));
+    }
+
+    #[test]
+    fn keyword_only_strips_to_empty_so_action_asks() {
+        let g = google();
+        assert_eq!(strip_keyword(&g, "goo"), "");
+        assert_eq!(strip_keyword(&g, "谷歌"), "");
+        assert_eq!(strip_keyword(&g, "google"), "");
+    }
+
+    #[test]
+    fn keyword_plus_term_strips_to_remaining_term() {
+        let g = google();
+        assert_eq!(strip_keyword(&g, "goo rust"), "rust");
+        assert_eq!(strip_keyword(&g, "谷歌 rust 语言"), "rust 语言");
+    }
+
+    #[test]
+    fn non_keyword_keeps_whole_query_as_search_term() {
+        let g = google();
+        assert_eq!(strip_keyword(&g, "rust"), "rust");
+        assert_eq!(strip_keyword(&g, "rust 语言"), "rust 语言");
     }
 }

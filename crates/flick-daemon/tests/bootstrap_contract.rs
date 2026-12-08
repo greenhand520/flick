@@ -226,6 +226,19 @@ async fn build_test_stack() -> (
     (coordinator, runtime, event_rx)
 }
 
+/// 收取下一条「有内容」的宿主事件，跳过 `SearchSettled` 落定信号。
+///
+/// 每次查询后协调器都会补发一个落定信号；多数契约测试只关心
+/// Routes/InvocationCompleted 这类内容批次，故用本函数跳过落定信号。
+async fn recv_non_settled(events: &mut mpsc::UnboundedReceiver<HostToUi>) -> HostToUi {
+    loop {
+        let event = events.recv().await.expect("channel closed");
+        if !matches!(event, HostToUi::SearchSettled { .. }) {
+            return event;
+        }
+    }
+}
+
 // ─── 测试 ──────────────────────────────────────────────────────────────────
 
 #[tokio::test]
@@ -337,7 +350,7 @@ async fn coordinator_invoke_from_ui_returns_completion() {
         })
         .await;
 
-    let event = events.recv().await.unwrap();
+    let event = recv_non_settled(&mut events).await;
     match event {
         HostToUi::InvocationCompleted { outcome, .. } => match outcome {
             ActionOutcome::Data(val) => assert!(val.is_array(), "expected array, got {val:?}"),

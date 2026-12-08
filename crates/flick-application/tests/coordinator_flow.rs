@@ -188,6 +188,20 @@ async fn wait_events(events: &Arc<Mutex<Vec<HostToUi>>>, n: usize) {
     );
 }
 
+/// 取事件快照，剔除每次查询后都会出现的 `SearchSettled` 落定信号。
+///
+/// 落定信号与「结果内容」正交，多数测试只关心 Routes/ExecutionResults/
+/// InvocationCompleted 这些有内容的批次，用本函数把索引对齐到旧行为。
+fn content_events(events: &Arc<Mutex<Vec<HostToUi>>>) -> Vec<HostToUi> {
+    events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| !matches!(e, HostToUi::SearchSettled { .. }))
+        .cloned()
+        .collect()
+}
+
 // ─── 测试 ───────────────────────────────────────────────────────────────────
 
 /// 两个查询被并发发送。第一个（较慢）查询的结果必须被丢弃，
@@ -302,7 +316,7 @@ async fn slow_invoke_returns_before_completion_and_then_completes() {
         "handle_ui 必须立即返回，实际耗时 {:?}",
         before.elapsed()
     );
-    wait_events(&events, 2).await;
+    wait_events(&events, 3).await;
     assert!(
         events
             .lock()
@@ -312,7 +326,6 @@ async fn slow_invoke_returns_before_completion_and_then_completes() {
         "完成事件必须最终送达"
     );
 }
-
 /// 来自 UI 的 `Invoke` 必须使用 `Caller::ui("search-panel")`，并且
 /// `InvocationCompleted` 事件必须被转发到接收器。
 #[tokio::test]
@@ -350,7 +363,7 @@ async fn invoke_from_ui_uses_ui_caller_and_forwards_completion() {
             target: InvocationTarget::action_with_input(action_id.clone(), ActionInput::plain_text("hello")),
         })
         .await;
-    wait_events(&events, 2).await;
+    wait_events(&events, 3).await;
 
     // 验证运行时收到了正确的请求。
     {
@@ -362,9 +375,9 @@ async fn invoke_from_ui_uses_ui_caller_and_forwards_completion() {
         assert_eq!(invocs[0].input.text, "hello");
     }
 
-    // 验证完成事件已被转发（第一条是 Routes）。
+    // 验证完成事件已被转发（第一条是 Routes，落定信号不含内容已剔除）。
     {
-        let emitted = events.lock().unwrap();
+        let emitted = content_events(&events);
         assert_eq!(emitted.len(), 2, "Routes then InvocationCompleted");
         match &emitted[1] {
             HostToUi::InvocationCompleted {
@@ -484,9 +497,9 @@ async fn invoke_action_opening_surface_emits_surface_opened() {
             ),
         })
         .await;
-    wait_events(&events, 2).await;
+    wait_events(&events, 3).await;
 
-    let emitted = events.lock().unwrap();
+    let emitted = content_events(&events);
     assert_eq!(emitted.len(), 2, "Routes then SurfaceOpened");
     match &emitted[1] {
         HostToUi::SurfaceOpened {
@@ -938,10 +951,10 @@ async fn coordinator_emits_routes_then_execution_results() {
         .handle_ui(text_query(QueryGeneration::INITIAL, "fire"))
         .await;
 
-    // ExecutionResults 现在由后台任务异步发出，需轮询等待其到达。
-    wait_events(&events, 2).await;
+    // ExecutionResults 由后台任务异步发出，随后紧跟 SearchSettled 落定信号。
+    wait_events(&events, 3).await;
 
-    let emitted = events.lock().unwrap();
+    let emitted = content_events(&events);
     assert_eq!(emitted.len(), 2, "Routes then ExecutionResults");
     match &emitted[0] {
         HostToUi::Routes { generation, items } => {
@@ -960,6 +973,13 @@ async fn coordinator_emits_routes_then_execution_results() {
         }
         other => panic!("expected ExecutionResults, got {other:?}"),
     }
+    // 落定信号存在且为同代次。
+    let raw = events.lock().unwrap();
+    assert!(
+        raw.iter()
+            .any(|e| matches!(e, HostToUi::SearchSettled { generation } if *generation == QueryGeneration::INITIAL)),
+        "落定信号必须送达"
+    );
 }
 
 #[tokio::test]
@@ -1213,7 +1233,7 @@ async fn needs_input_action_accepts_refilled_submission() {
             ),
         })
         .await;
-    wait_events(&events, 2).await;
+    wait_events(&events, 3).await;
 
     // 第二次调用：目标不在候选快照里，但属于待补参目标，应放行。
     *runtime.invoke_outcome.lock().unwrap() = InvokeOutcome::Completed(ActionOutcome::Notice {
@@ -1230,7 +1250,7 @@ async fn needs_input_action_accepts_refilled_submission() {
             ),
         })
         .await;
-    wait_events(&events, 3).await;
+    wait_events(&events, 4).await;
 
     let invocs = invocations.lock().unwrap();
     assert_eq!(invocs.len(), 2, "两次调用都应到达运行时");

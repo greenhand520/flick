@@ -183,3 +183,62 @@ async fn internal_actions_are_not_searchable() {
         "内部动作不应参与动作搜索"
     );
 }
+
+/// 命中关键词（`goo`）后点击引擎行：因为缺搜索词，动作必须回 `NeedsInput`
+/// 进入搜索模式，而不是把关键词当搜索词直接开浏览器。
+#[tokio::test]
+async fn keyword_hit_engine_row_enters_search_mode_instead_of_opening() {
+    let runtime = runtime().await;
+    let rows = runtime.search_providers(&context("goo")).await;
+    let google = row(&rows, "web:engine:google");
+
+    let InvocationTarget::Action { action_id, input } = &google.target else {
+        panic!("引擎行应指向 Action");
+    };
+    // 命中关键词后行里不再带文本，动作据此进入补参模式。
+    assert_eq!(input.text, "", "命中关键词应剥离搜索词");
+    assert_eq!(input.field("engine"), Some("google"));
+    assert!(google.auto_invoke, "关键词命中的引擎行应标记 auto_invoke，供面板唯一命中自动执行");
+
+    let outcome = runtime
+        .invoke(ActionRequest {
+            invocation_id: flick_domain::InvocationId::new(),
+            action_id: action_id.clone(),
+            input: input.clone(),
+            source: flick_domain::ActionSource::Ui,
+            deadline: Deadline::from_secs(5),
+        })
+        .await;
+    match outcome {
+        flick_domain::InvokeOutcome::Completed(ActionOutcome::NeedsInput { label, .. }) => {
+            assert_eq!(label, "Google")
+        }
+        other => panic!("命中关键词应进入搜索模式(NeedsInput)，实际为 {other:?}"),
+    }
+}
+
+/// 拼音命中也进搜索模式（`gu` → 谷歌）。
+#[tokio::test]
+async fn pinyin_keyword_hit_enters_search_mode() {
+    let runtime = runtime().await;
+    let rows = runtime.search_providers(&context("guge")).await;
+    let google = row(&rows, "web:engine:google");
+    let InvocationTarget::Action { input, .. } = &google.target else {
+        panic!("引擎行应指向 Action");
+    };
+    assert_eq!(input.text, "", "拼音命中关键词也应剥离搜索词");
+    assert!(google.auto_invoke, "拼音命中也应标记 auto_invoke");
+}
+
+/// 未命中关键词（`rust` 且引擎常驻）：行里保留整条文本，点击直接开浏览器搜它。
+#[tokio::test]
+async fn non_keyword_engine_row_carries_full_text() {
+    let runtime = runtime().await;
+    let rows = runtime.search_providers(&context("rust")).await;
+    let google = row(&rows, "web:engine:google");
+    let InvocationTarget::Action { input, .. } = &google.target else {
+        panic!("引擎行应指向 Action");
+    };
+    assert_eq!(input.text, "rust", "真搜索词应原样保留");
+    assert!(!google.auto_invoke, "常驻列出的引擎行不应标记 auto_invoke（不自动执行）");
+}
