@@ -83,4 +83,4 @@ pub use theme::{
     AccentSource, ThemeColor, ThemeOption, ThemePack, ThemePalette, ThemeRadii, ThemeSnapshot,
 };
 pub use ui::{HostToUi, RuntimeStatus, ThemeMode, UiIntent, UiToHost, WindowControlStyle};
-pub use usage::{UsageRecord, UsageStat, UsageStore, now_secs};
+pub use usage::{UsageDisplay, UsageRecord, UsageStat, UsageStore, now_secs};

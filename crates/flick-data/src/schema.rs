@@ -8,7 +8,7 @@ use crate::error::DataError;
 
 /// 当前程序支持的数据库 schema 版本。
 /// 当前数据库结构版本。v2 增加步进/单位列与使用统计表；v3 增加插件命名空间 KV 表。
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// 打开连接后需要统一设置的 PRAGMA（见设计文档 §7.2 / §10.1）。
 pub fn apply_pragmas(conn: &Connection) -> Result<(), DataError> {
@@ -107,6 +107,27 @@ CREATE TABLE IF NOT EXISTS plugin_kv (
 );
 ";
 
+/// v4 迁移：`action_usage` 主键改为 `(action_id, item_id)`，加句柄与展示覆盖列。
+const MIGRATION_V4: &str = "
+CREATE TABLE action_usage_v4 (
+    action_id      TEXT NOT NULL,
+    item_id        TEXT NOT NULL DEFAULT '',
+    handle_json    TEXT,
+    title_override TEXT,
+    icon_override  TEXT,
+    plugin_id_override   TEXT,
+    plugin_name_override TEXT,
+    last_used_secs INTEGER NOT NULL DEFAULT 0,
+    count          INTEGER NOT NULL DEFAULT 0,
+    score          REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (action_id, item_id)
+);
+INSERT INTO action_usage_v4 (action_id, item_id, last_used_secs, count, score)
+    SELECT action_id, '', last_used_secs, count, score FROM action_usage;
+DROP TABLE action_usage;
+ALTER TABLE action_usage_v4 RENAME TO action_usage;
+";
+
 /// 迁移数据库到 [`SCHEMA_VERSION`]。
 pub fn migrate(conn: &Connection) -> Result<(), DataError> {
     let current: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -121,6 +142,9 @@ pub fn migrate(conn: &Connection) -> Result<(), DataError> {
     }
     if current < 3 {
         conn.execute_batch(MIGRATION_V3)?;
+    }
+    if current < 4 {
+        conn.execute_batch(MIGRATION_V4)?;
     }
     if current < SCHEMA_VERSION {
         conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;

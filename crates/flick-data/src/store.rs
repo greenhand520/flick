@@ -10,7 +10,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use flick_domain::settings::{SettingDecl, SettingKind, SettingValue};
-use flick_domain::{ActionId, UsageRecord, UsageStat};
+use flick_domain::{ActionId, UsageDisplay, UsageRecord, UsageStat};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::crypto::{self, EncryptedSecret, SharedKeySource};
@@ -368,34 +368,55 @@ impl StorageManager {
     }
 
     pub fn usage_stat(&self, action_id: &ActionId) -> Result<Option<UsageStat>, DataError> {
+        // 同一 action 可能有多条 item 记录；按 action 聚合成单一 frecency 读数。
         let conn = self.conn();
         let row = conn
             .query_row(
-                "SELECT count, score, last_used_secs FROM action_usage WHERE action_id = ?1",
+                "SELECT SUM(count), SUM(score), MAX(last_used_secs) FROM action_usage
+                 WHERE action_id = ?1",
                 params![action_id.as_str()],
                 |row| {
-                    Ok(UsageStat {
-                        count: row.get::<_, i64>(0)? as u64,
-                        score: row.get::<_, f64>(1)?,
-                        last_used_secs: Some(row.get::<_, i64>(2)? as u64),
-                    })
+                    Ok((
+                        row.get::<_, Option<i64>>(0)?,
+                        row.get::<_, Option<f64>>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                    ))
                 },
             )
             .optional()?;
-        Ok(row)
+        Ok(row.and_then(|(count, score, last_used)| {
+            count.map(|c| UsageStat {
+                count: c as u64,
+                score: score.unwrap_or(0.0),
+                last_used_secs: last_used.map(|s| s as u64),
+            })
+        }))
     }
 
-    /// 在 `now_secs` 记录一次成功使用。
+    /// 在 `now_secs` 记录一次成功使用（普通动作，item 为空串）。
     ///
     /// 衰减公式必须复用 [`UsageStat::record`]，否则内存版与持久化版加成不一致，
     /// 切换存储时排序会跳变。
     pub fn record_usage_at(&self, action_id: &ActionId, now_secs: u64) -> Result<(), DataError> {
+        self.record_usage_with_display(action_id, &UsageDisplay::action_only(), now_secs)
+    }
+
+    /// 在 `now_secs` 记录一次成功使用，携带条目/展示信息。
+    ///
+    /// 按 `(action_id, item_id)` upsert；同一 action 的不同 item 各占一行。
+    pub fn record_usage_with_display(
+        &self,
+        action_id: &ActionId,
+        display: &UsageDisplay,
+        now_secs: u64,
+    ) -> Result<(), DataError> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let existing: Option<(f64, i64, i64)> = tx
             .query_row(
-                "SELECT score, count, last_used_secs FROM action_usage WHERE action_id = ?1",
-                params![action_id.as_str()],
+                "SELECT score, count, last_used_secs FROM action_usage
+                 WHERE action_id = ?1 AND item_id = ?2",
+                params![action_id.as_str(), display.item_id.as_str()],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
@@ -409,14 +430,27 @@ impl StorageManager {
         };
         stat.record(now_secs);
         tx.execute(
-            "INSERT INTO action_usage (action_id, last_used_secs, count, score)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(action_id) DO UPDATE SET
+            "INSERT INTO action_usage
+                (action_id, item_id, handle_json, title_override, icon_override,
+                 plugin_id_override, plugin_name_override, last_used_secs, count, score)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(action_id, item_id) DO UPDATE SET
+                handle_json = excluded.handle_json,
+                title_override = excluded.title_override,
+                icon_override = excluded.icon_override,
+                plugin_id_override = excluded.plugin_id_override,
+                plugin_name_override = excluded.plugin_name_override,
                 last_used_secs = excluded.last_used_secs,
                 count = excluded.count,
                 score = excluded.score",
             params![
                 action_id.as_str(),
+                display.item_id.as_str(),
+                display.handle.as_deref(),
+                display.title.as_deref(),
+                display.icon.as_deref(),
+                display.plugin_id.as_deref(),
+                display.plugin_name.as_deref(),
                 stat.last_used_secs.unwrap_or(now_secs) as i64,
                 stat.count as i64,
                 stat.score,
@@ -426,30 +460,83 @@ impl StorageManager {
         Ok(())
     }
 
-    /// 最近使用过的动作，按时间降序；同秒按次数降序，再按 id 升序。
+    /// 删除一条最近使用记录（失效清理）。
+    pub fn forget_usage(&self, action_id: &ActionId, item_id: &str) -> Result<(), DataError> {
+        let conn = self.conn();
+        conn.execute(
+            "DELETE FROM action_usage WHERE action_id = ?1 AND item_id = ?2",
+            params![action_id.as_str(), item_id],
+        )?;
+        Ok(())
+    }
+
+    /// 读取某条记录的 provider 句柄（重执行时由 daemon 取回，不下发 UI）。
+    pub fn usage_handle(
+        &self,
+        action_id: &ActionId,
+        item_id: &str,
+    ) -> Result<Option<String>, DataError> {
+        let conn = self.conn();
+        let handle: Option<Option<String>> = conn
+            .query_row(
+                "SELECT handle_json FROM action_usage WHERE action_id = ?1 AND item_id = ?2",
+                params![action_id.as_str(), item_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(handle.flatten())
+    }
+
+    /// 最近使用过的条目，按时间降序；同秒按次数降序，再按 id 升序。
+    ///
+    /// 一个 action 的不同 item 各占一条。
     pub fn recent_usage(&self, limit: usize) -> Result<Vec<UsageRecord>, DataError> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT action_id, last_used_secs, count FROM action_usage
-             ORDER BY last_used_secs DESC, count DESC, action_id ASC
+            "SELECT action_id, item_id, handle_json, title_override, icon_override,
+                    plugin_id_override, plugin_name_override, last_used_secs, count
+             FROM action_usage
+             ORDER BY last_used_secs DESC, count DESC, action_id ASC, item_id ASC
              LIMIT ?1",
         )?;
         let rows = stmt.query_map(params![limit as i64], |row| {
             Ok((
                 row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)? as u64,
-                row.get::<_, i64>(2)? as u64,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, i64>(7)? as u64,
+                row.get::<_, i64>(8)? as u64,
             ))
         })?;
         let mut records = Vec::new();
         for row in rows {
-            let (text, last_used_secs, count) = row?;
+            let (
+                text,
+                item_id,
+                handle,
+                title_override,
+                icon_override,
+                plugin_id_override,
+                plugin_name_override,
+                last_used_secs,
+                count,
+            ) = row?;
             // 库里写入的都是合法 id；万一损坏就跳过该条，不让整个最近使用列表失败。
             let Ok(action_id) = ActionId::new(text) else {
                 continue;
             };
             records.push(UsageRecord {
                 action_id,
+                item_id,
+                handle,
+                title_override,
+                icon_override,
+                plugin_id_override,
+                plugin_name_override,
                 last_used_secs,
                 count,
             });

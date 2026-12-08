@@ -463,3 +463,68 @@ fn plugin_kv_round_trip_and_prefix_list() {
     assert_eq!(manager.plugin_data_delete("demo", "a").expect("delete"), 1);
     assert_eq!(manager.plugin_data_clear("demo").expect("clear"), 1);
 }
+
+#[test]
+fn record_with_display_upserts_by_item_and_lists_rows() {
+    use flick_domain::UsageDisplay;
+    let temp = tempfile::tempdir().unwrap();
+    let storage = manager(&temp);
+    let action = flick_domain::ActionId::from_static("demo.search");
+    let display = UsageDisplay {
+        item_id: "engine:google".to_string(),
+        handle: Some("{\"engine\":\"google\"}".to_string()),
+        title: Some("Google".to_string()),
+        icon: None,
+        plugin_id: Some("demo.plugin".to_string()),
+        plugin_name: Some("Demo".to_string()),
+    };
+    storage
+        .record_usage_with_display(&action, &display, 1_000)
+        .unwrap();
+    storage
+        .record_usage_with_display(&action, &display, 2_000)
+        .unwrap();
+    let other = UsageDisplay {
+        item_id: "engine:bing".to_string(),
+        title: Some("Bing".to_string()),
+        ..Default::default()
+    };
+    storage
+        .record_usage_with_display(&action, &other, 3_000)
+        .unwrap();
+
+    let rows = storage.recent_usage(10).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].item_id, "engine:bing");
+    assert_eq!(rows[1].item_id, "engine:google");
+    assert_eq!(rows[1].count, 2);
+    assert_eq!(rows[1].handle.as_deref(), Some("{\"engine\":\"google\"}"));
+    assert_eq!(rows[1].title_override.as_deref(), Some("Google"));
+
+    let stat = storage.usage_stat(&action).unwrap().expect("stat");
+    assert_eq!(stat.count, 3);
+}
+
+#[test]
+fn forget_usage_removes_only_that_item() {
+    use flick_domain::UsageDisplay;
+    let temp = tempfile::tempdir().unwrap();
+    let storage = manager(&temp);
+    let action = flick_domain::ActionId::from_static("demo.search");
+    for (item, t) in [("engine:google", 1_000u64), ("engine:bing", 2_000)] {
+        storage
+            .record_usage_with_display(
+                &action,
+                &UsageDisplay {
+                    item_id: item.to_string(),
+                    ..Default::default()
+                },
+                t,
+            )
+            .unwrap();
+    }
+    storage.forget_usage(&action, "engine:google").unwrap();
+    let rows = storage.recent_usage(10).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].item_id, "engine:bing");
+}
