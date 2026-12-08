@@ -80,6 +80,10 @@ impl UsageStore for SqliteUsageStore {
         }
     }
 
+    fn usage_handle(&self, action_id: &ActionId, item_id: &str) -> Option<String> {
+        self.handle(action_id, item_id)
+    }
+
     fn recent(&self, limit: usize) -> Vec<UsageRecord> {
         match self.storage.recent_usage(limit) {
             Ok(records) => records,

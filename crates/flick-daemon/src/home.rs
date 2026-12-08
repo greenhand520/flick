@@ -236,6 +236,57 @@ impl HomeService {
         }
     }
 
+    /// 重新执行「最近使用」里的一个 provider 结果。
+    ///
+    /// 最近使用记录的是 `(parent_action_id, item_id)`，句柄（provider 自定义的
+    /// 不透明 JSON，如网页的 `{"engine":"google","query":"rust"}`）从存储取回，
+    /// 作为 `input.fields["recent_handle"]` 透传给插件，由插件自行解释。
+    ///
+    /// - 成功：不重复记录使用（避免每次点击都把 frecency 刷高），直接回完成。
+    /// - 失败（item 已失效，如引擎/网页被删）：删除该条最近使用并回错误，
+    ///   前端据此刷新「最近使用」。
+    pub async fn invoke_activation(
+        &self,
+        invocation_id: InvocationId,
+        parent_action_id: ActionId,
+        item_id: String,
+    ) -> HostToUi {
+        let handle = self.usage.usage_handle(&parent_action_id, &item_id);
+        let mut input = ActionInput::none();
+        if let Some(handle) = handle {
+            let mut fields = std::collections::BTreeMap::new();
+            fields.insert(
+                flick_builtins::web_favorite::action::RECENT_HANDLE_FIELD.to_string(),
+                handle,
+            );
+            input = input.with_fields(fields);
+        }
+        let outcome = self
+            .runtime
+            .execution_event(
+                parent_action_id.clone(),
+                &item_id,
+                flick_domain::ExecutionEventKind::Activate,
+                input,
+            )
+            .await
+            .unwrap_or_else(|| {
+                ActionOutcome::Error(ActionError::Unavailable {
+                    reason: "该最近使用项已失效".to_string(),
+                })
+            });
+        if matches!(outcome, ActionOutcome::Error(_)) {
+            // 失效清理：把打不开的记录从最近使用里摘掉。
+            self.usage.forget(&parent_action_id, &item_id);
+        }
+        let plugin_icon = self.runtime.plugin_icon(&parent_action_id).await;
+        HostToUi::InvocationCompleted {
+            invocation_id,
+            plugin_icon,
+            outcome,
+        }
+    }
+
     /// 写入一个设置值；失败时把 `SettingsError` 转成可读字符串。
     pub fn set_setting(&self, key: &SettingKey, value: SettingValue) -> Result<(), String> {
         let Some(service) = &self.settings else {

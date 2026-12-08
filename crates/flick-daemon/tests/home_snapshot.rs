@@ -36,6 +36,92 @@ impl flick_runtime::ActionHandler for NoopHandler {
     }
 }
 
+/// 执行项 handler：`execution_event(Activate)` 回 `Data({"activated": item_id})`；
+/// 若 `item_id` 以 `gone` 开头则回错误（模拟 item 已失效）。`invoke` 不参与。
+struct ActivationHandler;
+
+#[async_trait]
+impl flick_runtime::ActionHandler for ActivationHandler {
+    async fn invoke(
+        &self,
+        _request: ActionRequest,
+        _context: PluginContext,
+    ) -> Result<ActionOutcome, ActionError> {
+        Ok(ActionOutcome::Data(serde_json::json!({ "ok": true })))
+    }
+
+    async fn execution_event(
+        &self,
+        _parent_action_id: &ActionId,
+        item_id: &str,
+        event: ExecutionEventKind,
+        _input: &ActionInput,
+        _context: PluginContext,
+    ) -> Result<Option<ActionOutcome>, ActionError> {
+        if event != ExecutionEventKind::Activate {
+            return Ok(None);
+        }
+        if item_id.starts_with("gone") {
+            return Err(ActionError::Unavailable {
+                reason: "gone".into(),
+            });
+        }
+        Ok(Some(ActionOutcome::Data(
+            serde_json::json!({ "activated": item_id }),
+        )))
+    }
+}
+
+/// 只带一个执行项动作的插件（handler 为 `ActivationHandler`）。
+struct ActivationPlugin {
+    manifest: PluginManifest,
+    actions: Vec<ActionDescriptor>,
+}
+
+impl flick_runtime::Plugin for ActivationPlugin {
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
+    }
+
+    fn actions(&self) -> Vec<flick_runtime::ActionSpec> {
+        self.actions
+            .iter()
+            .map(|descriptor| flick_runtime::ActionSpec {
+                descriptor: descriptor.clone(),
+                handler: Arc::new(ActivationHandler),
+            })
+            .collect()
+    }
+}
+
+fn activation_plugin(action_id: &str) -> ActivationPlugin {
+    ActivationPlugin {
+        manifest: PluginManifest {
+            id: "activation.plugin".into(),
+            name: "Activation".into(),
+            author: "Flick".into(),
+            version: "1.0.0".into(),
+            kind: PluginKind::BuiltInRust,
+            keywords: vec![],
+            icon: None,
+            profile: PluginProfile::default(),
+            permissions: vec![],
+            plugin_dependencies: vec![],
+            settings: vec![],
+            supported_os: vec![],
+            supported_architectures: vec![],
+            capabilities: vec![],
+            capability_dependencies: vec![],
+        },
+        actions: vec![ActionDescriptor::new(
+            ActionId::new(action_id).unwrap(),
+            "Activation",
+            vec!["kw".into()],
+            ConcurrencyPolicy::Parallel,
+        )],
+    }
+}
+
 /// 测试插件：清单与动作表直接存在结构体里，便于拼装多插件夹具。
 struct TestPlugin {
     manifest: PluginManifest,
@@ -538,6 +624,118 @@ async fn invoke_action_returns_completion() {
         }
         other => panic!("expected InvocationCompleted, got {other:?}"),
     }
+}
+
+/// `invoke_activation` 成功时：透传句柄给插件、回 `InvocationCompleted`，
+/// 且不因重建使用而报错。
+#[tokio::test]
+async fn invoke_activation_reactivates_item_with_handle() {
+    let action_id = ActionId::new("activation.plugin.run").unwrap();
+    let runtime = Arc::new(ActionRuntime::default());
+    runtime
+        .register_plugin(&activation_plugin("activation.plugin.run"))
+        .await
+        .unwrap();
+    let (_root, dirs) = temp_dirs();
+    let usage = Arc::new(InMemoryUsageStore::new());
+    // 预置一条带句柄的最近使用记录。
+    usage.record_display_at(
+        &action_id,
+        flick_domain::UsageDisplay {
+            item_id: "engine:google".into(),
+            handle: Some(r#"{"engine":"google","query":"rust"}"#.into()),
+            title: Some("Google".into()),
+            icon: None,
+            plugin_id: None,
+            plugin_name: None,
+        },
+        1_000,
+    );
+    let service = home::HomeService::new(
+        Arc::clone(&runtime),
+        InvocationService::new(Arc::new(StubPort(runtime))),
+        None,
+        dirs,
+        Arc::new(flick_data::HotkeyStore::with_path(
+            tempfile::tempdir().unwrap().path().join("hotkeys.json"),
+        )),
+        usage.clone(),
+    );
+
+    let invocation_id = InvocationId::new();
+    let event = service
+        .invoke_activation(invocation_id, action_id.clone(), "engine:google".into())
+        .await;
+    match event {
+        HostToUi::InvocationCompleted {
+            invocation_id: got,
+            outcome: ActionOutcome::Data(value),
+            ..
+        } => {
+            assert_eq!(got, invocation_id);
+            assert_eq!(value["activated"], "engine:google");
+        }
+        other => panic!("expected InvocationCompleted Data, got {other:?}"),
+    }
+    // 成功不重复记录，也不清理原记录。
+    assert!(usage
+        .recent(10)
+        .iter()
+        .any(|r| r.action_id == action_id && r.item_id == "engine:google"));
+}
+
+/// `invoke_activation` 失效（item 已不存在）时：回错误并从最近使用里删除该条。
+#[tokio::test]
+async fn invoke_activation_forgets_record_when_item_is_gone() {
+    let action_id = ActionId::new("activation.plugin.run").unwrap();
+    let runtime = Arc::new(ActionRuntime::default());
+    runtime
+        .register_plugin(&activation_plugin("activation.plugin.run"))
+        .await
+        .unwrap();
+    let (_root, dirs) = temp_dirs();
+    let usage = Arc::new(InMemoryUsageStore::new());
+    usage.record_display_at(
+        &action_id,
+        flick_domain::UsageDisplay {
+            item_id: "gone:1".into(),
+            handle: Some("{}".into()),
+            title: Some("Gone".into()),
+            icon: None,
+            plugin_id: None,
+            plugin_name: None,
+        },
+        1_000,
+    );
+    let service = home::HomeService::new(
+        Arc::clone(&runtime),
+        InvocationService::new(Arc::new(StubPort(runtime))),
+        None,
+        dirs,
+        Arc::new(flick_data::HotkeyStore::with_path(
+            tempfile::tempdir().unwrap().path().join("hotkeys.json"),
+        )),
+        usage.clone(),
+    );
+
+    let event = service
+        .invoke_activation(InvocationId::new(), action_id.clone(), "gone:1".into())
+        .await;
+    assert!(matches!(
+        event,
+        HostToUi::InvocationCompleted {
+            outcome: ActionOutcome::Error(_),
+            ..
+        }
+    ));
+    // 失效清理：记录被移除。
+    assert!(
+        !usage
+            .recent(10)
+            .iter()
+            .any(|r| r.item_id == "gone:1"),
+        "失效记录必须从最近使用中删除"
+    );
 }
 
 /// 未初始化设置系统时写设置返回错误而不是 panic。

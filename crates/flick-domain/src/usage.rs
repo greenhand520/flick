@@ -119,6 +119,10 @@ pub trait UsageStore: Send + Sync {
     }
     /// 删除一条最近使用记录（失效清理）；默认 no-op。
     fn forget(&self, _action_id: &ActionId, _item_id: &str) {}
+    /// 取回一条最近使用记录携带的不透明句柄（重执行用）；默认 `None`。
+    fn usage_handle(&self, _action_id: &ActionId, _item_id: &str) -> Option<String> {
+        None
+    }
     /// 返回最近使用过的动作，按时间降序。
     ///
     /// 默认实现返回空列表：未接入持久化统计时主页显示空态，

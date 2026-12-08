@@ -316,6 +316,7 @@ impl PanelView {
                 entry.plugin_name.clone()
             };
             let action_id = entry.action_id.clone();
+            let item_id = entry.item_id.clone();
             let bytes = entry
                 .plugin_icon
                 .as_deref()
@@ -365,14 +366,23 @@ impl PanelView {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _window, cx| {
-                            // 点击方块直接执行对应的 Action。
+                            // 点击方块执行对应条目：provider 结果（带 item_id）走
+                            // `ActivateExecution` 重新激活该具体结果；普通动作走 `InvokeAction`。
                             let invocation_id = flick_domain::InvocationId::new();
                             this.app_state.panel.active_invocation = Some(invocation_id);
-                            let _ = this.host_tx.send(UiToHost::InvokeAction {
-                                invocation_id,
-                                action_id: action_id.clone(),
-                                input: flick_domain::ActionInput::none(),
-                            });
+                            let command = match &item_id {
+                                Some(item_id) => UiToHost::ActivateExecution {
+                                    invocation_id,
+                                    parent_action_id: action_id.clone(),
+                                    item_id: item_id.clone(),
+                                },
+                                None => UiToHost::InvokeAction {
+                                    invocation_id,
+                                    action_id: action_id.clone(),
+                                    input: flick_domain::ActionInput::none(),
+                                },
+                            };
+                            let _ = this.host_tx.send(command);
                             cx.stop_propagation();
                         }),
                     ),

@@ -88,6 +88,14 @@ impl UsageStore for InMemoryUsageStore {
         }
     }
 
+    fn usage_handle(&self, action_id: &ActionId, item_id: &str) -> Option<String> {
+        self.stats
+            .lock()
+            .ok()
+            .and_then(|stats| stats.get(&(action_id.clone(), item_id.to_string())).cloned())
+            .and_then(|entry| entry.display.handle)
+    }
+
     fn recent(&self, limit: usize) -> Vec<UsageRecord> {
         let stats = self
             .stats

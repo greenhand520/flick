@@ -382,6 +382,20 @@ fn run_graphical(socket_path: PathBuf) -> Result<(), String> {
                                         crate::bootstrap::send_host_event(&tx, event);
                                     });
                                 }
+                                Some(UiToHost::ActivateExecution {
+                                    invocation_id,
+                                    parent_action_id,
+                                    item_id,
+                                }) => {
+                                    let service = Arc::clone(&ui_home);
+                                    let tx = ui_host_tx.clone();
+                                    tokio::spawn(async move {
+                                        let event = service
+                                            .invoke_activation(invocation_id, parent_action_id, item_id)
+                                            .await;
+                                        crate::bootstrap::send_host_event(&tx, event);
+                                    });
+                                }
                                 // 设置写入统一走 `HomeService`：它与主页快照共用
                                 // 「未初始化设置系统」的错误文案，避免两套实现漂移。
                                 // 这里用 `spawn_blocking` 而不是 `spawn`：`SettingsService::set`
