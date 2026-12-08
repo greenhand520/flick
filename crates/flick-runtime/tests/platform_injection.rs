@@ -9,9 +9,14 @@ use flick_runtime::{ActionHandler, ActionRuntime, ActionSpec, Plugin};
 #[derive(Default)]
 struct RecordingPlatform {
     events: Arc<Mutex<Vec<String>>>,
+    host_info: Arc<HostInfo>,
 }
 
 impl PluginPlatform for RecordingPlatform {
+    fn host_info(&self) -> Arc<HostInfo> {
+        Arc::clone(&self.host_info)
+    }
+
     fn notify(&self, body: &str) -> bool {
         self.events.lock().unwrap().push(format!("notify:{body}"));
         true
@@ -35,11 +40,15 @@ impl ActionHandler for Recorder {
         c: PluginContext,
     ) -> Result<ActionOutcome, ActionError> {
         let platform = c.platform().expect("platform should be injected");
+        let host_info = platform.host_info();
         platform.notify("from plugin");
         platform
             .open_url("https://example.com")
             .map_err(|reason| ActionError::Unavailable { reason })?;
-        self.seen.lock().unwrap().push("invoked".to_string());
+        self.seen
+            .lock()
+            .unwrap()
+            .push(format!("kernel:{}", host_info.kernel));
         Ok(ActionOutcome::Text("ok".into()))
     }
 }
@@ -101,9 +110,14 @@ fn completed(outcome: InvokeOutcome) -> ActionOutcome {
 async fn injected_platform_reaches_plugin_context() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let rt = ActionRuntime::new(Arc::new(HostInfo::default()), Arc::new(NoopPaths));
+    let host_info = Arc::new(HostInfo {
+        kernel: "injected-kernel".to_string(),
+        ..HostInfo::default()
+    });
+    let rt = ActionRuntime::new(Arc::clone(&host_info), Arc::new(NoopPaths));
     rt.set_platform(Arc::new(RecordingPlatform {
         events: Arc::clone(&events),
+        host_info: Arc::clone(&host_info),
     }));
     rt.register_plugin(&DemoPlugin {
         seen: Arc::clone(&seen),
@@ -113,12 +127,38 @@ async fn injected_platform_reaches_plugin_context() {
 
     let outcome = completed(rt.invoke(request()).await);
     assert!(matches!(outcome, ActionOutcome::Text(_)));
-    assert_eq!(*seen.lock().unwrap(), vec!["invoked".to_string()]);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec!["kernel:injected-kernel".to_string()]
+    );
     assert_eq!(
         *events.lock().unwrap(),
         vec![
             "notify:from plugin".to_string(),
             "open:https://example.com".to_string(),
         ]
+    );
+}
+
+#[tokio::test]
+async fn default_platform_carries_host_info_snapshot() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let host_info = Arc::new(HostInfo {
+        kernel: "default-kernel".to_string(),
+        ..HostInfo::default()
+    });
+    let rt = ActionRuntime::new(Arc::clone(&host_info), Arc::new(NoopPaths));
+    // 不调用 set_platform：构造时已装入带 NoopNotifier 的默认门面。
+    rt.register_plugin(&DemoPlugin {
+        seen: Arc::clone(&seen),
+    })
+    .await
+    .unwrap();
+
+    let outcome = completed(rt.invoke(request()).await);
+    assert!(matches!(outcome, ActionOutcome::Text(_)));
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec!["kernel:default-kernel".to_string()]
     );
 }

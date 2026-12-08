@@ -8,6 +8,7 @@ use flick_domain::{
     PluginPaths, PluginPlatform, PluginRegistrationFailure, QueryGeneration, RouteItem,
     SearchProviderDescriptor, SurfaceSessionId,
 };
+use flick_platform::{NoopNotifier, PluginPlatformFacade};
 use flick_search::ProviderHandle;
 use flick_plugin::{
     ActionHandler, Plugin, PluginLifecycle, PluginRegistrationError, SettingsProvider,
@@ -170,8 +171,6 @@ struct SurfaceSessionState {
 pub struct ActionRuntime {
     registry: Arc<RwLock<ActionRegistry>>,
     active: Arc<tokio::sync::Mutex<HashMap<InvocationId, ActiveEntry>>>,
-    /// 宿主信息；用 `Arc` 包裹以便随 [`InvocationCore`] 克隆进并行任务。
-    host_info: Arc<flick_domain::HostInfo>,
     /// 活动 Surface 会话映射（会话 id → 状态）。
     surface_sessions: Arc<RwLock<HashMap<SurfaceSessionId, SurfaceSessionState>>>,
     /// 搜索代次取消槽：记录当前搜索代次与其取消令牌。
@@ -211,8 +210,6 @@ struct InvocationCore {
     registry: Arc<RwLock<ActionRegistry>>,
     /// 活动调用表（用于外部取消）。
     active: Arc<tokio::sync::Mutex<HashMap<InvocationId, ActiveEntry>>>,
-    /// 宿主信息。
-    host_info: Arc<flick_domain::HostInfo>,
     /// 设置快照提供者（与运行时共享）。
     settings: Arc<std::sync::RwLock<Option<Arc<dyn SettingsProvider>>>>,
     /// secret 读取器（与运行时共享）。
@@ -243,8 +240,6 @@ pub const MAX_CAPABILITY_DEPTH: u32 = 8;
 struct CapabilityKernel {
     /// 动作与能力注册表。
     registry: Arc<RwLock<ActionRegistry>>,
-    /// 宿主信息。
-    host_info: Arc<flick_domain::HostInfo>,
     /// 设置快照提供者。
     settings: Arc<std::sync::RwLock<Option<Arc<dyn SettingsProvider>>>>,
     /// secret 读取器。
@@ -290,7 +285,6 @@ impl CapabilityKernel {
         };
         let mut context = PluginContext::new(
             Arc::new(TokioCancellation(cancellation)),
-            Arc::clone(&self.host_info),
             settings,
             plugin_id,
             Arc::clone(&self.paths),
@@ -400,12 +394,16 @@ impl flick_domain::CapabilityInvoker for RuntimeCapabilityInvoker {
 impl ActionRuntime {
     /// 创建一个具有空注册表的新运行时。
     ///
-    /// `host_info` 与 `paths` 是插件动作必需的能力，必须在构造时注入。
+    /// `host_info` 仍为构造入参，用于装入带 `NoopNotifier` 的默认平台门面；
+    /// 宿主启动后可调用 [`Self::set_platform`] 换成通知器可用的门面。
     pub fn new(host_info: Arc<flick_domain::HostInfo>, paths: Arc<dyn PluginPaths>) -> Self {
+        let default_platform: Arc<dyn PluginPlatform> = Arc::new(PluginPlatformFacade::new(
+            Arc::clone(&host_info),
+            Arc::new(NoopNotifier),
+        ));
         Self {
             registry: Arc::new(RwLock::new(ActionRegistry::new())),
             active: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
-            host_info,
             surface_sessions: Arc::new(RwLock::new(HashMap::new())),
             search_cancel: std::sync::Mutex::new(None),
             settings: Arc::new(std::sync::RwLock::new(None)),
@@ -417,7 +415,7 @@ impl ActionRuntime {
             native_surface_meta: Arc::new(std::sync::RwLock::new(HashMap::new())),
             theme: std::sync::RwLock::new(flick_domain::ThemeMode::Dark),
             plugin_data: std::sync::RwLock::new(None),
-            platform: std::sync::RwLock::new(None),
+            platform: std::sync::RwLock::new(Some(default_platform)),
             lifecycle_watchers: std::sync::Mutex::new(Vec::new()),
             registration_failures: std::sync::Mutex::new(Vec::new()),
         }
@@ -428,7 +426,6 @@ impl ActionRuntime {
         InvocationCore {
             registry: Arc::clone(&self.registry),
             active: Arc::clone(&self.active),
-            host_info: Arc::clone(&self.host_info),
             settings: Arc::clone(&self.settings),
             secrets: Arc::clone(&self.secrets),
             paths: Arc::clone(&self.paths),
@@ -443,7 +440,6 @@ impl ActionRuntime {
     fn capability_kernel(&self) -> CapabilityKernel {
         CapabilityKernel {
             registry: Arc::clone(&self.registry),
-            host_info: Arc::clone(&self.host_info),
             settings: Arc::clone(&self.settings),
             secrets: Arc::clone(&self.secrets),
             paths: Arc::clone(&self.paths),
@@ -1256,7 +1252,6 @@ impl InvocationCore {
     fn kernel(&self) -> CapabilityKernel {
         CapabilityKernel {
             registry: Arc::clone(&self.registry),
-            host_info: Arc::clone(&self.host_info),
             settings: Arc::clone(&self.settings),
             secrets: Arc::clone(&self.secrets),
             paths: Arc::clone(&self.paths),

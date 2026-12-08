@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use flick_domain::HostInfo;
 use flick_platform::{NoopNotifier, PluginPlatform, PluginPlatformFacade};
 
 #[derive(Default)]
@@ -22,15 +23,18 @@ fn facade_delegates_notify_to_host_notifier() {
     let notifier = Arc::new(RecordingNotifier {
         seen: Arc::clone(&seen),
     });
-    let facade = PluginPlatformFacade::new(notifier);
+    let host_info = Arc::new(HostInfo::default());
+    let facade = PluginPlatformFacade::new(Arc::clone(&host_info), notifier);
 
+    assert!(Arc::ptr_eq(&facade.host_info(), &host_info));
     assert!(facade.notify("task done"));
     assert_eq!(*seen.lock().unwrap(), vec!["task done".to_string()]);
 }
 
 #[test]
 fn facade_rejects_unknown_url_scheme() {
-    let facade = PluginPlatformFacade::new(Arc::new(NoopNotifier));
+    let host_info = Arc::new(HostInfo::default());
+    let facade = PluginPlatformFacade::new(host_info, Arc::new(NoopNotifier));
 
     let error = facade.open_url("file:///etc/passwd").unwrap_err();
     assert!(error.contains("不支持的链接协议"), "{error}");

@@ -217,13 +217,13 @@ fn run_graphical(
                     }
                 };
                 let paths: Arc<dyn PluginPaths> = Arc::new(dirs.clone());
-                let runtime = Arc::new(ActionRuntime::new(
-                    platform.host_info.collect_host_info().into(),
-                    paths,
-                ));
-                runtime.set_platform(Arc::new(PluginPlatformFacade::new(Arc::clone(
-                    &platform.notifier,
-                ))));
+                let host_info: Arc<flick_domain::HostInfo> =
+                    Arc::new(platform.host_info.collect_host_info());
+                let runtime = Arc::new(ActionRuntime::new(Arc::clone(&host_info), paths));
+                runtime.set_platform(Arc::new(PluginPlatformFacade::new(
+                    Arc::clone(&host_info),
+                    Arc::clone(&platform.notifier),
+                )));
                 // 内置插件注册失败只记录并跳过，不阻断宿主启动。
                 flick_builtins::register_builtin(&runtime).await;
                 // 外部插件（cargo xtask plugins sync 生成的桥接 crate）。

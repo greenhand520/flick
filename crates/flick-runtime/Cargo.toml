@@ -7,6 +7,7 @@ edition.workspace = true
 flick-search = { path = "../flick-search" }
 flick-domain = { path = "../flick-domain" }
 flick-plugin = { path = "../flick-plugin" }
+flick-platform = { path = "../flick-platform" }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 async-trait = { workspace = true }

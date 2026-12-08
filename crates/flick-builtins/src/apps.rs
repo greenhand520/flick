@@ -674,7 +674,6 @@ mod tests {
     fn test_ctx() -> PluginContext {
         PluginContext::new(
             uncancelable(),
-            Arc::new(HostInfo::default()),
             ConfigSnapshot::empty(),
             "flick.builtin.apps",
             Arc::new(NoopPaths),

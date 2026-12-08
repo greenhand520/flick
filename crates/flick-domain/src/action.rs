@@ -358,17 +358,16 @@ impl Deadline {
 
 /// 调用期间提供给插件的运行时上下文。
 ///
-/// 携带取消令牌、宿主信息、**调用入口固定的设置快照**，以及可选的 secret
+/// 携带取消令牌、**调用入口固定的设置快照**，以及可选的 secret
 /// 读取器（实时解密，不放进快照，避免 `Debug` 泄露明文）和插件目录提供者。
 ///
-/// 插件动作一定拥有 `plugin_id`、`host_info` 与 `paths`：所有非 Option 成员
-/// 都必须由 [`Self::new`] 显式传入，单测也需注入 `NoopPaths` / `HostInfo::default()`
-/// 等 Fake；只有 `secrets` 保持可选，通过 [`Self::with_secrets`] 补充。
+/// 插件动作一定拥有 `plugin_id` 与 `paths`：所有非 Option 成员
+/// 都必须由 [`Self::new`] 显式传入，单测也需注入 `NoopPaths` 等 Fake；
+/// 只有 `secrets` 保持可选，通过 [`Self::with_secrets`] 补充。
+/// 宿主信息由插件通过 [`crate::PluginPlatform::host_info`] 按需读取，不再由上下文直接携带。
 pub struct PluginContext {
     /// 协作式取消句柄（具体实现由宿主注入）。
     pub cancellation: std::sync::Arc<dyn crate::cancellation::Cancellation>,
-    /// 启动时注入的宿主信息（由适配器采集）。
-    pub host_info: Arc<crate::host::HostInfo>,
     /// 本次调用固定的设置快照（只含非 secret 值，已合并声明默认值）。
     pub settings: crate::settings::ConfigSnapshot,
     /// 当前动作所属插件 id；所有动作都必须归属某个插件。
@@ -396,18 +395,16 @@ pub struct PluginContext {
 impl PluginContext {
     /// 构造上下文；所有非 Option 成员都必须显式传入。
     ///
-    /// 单测可传 `Arc::new(HostInfo::default())`、`ConfigSnapshot::empty()`、
-    /// `Arc::new(NoopPaths)` 等 Fake；`secrets` 用 [`Self::with_secrets`] 补充。
+    /// 单测可传 `ConfigSnapshot::empty()`、`Arc::new(NoopPaths)` 等 Fake；
+    /// `secrets` 用 [`Self::with_secrets`] 补充。
     pub fn new(
         cancellation: std::sync::Arc<dyn crate::cancellation::Cancellation>,
-        host_info: Arc<crate::host::HostInfo>,
         settings: crate::settings::ConfigSnapshot,
         plugin_id: impl Into<String>,
         paths: Arc<dyn PluginPaths>,
     ) -> Self {
         Self {
             cancellation,
-            host_info,
             settings,
             plugin_id: plugin_id.into(),
             secrets: None,

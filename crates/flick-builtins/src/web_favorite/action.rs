@@ -264,7 +264,6 @@ mod tests {
     fn test_ctx() -> PluginContext {
         PluginContext::new(
             flick_domain::uncancelable(),
-            Arc::new(flick_domain::HostInfo::default()),
             ConfigSnapshot::empty(),
             "flick.builtin.web_search",
             Arc::new(flick_domain::NoopPaths),
