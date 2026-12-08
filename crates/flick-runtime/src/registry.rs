@@ -21,6 +21,15 @@ pub const MAX_ACTION_RESULTS: usize = 100;
 /// 防止通用词/拼音碰撞时整块插件动作灌水淹没其他结果。
 pub const MAX_PLUGIN_EXPANSION_RESULTS: usize = 8;
 
+/// 由 provider id 派生的「是否启用」设置键。
+///
+/// 插件设置键是命名空间内的短 key，**不得包含 `.`**；而 provider id 通常形如
+/// `flick.builtin.apps.provider`，因此把 `.` 替换为 `_`。注入声明与运行时读取
+/// 必须共用此函数，保证键一致。
+pub(crate) fn provider_enabled_key(provider_id: &str) -> String {
+    format!("provider_enabled_{}", provider_id.replace('.', "_"))
+}
+
 /// 注册表中的一个条目：描述符 + 处理器 + 所属插件 id。
 struct Entry {
     descriptor: ActionDescriptor,
@@ -135,7 +144,7 @@ impl ActionRegistry {
         // 为每个 provider 注入一条启用的设置声明（供设置页展示与 ConfigSnapshot 读取）。
         for provider in &providers {
             let desc = provider.descriptor();
-            let key = format!("provider_enabled_{}", desc.id);
+            let key = provider_enabled_key(&desc.id);
             if !manifest.settings.iter().any(|d| d.key == key) {
                 manifest.settings.push(SettingDecl {
                     key,
@@ -1214,6 +1223,15 @@ mod tests {
             .expect("provider_enabled_px setting declared");
         assert_eq!(decl.kind, SettingKind::Bool);
         assert_eq!(decl.default, Some(SettingValue::Bool(false)));
+    }
+
+    #[test]
+    fn provider_enabled_key_sanitizes_dots() {
+        assert_eq!(
+            provider_enabled_key("flick.builtin.apps.provider"),
+            "provider_enabled_flick_builtin_apps_provider"
+        );
+        assert_eq!(provider_enabled_key("px"), "provider_enabled_px");
     }
 
     #[test]

@@ -1478,7 +1478,7 @@ pub(crate) fn provider_enabled(
     desc: &SearchProviderDescriptor,
 ) -> bool {
     settings
-        .bool(&format!("provider_enabled_{}", desc.id))
+        .bool(&crate::registry::provider_enabled_key(&desc.id))
         .unwrap_or(desc.enabled_by_default)
 }
 
