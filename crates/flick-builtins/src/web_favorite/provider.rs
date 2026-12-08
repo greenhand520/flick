@@ -147,10 +147,6 @@ fn engine_row(engine: &Engine, query: &str) -> SearchResult {
         execution: None,
         facet: None,
         source: None,
-        // 关键词直接命中（如 `goo`/`谷歌`）是强意图召回：唯一命中时允许面板
-        // 自动执行（进入搜索模式或直接打开浏览器）。常驻列出（未命中，如
-        // `rust`）只是入口行，不自动执行，交给用户点选。
-        auto_invoke: keyword_hit(engine, query),
     }
 }
 
@@ -225,8 +221,6 @@ fn site_row(site: &Site, query: &str) -> SearchResult {
         execution: None,
         facet: None,
         source: None,
-        // 站点行是入口，不自动执行。
-        auto_invoke: false,
     }
 }
 

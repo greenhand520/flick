@@ -354,16 +354,6 @@ pub enum HostToUi {
         /// 执行项：`execution` 有值，`target.action_id()` 指向父 Action。
         items: Vec<SearchResult>,
     },
-    /// 一次查询的搜索结果已「落定」：本代次的 `Routes` 与（若有）`ExecutionResults`
-    /// 均已送达，此后不会再有属于该代次的结果补发。
-    ///
-    /// 这是「唯一结果自动执行」的判定时机——面板收到它时若当前结果总数恰为
-    /// 1，可替用户直接触发那一条（可视反馈交由调用完成事件承载）。UI 必须按
-    /// `generation` 校验：旧代次的 settle 会被新查询取代，应丢弃。
-    SearchSettled {
-        /// 已落定的查询代次。
-        generation: QueryGeneration,
-    },
     /// 一次调用已完成。
     ///
     /// `plugin_icon` 携带目标 Action 所属插件在注册时声明的图标

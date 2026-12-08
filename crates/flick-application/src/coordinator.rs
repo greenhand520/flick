@@ -246,9 +246,6 @@ impl ApplicationCoordinator {
                             items: results,
                         });
                     }
-                    // 两批结果都已送达（执行项为空时只此一批），宣告落定，
-                    // 供面板在「唯一结果」时自动执行。
-                    sink.send(HostToUi::SearchSettled { generation });
                 });
             }
 

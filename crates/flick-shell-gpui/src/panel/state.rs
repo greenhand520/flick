@@ -166,9 +166,6 @@ impl AppState {
                     HostToUi::ExecutionResults { generation, items } => {
                         PanelEvent::ExecutionResults { generation, items }
                     }
-                    HostToUi::SearchSettled { generation } => {
-                        PanelEvent::SearchSettled { generation }
-                    }
                     HostToUi::InvocationCompleted {
                         invocation_id,
                         outcome,

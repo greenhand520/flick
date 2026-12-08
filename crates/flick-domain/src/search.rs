@@ -70,15 +70,6 @@ pub struct SearchResult {
     /// 结果来源；`None` 表示普通 Action 结果。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<SearchSource>,
-    /// 是否允许在「唯一结果」时被自动执行。
-    ///
-    /// 由产出该行的 Provider/Action 标注，语义是「这一条是用户输入关键词
-    /// 直接触发的强意图召回」，而不是「恰好只有一条所以猜一个」。面板只在
-    /// 本次查询恰好一条结果、且该行 `auto_invoke == true`、且当前输入不是
-    /// 图片/文件时才替用户触发它（详见 `PanelState::on_search_settled`）。
-    /// 常驻入口行（如常驻的搜索引擎、网站行）与动作默认都不置位。
-    #[serde(default)]
-    pub auto_invoke: bool,
 }
 
 /// 搜索作用域。
@@ -133,7 +124,6 @@ mod tests {
             execution: None,
             facet: None,
             source: None,
-            auto_invoke: false,
         }
     }
 
@@ -159,7 +149,6 @@ mod tests {
             execution: None,
             facet: None,
             source: None,
-            auto_invoke: false,
         };
         let json = serde_json::to_string(&result).expect("序列化");
         let back: SearchResult = serde_json::from_str(&json).expect("反序列化");

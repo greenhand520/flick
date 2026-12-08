@@ -52,11 +52,6 @@ pub enum PanelEvent {
         /// 执行项。
         items: Vec<SearchResult>,
     },
-    /// 搜索已落定（对应 [`HostToUi::SearchSettled`]）：本代次不会再补发结果。
-    SearchSettled {
-        /// 已落定的查询代次。
-        generation: QueryGeneration,
-    },
     InvocationCompleted {
         invocation_id: InvocationId,
         outcome: ActionOutcome,
@@ -356,7 +351,6 @@ impl PanelState {
             PanelEvent::ExecutionResults { generation, items } => {
                 self.on_execution_results(generation, items)
             }
-            PanelEvent::SearchSettled { generation } => self.on_search_settled(generation),
             PanelEvent::InvocationCompleted {
                 invocation_id,
                 outcome,
@@ -771,45 +765,6 @@ impl PanelState {
         vec![]
     }
 
-    /// 搜索落定：结果已全部到齐。若整批结果恰好只有 1 条，替用户直接执行它
-    /// （「唯一命中即执行」），多结果则保持列表交用户选择。
-    ///
-    /// 会抑制自动执行的场景：
-    /// - 代次不符 / 面板不可见：丢弃（与 `on_routes` 同侧）。
-    /// - 搜索模式（补参会话）或原生 Surface 搜索：这两类交互不由全局结果驱动。
-    /// - 正在执行某个调用（`active_invocation` 已占用）：不抢占。
-    /// - 结果数 != 1：交给用户。
-    ///
-    /// 可视反馈：`invoke_result` 会置 `active_invocation`，面板据此渲染「正在
-    /// 执行…」，随后 `InvocationCompleted` 换成结果（文本/通知/错误/补参页），
-    /// 失败与撤回路径与手动点击完全一致。
-    fn on_search_settled(&mut self, generation: QueryGeneration) -> Vec<PanelAction> {
-        if generation != self.generation || !self.visible {
-            return vec![];
-        }
-        if self.search_mode.is_some() || self.surface_search {
-            return vec![];
-        }
-        if self.active_invocation.is_some() {
-            return vec![];
-        }
-        if self.routes.len() != 1 {
-            return vec![];
-        }
-        // 图片/文件输入不自动执行：这类输入下用户往往还在挑选动作
-        // （例如只有 OCR 被召回），自动跑一个需要额外语义的动作没有意义。
-        if self.input.image.is_some() || !self.input.files.is_empty() {
-            return vec![];
-        }
-        let result = self.routes[0].clone();
-        // 只有产出该行的 Provider/Action 标注「这是关键词直接触发的强意图召回」
-        // 时才替用户执行；常驻入口行（如常驻引擎、站点行）与普通动作默认不置位。
-        if !result.auto_invoke {
-            return vec![];
-        }
-        self.invoke_result(&result)
-    }
-
     fn on_invocation_completed(
         &mut self,
         invocation_id: InvocationId,
@@ -1162,13 +1117,6 @@ mod tests {
         project_route_item(&RouteItem::action(ActionId::from_static(id), title, score))
     }
 
-    /// 同 `action_route`，但标记 `auto_invoke=true`（模拟「关键词直接命中」召回）。
-    fn auto_route(id: &'static str, title: &str, score: f64) -> SearchResult {
-        let mut r = action_route(id, title, score);
-        r.auto_invoke = true;
-        r
-    }
-
     /// 构造某父 Action 下的一条执行项。
     fn execution_route(parent: &'static str, title: &str, score: f64) -> SearchResult {
         let item = ExecutionItem {
@@ -1516,145 +1464,12 @@ mod tests {
         assert_eq!(st.result_limit(), 50);
     }
 
-    /// 搜索落定：唯一结果且标记 auto_invoke（关键词直接命中）时自动执行（Invoke）。
-    #[test]
-    fn search_settled_with_single_auto_invoke_result_auto_invokes() {
-        let mut st = visible_manual_panel();
-        st.update_at(PanelEvent::InputChanged("ocr".into()), Instant::now());
-        st.update_at(
-            PanelEvent::Routes {
-                generation: st.generation,
-                items: vec![auto_route("flick.builtin.ocr.v1.recognize", "识别图片文字", 1.0)],
-            },
-            Instant::now(),
-        );
-        let actions = st.update_at(
-            PanelEvent::SearchSettled {
-                generation: st.generation,
-            },
-            Instant::now(),
-        );
-        assert_eq!(actions.len(), 1, "唯一结果应自动触发一次调用");
-        match &actions[0] {
-            PanelAction::SendToHost(UiToHost::Invoke { target, .. }) => {
-                assert_eq!(target.action_id().unwrap().as_str(), "flick.builtin.ocr.v1.recognize");
-            }
-            other => panic!("expected Invoke, got {other:?}"),
-        }
-        assert!(st.active_invocation.is_some(), "自动执行应进入「执行中」以承载可视反馈");
-    }
-
-    /// 搜索落定：多结果不自动执行，保持列表由用户选择。
-    #[test]
-    fn search_settled_with_multiple_results_does_not_auto_invoke() {
-        let mut st = visible_manual_panel();
-        st.update_at(PanelEvent::InputChanged("rust".into()), Instant::now());
-        st.update_at(
-            PanelEvent::Routes {
-                generation: st.generation,
-                items: vec![
-                    action_route("a.v1.one", "One", 2.0),
-                    action_route("a.v1.two", "Two", 1.0),
-                ],
-            },
-            Instant::now(),
-        );
-        let actions = st.update_at(
-            PanelEvent::SearchSettled {
-                generation: st.generation,
-            },
-            Instant::now(),
-        );
-        assert!(actions.is_empty(), "多结果不应自动执行");
-        assert!(st.active_invocation.is_none());
-    }
-
-    /// 唯一结果但未标记 auto_invoke（如常驻引擎行）：不自动执行，停在列表。
-    #[test]
-    fn search_settled_single_plain_result_does_not_auto_invoke() {
-        let mut st = visible_manual_panel();
-        st.update_at(PanelEvent::InputChanged("rust".into()), Instant::now());
-        st.update_at(
-            PanelEvent::Routes {
-                generation: st.generation,
-                items: vec![action_route("web:engine:google", "Google", 1.0)],
-            },
-            Instant::now(),
-        );
-        let actions = st.update_at(
-            PanelEvent::SearchSettled {
-                generation: st.generation,
-            },
-            Instant::now(),
-        );
-        assert!(actions.is_empty(), "未标记 auto_invoke 的唯一结果不自动执行");
-        assert!(st.active_invocation.is_none());
-    }
-
-    /// 唯一 auto_invoke 结果 + 图片输入：不自动执行（例如只有 OCR 被召回）。
-    #[test]
-    fn search_settled_auto_result_with_image_input_does_not_auto_invoke() {
-        let mut st = visible_manual_panel();
-        // 模拟粘贴图片：InputCaptured 带 image。
-        let mut snap = SearchInputSnapshot::text(String::new(), InputSource::Manual);
-        snap.image = Some(ImageData {
-            mime: "image/png".into(),
-            bytes: vec![0u8; 4],
-        });
-        st.update_at(PanelEvent::InputCaptured(snap), Instant::now());
-        st.update_at(
-            PanelEvent::Routes {
-                generation: st.generation,
-                items: vec![auto_route("flick.builtin.ocr.v1.recognize", "识别图片文字", 1.0)],
-            },
-            Instant::now(),
-        );
-        let actions = st.update_at(
-            PanelEvent::SearchSettled {
-                generation: st.generation,
-            },
-            Instant::now(),
-        );
-        assert!(actions.is_empty(), "图片输入下不自动执行");
-        assert!(st.active_invocation.is_none());
-    }
-
-    /// 唯一 auto_invoke 结果 + 文件输入：不自动执行。
-    #[test]
-    fn search_settled_auto_result_with_file_input_does_not_auto_invoke() {
-        let mut st = visible_manual_panel();
-        let mut snap = SearchInputSnapshot::text("report.pdf", InputSource::Manual);
-        snap.files = vec![FileInput {
-            uri: "file:///tmp/report.pdf".into(),
-            display_name: "report.pdf".into(),
-            extension: Some("pdf".into()),
-            is_dir: false,
-            mime: Some("application/pdf".into()),
-        }];
-        st.update_at(PanelEvent::InputCaptured(snap), Instant::now());
-        st.update_at(
-            PanelEvent::Routes {
-                generation: st.generation,
-                items: vec![auto_route("a.v1.open_file", "打开文件", 1.0)],
-            },
-            Instant::now(),
-        );
-        let actions = st.update_at(
-            PanelEvent::SearchSettled {
-                generation: st.generation,
-            },
-            Instant::now(),
-        );
-        assert!(actions.is_empty(), "文件输入下不自动执行");
-        assert!(st.active_invocation.is_none());
-    }
-
     /// 契约：动作返回 `NeedsInput` → 面板进入搜索模式（借搜索框补参，无需 Surface）。
     #[test]
     fn needs_input_enters_search_mode_with_label_and_prefill() {
         let mut st = visible_manual_panel();
         st.query = "goo".into();
-        // 模拟唯一 auto_invoke 命中后自动执行的调用。
+        // 模拟一次返回 NeedsInput 的调用（进入搜索模式）。
         let action_id = ActionId::from_static("flick.builtin.web_search.search");
         st.last_invoke_target = Some(InvocationTarget::action_with_input(
             action_id.clone(),
@@ -1737,72 +1552,6 @@ mod tests {
             }
             other => panic!("补参提交应发 Invoke，实际 {other:?}"),
         }
-    }
-
-    /// 搜索落定：零结果不自动执行。
-    #[test]
-    fn search_settled_with_no_results_does_nothing() {        let mut st = visible_manual_panel();
-        st.update_at(PanelEvent::InputChanged("zzz".into()), Instant::now());
-        let actions = st.update_at(
-            PanelEvent::SearchSettled {
-                generation: st.generation,
-            },
-            Instant::now(),
-        );
-        assert!(actions.is_empty());
-    }
-
-    /// 搜索模式下（补参会话）落定不自动执行，避免抢用户补参。
-    #[test]
-    fn search_settled_in_search_mode_does_not_auto_invoke() {
-        let mut st = visible_manual_panel();
-        // 先进入搜索模式（模拟 NeedsInput 完成）。
-        st.search_mode = Some(SearchModeState {
-            target: InvocationTarget::action_with_input(
-                ActionId::from_static("web.v1.search"),
-                ActionInput::plain_text(""),
-            ),
-            field: "query".into(),
-            label: "网页搜索".into(),
-            placeholder: "输入…".into(),
-            prefill: String::new(),
-            plugin_icon: None,
-        });
-        st.update_at(PanelEvent::InputChanged("x".into()), Instant::now());
-        st.update_at(
-            PanelEvent::Routes {
-                generation: st.generation,
-                items: vec![action_route("a.v1.one", "One", 1.0)],
-            },
-            Instant::now(),
-        );
-        let actions = st.update_at(
-            PanelEvent::SearchSettled {
-                generation: st.generation,
-            },
-            Instant::now(),
-        );
-        assert!(actions.is_empty(), "搜索模式落定不应自动执行");
-    }
-
-    /// 陈旧代次的落定信号被丢弃。
-    #[test]
-    fn stale_search_settled_is_dropped() {
-        let mut st = visible_manual_panel();
-        st.update_at(PanelEvent::InputChanged("ocr".into()), Instant::now());
-        st.update_at(
-            PanelEvent::Routes {
-                generation: st.generation,
-                items: vec![action_route("a.v1.one", "One", 1.0)],
-            },
-            Instant::now(),
-        );
-        let stale = st.generation.next();
-        let actions = st.update_at(
-            PanelEvent::SearchSettled { generation: stale },
-            Instant::now(),
-        );
-        assert!(actions.is_empty(), "陈旧代次落定应丢弃");
     }
 
     /// 输入 `ho` 得到 A，再输入 `host` 得到 B：B 整批替换 A（不跨查询累积）。

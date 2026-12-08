@@ -226,17 +226,9 @@ async fn build_test_stack() -> (
     (coordinator, runtime, event_rx)
 }
 
-/// 收取下一条「有内容」的宿主事件，跳过 `SearchSettled` 落定信号。
-///
-/// 每次查询后协调器都会补发一个落定信号；多数契约测试只关心
-/// Routes/InvocationCompleted 这类内容批次，故用本函数跳过落定信号。
+/// 收取下一条宿主事件（保留旧命名；现无落定信号，等价于 recv）。
 async fn recv_non_settled(events: &mut mpsc::UnboundedReceiver<HostToUi>) -> HostToUi {
-    loop {
-        let event = events.recv().await.expect("channel closed");
-        if !matches!(event, HostToUi::SearchSettled { .. }) {
-            return event;
-        }
-    }
+    events.recv().await.expect("channel closed")
 }
 
 // ─── 测试 ──────────────────────────────────────────────────────────────────

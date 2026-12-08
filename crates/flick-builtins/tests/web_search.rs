@@ -198,7 +198,6 @@ async fn keyword_hit_engine_row_enters_search_mode_instead_of_opening() {
     // 命中关键词后行里不再带文本，动作据此进入补参模式。
     assert_eq!(input.text, "", "命中关键词应剥离搜索词");
     assert_eq!(input.field("engine"), Some("google"));
-    assert!(google.auto_invoke, "关键词命中的引擎行应标记 auto_invoke，供面板唯一命中自动执行");
 
     let outcome = runtime
         .invoke(ActionRequest {
@@ -227,7 +226,6 @@ async fn pinyin_keyword_hit_enters_search_mode() {
         panic!("引擎行应指向 Action");
     };
     assert_eq!(input.text, "", "拼音命中关键词也应剥离搜索词");
-    assert!(google.auto_invoke, "拼音命中也应标记 auto_invoke");
 }
 
 /// 未命中关键词（`rust` 且引擎常驻）：行里保留整条文本，点击直接开浏览器搜它。
@@ -240,5 +238,4 @@ async fn non_keyword_engine_row_carries_full_text() {
         panic!("引擎行应指向 Action");
     };
     assert_eq!(input.text, "rust", "真搜索词应原样保留");
-    assert!(!google.auto_invoke, "常驻列出的引擎行不应标记 auto_invoke（不自动执行）");
 }

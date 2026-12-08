@@ -1312,9 +1312,6 @@ pub fn spawn_headless_event_worker(
                             items.len()
                         );
                     }
-                    Some(HostToUi::SearchSettled { generation }) => {
-                        debug!("UI: search settled for gen {generation}");
-                    }
                     Some(HostToUi::InvocationCompleted { invocation_id, .. }) => {
                         info!("UI: Invocation {invocation_id} completed");
                     }

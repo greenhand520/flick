@@ -27,7 +27,6 @@ pub fn project_action_match(descriptor: &ActionDescriptor, matched: &ActionMatch
         execution: None,
         facet: matched.facet,
         source: None,
-        auto_invoke: false,
     }
 }
 
@@ -57,7 +56,6 @@ pub fn project_route_item(item: &RouteItem) -> SearchResult {
         execution: item.execution.clone(),
         facet: item.facet,
         source: None,
-        auto_invoke: false,
     }
 }
 

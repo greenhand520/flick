@@ -451,7 +451,6 @@ impl SearchProvider for AppsProvider {
                     }),
                     facet: None,
                     source: None,
-                    auto_invoke: false,
                 }
             })
             .collect()
