@@ -40,6 +40,8 @@ struct FakeRuntime {
     surface_closed: Arc<Mutex<Vec<SurfaceSessionId>>>,
     /// 记录每一次 `open_surface_from` 的来源参数。
     open_surface_origins: Arc<Mutex<Vec<Option<SurfaceSessionId>>>>,
+    /// 动作可见性映射；缺省视为 `Public`。
+    visibility: Mutex<HashMap<String, flick_domain::ActionVisibility>>,
 }
 
 impl FakeRuntime {
@@ -65,6 +67,7 @@ impl FakeRuntime {
             })),
             surface_closed: Arc::new(Mutex::new(Vec::new())),
             open_surface_origins: Arc::new(Mutex::new(Vec::new())),
+            visibility: Mutex::new(HashMap::new()),
         }
     }
 
@@ -142,6 +145,18 @@ impl RuntimePort for FakeRuntime {
 
     async fn surface_closed(&self, session: SurfaceSessionId) {
         self.surface_closed.lock().unwrap().push(session);
+    }
+
+    async fn action_visibility(
+        &self,
+        action_id: &ActionId,
+    ) -> Option<flick_domain::ActionVisibility> {
+        self.visibility
+            .lock()
+            .unwrap()
+            .get(action_id.as_str())
+            .copied()
+            .or(Some(flick_domain::ActionVisibility::Public))
     }
 }
 
@@ -441,6 +456,50 @@ async fn successful_invoke_records_usage_and_error_does_not() {
         usage.frecency_boost(&action_id),
         0.0,
         "错误结果不应记录使用"
+    );
+}
+
+/// Internal 动作即使成功也不记录使用（不进入最近使用）。
+#[tokio::test]
+async fn internal_action_success_does_not_record_usage() {
+    let action_id = ActionId::from_static("test.action.v1.internal");
+    let mut routes = HashMap::new();
+    routes.insert(
+        "hello".to_string(),
+        (
+            vec![RouteItem::action(action_id.clone(), "Internal", 1.0)],
+            Duration::ZERO,
+        ),
+    );
+
+    let runtime = Arc::new(FakeRuntime::with_routes(routes));
+    runtime
+        .visibility
+        .lock()
+        .unwrap()
+        .insert(action_id.as_str().to_string(), flick_domain::ActionVisibility::Internal);
+    let (sink, events) = FakeSink::new();
+    let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
+    let usage = coord.usage_store();
+    coord
+        .handle_ui(text_query(QueryGeneration::INITIAL, "hello"))
+        .await;
+    coord
+        .handle_ui(UiToHost::Invoke {
+            generation: QueryGeneration::INITIAL,
+            result_id: format!("action:{action_id}"),
+            invocation_id: InvocationId::new(),
+            target: InvocationTarget::action_with_input(
+                action_id.clone(),
+                ActionInput::plain_text("hello"),
+            ),
+        })
+        .await;
+    wait_events(&events, 2).await;
+    assert_eq!(
+        usage.frecency_boost(&action_id),
+        0.0,
+        "Internal 动作成功也不应记录使用"
     );
 }
 

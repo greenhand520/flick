@@ -928,6 +928,14 @@ impl ActionRuntime {
     /// 新代次进来时先取消旧代次的在途调用（`generation` 由协调器透传）。
     /// 跨父 Action 的顺序不在这里保证：`JoinSet` 先完成的先返回，
     /// 排序由 Presenter 按父项位置决定。
+    /// 返回某动作的可见性；未注册返回 `None`。供「最近使用」判定是否为 `Public`。
+    pub async fn action_visibility(
+        &self,
+        action_id: &ActionId,
+    ) -> Option<flick_domain::ActionVisibility> {
+        self.registry.read().await.action_visibility(action_id)
+    }
+
     pub async fn search_invoke(
         &self,
         generation: QueryGeneration,

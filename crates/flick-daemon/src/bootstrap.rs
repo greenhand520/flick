@@ -106,6 +106,12 @@ impl RuntimePort for RuntimeAdapter {
     async fn plugin_icon(&self, action_id: &ActionId) -> Option<String> {
         self.runtime.plugin_icon(action_id).await
     }
+    async fn action_visibility(
+        &self,
+        action_id: &ActionId,
+    ) -> Option<flick_domain::ActionVisibility> {
+        self.runtime.action_visibility(action_id).await
+    }
 }
 
 /// 应用层发给 UI 的输出事件 HostToUi，不是用户输入

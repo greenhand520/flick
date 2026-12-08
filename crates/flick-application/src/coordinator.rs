@@ -279,7 +279,7 @@ impl ApplicationCoordinator {
                         .await
                     {
                         if !outcome_is_error(&outcome) {
-                            usage.record_use(&usage_action_id);
+                            record_use_if_public(&runtime, &usage, &usage_action_id).await;
                         }
                         sink.send(HostToUi::InvocationCompleted {
                             invocation_id,
@@ -479,7 +479,7 @@ async fn complete_invocation(
     // 首开与导航走同一个 Host 事件：外壳用同一段 restore_surface 处理。
     if let InvocationResult::SurfaceOpened(open) = result {
         if let Some(action_id) = action_id {
-            usage.record_use(&action_id);
+            record_use_if_public(&runtime, &usage, &action_id).await;
         }
         sink.send(HostToUi::SurfaceOpened {
             from_session_id: None,
@@ -521,7 +521,7 @@ async fn complete_invocation(
     };
     if let Some(action_id) = action_id {
         if !outcome_is_error(&outcome) {
-            usage.record_use(&action_id);
+            record_use_if_public(&runtime, &usage, &action_id).await;
         }
     }
     sink.send(HostToUi::InvocationCompleted {
@@ -534,4 +534,18 @@ async fn complete_invocation(
 /// 判断调用结果是否错误；错误结果不计入使用频率。
 fn outcome_is_error(outcome: &ActionOutcome) -> bool {
     matches!(outcome, ActionOutcome::Error(_))
+}
+
+/// 仅在动作可见性为 `Public` 时记录使用；`Internal` 动作不进入最近使用。
+async fn record_use_if_public(
+    runtime: &Arc<dyn RuntimePort>,
+    usage: &Arc<dyn flick_domain::UsageStore>,
+    action_id: &ActionId,
+) {
+    if matches!(
+        runtime.action_visibility(action_id).await,
+        Some(flick_domain::ActionVisibility::Public)
+    ) {
+        usage.record_use(action_id);
+    }
 }

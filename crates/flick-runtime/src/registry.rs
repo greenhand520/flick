@@ -294,6 +294,14 @@ impl ActionRegistry {
         self.entries.get(id).map(|e| (&e.descriptor, &e.handler))
     }
 
+    /// 返回某动作的可见性；未注册返回 `None`。
+    pub fn action_visibility(
+        &self,
+        action_id: &ActionId,
+    ) -> Option<flick_domain::ActionVisibility> {
+        self.entries.get(action_id).map(|e| e.descriptor.visibility)
+    }
+
     /// 本次查询应参与的 Provider（按 id 升序，保证确定性）。
     ///
     /// 连同归属插件 id 返回，调用方据此取每个插件的设置快照。
