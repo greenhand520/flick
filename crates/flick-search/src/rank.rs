@@ -31,7 +31,7 @@ pub struct RankedAction<'a> {
     pub matched_range: Option<(usize, usize)>,
     /// 命中的入口（关键词或匹配指令）。
     pub entry: crate::score::MatchedEntry,
-    /// 入口种类排序秩；越小越优先（Keyword=0 < PluginKeyword=1 < InputType=2）。
+    /// 入口种类排序秩；越小越优先（Keyword=0 < InputType=1 < PluginKeyword=2）。
     pub entry_kind_rank: u8,
     /// 动作标题长度，用于稳定排序。
     pub title_len: usize,
