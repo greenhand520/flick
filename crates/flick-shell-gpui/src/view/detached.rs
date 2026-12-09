@@ -359,7 +359,6 @@ impl DetachedSurfaceView {
                         from_surface_id: from_surface_id.as_deref(),
                         theme_snapshot: &theme,
                         style: &style,
-                        catalog: None,
                         host,
                         data: plugin_data.clone(),
                     };

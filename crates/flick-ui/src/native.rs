@@ -20,7 +20,6 @@ pub fn col(color: impl Into<(u8, u8, u8, u8)>) -> Rgba {
 }
 
 use crate::style::SurfaceStyle;
-use flick_domain::catalog::PluginCatalog;
 use flick_domain::plugin_data::PluginDataStore;
 use flick_domain::{NativeSurfaceMeta, SurfaceDescriptor};
 
@@ -36,8 +35,6 @@ pub struct NativeSurfaceInit<'a> {
     pub theme_snapshot: &'a flick_domain::theme::ThemeSnapshot,
     /// 宿主主题（只读快照）。
     pub style: &'a SurfaceStyle,
-    /// 只读的插件贡献目录（同一插件内的贡献可由 `params` 携带，此字段为可选补充）。
-    pub catalog: Option<&'a dyn PluginCatalog>,
     /// 回到宿主的出口。
     pub host: NativeSurfaceHost,
     /// 插件私有数据存储（daemon 注入；独立 demo 为 None）。

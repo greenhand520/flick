@@ -73,10 +73,11 @@ description: 为 Flick 开发内置或外部（plugins.toml）插件时使用。
 - `Plugin`：`manifest()`, `actions()`，可选 `lifecycle()`, `capabilities()`, `search_providers()`。**没有 Surface 方法**：Surface 由宿主侧 `NativeSurfaceRegistry` 按 `(plugin_id, surface_id)` 注册原生工厂。
 - `ActionHandler`：`invoke(request, ctx)`；可选 `execution_event(parent_action_id, item_id, event, input, ctx)`（执行项点击）。
 - `SearchProvider`：`descriptor() -> &SearchProviderDescriptor`，`search(&InputContext, &ConfigSnapshot) -> Vec<SearchResult>`；**每行必须带 `target: InvocationTarget`**。设置不要缓存在 Provider 里，用入参快照（`search_providers()` 在注册期跑，那时拿不到设置）。
-- `NativeSurfaceFactory`：`create(init, cx) -> NativeSurface`（`crates/flick-ui/src/native.rs`）；`NativeSurfaceInit` 带 `params` / `theme_snapshot` / `style` / `catalog` / `host` / `data` / `from_*`；`NativeSurfaceHost` 提供 `close` / `navigate` / `back` / `resize` / `notice`。声明式 Surface（`SurfaceNode`/`SurfaceHandler`/`SurfaceReply`）**已整体删除**。
+- `NativeSurfaceFactory`：`create(init, cx) -> NativeSurface`（`crates/flick-ui/src/native.rs`）；`NativeSurfaceInit` 带 `params` / `theme_snapshot` / `style` / `host` / `data` / `from_*`；`NativeSurfaceHost` 提供 `close` / `navigate` / `back` / `resize` / `notice`。声明式 Surface（`SurfaceNode`/`SurfaceHandler`/`SurfaceReply`）**已整体删除**。
 - `ctx.cancellation`：领域层 `Cancellation` trait（无 tokio），方法 `cancel()` / `is_cancelled()` / `cancelled().await`；长任务轮询它并返回 `ActionError::Cancelled`。
 - `ctx.theme()`：每次调用期由宿主刷新，返回 `ThemeMode::{Dark, Light}`；**不要缓存**。
 - `ctx.data_get/set/delete/list/clear`：按 `plugin_id` 隔离的私有键值存储；未注入时返回 `PluginDataError::Unavailable`（当「不持久化」处理，不要当致命错误）。
+- `ctx.platform()`：宿主注入的平台能力（`PluginPlatform`），提供 `host_info()`（启动期宿主信息快照，返回同一 `Arc`）、`notify(body)` 与 `open_url(url)`；可能为 `None`（如单元测试），需降级。`HostInfo` 由 `flick_plugin::HostInfo` 转出；外部插件不要自己 `#![cfg(target_os)]` 拼命令；内置插件可直接用 `flick_platform::open_url`。
 - `CapabilityHandler`：`invoke(CapabilityRequest, ctx) -> Result<CapabilityResponse, CapabilityError>`。
 - `PluginLifecycle`：`activate(ctx)`（一次性初始化放这里，此时 `ctx.settings()` 与 `ctx.data_store()` 已就绪）、`deactivate()`（宿主退出时调用）、`on_settings_changed(snapshot)`（设置变更提示，默认空实现）、`idle_timeout()`。
 
@@ -109,7 +110,7 @@ description: 为 Flick 开发内置或外部（plugins.toml）插件时使用。
 - **插件不能枚举宿主已装插件**（C3 硬约束）。
 - 需要别的插件只在 `manifest.plugin_dependencies: Vec<PluginDependency{plugin_id, requirement: Required|Optional}>` 声明。
 - 宿主统一解析：`Required` 缺失 → 本插件不可用、Action 移除、启动不中断；`Optional` 缺失 → 仍可用；传递失效会连带禁用。
-- 自依赖 → `InvalidManifest`；环允许。`ctx.catalog()` 只提供**本插件自身**的贡献快照。
+- 自依赖 → `InvalidManifest`；环允许。插件上下文不提供任何 catalog API（无法枚举/读取其它插件）。
 
 ## 自查清单（提交前逐条过）
 
@@ -124,6 +125,7 @@ description: 为 Flick 开发内置或外部（plugins.toml）插件时使用。
 - [ ] 插件不自己维护 Surface 返回栈；`data_*` 的 `Unavailable` 已降级处理。
 - [ ] `OpenSurface` 只带 `surface_id` + `params`；目标 Surface 有 `render`；导航带 `plugin_id`。
 - [ ] 长任务检查 `ctx.cancellation` 并在取消时返回 `ActionError::Cancelled`。
+- [ ] 用 `ctx.platform()` 调用平台能力；未注入时降级，没有自己拼 OS 命令。
 - [ ] 没有实现占位的 `Plugin::ui()`。
 - [ ] `native = true` 时已导出 `native_factories()`。
 - [ ] 新增 struct/field/fn 有中文注释；日志/异常用英文。

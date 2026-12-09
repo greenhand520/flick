@@ -52,7 +52,7 @@
 - **作者必填**（`manifest.author` 不能为空）。
 - **同一插件内** `settings[].key` 与 `surfaces[].id` 各自不得重复；`plugin_dependencies` 不得重复、不得依赖自身。
 - **Surface id 只在所属插件内唯一**（跨插件可重名）。打开或导航 Surface 时必须同时给出 `plugin_id` 与 `surface_id`，宿主按 `(plugin_id, surface_id)` 精确解析；`SurfaceReply::Navigate` 的 `plugin_id` 是必填字段。
-- **C3 隔离**：插件**不能**获取宿主已安装的插件列表。需要别的插件时只能在 `manifest.plugin_dependencies` 里声明，由宿主检查；`PluginContext::catalog()` 只提供**本插件自己**的贡献快照。
+- **C3 隔离**：插件**不能**获取宿主已安装的插件列表，插件上下文不提供任何 catalog API。需要别的插件时只能在 `manifest.plugin_dependencies` 里声明，由宿主检查。
 - **慢初始化不要放在 `search_providers()` / `manifest()` / 构造函数**：注册期持写锁，会拖慢启动。一次性初始化放 `PluginLifecycle::activate`。
 - **日志/异常信息用英文**，用户可见文案可用中文。
 - 所有新增的 struct / field / fn 建议补中文注释（与仓库风格一致）。
@@ -624,29 +624,28 @@ pub struct SearchResult { /* …既有字段… */ pub group_kind: ResultGroupKi
 ```rust
 pub struct PluginContext {
     pub cancellation: Arc<dyn Cancellation>,   // 协作式取消，见 6.6.3
-    pub host_info: Arc<HostInfo>,
     pub settings: ConfigSnapshot,
     pub plugin_id: String,
     pub secrets: Option<Arc<dyn SettingSecretReader>>,
     pub paths: Arc<dyn PluginPaths>,
-    pub catalog: Option<Arc<dyn PluginCatalog>>,
     // 私有字段，由宿主注入，只能通过下面的方法读取
     // theme: ThemeMode                 当前主题（宿主每次调用前刷新）
     // data:  Option<Arc<dyn PluginDataStore>>  插件私有键值存储
+    // platform: Option<Arc<dyn PluginPlatform>> 平台能力（含宿主信息），见 6.6.4
 }
 
 impl PluginContext {
-    pub fn new(cancellation, host_info: Arc<HostInfo>, settings: ConfigSnapshot,
+    pub fn new(cancellation, settings: ConfigSnapshot,
                plugin_id: impl Into<String>, paths: Arc<dyn PluginPaths>) -> Self;
-    pub fn with_catalog(self, catalog: Option<Arc<dyn PluginCatalog>>) -> Self;
     pub fn with_secrets(self, secrets: Option<Arc<dyn SettingSecretReader>>) -> Self;
     pub fn with_theme(self, theme: ThemeMode) -> Self;
     pub fn with_data(self, data: Arc<dyn PluginDataStore>) -> Self;
-    pub fn catalog(&self) -> Option<&dyn PluginCatalog>;
+    pub fn with_platform(self, platform: Option<Arc<dyn PluginPlatform>>) -> Self;
     pub fn settings(&self) -> &ConfigSnapshot;
     pub fn plugin_id(&self) -> &str;
     pub fn secret(&self, key: &str) -> Option<String>;
     pub fn theme(&self) -> ThemeMode;            // 当前主题，见 6.6.1
+    pub fn platform(&self) -> Option<&dyn PluginPlatform>;  // 平台能力，见 6.6.4
     pub fn data_dir(&self) -> Option<PathBuf>;   // 持久数据目录
     pub fn cache_dir(&self) -> Option<PathBuf>;  // 缓存目录
     pub fn tmp_dir(&self) -> Option<PathBuf>;    // 临时目录
@@ -756,6 +755,41 @@ tokio::select! {
 - **不要自己在插件里创建取消令牌**，也不要把 `Cancellation` 存到插件状态里跨调用复用；它只在本次调用期有效。
 - 遇到 `is_cancelled` 为真应尽快返回 `ActionError::Cancelled`，不要继续做 I/O。
 - headless/测试场景可用 `flick_domain::uncancelable()` 构造一个永不取消的句柄。
+
+#### 6.6.4 `ctx.platform()`：宿主平台能力
+
+宿主通过 `PluginContext` 注入一份平台能力门面，插件用 `ctx.platform()` 取得：
+
+```rust
+pub trait PluginPlatform: Send + Sync {
+    fn host_info(&self) -> Arc<HostInfo>;
+    fn notify(&self, body: &str) -> bool;
+    fn open_url(&self, url: &str) -> Result<(), String>;
+}
+```
+
+```rust
+async fn invoke(&self, _request: ActionRequest, ctx: PluginContext)
+    -> Result<ActionOutcome, ActionError>
+{
+    if let Some(platform) = ctx.platform() {
+        let info = platform.host_info();
+        platform.notify(&format!("任务完成：{}", info.os));
+        platform
+            .open_url("https://example.com")
+            .map_err(|reason| ActionError::InvalidInput { message: reason })?;
+    }
+    Ok(ActionOutcome::Text("ok".into()))
+}
+```
+
+要点：
+
+- `ctx.platform()` 为 `None` 时说明宿主未注入能力（例如单元测试），插件应自行降级，不要 panic。
+- 宿主信息通过 `ctx.platform()?.host_info()` 按需读取；返回启动期快照（同一 `Arc`），**不重新采集** OS/IP 信息。`PluginContext` 已无 `host_info` 字段。
+- `HostInfo` 由 `flick_plugin::HostInfo` 转出，插件无需直接依赖 `flick-domain`。
+- `open_url` 只接受 `http://` / `https://` / `mailto:`，实现位于 `crates/flick-platform/src/url.rs`。
+- 插件不应 `#![cfg(target_os)]` 自己拼 OS 命令；跨平台适配由宿主实现统一承担。
 
 ### 6.7 `PluginManifest`（元数据，`flick-domain/src/plugin.rs`）
 
@@ -882,7 +916,7 @@ pub struct DependencyStatus {
 - `Optional` 缺失 → 插件仍可用。
 - 传递失效：A Required→B、B Required→C（C 缺失）→ B 与 A 都不可用。
 - 自依赖 → `InvalidManifest`；环（A→B→A）允许。
-- **无法枚举其它插件**（C3）；`ctx.catalog()` 只含本插件自身贡献。
+- **无法枚举/读取其它插件**（C3）：插件上下文不携带 catalog。
 
 宿主侧 API（插件作者不需要调用，但排查问题时有用）：
 
@@ -1140,7 +1174,6 @@ pub struct NativeSurfaceInit<'a> {
     pub params: &'a BTreeMap<String, String>,
     pub theme: ThemeMode,                 // 创建时的主题
     pub style: &'a SurfaceStyle,          // 宿主配色/间距
-    pub catalog: Option<&'a dyn PluginCatalog>,
     pub host: NativeSurfaceHost,          // 导航/返回/关闭回调
 }
 
@@ -1312,7 +1345,7 @@ pub enum PluginRuntimeError {
 
 - 契约：`ActionHandler`, `ActionSpec`, `CapabilityHandler`, `CapabilitySpec`, `Plugin`, `PluginLifecycle`, `PluginRegistrationError`, `PluginRuntimeError`, `PluginUiFactory`, `SettingsProvider`, `SurfaceError`, `SurfaceHandler`, `SurfaceSession`
 - 依赖解析：`DependencyResolution`, `resolve_dependencies`, `validate_manifest`
-- 领域类型：`ActionDescriptor`, `ActionError`, `ActionId`, `ActionOutcome`, `ActionRequest`, `ActionVisibility`, `Architecture`, `Capability*`, `Category`, `DependencyRequirement`, `ExecutionEventKind`, `ExecutionMode`, `InputType`, `OperatingSystem`, `PluginContext`, `PluginDependency`, `PluginKind`, `PluginManifest`, `PluginPaths`, `SearchProvider`, `SettingDecl`, `SettingKind`, `SurfaceContent`, `SurfaceEventKind`, `SurfaceKind`, `SurfacePlacement`, `SurfaceSessionId`, `UiSurfaceDecl` 等。
+- 领域类型：`ActionDescriptor`, `ActionError`, `ActionId`, `ActionOutcome`, `ActionRequest`, `ActionVisibility`, `Architecture`, `Capability*`, `Category`, `DependencyRequirement`, `ExecutionEventKind`, `ExecutionMode`, `HostInfo`, `InputType`, `OperatingSystem`, `PluginContext`, `PluginDependency`, `PluginKind`, `PluginManifest`, `PluginPaths`, `PluginPlatform`, `SearchProvider`, `SettingDecl`, `SettingKind`, `SurfaceContent`, `SurfaceEventKind`, `SurfaceKind`, `SurfacePlacement`, `SurfaceSessionId`, `UiSurfaceDecl` 等。
 
 **没有 re-export、需要直接从 `flick_domain` 引入的类型**：
 
@@ -1337,7 +1370,7 @@ pub enum PluginRuntimeError {
 | Apps | `crates/flick-builtins/src/apps.rs` | `search_invocable` 搜索动作 + `execution_event` 启动进程 + 附件传参 + 激活期建索引 |
 | Web Search | `crates/flick-builtins/src/web_search.rs` | `SearchProvider` + `NeedsInput` 缺参进入搜索模式 |
 | OCR | `crates/flick-builtins/src/ocr.rs` | `Capability` 声明与实现 + `ClipboardImage` 输入 + `Exclusive` 并发 |
-| Plugin Page | `crates/flick-builtins/src/plugin_page.rs` | `SurfaceHandler::render` + `SurfaceNode` 树 + `ctx.catalog()` 读自身贡献；原生视图在 `crates/flick-builtins-gui/src/plugin_page.rs` |
+| ~~Plugin Page~~ | ~~`crates/flick-builtins/src/plugin_page.rs`~~ | 已删除：插件清单改由宿主主页「我的插件」聚合展示（宿主侧 `ActionRuntime::catalog_snapshot()`，插件不可访问） |
 | Host Info | `plugins/flick-plugin-host_info/` | 外部插件 + `NativeSurfaceFactory` 原生视图 + 主题回调 + 后台补齐 |
 | 外部插件 | `plugins/flick-plugin-clipboard/` | 独立仓库 + `plugins.toml` + 桥接 crate |
 
@@ -1349,7 +1382,7 @@ pub enum PluginRuntimeError {
 - **`PluginContext` 里做阻塞 I/O** → 拖慢查询；预取放 `activate`。
 - **在 `search_providers()` 里做 I/O / 起任务** → 注册期持锁，阻塞启动。
 - **Provider 返回的 `SearchResult` 没有 `target`** → 该行无法点击。
-- **想枚举别的插件** → 违反 C3；只能用 `plugin_dependencies` 声明或 `ctx.catalog()`（仅自身）。
+- **想枚举/读取别的插件** → 违反 C3；插件上下文没有任何 catalog API，只能用 `plugin_dependencies` 声明依赖。
 - **改了 `plugins.toml` 忘了 `cargo xtask plugins sync`** → 桥接/聚合入口没更新。
 - **手改 `plugin-bridges/`** → 下次 sync 会被覆盖。
 - **secret 值当普通设置读** → 不在快照里，需 `ctx.secret(key)`。
@@ -1357,6 +1390,8 @@ pub enum PluginRuntimeError {
 - **`on_event` 与 `on_event_reply` 都实现且互相调用** → 无限递归；只需就地更新就实现 `on_event`，需要跳转才实现 `on_event_reply`。
 - **插件自己维护 Surface 返回栈** → 栈由宿主维护，插件只需返回 `SurfaceReply::Navigate`。
 - **把 `PluginDataError::Unavailable` 当致命错误** → headless/测试环境没有注入存储，应降级为「本次不持久化」。
+- **`ctx.platform()` 为 `None` 时直接 unwrap** → 宿主未注入平台能力（如单元测试）应降级；通过 `ctx.platform()?` 或 `if let Some(...)` 使用。
+- **插件自己 `#![cfg(target_os)]` 拼 OS 命令打开链接** → 跨平台适配由宿主统一承担；外部插件用 `ctx.platform().open_url()`，内置插件用 `flick_platform::open_url`。
 - **`data_*` 的键不带前缀** → `data_list` 无法批量取；用 `前缀/名称` 形式。
 - **原生 Surface 想跨 IPC** → 原生视图只在进程内可用，跨 IPC 只能用数据驱动的 `SurfaceContent`。
 - **`native = true` 但没导出 `native_factories()`** → sync 生成的桥接 crate 编译失败。

@@ -359,7 +359,7 @@ impl Deadline {
 /// 调用期间提供给插件的运行时上下文。
 ///
 /// 携带取消令牌、**调用入口固定的设置快照**，以及可选的 secret
-/// 读取器（实时解密，不放进快照，避免 `Debug` 泄露明文）和插件目录提供者。
+/// 读取器（实时解密，不放进快照，避免 `Debug` 泄露明文）。
 ///
 /// 插件动作一定拥有 `plugin_id` 与 `paths`：所有非 Option 成员
 /// 都必须由 [`Self::new`] 显式传入，单测也需注入 `NoopPaths` 等 Fake；
@@ -367,29 +367,25 @@ impl Deadline {
 /// 宿主信息由插件通过 [`crate::PluginPlatform::host_info`] 按需读取，不再由上下文直接携带。
 pub struct PluginContext {
     /// 协作式取消句柄（具体实现由宿主注入）。
-    pub cancellation: std::sync::Arc<dyn crate::cancellation::Cancellation>,
+    pub cancellation: Arc<dyn crate::cancellation::Cancellation>,
     /// 本次调用固定的设置快照（只含非 secret 值，已合并声明默认值）。
     pub settings: crate::settings::ConfigSnapshot,
     /// 当前动作所属插件 id；所有动作都必须归属某个插件。
     pub plugin_id: String,
     /// secret 值读取器；宿主未提供服务时为 `None`。
-    pub secrets: Option<std::sync::Arc<dyn crate::settings::SettingSecretReader>>,
+    pub secrets: Option<Arc<dyn crate::settings::SettingSecretReader>>,
     /// 插件数据目录提供者；由 `flick-data` 实现、宿主注入。
     pub paths: Arc<dyn PluginPaths>,
-    /// 插件目录快照；宿主注入后，插件页动作可读取**自身**的贡献清单。
-    ///
-    /// 保持可选：普通动作不需要它，测试替身也无需构造。
-    pub catalog: Option<Arc<dyn crate::catalog::PluginCatalog>>,
     /// 宿主当前主题；插件首次绘制与主题切换时读取。
     theme: crate::ui::ThemeMode,
     /// 可选插件数据存储；由运行时注入。
-    data: Option<std::sync::Arc<dyn crate::plugin_data::PluginDataStore>>,
+    data: Option<Arc<dyn crate::plugin_data::PluginDataStore>>,
     /// 能力调用器；宿主注入后插件可调用其它插件提供的能力。
     ///
     /// 只表达「调用哪个能力、传什么输入」，调用方身份由宿主绑定。
-    capability_invoker: Option<std::sync::Arc<dyn crate::capability::CapabilityInvoker>>,
+    capability_invoker: Option<Arc<dyn crate::capability::CapabilityInvoker>>,
     /// 宿主注入的平台能力；未注入时插件应自行降级。
-    platform: Option<std::sync::Arc<dyn crate::plugin_platform::PluginPlatform>>,
+    platform: Option<Arc<dyn crate::plugin_platform::PluginPlatform>>,
 }
 
 impl PluginContext {
@@ -398,7 +394,7 @@ impl PluginContext {
     /// 单测可传 `ConfigSnapshot::empty()`、`Arc::new(NoopPaths)` 等 Fake；
     /// `secrets` 用 [`Self::with_secrets`] 补充。
     pub fn new(
-        cancellation: std::sync::Arc<dyn crate::cancellation::Cancellation>,
+        cancellation: Arc<dyn crate::cancellation::Cancellation>,
         settings: crate::settings::ConfigSnapshot,
         plugin_id: impl Into<String>,
         paths: Arc<dyn PluginPaths>,
@@ -409,21 +405,11 @@ impl PluginContext {
             plugin_id: plugin_id.into(),
             secrets: None,
             paths,
-            catalog: None,
             theme: crate::ui::ThemeMode::Dark,
             data: None,
             capability_invoker: None,
             platform: None,
         }
-    }
-
-    /// 注入插件目录快照（链式）。
-    pub fn with_catalog(
-        mut self,
-        catalog: Option<Arc<dyn crate::catalog::PluginCatalog>>,
-    ) -> Self {
-        self.catalog = catalog;
-        self
     }
 
     /// 设置宿主主题，供运行时构造上下文时链式调用。
@@ -440,7 +426,7 @@ impl PluginContext {
     /// 注入插件数据存储（链式）。
     pub fn with_data(
         mut self,
-        data: std::sync::Arc<dyn crate::plugin_data::PluginDataStore>,
+        data: Arc<dyn crate::plugin_data::PluginDataStore>,
     ) -> Self {
         self.data = Some(data);
         self
@@ -451,7 +437,7 @@ impl PluginContext {
     /// 宿主未注入时插件拿不到入口，应由插件自行降级。
     pub fn with_platform(
         mut self,
-        platform: Option<std::sync::Arc<dyn crate::plugin_platform::PluginPlatform>>,
+        platform: Option<Arc<dyn crate::plugin_platform::PluginPlatform>>,
     ) -> Self {
         self.platform = platform;
         self
@@ -468,7 +454,7 @@ impl PluginContext {
     /// 宿主未注入时插件拿不到入口，应由插件自行降级。
     pub fn with_capability_invoker(
         mut self,
-        invoker: Option<std::sync::Arc<dyn crate::capability::CapabilityInvoker>>,
+        invoker: Option<Arc<dyn crate::capability::CapabilityInvoker>>,
     ) -> Self {
         self.capability_invoker = invoker;
         self
@@ -526,22 +512,17 @@ impl PluginContext {
     /// 取得数据存储；未注入时返回 `Unavailable`。
     fn data_store(
         &self,
-    ) -> Result<&std::sync::Arc<dyn crate::plugin_data::PluginDataStore>, crate::plugin_data::PluginDataError>
+    ) -> Result<&Arc<dyn crate::plugin_data::PluginDataStore>, crate::plugin_data::PluginDataError>
     {
         self.data
             .as_ref()
             .ok_or(crate::plugin_data::PluginDataError::Unavailable)
     }
 
-    /// 读取插件目录快照；宿主未注入时为 `None`。
-    pub fn catalog(&self) -> Option<&dyn crate::catalog::PluginCatalog> {
-        self.catalog.as_deref()
-    }
-
     /// 设置 secret 读取器（链式）。
     pub fn with_secrets(
         mut self,
-        secrets: Option<std::sync::Arc<dyn crate::settings::SettingSecretReader>>,
+        secrets: Option<Arc<dyn crate::settings::SettingSecretReader>>,
     ) -> Self {
         self.secrets = secrets;
         self
@@ -745,7 +726,7 @@ mod tests {
     #[test]
     fn action_request_echo_defaults_to_ui_source() {
         let req = ActionRequest::new_echo("hello");
-        assert_eq!(req.source, crate::execution::ActionSource::Ui);
+        assert_eq!(req.source, ActionSource::Ui);
     }
 
     #[test]

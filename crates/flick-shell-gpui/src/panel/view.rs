@@ -968,7 +968,6 @@ impl Render for PanelView {
                             from_surface_id: from_surface_id.as_deref(),
                             theme_snapshot: &theme_snapshot,
                             style: &surface_style,
-                            catalog: None,
                             host,
                             data: self.app_state.plugin_data.clone(),
                         };

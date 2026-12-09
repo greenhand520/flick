@@ -1,7 +1,7 @@
-//! 注册表快照 → 插件目录（Phase 4）。
+//! 注册表快照 → 插件目录（宿主侧，Phase 4）。
 //!
-//! 插件页动作通过 [`flick_domain::PluginContext::catalog`] 拿到这份快照，
-//! 只读取**单个插件**的贡献，符合硬约束 C3（插件不能枚举宿主已装插件）。
+//! 宿主主页通过 [`crate::ActionRuntime::catalog_snapshot`] 拿到这份快照，
+//! 插件无法访问（硬约束 C3：插件不能枚举宿主已装插件）。
 
 use std::collections::BTreeMap;
 

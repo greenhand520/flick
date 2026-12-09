@@ -1,12 +1,10 @@
-//! 插件贡献快照与目录访问抽象（Phase 4）。
+//! 插件贡献快照与目录访问抽象（宿主侧，Phase 4）。
 //!
-//! 插件页需要展示「这个插件贡献了哪些 Action / Provider / Surface」，但插件
-//! 自身不允许读取宿主已安装的插件清单（硬约束 C3）。因此这里只暴露**单个
-//! 插件的贡献快照**：宿主把注册表整理成 [`PluginCatalog`]，再通过
-//! [`crate::PluginContext::catalog`] 注入给插件页动作。
+//! 宿主主页需要聚合展示「这个插件贡献了哪些 Action / Provider / Surface」，
+//! 宿主把注册表整理成 [`PluginCatalog`] 只读快照供主页使用。
 //!
-//! 注意：该 trait 只提供「按 id 取单个插件」与「列出 id」，不提供跨插件
-//! 的检索能力，避免成为绕过 C3 的后门。
+//! 注意：插件**无法**访问该目录（硬约束 C3：插件不能枚举宿主已装插件）；
+//! [`crate::PluginContext`] 不再携带 catalog。
 
 use serde::{Deserialize, Serialize};
 

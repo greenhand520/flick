@@ -181,7 +181,8 @@ pub struct ActionRuntime {
     secrets: Arc<std::sync::RwLock<Option<Arc<dyn SettingSecretReader>>>>,
     /// 插件目录提供者；构造时注入，插件动作始终可用。
     paths: Arc<dyn PluginPaths>,
-    /// 插件目录快照；注册与依赖解析后刷新，供插件页动作读取单个插件贡献。
+    /// 插件目录快照；注册与依赖解析后刷新，仅供宿主主页快照聚合读取。
+    /// 不注入插件上下文——插件无法枚举宿主已装插件（硬约束 C3）。
     catalog: Arc<std::sync::RwLock<Arc<crate::catalog::CatalogSnapshot>>>,
     /// 原生 Surface 元数据快照；由注册方注入，供目录快照重建使用。
     native_surface_meta:
@@ -216,8 +217,6 @@ struct InvocationCore {
     secrets: Arc<std::sync::RwLock<Option<Arc<dyn SettingSecretReader>>>>,
     /// 插件目录提供者（与运行时共享）。
     paths: Arc<dyn PluginPaths>,
-    /// 插件目录快照（与运行时共享；插件页动作读取）。
-    catalog: Arc<std::sync::RwLock<Arc<crate::catalog::CatalogSnapshot>>>,
     /// 宿主当前主题快照。
     theme: flick_domain::ThemeMode,
     /// 插件数据存储快照。
@@ -246,8 +245,6 @@ struct CapabilityKernel {
     secrets: Arc<std::sync::RwLock<Option<Arc<dyn SettingSecretReader>>>>,
     /// 插件目录提供者。
     paths: Arc<dyn PluginPaths>,
-    /// 插件目录快照。
-    catalog: Arc<std::sync::RwLock<Arc<crate::catalog::CatalogSnapshot>>>,
     /// 宿主当前主题快照。
     theme: flick_domain::ThemeMode,
     /// 插件数据存储快照。
@@ -269,7 +266,7 @@ struct RuntimeCapabilityInvoker {
 }
 
 impl CapabilityKernel {
-    /// 构造插件上下文：注入设置快照、secret、目录、主题、数据存储与调用器。
+    /// 构造插件上下文：注入设置快照、secret、主题、数据存储与调用器。
     ///
     /// `depth` 是当前上下文已用的能力调用层数：动作入口为 0，提供方 handler
     /// 内为调用方深度 + 1。
@@ -290,12 +287,6 @@ impl CapabilityKernel {
             Arc::clone(&self.paths),
         )
         .with_secrets(self.secrets.read().unwrap().clone())
-        .with_catalog({
-            let guard = self.catalog.read().unwrap();
-            let inner: Arc<crate::catalog::CatalogSnapshot> = Arc::clone(&*guard);
-            let snapshot: Arc<dyn flick_domain::PluginCatalog> = inner;
-            Some(snapshot)
-        })
         .with_theme(self.theme)
         .with_capability_invoker(Some(Arc::new(RuntimeCapabilityInvoker {
             kernel: self.clone(),
@@ -429,7 +420,6 @@ impl ActionRuntime {
             settings: Arc::clone(&self.settings),
             secrets: Arc::clone(&self.secrets),
             paths: Arc::clone(&self.paths),
-            catalog: Arc::clone(&self.catalog),
             theme: self.theme(),
             plugin_data: self.plugin_data_store(),
             platform: self.platform(),
@@ -443,7 +433,6 @@ impl ActionRuntime {
             settings: Arc::clone(&self.settings),
             secrets: Arc::clone(&self.secrets),
             paths: Arc::clone(&self.paths),
-            catalog: Arc::clone(&self.catalog),
             theme: self.theme(),
             plugin_data: self.plugin_data_store(),
             platform: self.platform(),
@@ -1255,7 +1244,6 @@ impl InvocationCore {
             settings: Arc::clone(&self.settings),
             secrets: Arc::clone(&self.secrets),
             paths: Arc::clone(&self.paths),
-            catalog: Arc::clone(&self.catalog),
             theme: self.theme,
             plugin_data: self.plugin_data.clone(),
             platform: self.platform.clone(),
