@@ -403,6 +403,7 @@ pub(crate) fn collect_recent_entries(
                 plugin_name,
                 plugin_icon,
                 item_id: has_item.then(|| record.item_id.clone()),
+                handle: has_item.then(|| record.handle.clone()).flatten(),
                 used_at_secs: record.last_used_secs,
             })
         })

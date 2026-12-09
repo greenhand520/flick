@@ -132,21 +132,40 @@ impl HomeWindowState {
                 let request_id = self.next_request_id();
                 vec![HomeEffect::Send(UiToHost::HomeRequest { request_id })]
             }
-            HomeEvent::InvokeAction { action_id } => {
+            HomeEvent::InvokeAction {
+                action_id,
+                item_id,
+                handle,
+                title,
+            } => {
                 let invocation_id = InvocationId::new();
                 self.active_invocation = Some(invocation_id);
                 self.active_action = Some(action_id.clone());
                 self.notice = None;
                 self.pending_input = None;
+                // 最近使用条目：还原它绑定的输入（含 `fields`，例如应用的 `id`），
+                // 否则重执行会退化成「无输入」错误路径（apps 就变成返回空数组）。
+                let item_id = item_id.unwrap_or_default();
+                let input = handle
+                    .and_then(|json| serde_json::from_str::<ActionInput>(&json).ok())
+                    .unwrap_or_else(|| ActionInput::plain_text(String::new()));
+                let display = (!item_id.is_empty()).then(|| flick_domain::EntryDisplay {
+                    title: title.unwrap_or_default(),
+                    subtitle: None,
+                    icon: None,
+                    badge: None,
+                    plugin_id: None,
+                    plugin_name: None,
+                });
                 vec![HomeEffect::Send(UiToHost::Invoke {
                     generation: None,
                     result_id: String::new(),
                     invocation_id,
                     entry: Entry::Invocation(EntryInvocation {
                         action_id,
-                        item_id: String::new(),
-                        input: ActionInput::plain_text(String::new()),
-                        display: None,
+                        item_id,
+                        input,
+                        display,
                     }),
                 })]
             }
@@ -236,6 +255,12 @@ pub(crate) enum HomeEvent {
     InvokeAction {
         /// 目标动作。
         action_id: ActionId,
+        /// 最近使用条目绑定的 item id（普通动作/动作列表为 `None`）。
+        item_id: Option<String>,
+        /// 最近使用条目绑定的不透明输入句柄（`ActionInput` JSON）；重执行时反序列化。
+        handle: Option<String>,
+        /// 展示覆盖（标题等），来自最近使用记录；可缺省。
+        title: Option<String>,
     },
     /// 动作调用完成。
     InvocationCompleted {

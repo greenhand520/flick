@@ -1,7 +1,7 @@
 //! HomeWindowState 事件规则单测。
 use std::time::{Duration, Instant};
 
-use flick_domain::{ActionId, ActionOutcome, HomeSnapshot, HomeTab, UiToHost};
+use flick_domain::{ActionId, ActionInput, ActionOutcome, Entry, HomeSnapshot, HomeTab, UiToHost};
 
 use super::page::HOME_REFRESH_THROTTLE_MS;
 use super::state::{HomeEffect, HomeEvent, HomeWindowState};
@@ -90,12 +90,49 @@ fn settings_changed_throttles_refresh_and_emits_request() {
 }
 
 #[test]
+fn invoke_recent_item_restores_item_id_and_bound_input() {
+    // 回归：最近使用里的 provider 结果重执行时，必须还原 item_id 与它绑定的
+    // 输入（含 fields.id），否则 apps 会退化成「无输入」搜索分支返回空数组。
+    let mut state = HomeWindowState::new(HomeTab::Actions);
+    let action_id = ActionId::from_static("flick.builtin.apps.launch");
+    let mut input = ActionInput::plain_text(String::new());
+    input
+        .fields
+        .insert("id".to_string(), "firefox".to_string());
+    let handle = serde_json::to_string(&input).unwrap();
+    let effects = state.update(
+        HomeEvent::InvokeAction {
+            action_id: action_id.clone(),
+            item_id: Some("firefox".to_string()),
+            handle: Some(handle),
+            title: Some("Firefox".to_string()),
+        },
+        Instant::now(),
+    );
+    match effects.as_slice() {
+        [HomeEffect::Send(UiToHost::Invoke {
+            entry: Entry::Invocation(inv),
+            ..
+        })] => {
+            assert_eq!(inv.action_id, action_id);
+            assert_eq!(inv.item_id, "firefox");
+            assert_eq!(inv.input.field("id"), Some("firefox"));
+            assert!(inv.display.is_some());
+        }
+        other => panic!("expected Invoke with restored entry, got {other:?}"),
+    }
+}
+
+#[test]
 fn invoke_action_tracks_invocation_and_needs_input_keeps_action_id() {
     let mut state = HomeWindowState::new(HomeTab::Actions);
     let action_id = ActionId::from_static("demo.action");
     let effects = state.update(
         HomeEvent::InvokeAction {
             action_id: action_id.clone(),
+            item_id: None,
+            handle: None,
+            title: None,
         },
         Instant::now(),
     );
@@ -139,6 +176,9 @@ fn needs_input_prompt_renders_label_and_submit_action() {
     let _ = state.update(
         HomeEvent::InvokeAction {
             action_id: action_id.clone(),
+            item_id: None,
+            handle: None,
+            title: None,
         },
         Instant::now(),
     );

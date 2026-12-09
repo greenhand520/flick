@@ -179,6 +179,7 @@ mod tests {
             plugin_name: "Demo".into(),
             plugin_icon: None,
             item_id: None,
+            handle: None,
             used_at_secs: 1,
         }
     }

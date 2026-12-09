@@ -43,6 +43,9 @@ impl HomeWindowView {
             let now = flick_domain::now_secs();
             for entry in snapshot.recent.iter().take(8) {
                 let action_id = entry.action_id.clone();
+                let item_id = entry.item_id.clone();
+                let handle = entry.handle.clone();
+                let title = entry.title.clone();
                 recent = recent.child(
                     div()
                         .id(format!("flick-recent-{}", entry.action_id))
@@ -63,6 +66,9 @@ impl HomeWindowView {
                                 this.dispatch_home(
                                     HomeEvent::InvokeAction {
                                         action_id: action_id.clone(),
+                                        item_id: item_id.clone(),
+                                        handle: handle.clone(),
+                                        title: Some(title.clone()),
                                     },
                                     window,
                                     cx,

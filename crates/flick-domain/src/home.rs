@@ -103,6 +103,10 @@ pub struct RecentEntry {
     pub plugin_icon: Option<String>,
     /// 该条目对应的 provider 结果 item id；普通动作（无 item）为 `None`。
     pub item_id: Option<String>,
+    /// Provider 结果绑定的不透明输入句柄（`ActionInput` 的 JSON 序列化）；重执行时
+    /// 反序列化回 `ActionInput` 重建 `Entry`。普通动作（无 item）为 `None`。
+    #[serde(default)]
+    pub handle: Option<String>,
     /// 最近一次使用的 Unix 秒。
     pub used_at_secs: u64,
 }
@@ -175,6 +179,7 @@ mod tests {
             plugin_name: "网页收藏".to_string(),
             plugin_icon: None,
             item_id: Some("engine:google".to_string()),
+            handle: None,
             used_at_secs: 1_000,
         };
         assert_eq!(entry.item_id.as_deref(), Some("engine:google"));

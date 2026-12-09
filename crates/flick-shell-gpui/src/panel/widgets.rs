@@ -406,6 +406,7 @@ mod tests {
             plugin_name: "Demo".into(),
             plugin_icon: None,
             item_id: None,
+            handle: None,
             used_at_secs: 0,
         };
         assert_eq!(recent_tile_title(&entry), "A");
