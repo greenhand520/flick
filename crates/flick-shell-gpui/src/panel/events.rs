@@ -7,6 +7,10 @@ use flick_domain::{HostToUi, SearchInputSnapshot, SurfaceSessionId, UiToHost};
 /// 输入防抖窗口（毫秒）。仅决定何时发协议，不决定显示。
 pub const DEBOUNCE_MILLIS: u64 = 150;
 
+/// 「正在执行…」占位行延迟显示的阈值（毫秒）。调用在此时间内完成（打开
+/// Surface、用完即走、快速返回内容）则不显示占位，避免每次点击都闪一帧。
+pub const RUNNING_ROW_DELAY_MILLIS: u64 = 220;
+
 /// 进入 app 层的事件。
 #[derive(Debug, Clone)]
 pub enum UiEvent {

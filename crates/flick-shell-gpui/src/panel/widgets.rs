@@ -294,7 +294,7 @@ pub(super) fn recent_tile_title(entry: &flick_domain::RecentEntry) -> String {
     entry.title.clone()
 }
 
-/// 是否应显示「正在执行」占位行；有活动调用时隐藏结果列表。
+/// 是否应显示「正在执行」占位行；有活动调用时（调用方再叠加延迟解锁）显示。
 pub(super) fn should_show_running_row(active: Option<flick_domain::InvocationId>) -> bool {
     active.is_some()
 }
@@ -412,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn running_invocation_hides_result_rows() {
+    fn running_row_only_when_invocation_active() {
         assert!(should_show_running_row(Some(
             flick_domain::InvocationId::new()
         )));

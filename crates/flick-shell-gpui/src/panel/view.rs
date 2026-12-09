@@ -3,12 +3,12 @@ use crate::panel::input_capture::{snapshot_from_clipboard_item, snapshot_from_pa
 use crate::panel::search_layout::{SECTION_GAP, build_result_sections, search_max_height};
 use crate::panel::state::{AppState, search_disabled};
 use crate::panel::widgets::{
-    SEARCH_ICON, desired_placeholder, render_attachment_chips, render_svg_image,
-    render_svg_masked, should_show_running_row,
+    SEARCH_ICON, desired_placeholder, render_attachment_chips, render_svg_image, render_svg_masked,
+    should_show_running_row,
 };
 use crate::panel::{
-    Attachments, DEBOUNCE_MILLIS, DetachPayload, ViewportLimit, desired_size_within,
-    recent_section_visible, surface_display,
+    Attachments, DEBOUNCE_MILLIS, DetachPayload, RUNNING_ROW_DELAY_MILLIS, ViewportLimit,
+    desired_size_within, recent_section_visible, surface_display,
 };
 use crate::panel::{Effect, UiEvent};
 use crate::view::{DetachSurface, HidePanel, SelectNext, SelectPrev, ToggleThemeAction};
@@ -17,8 +17,8 @@ use flick_domain::{
     ActionOutcome, HostToUi, InputSource, SearchInputSnapshot, UiInputKind, UiToHost,
 };
 use flick_ui::SurfaceStyle;
-use flick_ui::native::{NativeSurface, NativeSurfaceRegistry};
 use flick_ui::col;
+use flick_ui::native::{NativeSurface, NativeSurfaceRegistry};
 use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::label::Label;
@@ -85,6 +85,13 @@ pub struct PanelView {
     native_search: String,
     /// 上一次记录过的面板高度，用于排查「Surface 打开后高度不对」。
     last_panel_h: f32,
+    /// 「正在执行…」占位是否已「解锁」显示。慢调用超过阈值才置真，避免每次
+    /// 点击快速动作都闪一帧占位行。
+    running_row_armed: bool,
+    /// 上一次 dispatch 时观察到的活动调用 id，用于检测调用起止并调度/取消阈值计时。
+    last_active_invocation: Option<flick_domain::InvocationId>,
+    /// 占位行延迟显示的计时任务（调用结束或下次调用时 drop 取消）。
+    _running_task: Option<Task<()>>,
 }
 
 impl PanelView {
@@ -161,6 +168,9 @@ impl PanelView {
             _subscriptions: vec![input_sub],
             native_search: String::new(),
             last_panel_h: 0.0,
+            running_row_armed: false,
+            last_active_invocation: None,
+            _running_task: None,
             _debounce: None,
             _clipboard_import: None,
             was_visible: false,
@@ -342,10 +352,7 @@ impl PanelView {
 
     pub(crate) fn dispatch(&mut self, event: UiEvent, window: &mut Window, cx: &mut Context<Self>) {
         // 输入控件自己驱动的文本已经是最新的，不需要回写，也避免打断输入法。
-        let from_input = matches!(
-            &event,
-            UiEvent::InputChanged(_) | UiEvent::InputCaptured(_)
-        );
+        let from_input = matches!(&event, UiEvent::InputChanged(_) | UiEvent::InputCaptured(_));
         match &event {
             UiEvent::InputCaptured(snapshot) => self.attachments.replace(snapshot),
             // 用户开始手动键入时，立即清空自动带入/粘贴的附件，source 由 presenter
@@ -354,6 +361,7 @@ impl PanelView {
             _ => {}
         }
         let effects = self.app_state.update(event);
+        self.track_running_row(window, cx);
         // 搜索框占位文字：搜索模式的作用域提示优先，其次跟随已打开的 Surface 声明。
         let desired = match self.app_state.panel.search_mode() {
             Some(mode) => mode.placeholder.clone(),
@@ -380,6 +388,36 @@ impl PanelView {
         // 避免对「已删除窗口」调度帧引发 "window not found"。
         if self.app_state.panel.visible {
             cx.notify();
+        }
+    }
+
+    /// 检测活动调用起止，并为「正在执行…」占位行做延迟解锁：
+    /// - 新调用开始：先置未解锁（不显示），调度阈值计时；调用在阈值内完成则不显示。
+    /// - 计时到点且该调用仍在进行：解锁显示占位并重绘。
+    /// - 调用结束：立即复位并取消计时。
+    fn track_running_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let active = self.app_state.panel.active_invocation;
+        if active == self.last_active_invocation {
+            return;
+        }
+        self.last_active_invocation = active;
+        // 换调用或结束：先撤销解锁、丢弃旧的计时任务。
+        self.running_row_armed = false;
+        self._running_task = None;
+        if let Some(id) = active {
+            let task = cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(RUNNING_ROW_DELAY_MILLIS))
+                    .await;
+                let _ = this.update_in(cx, |this, _window, cx| {
+                    // 到点时若仍是同一调用在进行，才解锁显示占位。
+                    if this.app_state.panel.active_invocation == Some(id) {
+                        this.running_row_armed = true;
+                        cx.notify();
+                    }
+                });
+            });
+            self._running_task = Some(task);
         }
     }
 
@@ -1035,7 +1073,9 @@ impl Render for PanelView {
         } else {
             let has_results = !self.app_state.panel.routes.is_empty()
                 || self.app_state.panel.last_outcome.is_some();
-            if should_show_running_row(self.app_state.panel.active_invocation) {
+            if self.running_row_armed
+                && should_show_running_row(self.app_state.panel.active_invocation)
+            {
                 panel = panel.child(
                     div()
                         .w_full()
@@ -1108,26 +1148,26 @@ impl Render for PanelView {
                             )
                             .child(div().child(Label::new(label))),
                     );
-                } else if let Some(text) = self
-                    .app_state
-                    .panel
-                    .last_outcome
-                    .as_ref()
-                    .and_then(|outcome| match outcome {
-                        ActionOutcome::Data(value) => Some(format!("Result: {value}")),
-                        // 通知由宿主发系统通知，面板里不再占一行。
-                        ActionOutcome::Notice { .. } => None,
-                        ActionOutcome::Error(error) => Some(format!("Error: {error}")),
-                        ActionOutcome::Text(text) => Some(text.clone()),
-                        ActionOutcome::Url(url) => Some(url.clone()),
-                        ActionOutcome::File(file) => Some(file.display_name.clone()),
-                        ActionOutcome::OpenSurface { .. } => {
-                            unreachable!("OpenSurface 已由 opened_surface 分支处理")
-                        }
-                        ActionOutcome::NeedsInput { placeholder, .. } => {
-                            Some(format!("需要输入：{placeholder}"))
-                        }
-                    })
+                } else if let Some(text) =
+                    self.app_state
+                        .panel
+                        .last_outcome
+                        .as_ref()
+                        .and_then(|outcome| match outcome {
+                            ActionOutcome::Data(value) => Some(format!("Result: {value}")),
+                            // 通知由宿主发系统通知，面板里不再占一行。
+                            ActionOutcome::Notice { .. } => None,
+                            ActionOutcome::Error(error) => Some(format!("Error: {error}")),
+                            ActionOutcome::Text(text) => Some(text.clone()),
+                            ActionOutcome::Url(url) => Some(url.clone()),
+                            ActionOutcome::File(file) => Some(file.display_name.clone()),
+                            ActionOutcome::OpenSurface { .. } => {
+                                unreachable!("OpenSurface 已由 opened_surface 分支处理")
+                            }
+                            ActionOutcome::NeedsInput { placeholder, .. } => {
+                                Some(format!("需要输入：{placeholder}"))
+                            }
+                        })
                 {
                     let row = div()
                         .w_full()

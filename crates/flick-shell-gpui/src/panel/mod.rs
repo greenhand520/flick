@@ -36,7 +36,9 @@ mod search_layout;
 #[cfg(test)]
 mod tests;
 
-pub use events::{DEBOUNCE_MILLIS, DetachPayload, Effect, SurfaceFrameInfo, UiEvent};
+pub use events::{
+    DEBOUNCE_MILLIS, DetachPayload, Effect, RUNNING_ROW_DELAY_MILLIS, SurfaceFrameInfo, UiEvent,
+};
 pub use layout::{
     ATTACHMENT_IMAGE_HEIGHT, ATTACHMENT_ROW_HEIGHT, ViewportLimit, desired_size,
     desired_size_with_limit, desired_size_within, recent_section_visible,
