@@ -1,0 +1,1542 @@
+//! 「文件搜索」三栏界面。
+//!
+//! 布局（仿文件管理器 + 搜索）：
+//!
+//! ```text
+//! ┌──────────┬──────────────────────────────┬───────────────┐
+//! │ 文件类型  │ 搜索框（右上：排序 / 预览）    │ 预览 / 详情    │
+//! │ 全部      │ 结果列表（✓ 勾选多选）         │ 图标、名称     │
+//! │ 文件夹    │ 选中行气泡（打开 / 所在文件夹） │ 路径、大小…    │
+//! │ EXCEL …   │                              │               │
+//! │ ＋ 管理   │ 状态行：N 项 · 后端 · 标记     │ 打开 / 按钮    │
+//! └──────────┴──────────────────────────────┴───────────────┘
+//! ```
+//!
+//! 搜索走后端的真实实现（进程内与 Provider 共用 [`shared_state`]），没有
+//! 可用后端时在结果区显式提示，不做扫描降级。类型栏的增删改直接写
+//! [`TypeStore`]，立即对 Provider 生效。
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use flick_builtins::file_search::backend::{self, BackendError, FileQuery};
+use flick_builtins::file_search::model::FileHit;
+use flick_builtins::file_search::types::{
+    ALL_TYPE_ID, FILE_MANAGER_TYPE_ID, FileType, OTHER_TYPE_ID, TypeStore,
+};
+use flick_builtins::file_search::{FILE_SEARCH_PLUGIN_ID, SURFACE_ID, shared_state};
+use flick_ui::col;
+use flick_ui::native::{NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, NativeSurfaceRegistry};
+use gpui_kit::component::Size;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::label::Label;
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::Sizable;
+use gpui_kit::*;
+
+/// 颜色元组（与宿主题快照解耦）。
+type Rgba8 = (u8, u8, u8, u8);
+
+/// 左侧栏宽度。
+const SIDEBAR_WIDTH: f32 = 150.0;
+/// 右侧预览宽度。
+const PREVIEW_WIDTH: f32 = 236.0;
+/// 搜索框高度。
+const SEARCH_HEIGHT: f32 = 34.0;
+/// 结果行图标尺寸。
+const ROW_ICON: f32 = 18.0;
+/// 预览图标尺寸。
+const PREVIEW_ICON: f32 = 72.0;
+/// 后端一次最多返回多少条。
+const RESULT_LIMIT: usize = 200;
+/// 输入防抖（毫秒）。搜索在后台线程里跑，防抖只是少发几次。
+const DEBOUNCE_MS: u64 = 220;
+
+/// 语义配色面板（与「网页收藏」「符号表情」保持一致）。
+#[derive(Clone, Copy)]
+struct Palette {
+    /// 页面背景。
+    bg: Rgba8,
+    /// 卡片 / 结果行背景。
+    card: Rgba8,
+    /// 主文本色。
+    text: Rgba8,
+    /// 次要文本色。
+    muted: Rgba8,
+    /// 边框色。
+    border: Rgba8,
+    /// 强调色。
+    accent: Rgba8,
+}
+
+impl Palette {
+    /// 从宿主主题快照生成语义色板。
+    fn from_snapshot(snapshot: &flick_domain::theme::ThemeSnapshot) -> Self {
+        let palette = snapshot.palette();
+        let color = |value: flick_domain::theme::ThemeColor| (value.r, value.g, value.b, value.a);
+        Self {
+            bg: color(palette.panel_bg),
+            card: color(palette.surface),
+            text: color(palette.text),
+            muted: color(palette.text_muted),
+            border: color(palette.border),
+            accent: color(palette.accent),
+        }
+    }
+}
+
+/// 系统实际安装的 UI 无衬线字体族（Linux 上没有 `.SystemUIFont` 别名）。
+fn ui_font_family() -> &'static str {
+    static FONT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| {
+        std::process::Command::new("fc-match")
+            .args(["-f", "%{family}", "sans-serif"])
+            .output()
+            .ok()
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .and_then(|text| {
+                text.split(',')
+                    .next()
+                    .map(|name| name.trim().to_string())
+                    .filter(|name| !name.is_empty())
+            })
+            .unwrap_or_else(|| "Noto Sans CJK SC".to_string())
+    })
+}
+
+/// 创建文本标签。
+fn txt(s: impl Into<String>, size: f32, color: Rgba8) -> Label {
+    Label::new(s.into())
+        .font_family(ui_font_family())
+        .text_size(px(size))
+        .text_color(col(color))
+}
+
+/// 单行省略文本（长路径 / 文件名不撑破布局）。
+fn ellipsis(s: impl Into<String>, size: f32, color: Rgba8) -> AnyElement {
+    txt(s, size, color)
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .text_ellipsis()
+        .into_any_element()
+}
+
+/// 圆角方块内的白字（占位徽标，避免为每个扩展名准备图标）。
+fn badge(text: impl Into<String>, fill: Rgba8) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(ROW_ICON))
+        .h(px(ROW_ICON))
+        .rounded(px(4.0))
+        .bg(col(fill))
+        .child(txt(text, 8.0, (255, 255, 255, 255)))
+        .into_any_element()
+}
+
+/// 结果类型 → 徽标文字与配色。
+fn kind_badge(hit: &FileHit, palette: &Palette) -> AnyElement {
+    if hit.is_dir {
+        return badge("DIR", palette.accent);
+    }
+    let ext = hit
+        .name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext)
+        .filter(|ext| !ext.is_empty() && ext.len() <= 4)
+        .unwrap_or("?")
+        .to_ascii_uppercase();
+    let fill = match ext.as_str() {
+        "PDF" => (220, 60, 55, 255),
+        "DOC" | "DOCX" | "ODT" | "RTF" => (45, 100, 200, 255),
+        "XLS" | "XLSX" | "CSV" | "ODS" => (40, 140, 80, 255),
+        "PPT" | "PPTX" | "ODP" => (215, 110, 40, 255),
+        "PNG" | "JPG" | "JPEG" | "GIF" | "WEBP" | "SVG" => (140, 70, 190, 255),
+        "ZIP" | "RAR" | "7Z" | "TAR" | "GZ" => (120, 100, 60, 255),
+        "RS" | "C" | "H" | "PY" | "JS" | "TS" | "GO" | "SH" => (60, 60, 70, 255),
+        "MP4" | "MKV" | "AVI" | "MOV" | "WEBM" => (190, 70, 120, 255),
+        "MP3" | "WAV" | "FLAC" | "OGG" | "M4A" => (190, 130, 40, 255),
+        _ => palette.muted,
+    };
+    badge(ext, fill)
+}
+
+/// 字节数的可读形式。
+fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+/// Unix 秒 → 本地日期时间（`date -d @<ts>`，拿不到就显示原值）。
+fn human_time(seconds: i64) -> String {
+    use std::sync::OnceLock;
+    let output = std::process::Command::new("date")
+        .args(["-d", &format!("@{seconds}"), "+%Y-%m-%d %H:%M"])
+        .output();
+    static CACHE: OnceLock<()> = OnceLock::new();
+    let _ = &CACHE;
+    output
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| format!("@{seconds}"))
+}
+
+/// 结果排序方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SortMode {
+    /// 相关度（后端顺序 / 内置打分）。
+    Relevance,
+    /// 文件名。
+    Name,
+    /// 修改时间，新的在前。
+    Modified,
+    /// 大小，大的在前。
+    Size,
+}
+
+impl SortMode {
+    /// 全部取值（菜单顺序）。
+    const ALL: [Self; 4] = [Self::Relevance, Self::Name, Self::Modified, Self::Size];
+
+    /// 展示文字。
+    fn label(self) -> &'static str {
+        match self {
+            Self::Relevance => "相关度",
+            Self::Name => "文件名",
+            Self::Modified => "修改时间",
+            Self::Size => "大小",
+        }
+    }
+}
+
+/// 搜索状态。
+#[derive(Debug, Clone)]
+enum SearchState {
+    /// 还没搜（输入为空）。
+    Idle,
+    /// 搜索中（inflight）。
+    Loading,
+    /// 有结果。
+    Ready,
+    /// 后端报错。
+    Failed(BackendError),
+    /// 没有任何可用后端。
+    NoBackend(BackendError),
+}
+
+impl SearchState {
+}
+
+/// 左侧「管理」面板状态。
+#[derive(Debug, Clone)]
+struct TypeEditor {
+    /// 正在改的类型 id；`None` 表示新增。
+    target: Option<String>,
+    /// 名称输入。
+    name: Entity<InputState>,
+    /// 扩展名输入（逗号分隔）。
+    exts: Entity<InputState>,
+}
+
+/// 一次搜索的后台结果。
+struct SearchReply {
+    /// 输入框内容（用来丢弃过期结果）。
+    query: String,
+    /// 选中的类型 id。
+    type_id: String,
+    /// 结果或错误。
+    result: Result<Vec<FileHit>, BackendError>,
+    /// 命中总数（后端能给时）。
+    total: Option<u64>,
+}
+
+/// 三栏搜索界面。
+pub struct FileSearchView {
+    /// 配色。
+    palette: Palette,
+    /// 搜索输入。
+    search: Option<Entity<InputState>>,
+    /// 左侧选中的类型（[`ALL_TYPE_ID`] 表示全部）。
+    selected_type: String,
+    /// 结果。
+    hits: Vec<FileHit>,
+    /// 勾选（多选）。
+    checked: HashSet<PathBuf>,
+    /// 当前高亮的行（键盘导航与「双击打开」用）。
+    focus: Option<usize>,
+    /// 是否显示预览栏。
+    preview: bool,
+    /// 排序方式。
+    sort: SortMode,
+    /// 搜索状态。
+    state: SearchState,
+    /// 后端名（状态行展示）。
+    backend_label: Option<String>,
+    /// 命中总数。
+    total: Option<u64>,
+    /// 最近一次搜索的输入。
+    last_query: String,
+    /// 最近一次结果的「基准」，用来判断是否需要重新搜索。
+    last_type: String,
+    /// 防抖令牌：每次输入 +1，过期的任务直接退出。
+    generation: u64,
+    /// 提示条（错误 / 操作反馈）。
+    notice: Option<String>,
+    /// 类型管理面板。
+    editor: Option<TypeEditor>,
+    /// 输入框订阅。
+    _search_subscription: Option<Subscription>,
+    /// 编辑器输入框订阅。
+    _editor_subscriptions: Vec<Subscription>,
+}
+
+impl FileSearchView {
+    /// 构造视图。
+    ///
+    /// 输入框不在这里建：`InputState` 需要 `&mut Window`，而工厂拿到的只有
+    /// `&mut App`。改为第一次渲染时懒建（见 [`Self::search_state`]）。
+    fn new(palette: Palette) -> Self {
+        Self {
+            palette,
+            search: None,
+            selected_type: ALL_TYPE_ID.to_string(),
+            hits: Vec::new(),
+            checked: HashSet::new(),
+            focus: None,
+            preview: true,
+            sort: SortMode::Relevance,
+            state: SearchState::Idle,
+            backend_label: None,
+            total: None,
+            last_query: String::new(),
+            last_type: String::new(),
+            generation: 0,
+            notice: None,
+            editor: None,
+            _search_subscription: None,
+            _editor_subscriptions: Vec::new(),
+        }
+    }
+
+    /// 搜索输入框（第一次渲染时创建并订阅）。
+    fn search_state(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        if let Some(search) = self.search.clone() {
+            return search;
+        }
+        let search = cx.new(|cx| {
+            let mut state = InputState::new(window, cx);
+            state.set_placeholder(
+                gpui::SharedString::from("输入文件名或关键字，回车搜索…"),
+                window,
+                cx,
+            );
+            state
+        });
+        self._search_subscription =
+            Some(
+                cx.subscribe_in(&search, window, |this, state, event, window, cx| {
+                    if let InputEvent::Change = event {
+                        this.on_search_changed(state.read(cx).value().to_string(), window, cx);
+                    }
+                }),
+            );
+        // 打开界面时把搜索框焦点交过去，可以直接打字。
+        window.focus(&search.read(cx).focus_handle(cx), cx);
+        self.search = Some(search.clone());
+        search
+    }
+
+    /// 当前类型配置存储。
+    fn store(&self) -> Arc<TypeStore> {
+        shared_state().types.get()
+    }
+
+    /// 当前全部类型。
+    fn types(&self) -> Vec<FileType> {
+        self.store().types()
+    }
+
+    /// 选中的类型（「全部」时为 `None`）。
+    fn selected_file_type(&self) -> Option<FileType> {
+        if self.selected_type == ALL_TYPE_ID {
+            return None;
+        }
+        self.store().get(&self.selected_type)
+    }
+
+    /// 输入变化：防抖后发起搜索。
+    fn on_search_changed(&mut self, text: String, _window: &mut Window, cx: &mut Context<Self>) {
+        self.generation += 1;
+        let generation = self.generation;
+        if text.trim().is_empty() {
+            self.hits.clear();
+            self.checked.clear();
+            self.focus = None;
+            self.state = SearchState::Idle;
+            self.total = None;
+            cx.notify();
+            return;
+        }
+        self.notice = None;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(DEBOUNCE_MS))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.generation == generation {
+                    this.run_search(false, cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// 发起一次搜索（后台线程），结果回灌到视图。
+    fn run_search(&mut self, force: bool, cx: &mut Context<Self>) {
+        let text = match self.search.as_ref() {
+            Some(search) => search.read(cx).value().to_string(),
+            None => String::new(),
+        };
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            self.hits.clear();
+            self.state = SearchState::Idle;
+            cx.notify();
+            return;
+        }
+        if !force && text == self.last_query && self.selected_type == self.last_type {
+            if matches!(self.state, SearchState::Ready | SearchState::Loading) {
+                return;
+            }
+        }
+        self.last_query = text.clone();
+        self.last_type = self.selected_type.clone();
+        self.state = SearchState::Loading;
+        cx.notify();
+
+        let selected = self.selected_file_type();
+        let query = FileQuery {
+            text: text.clone(),
+            exts: backend::query_exts(selected.as_ref()),
+            limit: RESULT_LIMIT,
+        };
+        let type_id = self.selected_type.clone();
+        let state = shared_state();
+        cx.spawn(async move |this, cx| {
+            // 后端是异步的，但这里跑在 GPUI 主线程上：把整段查询交给阻塞线程池，
+            // 由它自建一个 current-thread 运行时驱动（不依赖宿主是否在 tokio 里）。
+            let reply = tokio::task::spawn_blocking(move || {
+                let file_query = query;
+                let reply_text = text.clone();
+                let reply_type = type_id.clone();
+                let ready = move |result, total| SearchReply {
+                    query: reply_text.clone(),
+                    type_id: reply_type.clone(),
+                    result,
+                    total,
+                };
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return ready(Err(BackendError::unavailable("创建异步运行时失败")), None);
+                };
+                runtime.block_on(async move {
+                    let backend = match state.backend.activate().await {
+                        Ok(backend) => backend,
+                        Err(error) => return ready(Err(error), None),
+                    };
+                    let result = backend.search(&file_query).await;
+                    let total = backend.total(&file_query).await;
+                    ready(result, total)
+                })
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| match reply {
+                Ok(reply) => this.apply_reply(reply, cx),
+                Err(error) => {
+                    this.state = SearchState::Failed(BackendError::unavailable(format!(
+                        "搜索任务失败：{error}"
+                    )));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 应用后台结果（丢弃过期结果）。
+    fn apply_reply(&mut self, reply: SearchReply, cx: &mut Context<Self>) {
+        if reply.query != self.last_query || reply.type_id != self.last_type {
+            return;
+        }
+        match reply.result {
+            Ok(hits) => {
+                self.backend_label = Some(
+                    shared_state()
+                        .backend
+                        .current()
+                        .map(|backend| backend.label().to_string())
+                        .unwrap_or_else(|| "本地搜索".into()),
+                );
+                // 类型筛选在前端再做一次：后端只约束扩展名，而「文件夹 / 全部」
+                // 以及用户自定义类型只能在这里判定。
+                let selected = self.selected_file_type();
+                self.hits = hits
+                    .into_iter()
+                    .filter(|hit| hit.belongs_to(selected.as_ref()))
+                    .collect();
+                self.checked.clear();
+                self.focus = if self.hits.is_empty() { None } else { Some(0) };
+                self.total = reply.total;
+                self.state = SearchState::Ready;
+                self.sort_results();
+            }
+            Err(error) => {
+                self.hits.clear();
+                self.checked.clear();
+                self.focus = None;
+                // 后端整体不可用（没有可用实现）与单次失败区分展示。
+                let no_backend = shared_state().backend.current().is_none();
+                self.state = if no_backend {
+                    SearchState::NoBackend(error)
+                } else {
+                    SearchState::Failed(error)
+                };
+            }
+        }
+        cx.notify();
+    }
+
+    /// 按当前排序方式重排。
+    fn sort_results(&mut self) {
+        let type_name = |hit: &FileHit| hit.name.to_lowercase();
+        match self.sort {
+            SortMode::Relevance => {
+                // 后端顺序即相关度顺序；再按内置打分微调同分项。
+                self.hits.sort_by(|a, b| {
+                    b.relevance
+                        .partial_cmp(&a.relevance)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+            }
+            SortMode::Name => self.hits.sort_by_key(type_name),
+            SortMode::Modified => self
+                .hits
+                .sort_by(|a, b| b.modified.unwrap_or(0).cmp(&a.modified.unwrap_or(0))),
+            SortMode::Size => self
+                .hits
+                .sort_by(|a, b| b.size.unwrap_or(0).cmp(&a.size.unwrap_or(0))),
+        }
+    }
+
+    /// 切换类型栏：重新搜索（「全部」也需要刷新勾选）。
+    fn select_type(&mut self, type_id: String, cx: &mut Context<Self>) {
+        if self.selected_type == type_id {
+            return;
+        }
+        self.selected_type = type_id;
+        self.run_search(true, cx);
+    }
+
+    /// 勾选 / 取消勾选一行。
+    fn toggle_check(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(hit) = self.hits.get(index) else {
+            return;
+        };
+        let Some(path) = hit.path.clone() else {
+            self.notice = Some("该结果没有本地路径，无法勾选".into());
+            cx.notify();
+            return;
+        };
+        if !self.checked.remove(&path) {
+            self.checked.insert(path);
+        }
+        self.focus = Some(index);
+        cx.notify();
+    }
+
+    /// 只勾选这一行。
+    fn check_only(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.checked.clear();
+        self.toggle_check(index, cx);
+    }
+
+    /// 用系统默认程序打开一个路径。
+    fn open_path(&mut self, path: &PathBuf, cx: &mut Context<Self>) {
+        let uri = path_uri(path);
+        match flick_platform::open_url(&uri) {
+            Ok(()) => self.notice = None,
+            Err(reason) => self.notice = Some(format!("打开失败：{reason}")),
+        }
+        cx.notify();
+    }
+
+    /// 打开文件所在目录。
+    fn reveal_path(&mut self, path: &PathBuf, cx: &mut Context<Self>) {
+        let target = if path.is_dir() {
+            path.clone()
+        } else {
+            path.parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(|| path.clone())
+        };
+        self.open_path(&target, cx);
+    }
+
+    /// 打开勾选项（或当前行）。
+    fn open_current(&mut self, cx: &mut Context<Self>) {
+        let targets: Vec<PathBuf> = if self.checked.is_empty() {
+            self.focus
+                .and_then(|index| self.hits.get(index))
+                .and_then(|hit| hit.path.clone())
+                .into_iter()
+                .collect()
+        } else {
+            self.checked.iter().cloned().collect()
+        };
+        for path in targets {
+            self.open_path(&path, cx);
+        }
+    }
+
+    /// 重新探测后端。
+    fn recheck_backend(&mut self, cx: &mut Context<Self>) {
+        self.notice = Some("正在重新探测搜索后端…".into());
+        let state = shared_state();
+        cx.spawn(async move |this, cx| {
+            let result = tokio::task::spawn_blocking(move || {
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return Err(BackendError::unavailable("创建异步运行时失败"));
+                };
+                runtime.block_on(state.backend.reset())
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(Ok(backend)) => {
+                        this.notice = Some(format!("后端已就绪：{}", backend.label()));
+                        this.run_search(true, cx);
+                    }
+                    Ok(Err(error)) => this.notice = Some(format!("仍不可用：{error}")),
+                    Err(error) => this.notice = Some(format!("探测任务失败：{error}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 打开类型编辑面板。
+    fn edit_type(
+        &mut self,
+        target: Option<FileType>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (name_text, exts_text) = match &target {
+            Some(ty) => (ty.name.clone(), ty.exts.join(", ")),
+            None => (String::new(), String::new()),
+        };
+        let (name, exts) = (cx.new(|cx| {
+            let mut state = InputState::new(window, cx);
+            state.set_value(name_text, window, cx);
+            state
+        }), cx.new(|cx| {
+            let mut state = InputState::new(window, cx);
+            state.set_value(exts_text, window, cx);
+            state
+        }));
+        self.editor = Some(TypeEditor {
+            target: target.map(|ty| ty.id),
+            name,
+            exts,
+        });
+        self._editor_subscriptions.clear();
+        cx.notify();
+    }
+
+    /// 提交类型编辑。
+    fn commit_type(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
+        let _ = window;
+        let name = editor.name.read(cx).value().to_string();
+        let exts = editor.exts.read(cx).value().to_string();
+        let store = self.store();
+        let result = match editor.target.as_deref() {
+            Some(id) => store.edit(id, &name, &exts),
+            None => store.add(&name, &exts).map(|_| ()),
+        };
+        match result {
+            Ok(()) => {
+                self.editor = None;
+                self._editor_subscriptions.clear();
+                self.notice = Some("文件类型已保存".into());
+                // 类型扩展名会影响结果归类，重搜一次保持勾选与列表一致。
+                self.run_search(true, cx);
+            }
+            Err(reason) => self.notice = Some(reason),
+        }
+        cx.notify();
+    }
+
+    /// 删除类型。
+    fn remove_type(&mut self, id: String, cx: &mut Context<Self>) {
+        let store = self.store();
+        match store.remove(&id) {
+            Ok(()) => {
+                if self.selected_type == id {
+                    self.selected_type = ALL_TYPE_ID.to_string();
+                }
+                self.notice = Some("已删除文件类型".into());
+                self.run_search(true, cx);
+            }
+            Err(reason) => self.notice = Some(reason),
+        }
+        cx.notify();
+    }
+
+    /// 某类型当前命中的数量（用当前结果统计；未搜索时为空）。
+    fn count_for(&self, type_id: &str) -> usize {
+        match type_id {
+            ALL_TYPE_ID => self.hits.len(),
+            _ => {
+                let types = self.types();
+                self.hits
+                    .iter()
+                    .filter(|hit| hit.type_id(&types) == type_id)
+                    .count()
+            }
+        }
+    }
+
+    /// 左侧栏的一个条目。
+    fn type_row(&self, id: &str, label: &str, count: Option<usize>, cx: &mut Context<Self>) -> AnyElement {
+        let active = self.selected_type == id;
+        let palette = self.palette;
+        let target = id.to_string();
+        let mut row = div()
+            .id(format!("file-search-type-{id}"))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .px(px(8.0))
+            .py(px(5.0))
+            .rounded(px(7.0))
+            .cursor_pointer()
+            .hover(|style| style.bg(col(palette.bg)))
+            .child(ellipsis(
+                label.to_string(),
+                12.0,
+                if active { palette.accent } else { palette.text },
+            ))
+            .child(div().flex_1())
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _window, cx| {
+                this.select_type(target.clone(), cx);
+            }));
+        if let Some(count) = count {
+            row = row.child(txt(count.to_string(), 10.0, palette.muted));
+        }
+        if active {
+            row = row
+                .bg(col(palette.card))
+                .border_1()
+                .border_color(col(palette.accent));
+        }
+        row.into_any_element()
+    }
+
+    /// 左侧「文件类型」栏。
+    fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.palette;
+        let types = self.types();
+        let mut list = div()
+            .id("file-search-types")
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .flex_1()
+            .overflow_y_scroll()
+            .scrollbar_width(px(6.0));
+        list = list.child(self.type_row(ALL_TYPE_ID, "全部", Some(self.count_for(ALL_TYPE_ID)), cx));
+        for ty in &types {
+            let count = self.count_for(&ty.id);
+            list = list.child(self.type_row(&ty.id, &ty.name, Some(count), cx));
+        }
+        let manage = div()
+            .id("file-search-manage-types")
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .px(px(8.0))
+            .py(px(5.0))
+            .rounded(px(7.0))
+            .cursor_pointer()
+            .hover(|style| style.bg(col(palette.card)))
+            .child(txt("＋ 管理文件类型", 11.0, palette.muted))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                this.edit_type(None, window, cx);
+            }));
+        div()
+            .w(px(SIDEBAR_WIDTH))
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .p(px(8.0))
+            .border_r_1()
+            .border_color(col(palette.border))
+            .child(txt("文件类型", 10.0, palette.muted))
+            .child(list)
+            .child(div().h(px(1.0)).bg(col(palette.border)))
+            .child(manage)
+            .into_any_element()
+    }
+
+    /// 顶部行：搜索框 + 排序 + 预览开关。
+    fn render_search_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.palette;
+        let search = self.search_state(window, cx);
+        let input = Input::new(&search)
+            .appearance(false)
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(col(palette.border))
+            .bg(col(palette.bg))
+            .px(px(8.0))
+            .with_size(Size::Small)
+            .h(px(SEARCH_HEIGHT))
+            .flex_1();
+
+        // 排序做成一行小标签：点一次切到下一种。下拉菜单需要 popover 状态，
+        // 对四种取值来说太重，而「点一次轮换」在这个界面里也更好按。
+        let sort_label = format!("排序：{}", self.sort.label());
+        let sort_badge = div()
+            .id("file-search-sort")
+            .flex()
+            .items_center()
+            .px(px(8.0))
+            .py(px(5.0))
+            .rounded(px(7.0))
+            .border_1()
+            .border_color(col(palette.border))
+            .cursor_pointer()
+            .hover(|style| style.bg(col(palette.card)))
+            .child(txt(sort_label, 11.0, palette.text))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event: &gpui::MouseDownEvent, _window, cx| {
+                    let index = SortMode::ALL
+                        .iter()
+                        .position(|mode| *mode == this.sort)
+                        .unwrap_or(0);
+                    this.sort = SortMode::ALL[(index + 1) % SortMode::ALL.len()];
+                    this.sort_results();
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _event: &gpui::MouseDownEvent, _window, cx| {
+                    this.sort = SortMode::Relevance;
+                    this.sort_results();
+                    cx.notify();
+                }),
+            );
+
+        let preview_on = self.preview;
+        let preview_toggle = div()
+            .id("file-search-preview-toggle")
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .child(txt("预览", 11.0, palette.muted))
+            .child(Switch::new("file-search-preview").checked(preview_on).on_click(
+                cx.listener(|this, checked: &bool, _, cx| {
+                    this.preview = *checked;
+                    cx.notify();
+                }),
+            ));
+
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .w_full()
+            .child(input)
+            .child(sort_badge)
+            .child(preview_toggle)
+            .into_any_element()
+    }
+
+    /// 结果行。
+    fn render_row(&self, index: usize, hit: &FileHit, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.palette;
+        let checked = hit
+            .path
+            .as_ref()
+            .is_some_and(|path| self.checked.contains(path));
+        let focused = self.focus == Some(index);
+        let background = if focused || checked {
+            palette.card
+        } else {
+            palette.bg
+        };
+        let checkbox = Switch::new(("file-search-check", index))
+            .checked(checked)
+            .on_click(cx.listener(move |this, _checked: &bool, _, cx| {
+                this.toggle_check(index, cx);
+            }));
+        let mut meta = Vec::new();
+        if let Some(size) = hit.size.filter(|_| !hit.is_dir) {
+            meta.push(human_size(size));
+        }
+        if let Some(modified) = hit.modified {
+            meta.push(human_time(modified));
+        }
+        if meta.is_empty() {
+            meta.push(if hit.is_dir { "文件夹".into() } else { "文件".into() });
+        }
+        let row = div()
+            .id(("file-search-row", index))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(8.0))
+            .py(px(6.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(col(if focused {
+                palette.accent
+            } else {
+                background
+            }))
+            .bg(col(background))
+            .cursor_pointer()
+            .hover(|style| style.bg(col(palette.card)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _window, cx| {
+                if event.click_count >= 2 {
+                    this.open_current(cx);
+                } else {
+                    this.focus = Some(index);
+                    cx.notify();
+                }
+            }))
+            .child(checkbox)
+            .child(kind_badge(hit, &palette))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .overflow_hidden()
+                    .child(ellipsis(hit.name.clone(), 12.0, palette.text))
+                    .child(ellipsis(hit.parent_label(), 10.0, palette.muted)),
+            )
+            .child(txt(meta.join(" · "), 10.0, palette.muted));
+        row.into_any_element()
+    }
+
+    /// 中间栏：状态提示 / 结果列表。
+    fn render_results(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.palette;
+        let typed = self
+            .search
+            .as_ref()
+            .is_some_and(|search| !search.read(cx).value().trim().is_empty());
+        let body: AnyElement = match (&self.state, typed) {
+            (SearchState::Idle, false) => div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_1()
+                .child(txt("输入文件名开始搜索", 12.0, palette.muted))
+                .into_any_element(),
+            (SearchState::Idle, true) => div()
+                .flex_1()
+                .into_any_element(),
+            (SearchState::Loading, _) => div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .p(px(10.0))
+                .child(txt("搜索中…", 12.0, palette.muted))
+                .into_any_element(),
+            (SearchState::Ready, _) if self.hits.is_empty() => div()
+                .flex()
+                .p(px(16.0))
+                .child(txt("没有找到匹配的文件", 12.0, palette.muted))
+                .into_any_element(),
+            (SearchState::Ready, _) => {
+                let mut list = div()
+                    .id("file-search-results")
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_y_scroll()
+                    .scrollbar_width(px(6.0));
+                let hits = self.hits.clone();
+                for (index, hit) in hits.iter().enumerate() {
+                    list = list.child(self.render_row(index, hit, cx));
+                }
+                list.into_any_element()
+            }
+            (SearchState::Failed(error), _) => self.render_error(
+                "搜索失败",
+                error,
+                Some((
+                    "重试",
+                    cx.listener(|this, _: &MouseDownEvent, _, cx| this.run_search(true, cx)),
+                )),
+            ),
+            (SearchState::NoBackend(error), _) => self.render_error(
+                "没有可用的文件搜索后端",
+                error,
+                Some((
+                    "重新探测",
+                    cx.listener(|this, _: &MouseDownEvent, _, cx| this.recheck_backend(cx)),
+                )),
+            ),
+        };
+
+        let status = self.status_line(cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .flex_1()
+            .min_w(px(0.0))
+            .child(self.render_search_bar(window, cx))
+            .child(div().flex_1().min_h(px(0.0)).child(body))
+            .child(status)
+            .into_any_element()
+    }
+
+    /// 错误 / 无后端提示卡。
+    fn render_error(
+        &self,
+        title: &str,
+        error: &BackendError,
+        action: Option<(&'static str, impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static)>,
+    ) -> AnyElement {
+        let palette = self.palette;
+        let card = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .m(px(12.0))
+            .p(px(14.0))
+            .rounded(px(10.0))
+            .bg(col(palette.card))
+            .border_1()
+            .border_color(col(palette.border))
+            .child(txt(title.to_string(), 13.0, palette.text))
+            .child(txt(error.message.clone(), 11.0, palette.muted));
+        if let Some((label, handler)) = action {
+            let button = div()
+                .id("file-search-error-action")
+                .flex()
+                .items_center()
+                .justify_center()
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded(px(7.0))
+                .bg(col(palette.accent))
+                .cursor_pointer()
+                .child(txt(label.to_string(), 11.0, (255, 255, 255, 255)))
+                .on_mouse_down(MouseButton::Left, handler);
+            return card.child(button).into_any_element();
+        }
+        card.into_any_element()
+    }
+
+    /// 状态行：数量、后端、勾选与操作按钮。
+    fn status_line(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.palette;
+        let filtered = self.selected_type != ALL_TYPE_ID;
+        let shown = self.hits.len();
+        let total = self.total.unwrap_or(shown as u64);
+        let mut text = if filtered && total as usize != shown {
+            format!("{shown} / {total} 项")
+        } else {
+            format!("{shown} 项")
+        };
+        if !self.checked.is_empty() {
+            text.push_str(&format!(" · 已勾选 {}", self.checked.len()));
+        }
+        let backend = self
+            .backend_label
+            .clone()
+            .or_else(|| shared_state().backend.current().map(|b| b.label().to_string()))
+            .unwrap_or_else(|| "后端未就绪".into());
+        text.push_str(&format!(" · {backend}"));
+        if let Some(notice) = self.notice.clone() {
+            text.push_str(&format!(" · {notice}"));
+        }
+        let has_checked = !self.checked.is_empty();
+        let open = div()
+            .id("file-search-open-selected")
+            .px(px(8.0))
+            .py(px(4.0))
+            .rounded(px(6.0))
+            .bg(col(if has_checked { palette.accent } else { palette.border }))
+            .cursor_pointer()
+            .child(txt(
+                if has_checked { "打开勾选项" } else { "打开当前项" },
+                10.0,
+                if has_checked {
+                    (255, 255, 255, 255)
+                } else {
+                    palette.text
+                },
+            ))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.open_current(cx);
+            }));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .w_full()
+            .pt(px(4.0))
+            .child(txt(text, 10.0, palette.muted))
+            .child(div().flex_1())
+            .child(open)
+            .into_any_element()
+    }
+
+    /// 右侧栏：预览 / 详情。
+    fn render_preview(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.palette;
+        let Some(hit) = self.focus.and_then(|index| self.hits.get(index)).cloned() else {
+            return div()
+                .w(px(PREVIEW_WIDTH))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .border_l_1()
+                .border_color(col(palette.border))
+                .child(txt("选中文件查看详情", 11.0, palette.muted))
+                .into_any_element();
+        };
+        let types = self.types();
+        let type_name = types
+            .iter()
+            .find(|ty| ty.id == hit.type_id(&types))
+            .map(|ty| ty.name.clone())
+            .unwrap_or_else(|| {
+                if hit.type_id(&types) == OTHER_TYPE_ID {
+                    "其它".into()
+                } else {
+                    "文件夹".into()
+                }
+            });
+        let mut details = div().flex().flex_col().gap(px(3.0)).w_full();
+        details = details.child(txt("路径", 10.0, palette.muted)).child(ellipsis(
+            hit.path
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| hit.parent_label()),
+            11.0,
+            palette.text,
+        ));
+        details = details.child(txt("类型", 10.0, palette.muted)).child(txt(
+            format!("{type_name} · {}", if hit.is_dir { "文件夹" } else { "文件" }),
+            11.0,
+            palette.text,
+        ));
+        if let Some(size) = hit.size.filter(|_| !hit.is_dir) {
+            details = details
+                .child(txt("大小", 10.0, palette.muted))
+                .child(txt(human_size(size), 11.0, palette.text));
+        }
+        if let Some(modified) = hit.modified {
+            details = details
+                .child(txt("修改时间", 10.0, palette.muted))
+                .child(txt(human_time(modified), 11.0, palette.text));
+        }
+        if let Some(encoding) = hit.encoding.clone() {
+            details = details
+                .child(txt("编码", 10.0, palette.muted))
+                .child(txt(encoding, 11.0, palette.text));
+        }
+
+        let path = hit.path.clone();
+        let parent = path.clone();
+        let mut actions = div().flex().gap(px(6.0));
+        if let Some(path) = path.clone() {
+            actions = actions.child(self.action_button("打开", palette, move |this, cx| {
+                this.open_path(&path, cx);
+            }, cx));
+        }
+        if let Some(path) = parent {
+            actions = actions.child(self.action_button("所在文件夹", palette, move |this, cx| {
+                this.reveal_path(&path, cx);
+            }, cx));
+        }
+        actions = actions.child(self.action_button("仅勾选此项", palette, |this, cx| {
+            if let Some(index) = this.focus {
+                this.check_only(index, cx);
+            }
+        }, cx));
+
+        div()
+            .w(px(PREVIEW_WIDTH))
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .p(px(10.0))
+            .border_l_1()
+            .border_color(col(palette.border))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(PREVIEW_ICON + 16.0))
+                    .child(kind_badge(&hit, &palette)),
+            )
+            .child(ellipsis(hit.name.clone(), 13.0, palette.text))
+            .child(details)
+            .child(div().flex_1())
+            .child(actions)
+            .into_any_element()
+    }
+
+    /// 小号文本按钮。
+    fn action_button(
+        &self,
+        label: &'static str,
+        palette: Palette,
+        handler: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .id(format!("file-search-action-{label}"))
+            .flex()
+            .items_center()
+            .px(px(8.0))
+            .py(px(4.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(col(palette.border))
+            .cursor_pointer()
+            .hover(|style| style.bg(col(palette.card)))
+            .child(txt(label.to_string(), 10.0, palette.text))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| handler(this, cx)),
+            )
+            .into_any_element()
+    }
+
+    /// 类型管理面板（浮在结果区上方的一列卡片）。
+    fn render_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let palette = self.palette;
+        let editor = self.editor.clone()?;
+        let is_new = editor.target.is_none();
+        let exts_box = Input::new(&editor.exts)
+            .appearance(false)
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(col(palette.border))
+            .bg(col(palette.bg))
+            .px(px(8.0))
+            .with_size(Size::Small);
+        let types = self.types();
+        let mut rows = div().flex().flex_col().gap(px(4.0));
+        for ty in &types {
+            let id = ty.id.clone();
+            let row = div()
+                .id(format!("file-search-editor-{id}"))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(8.0))
+                .py(px(4.0))
+                .rounded(px(7.0))
+                .cursor_pointer()
+                .hover(|style| style.bg(col(palette.bg)))
+                .child(txt(ty.name.clone(), 11.0, palette.text))
+                .child(div().flex_1())
+                .child(ellipsis(ty.exts.join(", "), 10.0, palette.muted));
+            let edit_target = ty.clone();
+            let edit = div()
+                .id(format!("file-search-editor-edit-{id}"))
+                .px(px(6.0))
+                .cursor_pointer()
+                .child(txt("编辑", 10.0, palette.accent))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        this.edit_type(Some(edit_target.clone()), window, cx);
+                    }),
+                );
+            let delete_id = id.clone();
+            let deletable = ty.id != FILE_MANAGER_TYPE_ID;
+            let mut delete = div()
+                .id(format!("file-search-editor-delete-{id}"))
+                .px(px(6.0))
+                .cursor_pointer()
+                .child(txt(
+                    if deletable { "删除" } else { "保留" },
+                    10.0,
+                    if deletable { palette.muted } else { palette.border },
+                ));
+            if deletable {
+                delete = delete.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.remove_type(delete_id.clone(), cx);
+                    }),
+                );
+            }
+            rows = rows.child(row.child(edit).child(delete));
+        }
+        let _ = window;
+        let status = match (&self.state, self.notice.as_deref()) {
+            (_, Some(notice)) => txt(notice.to_string(), 10.0, palette.accent).into_any_element(),
+            _ => txt(
+                "扩展名逗号分隔，例如 epub, mobi；改动即时生效",
+                10.0,
+                palette.muted,
+            )
+            .into_any_element(),
+        };
+        let card = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .m(px(8.0))
+            .p(px(12.0))
+            .rounded(px(10.0))
+            .bg(col(palette.card))
+            .border_1()
+            .border_color(col(palette.border))
+            .child(txt(
+                if is_new { "新增文件类型" } else { "修改文件类型" },
+                12.0,
+                palette.text,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(txt("名称", 10.0, palette.muted))
+                            .child({
+                                // 编辑内置类型时显示原名（不可改名），否则直接可输入。
+                                let builtin_name = editor
+                                    .target
+                                    .as_ref()
+                                    .and_then(|id| self.store().get(id))
+                                    .filter(|ty| ty.builtin)
+                                    .map(|ty| ty.name.clone());
+                                let mut box_ = div().flex().items_center().gap(px(4.0));
+                                if let Some(name) = builtin_name {
+                                    box_ = box_.child(txt(name, 11.0, palette.text));
+                                }
+                                box_.child(
+                                    div()
+                                        .flex()
+                                        .gap(px(4.0))
+                                        .child(
+                                            Input::new(&editor.name)
+                                                .appearance(false)
+                                                .rounded(px(8.0))
+                                                .border_1()
+                                                .border_color(col(palette.border))
+                                                .bg(col(palette.bg))
+                                                .px(px(8.0))
+                                                .with_size(Size::Small),
+                                        )
+                                        .into_any_element(),
+                                )
+                                .into_any_element()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(txt("扩展名", 10.0, palette.muted))
+                            .child(exts_box),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .id("file-search-editor-save")
+                            .px(px(10.0))
+                            .py(px(4.0))
+                            .rounded(px(7.0))
+                            .bg(col(palette.accent))
+                            .cursor_pointer()
+                            .child(txt("保存", 11.0, (255, 255, 255, 255)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    this.commit_type(window, cx);
+                                }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("file-search-editor-cancel")
+                            .px(px(10.0))
+                            .py(px(4.0))
+                            .rounded(px(7.0))
+                            .border_1()
+                            .border_color(col(palette.border))
+                            .cursor_pointer()
+                            .child(txt("取消", 11.0, palette.muted))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.editor = None;
+                                    this._editor_subscriptions.clear();
+                                    cx.notify();
+                                }),
+                            ),
+                    ),
+            )
+            .child(status)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .max_h(px(260.0))
+                    .child(rows),
+            )
+            .id("file-search-editor-card");
+        Some(card.into_any_element())
+    }
+}
+
+/// 由路径生成 `file://` URI（percent-encode 非 ASCII 部分）。
+fn path_uri(path: &PathBuf) -> String {
+    let text = path.to_string_lossy();
+    let mut out = String::with_capacity(text.len() + 7);
+    out.push_str("file://");
+    for byte in text.as_bytes() {
+        let ch = *byte as char;
+        if ch.is_ascii_alphanumeric() || "/-._~".contains(ch) {
+            out.push(ch);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+impl Render for FileSearchView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.palette;
+        let title = txt("文件搜索", 14.0, palette.text);
+        let mut middle = self.render_results(window, cx);
+        let editor = self.render_editor(window, cx);
+        let mut root = div()
+            .flex()
+            .w_full()
+            .h_full()
+            .bg(col(palette.bg))
+            .child(self.render_sidebar(cx));
+        let mut center = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.0))
+            .gap(px(6.0))
+            .p(px(10.0))
+            .child(title);
+        if let Some(editor) = editor {
+            center = center.child(editor);
+        }
+        center = center.child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h(px(0.0))
+                .child(std::mem::replace(&mut middle, div().into_any_element())),
+        );
+        root = root.child(center);
+        if self.preview {
+            root = root.child(self.render_preview(cx));
+        }
+        root
+    }
+}
+
+/// 界面工厂。
+struct FileSearchFactory;
+
+impl NativeSurfaceFactory for FileSearchFactory {
+    fn create(&self, init: NativeSurfaceInit<'_>, cx: &mut App) -> NativeSurface {
+        let palette = Palette::from_snapshot(init.theme_snapshot);
+        let entity = cx.new(|_cx| FileSearchView::new(palette));
+        let weak = entity.downgrade();
+        let mut surface = NativeSurface::new(entity.into(), None);
+        surface.apply_theme_snapshot = Some(Box::new(move |cx, theme, _style| {
+            let palette = Palette::from_snapshot(theme);
+            let _ = weak.update(cx, |this, cx| {
+                this.palette = palette;
+                cx.notify();
+            });
+        }));
+        surface
+    }
+}
+
+/// 注册「文件搜索」界面。
+pub fn register(registry: &mut NativeSurfaceRegistry) {
+    registry.register(
+        FILE_SEARCH_PLUGIN_ID,
+        SURFACE_ID,
+        flick_domain::NativeSurfaceMeta {
+            title: "文件搜索".into(),
+            kind: flick_domain::SurfaceKind::Panel,
+            placement: flick_domain::SurfacePlacement::BelowSearchBox,
+            needs_search: false,
+            search_placeholder: None,
+            geometry: None,
+            settings_surface: false,
+        },
+        Arc::new(FileSearchFactory),
+    );
+}

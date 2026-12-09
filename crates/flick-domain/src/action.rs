@@ -510,7 +510,11 @@ impl PluginContext {
     }
 
     /// 取得数据存储；未注入时返回 `Unavailable`。
-    fn data_store(
+    ///
+    /// 插件若要把存储句柄留到 `activate` 之后使用（例如交给管理界面共享的
+    /// 数据层），可在这里 `Arc::clone` 一份——[`PluginContext`] 本身不能
+    /// Clone，激活结束后宿主就把它收走了。
+    pub fn data_store(
         &self,
     ) -> Result<&Arc<dyn crate::plugin_data::PluginDataStore>, crate::plugin_data::PluginDataError>
     {

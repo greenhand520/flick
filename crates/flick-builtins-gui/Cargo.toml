@@ -10,3 +10,4 @@ flick-platform = { path = "../flick-platform" }
 flick-ui = { path = "../flick-ui", features = ["gpui"] }
 gpui-kit = "0.11"
 serde_json = { workspace = true }
+tokio = { workspace = true }
