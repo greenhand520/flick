@@ -67,6 +67,7 @@ fn meta(needs_search: bool, placeholder: Option<&str>) -> NativeSurfaceMeta {
         needs_search,
         search_placeholder: placeholder.map(str::to_string),
         geometry: None,
+        settings_surface: false,
     }
 }
 

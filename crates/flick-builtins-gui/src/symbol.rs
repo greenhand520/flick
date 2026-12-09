@@ -1184,6 +1184,7 @@ pub fn register(registry: &mut NativeSurfaceRegistry) {
             needs_search: false,
             search_placeholder: None,
             geometry: None,
+            settings_surface: false,
         },
         Arc::new(EmojiFactory),
     );
@@ -1197,6 +1198,7 @@ pub fn register(registry: &mut NativeSurfaceRegistry) {
             needs_search: false,
             search_placeholder: None,
             geometry: None,
+            settings_surface: false,
         },
         Arc::new(SymbolFactory),
     );

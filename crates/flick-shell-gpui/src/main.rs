@@ -112,6 +112,26 @@ async fn fake_host(
             }
             // demo 不维护 Surface 返回栈。
             UiToHost::SurfaceNavigate { .. } | UiToHost::SurfaceBack { .. } => {}
+            // demo 顶层打开 Surface：直接调 runtime.open_surface 并回送事件。
+            UiToHost::OpenSurface {
+                plugin_id,
+                surface_id,
+                params,
+            } => {
+                match runtime
+                    .open_surface(plugin_id.as_str(), &surface_id, &params)
+                    .await
+                {
+                    Ok(open) => {
+                        let _ = host_tx.send(HostToUi::SurfaceOpened {
+                            from_session_id: None,
+                            surface_id,
+                            open,
+                        });
+                    }
+                    Err(error) => eprintln!("[demo] open surface failed: {error}"),
+                }
+            }
             // demo 不持久化主题。
             UiToHost::SetTheme { .. } => {}
             // demo 不实现桌面通知。

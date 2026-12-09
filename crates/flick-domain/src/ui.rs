@@ -222,6 +222,19 @@ pub enum UiToHost {
         /// 发起返回的当前 Surface 会话。
         from_session_id: SurfaceSessionId,
     },
+    /// 打开一个 Surface（无来源会话），供设置页「打开设置界面」等入口使用。
+    ///
+    /// 与 [`UiToHost::SurfaceNavigate`] 的区别：本消息没有来源 Surface 会话，
+    /// 是顶层打开。宿主按 `(plugin_id, surface_id)` 解析并回送
+    /// [`HostToUi::SurfaceOpened`]（`from_session_id` 为 `None`）。
+    OpenSurface {
+        /// 目标 Surface 所属插件 id。
+        plugin_id: String,
+        /// 目标 Surface id。
+        surface_id: String,
+        /// 目标 Surface 参数。
+        params: std::collections::BTreeMap<String, String>,
+    },
     /// 用户在面板内切换主题（快捷键），要求宿主持久化到
     /// 设置系统 `core.theme.mode`；写入成功后宿主再广播
     /// [`HostToUi::ThemeChanged`] 给所有窗口。

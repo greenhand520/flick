@@ -871,6 +871,35 @@ async fn surface_navigate_opens_target_and_returns_surface_opened() {
 }
 
 #[tokio::test]
+async fn open_surface_opens_top_level_and_returns_surface_opened_without_source() {
+    let runtime = Arc::new(FakeRuntime::new());
+    let (sink, events) = FakeSink::new();
+    let coordinator = ApplicationCoordinator::new(runtime.clone(), Arc::new(sink));
+    coordinator
+        .handle_ui(UiToHost::OpenSurface {
+            plugin_id: "demo.plugin".into(),
+            surface_id: "settings".into(),
+            params: BTreeMap::new(),
+        })
+        .await;
+    let emitted = events.lock().unwrap();
+    assert_eq!(emitted.len(), 1);
+    match &emitted[0] {
+        HostToUi::SurfaceOpened {
+            from_session_id,
+            surface_id,
+            ..
+        } => {
+            assert_eq!(*from_session_id, None, "顶层打开无来源会话");
+            assert_eq!(surface_id, "settings");
+        }
+        other => panic!("expected SurfaceOpened, got {other:?}"),
+    }
+    // 顶层打开走 open_surface（非 open_surface_from），不应记录来源。
+    assert!(runtime.open_surface_origins.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn surface_back_emits_back_requested() {
     let runtime = Arc::new(FakeRuntime::new());
     let (sink, events) = FakeSink::new();

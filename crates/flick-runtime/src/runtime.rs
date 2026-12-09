@@ -671,6 +671,7 @@ impl ActionRuntime {
                         kind: meta.kind,
                         placement: meta.placement,
                         searches: meta.needs_search,
+                        settings_surface: meta.settings_surface,
                     },
                 )
             })
@@ -2264,6 +2265,8 @@ mod plugin_data_store_tests {
 #[cfg(test)]
 mod native_surface_meta_tests {
     use super::*;
+    use flick_domain::PluginCatalog;
+    use flick_plugin::ActionSpec;
 
     #[tokio::test]
     async fn native_surface_metadata_is_stored() {
@@ -2282,6 +2285,7 @@ mod native_surface_meta_tests {
                 needs_search: true,
                 search_placeholder: Some("输入关键词".into()),
                 geometry: None,
+                settings_surface: false,
             },
         )]);
 
@@ -2290,5 +2294,95 @@ mod native_surface_meta_tests {
             .expect("metadata should be stored");
         assert_eq!(meta.title, "Demo Panel");
         assert!(meta.needs_search);
+    }
+
+    #[tokio::test]
+    async fn settings_surface_flag_reaches_catalog_descriptor() {
+        struct NoopHandler;
+
+        #[async_trait::async_trait]
+        impl flick_plugin::ActionHandler for NoopHandler {
+            async fn invoke(
+                &self,
+                _request: flick_domain::ActionRequest,
+                _ctx: flick_domain::PluginContext,
+            ) -> Result<flick_domain::ActionOutcome, flick_domain::ActionError> {
+                Ok(flick_domain::ActionOutcome::Notice {
+                    message: "noop".into(),
+                })
+            }
+        }
+
+        struct DemoPlugin;
+
+        impl Plugin for DemoPlugin {
+            fn manifest(&self) -> flick_domain::PluginManifest {
+                flick_domain::PluginManifest {
+                    id: "demo.plugin".into(),
+                    name: "Demo".into(),
+                    author: "test".into(),
+                    version: "1.0.0".into(),
+                    kind: flick_domain::PluginKind::BuiltInRust,
+                    keywords: vec![],
+                    icon: None,
+                    profile: flick_domain::PluginProfile::default(),
+                    permissions: vec![],
+                    plugin_dependencies: vec![],
+                    settings: vec![],
+                    supported_os: vec![],
+                    supported_architectures: vec![],
+                    capabilities: vec![],
+                    capability_dependencies: vec![],
+                }
+            }
+
+            fn actions(&self) -> Vec<ActionSpec> {
+                vec![ActionSpec {
+                    descriptor: flick_domain::ActionDescriptor::new(
+                        flick_domain::ActionId::from_static("demo.plugin.run"),
+                        "Run",
+                        vec!["run".into()],
+                        flick_domain::ConcurrencyPolicy::Parallel,
+                    ),
+                    handler: Arc::new(NoopHandler),
+                }]
+            }
+        }
+
+        let runtime = ActionRuntime::new(
+            Arc::new(flick_domain::HostInfo::default()),
+            Arc::new(flick_domain::NoopPaths),
+        );
+        runtime
+            .register_plugin(&DemoPlugin)
+            .await
+            .expect("plugin registers");
+
+        runtime.set_native_surface_metadata(vec![(
+            "demo.plugin".into(),
+            "demo.settings".into(),
+            flick_domain::NativeSurfaceMeta {
+                title: "设置".into(),
+                kind: flick_domain::SurfaceKind::Panel,
+                placement: flick_domain::SurfacePlacement::BelowSearchBox,
+                needs_search: false,
+                search_placeholder: None,
+                geometry: None,
+                settings_surface: true,
+            },
+        )]);
+
+        let descriptor = runtime
+            .catalog
+            .read()
+            .unwrap()
+            .contributions("demo.plugin")
+            .expect("plugin indexed")
+            .surfaces
+            .iter()
+            .find(|surface| surface.id == "demo.settings")
+            .expect("settings surface indexed")
+            .clone();
+        assert!(descriptor.settings_surface);
     }
 }

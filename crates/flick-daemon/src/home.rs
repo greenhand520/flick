@@ -318,7 +318,9 @@ impl HomeService {
                 continue;
             };
             let label = namespace_label(&schema.namespace, catalog);
-            entries.push(settings_page_entry(&schema, snapshot, label));
+            // 插件若声明了 settings_surface，设置页据此显示「打开设置界面」入口。
+            let settings_surface = plugin_settings_surface(&schema.namespace, catalog);
+            entries.push(settings_page_entry(&schema, snapshot, label, settings_surface));
         }
         // `registered_namespaces()` 只是字符串序，这里显式保证 `core` 恒在最前。
         entries.sort_by(|a, b| a.namespace.cmp(&b.namespace));
@@ -412,10 +414,13 @@ pub(crate) fn collect_recent_entries(
 
 /// 把设置快照转成主页分组：剔除 `secret` 值；非 Accelerator 项缺值时回填声明默认值；
 /// Accelerator 项只反映「库里显式配置的值」，未配置就不出现（设置页显示空）。
+///
+/// `settings_surface` 是该插件声明的「设置界面」Surface id（`None` 表示没有）。
 pub(crate) fn settings_page_entry(
     schema: &SettingSchema,
     snapshot: SettingSnapshot,
     label: String,
+    settings_surface: Option<String>,
 ) -> SettingsPageEntry {
     let mut values = snapshot.values;
     let mut configured = Vec::new();
@@ -440,6 +445,7 @@ pub(crate) fn settings_page_entry(
         declarations: schema.declarations.clone(),
         values,
         configured,
+        settings_surface,
     }
 }
 
@@ -455,6 +461,27 @@ fn namespace_label(
             .map(|contributions| contributions.name)
             .unwrap_or_else(|| id.clone()),
     }
+}
+
+/// 取插件声明的「设置界面」Surface id。
+///
+/// 只在插件命名空间有意义：从目录快照里找出该插件所有声明了
+/// `settings_surface == true` 的 Surface，取第一个（id 升序保证稳定）。
+/// 没有声明的插件返回 `None`。
+fn plugin_settings_surface(
+    namespace: &SettingNamespace,
+    catalog: &std::sync::Arc<flick_runtime::CatalogSnapshot>,
+) -> Option<String> {
+    let SettingNamespace::Plugin(id) = namespace else {
+        return None;
+    };
+    catalog
+        .contributions(id)?
+        .surfaces
+        .iter()
+        .filter(|surface| surface.settings_surface)
+        .map(|surface| surface.id.clone())
+        .min()
 }
 
 #[cfg(test)]
@@ -563,7 +590,7 @@ mod tests {
             revision: 0,
             values: BTreeMap::new(),
         };
-        let entry = settings_page_entry(&schema, snapshot, "通用".to_string());
+        let entry = settings_page_entry(&schema, snapshot, "通用".to_string(), None);
         // 非 Accelerator：未落库时回退声明默认值
         assert_eq!(
             entry.values.get("search.result_limit"),
@@ -575,5 +602,66 @@ mod tests {
         );
         // Accelerator：未配置时保持为空（页面显示空）
         assert!(!entry.values.contains_key("shortcut.toggle_search"));
+    }
+
+    /// 插件命名空间下，`plugin_settings_surface` 应返回声明了
+    /// `settings_surface == true` 的 Surface id；Core 命名空间恒为 `None`。
+    #[test]
+    fn plugin_settings_surface_picks_declared_settings_surface() {
+        use flick_domain::{PluginManifest, PluginProfile, SurfaceDescriptor};
+        let manifest = PluginManifest {
+            id: "demo.plugin".to_string(),
+            name: "Demo".to_string(),
+            author: "Flick".to_string(),
+            version: "0.0.0".to_string(),
+            kind: flick_domain::PluginKind::BuiltInRust,
+            keywords: Vec::new(),
+            icon: None,
+            profile: PluginProfile::default(),
+            permissions: Vec::new(),
+            plugin_dependencies: Vec::new(),
+            settings: Vec::new(),
+            supported_os: Vec::new(),
+            supported_architectures: Vec::new(),
+            capabilities: vec![],
+            capability_dependencies: vec![],
+        };
+        let settings_surface = SurfaceDescriptor {
+            id: "demo.plugin.settings".into(),
+            plugin_id: "demo.plugin".into(),
+            title: "设置".into(),
+            kind: flick_domain::SurfaceKind::Panel,
+            placement: flick_domain::SurfacePlacement::BelowSearchBox,
+            searches: false,
+            settings_surface: true,
+        };
+        let plain_surface = SurfaceDescriptor {
+            id: "demo.plugin.panel".into(),
+            plugin_id: "demo.plugin".into(),
+            title: "面板".into(),
+            kind: flick_domain::SurfaceKind::Panel,
+            placement: flick_domain::SurfacePlacement::BelowSearchBox,
+            searches: false,
+            settings_surface: false,
+        };
+        let catalog = std::sync::Arc::new(flick_runtime::CatalogSnapshot::build(
+            std::iter::once(&manifest),
+            std::iter::empty(),
+            std::iter::empty(),
+            vec![
+                ("demo.plugin".to_string(), plain_surface),
+                ("demo.plugin".to_string(), settings_surface),
+            ],
+        ));
+
+        let plugin_ns = SettingNamespace::Plugin("demo.plugin".to_string());
+        assert_eq!(
+            plugin_settings_surface(&plugin_ns, &catalog),
+            Some("demo.plugin.settings".to_string())
+        );
+        assert_eq!(
+            plugin_settings_surface(&SettingNamespace::Core, &catalog),
+            None
+        );
     }
 }

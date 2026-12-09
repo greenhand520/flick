@@ -540,7 +540,7 @@ fn settings_page_entry_strips_secret_values() {
         values,
     };
 
-    let entry = home::settings_page_entry(&schema, snapshot, "Demo".to_string());
+    let entry = home::settings_page_entry(&schema, snapshot, "Demo".to_string(), None);
     assert_eq!(entry.label, "Demo");
     assert_eq!(entry.configured, vec!["api.token".to_string()]);
     assert!(!entry.values.contains_key("api.token"));

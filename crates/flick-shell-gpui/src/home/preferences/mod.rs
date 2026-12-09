@@ -73,6 +73,28 @@ impl HomeWindowView {
                     group =
                         group.child(self.render_setting_row(entry, declaration, window, ui, cx));
                 }
+                // 插件声明了专用「设置界面」Surface 时，给一个打开入口。
+                if let Some(surface_id) = entry.settings_surface.clone() {
+                    let plugin_id = entry.namespace.as_str().to_string();
+                    group = group.child(
+                        Button::new(format!("flick-open-settings-surface-{}", plugin_id))
+                            .small()
+                            .outline()
+                            .rounded(px(self.metrics.radius_button))
+                            .border_1()
+                            .border_color(col(ui.input_border))
+                            .bg(col(ui.input_bg))
+                            .text_color(col(ui.text))
+                            .label("打开设置界面")
+                            .on_click(cx.listener(move |this, _, _window, _cx| {
+                                let _ = this.host_tx.send(flick_domain::UiToHost::OpenSurface {
+                                    plugin_id: plugin_id.clone(),
+                                    surface_id: surface_id.clone(),
+                                    params: std::collections::BTreeMap::new(),
+                                });
+                            })),
+                    );
+                }
                 card = card.child(group);
             }
             column = column.child(card);

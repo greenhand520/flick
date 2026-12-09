@@ -201,6 +201,7 @@ impl NativeSurfaceRegistry {
                         kind: entry.meta.kind,
                         placement: entry.meta.placement,
                         searches: entry.meta.needs_search,
+                        settings_surface: entry.meta.settings_surface,
                     },
                 )
             })
@@ -256,6 +257,7 @@ mod tests {
             needs_search,
             search_placeholder: None,
             geometry: None,
+            settings_surface: false,
         }
     }
 
@@ -306,6 +308,7 @@ mod tests {
                 needs_search: true,
                 search_placeholder: Some("输入关键词".into()),
                 geometry: None,
+                settings_surface: false,
             },
             Arc::new(PanicFactory),
         );

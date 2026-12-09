@@ -74,6 +74,9 @@ pub struct SurfaceDescriptor {
     pub placement: SurfacePlacement,
     /// 是否作为可搜索目标（支持进入 Scoped Search）。
     pub searches: bool,
+    /// 是否作为该插件的「设置界面」（供设置页显示「打开设置界面」入口）。
+    #[serde(default)]
+    pub settings_surface: bool,
 }
 
 /// 原生 Surface 的宿主侧元数据。
@@ -95,6 +98,13 @@ pub struct NativeSurfaceMeta {
     /// 打开时请求的窗口尺寸与位置；`None` 时由宿主按默认布局决定。
     #[serde(default)]
     pub geometry: Option<crate::plugin::SurfacePosition>,
+    /// 是否作为该插件的「设置界面」。
+    ///
+    /// 为 `true` 时，宿主设置页会在该插件的设置分组上显示一个「打开设置界面」
+    /// 按钮，点击后直接打开本 Surface——用于声明式设置项（`settings_declarations`）
+    /// 表达不了的复杂设置界面。默认 `false`。
+    #[serde(default)]
+    pub settings_surface: bool,
 }
 
 #[cfg(test)]
@@ -192,6 +202,7 @@ mod tests {
             kind: SurfaceKind::Panel,
             placement: SurfacePlacement::BelowSearchBox,
             searches: true,
+            settings_surface: false,
         };
         let json = serde_json::to_string(&descriptor).expect("序列化");
         let back: SurfaceDescriptor = serde_json::from_str(&json).expect("反序列化");

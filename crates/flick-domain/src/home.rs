@@ -124,6 +124,12 @@ pub struct SettingsPageEntry {
     pub values: BTreeMap<String, SettingValue>,
     /// `secret == true` 且已设置值的键名，用于显示「已设置 / 未设置」。
     pub configured: Vec<String>,
+    /// 该插件声明的「设置界面」Surface id（若声明了 `settings_surface`）。
+    ///
+    /// `None` 表示没有专门的设置 Surface；`Some(id)` 时设置页显示「打开设置界面」
+    /// 按钮，点击发 [`crate::UiToHost::OpenSurface`]。仅插件命名空间可能有值。
+    #[serde(default)]
+    pub settings_surface: Option<String>,
 }
 
 /// 主页一次性快照。

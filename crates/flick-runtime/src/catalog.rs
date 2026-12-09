@@ -175,6 +175,7 @@ mod tests {
                 kind: flick_domain::SurfaceKind::Panel,
                 placement: flick_domain::SurfacePlacement::BelowSearchBox,
                 searches: true,
+                settings_surface: false,
             },
         )];
 

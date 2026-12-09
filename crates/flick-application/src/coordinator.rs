@@ -325,6 +325,26 @@ impl ApplicationCoordinator {
             UiToHost::SurfaceBack { from_session_id } => {
                 self.sink.send(HostToUi::SurfaceBackRequested { from_session_id });
             }
+            // 顶层打开一个 Surface（如设置页「打开设置界面」）：无来源会话。
+            UiToHost::OpenSurface {
+                plugin_id,
+                surface_id,
+                params,
+            } => {
+                match self
+                    .runtime
+                    .open_surface(plugin_id.as_str(), &surface_id, &params)
+                    .await
+                {
+                    Ok(open) => self.sink.send(HostToUi::SurfaceOpened {
+                        from_session_id: None,
+                        surface_id,
+                        open,
+                    }),
+                    // 打开失败由运行时发桌面通知；这里只记日志。
+                    Err(error) => tracing::warn!(%error, plugin_id, %surface_id, "surface open failed"),
+                }
+            }
             // Surface 关闭：通知运行时清理会话，无需回送 UI。
             UiToHost::SurfaceClosed { session_id } => {
                 self.runtime.surface_closed(session_id).await;
