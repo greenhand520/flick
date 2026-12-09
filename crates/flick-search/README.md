@@ -28,8 +28,8 @@ flick-application :: ApplicationCoordinator
 ## 一次搜索的完整流程
 
 1. **构造上下文**：`InputContext::from_snapshot` 从 `SearchInputSnapshot` 生成 `raw_text` 与若干 `InputFacet`（PlainText / Url / PathLike / File / ClipboardImage / MathExpression）。
-2. **输入兼容过滤** `select_input()`（[score.rs:133](src/score.rs#L133)）：动作声明的 `supported_inputs` 必须与上下文 facet 有交集，并选最具体的 facet。
-3. **字段匹配** `match_action_fields()`：依次看标题、关键词、id、插件描述，取「档位最高 → 字段权重最高 → 区间最靠前」的一个。
+2. **输入兼容过滤 / 入口匹配** `match_input_with_plugin()`（[score.rs:181](src/score.rs#L181)）：按 ① 首词命中动作 keywords/标题 → 功能指令入口；② 首词命中插件 keywords/插件名 → 插件展开入口；③ 按 `input_matchers` 声明顺序取首个命中 → 匹配入口。所需 facet 由 `most_specific_facet()`（[score.rs:802](src/score.rs#L802)）从上下文 facet 中取优先级最高者。
+3. **字段匹配** `match_action_fields()`：依次看标题、关键词、插件描述，取「档位最高 → 字段权重最高 → 区间最靠前」的一个。**动作 id 不参与文本匹配**（id 是稳定标识，不应被搜索词命中）。
 4. **算分**：`档位基础分 + 字段质量分 + 分类权重`，插件场景再加 `frecency_boost`（0–180，由注册表注入）。
 5. **排序** `rank_candidates()`（[rank.rs:42](src/rank.rs#L42)）：`score` 降序 → `category_rank` 升序 → `title_len` 升序 → 稳定保持输入顺序。
 6. **截断**：注册表取前 `MAX_ACTION_RESULTS = 100`；单次结果集另有 `MAX_RESULT_ROWS = 200` 的合并上限。
@@ -63,19 +63,31 @@ flick-application :: ApplicationCoordinator
 | 档位 | 基础分 | 含义 |
 | --- | ---: | --- |
 | `Description` | 100 | 只在描述、分类、作者等弱字段命中（兜底） |
-| `Subsequence` | 180 | 任意位置按顺序出现的散列子序列（`apsr` → `AppSearch`） |
+| `Subsequence` | 180 | *（保留档位，当前匹配路径不再产生）* 原「任意位置散列子序列」 |
 | `Inner` | 300 | 非词首的子串命中 |
 | `PrefixPinyin` | 520 | 拼音前缀命中（查询 ≥ 2 字符） |
-| `ShortAcronymExact` | 550 | 两字及以上纯首字母缩写完全命中（`yy` → `音乐`） |
+| `ShortAcronymExact` | 550 | 两字及以上**中文拼音**首字母缩写完全命中（`yy` → `音乐`） |
+| `WordAcronym` | 560 | **结构化词首缩写**完全命中（空格/驼峰/分隔符分词取首字母，`wc` → `WeChat`、`wo` → `WPS Office`、`ws` → `web_search`） |
 | `PrefixLiteral` | 600 | 词首前缀命中 |
 | `ExactPinyin` | 700 | 全拼完全相等 |
 | `ExactLiteral` | 800 | 整字段完全相等 |
 
-匹配顺序（`match_single`，[score.rs:413](src/score.rs#L413)）：完全相等 → 词首前缀 → 拼音 → 非词首子串（词首子串仍记为 `PrefixLiteral`）→ 词首子序列（记为 `Inner`）→ 任意位置子序列（记为 `Subsequence`）。
+匹配顺序（`match_single`，[score.rs:606](src/score.rs#L606)）：
+
+1. 完全相等 → `ExactLiteral`
+2. 词首前缀 → `PrefixLiteral`
+3. **结构化词首缩写** → `WordAcronym`（查询整串等于「各词首字母」，且查询 ≥ 2 字符、文本至少两段词）
+4. 拼音（全拼/首字母/拼音前缀）→ `ExactPinyin` / `ShortAcronymExact` / `PrefixPinyin`
+5. 非词首子串（落在词边界的子串仍记为 `PrefixLiteral`，否则 `Inner`）
+6. 词首子序列（每个查询字符都落在某个词的词首）→ `Inner`
+
+> **任意位置的散列子序列已移除**：像 `wcat` → `WeChat`、`apsr` → `AppSearch` 这类「只要字符按顺序出现」的宽松命中不再产生（避免误召回）。`Subsequence` 档位仅作为枚举保留，匹配路径不会返回它。
 
 两条防噪规则：
 - **单字符 ASCII 查询关闭 `Inner`/子序列匹配**，只允许整词或前缀命中；
-- 子序列匹配只对「≥ 2 个字符且全为字母数字」的查询启用。
+- 子序列（词首）匹配只对「≥ 2 个字符且全为字母数字」的查询启用。
+
+**词首缩写（`WordAcronym`）的切词规则**（`word_acronym`，[score.rs:579](src/score.rs#L579)）：按空白、`_`、`-`、`.` 分词，并在「小写/数字 → 大写」的驼峰边界切词，取每段首字符小写拼接；至少两段才构成缩写。例：`WeChat`→`wc`、`WPS Office`→`wo`、`web_search`→`ws`；单段词（`Firefox`）与非 ASCII（`网页搜索`，靠拼音覆盖）不产生缩写。
 
 ### 3. 字段质量分：`quality_score`
 
@@ -83,8 +95,9 @@ flick-application :: ApplicationCoordinator
 | --- | ---: |
 | `Name`（标题） | 40 |
 | `Keyword`（关键词/标签） | 25 |
-| `Id` | 10 |
 | `Description` | 0 |
+
+> 动作 id 不参与文本匹配，因此 `MatchField::Id` 虽在领域枚举中保留，但评分路径不再产出该字段（其权重 10 仅作历史兼容）。
 
 标题字段额外有**紧凑度奖励**：`20 - max(0, 标题长度 - 查询长度)`，即标题越贴近查询越长分，最多 +20。描述字段永远按 `Description` 档计，不参与更高档位排名。
 
@@ -121,7 +134,7 @@ flick-application :: ApplicationCoordinator
 - 查询必须是纯 ASCII 字母数字且长度 ≤ 64；被匹配文本含非 ASCII 才启用拼音。
 - 判定顺序：全拼全等 → `ExactPinyin`(700)；≥2 字符首字母全等 → `ShortAcronymExact`(550)；全拼或首字母前缀 → `PrefixPinyin`(520)。
 - 拼音命中**不产生高亮区间**（无法映射回原文位置），`matched_range = None`。
-- 转换结果有上限 5000 条的进程内缓存，避免长列表反复计算。
+- 转换结果有上限 5000 条的进程内缓存（现由 [`Searcher`](src/searcher.rs) 持有，见下），避免长列表反复计算。
 
 ### 7. 多词查询
 
@@ -129,7 +142,7 @@ flick-application :: ApplicationCoordinator
 
 ### 8. 高亮区间
 
-字面/子串/子序列命中都会返回字符区间 `(start, end)`（按 `char` 计，非字节），投影成 `SearchHighlight { field, start, end }` 交给 UI 着色。拼音命中没有区间。
+字面 / 子串 / 词首子序列命中都会返回字符区间 `(start, end)`（按 `char` 计，非字节），投影成 `SearchHighlight { field, start, end }` 交给 UI 着色。词首缩写（`WordAcronym`）与拼音命中没有区间（无法唯一映射回原文位置）。
 
 ## 插件索引与动态 Provider
 
@@ -144,6 +157,17 @@ flick-application :: ApplicationCoordinator
 - `register` 重复 id 报错且不覆盖；`unregister` / `unregister_plugin` 支持插件卸载。
 - `for_query` 只返回本次查询应参与的 Provider：`trigger = None` 始终参与；否则要求查询**第一个词**命中触发词（字面大小写不敏感，或拼音/首字母）。
 - Provider 的 `search()` 是异步的，超时/并发由协调器控制；本 crate 不缓存结果。
+
+### `Searcher`（可复用搜索器对象）
+
+[`Searcher`](src/searcher.rs) 把「文本 → 匹配档位 / 拼音」的打分与记忆化拼音缓存收成一个可持有、可注入的句柄，供 `SearchProvider` 实现方与宿主复用同一套规则：
+
+- `Searcher::shared()`：进程内**共享**拼音缓存（默认推荐；拼音是纯记忆化，共享不影响正确性、命中率最高）。
+- `Searcher::with_private_cache()`：持有**独立**拼音缓存，仅在确需隔离时使用（如压力测试、独立内存预算）。
+- 方法：`score_fields(fields, query)`（一组字段取最高档位）、`any_field_matches(...)`、`trigger_matches(trigger, query)`（只比首词，支持拼音/缩写）、`pinyin_of(text)`。
+- 缓存用 `RwLock` 双检降低多 Provider 并发竞争；只读的 `PinyinData` 常量表全局共享一份，不随对象复制。
+
+内置插件 `flick-builtins` 的 apps / web_favorite 都通过 `Searcher` 打分，因此插件搜索与宿主 Action 搜索口径一致。
 
 ## 结果合并：`merge_execution_batch`
 
@@ -172,7 +196,8 @@ flick-application :: ApplicationCoordinator
 | 文件 | 职责 |
 | --- | --- |
 | [src/lib.rs](src/lib.rs) | 模块声明与公共 API 重导出 |
-| [src/score.rs](src/score.rs) | 匹配档位、字段匹配、拼音、质量分、分类权重、输入 facet 选择（约 1000 行，含大量单测） |
+| [src/score.rs](src/score.rs) | 匹配档位、字段匹配、拼音、词首缩写、质量分、分类权重、输入 facet 选择（约 1478 行，含大量单测） |
+| [src/searcher.rs](src/searcher.rs) | `Searcher`：可复用的搜索器对象，封装「文本→档位/拼音」打分与记忆化缓存（共享/私有两种模式），供 `SearchProvider` 与宿主复用 |
 | [src/rank.rs](src/rank.rs) | `RankCandidate` → `rank_candidates`：过滤非公开动作、打总分、确定性排序 |
 | [src/plugin_index.rs](src/plugin_index.rs) | `PluginIndex`：插件 id → manifest 注册表 |
 | [src/provider.rs](src/provider.rs) | `SearchProvider` trait 与 `ProviderRegistry`（触发词过滤） |
@@ -187,7 +212,7 @@ cargo test -p flick-search score        # 只跑评分相关
 cargo doc -p flick-search --open
 ```
 
-测试覆盖：档位优先级（精确 > 前缀 > 子串 > 子序列）、字段权重、紧凑度、分类权重、拼音全拼/首字母/前缀、多词、单字符防噪、输入 facet 过滤、文件扩展名、插件索引同分排序、执行项合并与 200 条截断。
+测试覆盖：档位优先级（精确 > 前缀 > 词首缩写 > 拼音 > 子串 > 词首子序列）、字段权重、紧凑度、分类权重、拼音全拼/首字母/前缀、词首缩写（`wc`/`wo`/`ws` 命中，`wcat` 不命中）、多词、单字符防噪、输入 facet 过滤、文件扩展名、插件索引同分排序、执行项合并与 200 条截断。
 
 ## 与其他 crate 的关系
 

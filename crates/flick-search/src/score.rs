@@ -17,6 +17,9 @@ pub enum MatchTier {
     Inner,
     /// 任意位置按顺序出现的散列子序列命中（如 `apsr` → `AppSearch`）。
     Subsequence,
+    /// 结构化词首缩写完全命中（空格/驼峰/分隔符分词取首字母，如
+    /// `wc` → `WeChat`、`wo` → `WPS Office`）。
+    WordAcronym,
     /// 拼音前缀命中（阶段 2）。
     PrefixPinyin,
     /// 两字及以上的纯首字母缩写完全命中（阶段 2）。
@@ -36,6 +39,7 @@ impl MatchTier {
             Self::Description => 100.0,
             Self::Inner => 300.0,
             Self::Subsequence => 180.0,
+            Self::WordAcronym => 560.0,
             Self::PrefixPinyin => 520.0,
             Self::ShortAcronymExact => 550.0,
             Self::PrefixLiteral => 600.0,
@@ -442,18 +446,7 @@ fn match_action_fields(
         }
     }
 
-    if allow_inner
-        && let Some(text_match) = match_text(descriptor.id.as_str(), query, true, allow_subsequence)
-    {
-        best = choose_best(
-            best,
-            FieldMatch {
-                field: MatchField::Id,
-                tier: text_match.tier,
-                range: text_match.range,
-            },
-        );
-    }
+    // 注意：动作 id 不参与文本匹配（id 是稳定标识，不应被搜索词命中）。
 
     if let Some(manifest) = plugin
         && !manifest.profile.description.is_empty()
@@ -533,8 +526,16 @@ pub(crate) fn match_text(
 
     let text_lower = text.to_lowercase();
     let query_lower = query.to_lowercase();
+    // 词首缩写需要原始大小写判断驼峰边界（小写会丢信息）。
+    let acronym = word_acronym(text);
 
-    if let Some(found) = match_single(&text_lower, &query_lower, allow_inner, allow_subsequence) {
+    if let Some(found) = match_single(
+        &text_lower,
+        &query_lower,
+        acronym.as_deref(),
+        allow_inner,
+        allow_subsequence,
+    ) {
         return Some(found);
     }
 
@@ -545,7 +546,13 @@ pub(crate) fn match_text(
 
     let mut best: Option<TextMatch> = None;
     for term in terms {
-        let found = match_single(&text_lower, term, allow_inner, allow_subsequence)?;
+        let found = match_single(
+            &text_lower,
+            term,
+            acronym.as_deref(),
+            allow_inner,
+            allow_subsequence,
+        )?;
         if best.is_none_or(|current| found.tier < current.tier) {
             best = Some(found);
         }
@@ -563,10 +570,43 @@ pub(crate) fn match_text_tier(
     match_text(text, query, allow_inner, allow_subsequence).map(|tm| tm.tier)
 }
 
+/// 提取文本的结构化词首缩写：按空格 / 下划线 / 连字符 / 点号分词，并在
+/// 小写→大写（驼峰）边界切词，取每段首字符小写拼接。
+///
+/// 至少两段词才返回缩写（单词无缩写意义）；非 ASCII 字符原样不计入切词边界。
+/// 例：`WeChat` → `Some("wc")`；`WPS Office` → `Some("wo")`；
+/// `Firefox` → `None`（单段）；`网页搜索` → `None`。
+fn word_acronym(text: &str) -> Option<String> {
+    let mut segments: Vec<char> = Vec::new();
+    let mut prev: Option<char> = None;
+    let mut at_boundary = true; // 下一个字母数字字符是新词的首字符。
+    for ch in text.chars() {
+        if ch.is_whitespace() || matches!(ch, '_' | '-' | '.') {
+            at_boundary = true;
+            prev = Some(ch);
+            continue;
+        }
+        let camel = matches!(prev, Some(p) if (p.is_lowercase() || p.is_ascii_digit()) && ch.is_uppercase());
+        if (at_boundary || camel) && ch.is_ascii_alphanumeric() {
+            let c = ch.to_ascii_lowercase();
+            if segments.last().copied() != Some(c) {
+                segments.push(c);
+            }
+        }
+        at_boundary = false;
+        prev = Some(ch);
+    }
+    if segments.len() < 2 {
+        return None;
+    }
+    Some(segments.into_iter().collect())
+}
+
 /// 单段文本匹配：完全相等 → 词首前缀 → 非词首子串 → 词首子序列。
 fn match_single(
     text: &str,
     query: &str,
+    acronym: Option<&str>,
     allow_inner: bool,
     allow_subsequence: bool,
 ) -> Option<TextMatch> {
@@ -581,6 +621,18 @@ fn match_single(
         return Some(TextMatch {
             tier: MatchTier::PrefixLiteral,
             range: Some((0, query.chars().count())),
+        });
+    }
+
+    // 结构化词首缩写：`wc`→`WeChat`、`wo`→`WPS Office`。查询整串等于各词首字母
+    // 时命中（高置信、误命中低）；至少两段词才构成缩写，避免单词误命中。
+    if let Some(acronym) = acronym
+        && query.chars().count() >= 2
+        && query == acronym
+    {
+        return Some(TextMatch {
+            tier: MatchTier::WordAcronym,
+            range: None,
         });
     }
 
@@ -613,39 +665,14 @@ fn match_single(
     }
 
     if allow_inner && allow_subsequence {
+        // 仅保留「词首子序列」：每个查询字符都必须落在某个词的词首（如
+        // `apsr` → `AppSearch`、`bsp` → `Base Power`）。任意位置的散列子序列
+        // （如 `wcat` → `WeChat`）不再命中，避免宽松误召回。
         if let Some(range) = word_subsequence_range(text, query) {
             return Some(TextMatch {
                 tier: MatchTier::Inner,
                 range: Some(range),
             });
-        }
-        // 兜底：任意位置的散列子序列（不要求落在词首），档位低于子串命中。
-        if let Some(range) = subsequence_range(text, query) {
-            return Some(TextMatch {
-                tier: MatchTier::Subsequence,
-                range: Some(range),
-            });
-        }
-    }
-
-    None
-}
-
-/// 任意位置的子序列匹配；返回首字符到末字符的字符区间。
-fn subsequence_range(text: &str, query: &str) -> Option<(usize, usize)> {
-    let mut query_chars = query.chars().peekable();
-    let mut start_char = None;
-
-    for (char_index, ch) in text.chars().enumerate() {
-        if query_chars.peek().copied() != Some(ch) {
-            continue;
-        }
-        if start_char.is_none() {
-            start_char = Some(char_index);
-        }
-        query_chars.next();
-        if query_chars.peek().is_none() {
-            return Some((start_char?, char_index + 1));
         }
     }
 
@@ -1279,10 +1306,26 @@ mod tests {
     }
 
     #[test]
-    fn scattered_subsequence_matches_with_low_tier() {
-        let found = match_text("AppSearch", "apsr", true, true).expect("应命中散列子序列");
-        assert_eq!(found.tier, MatchTier::Subsequence);
-        assert_eq!(found.range, Some((0, 7)));
+    fn scattered_subsequence_no_longer_matches() {
+        // 任意位置散列子序列已移除：`apsr`（a 词首、p 非词首）不再命中。
+        assert!(match_text("AppSearch", "apsr", true, true).is_none());
+        // `wcat` 曾是 `WeChat` 的散列误命中，现在应被拒绝。
+        assert!(match_text("WeChat", "wcat", true, true).is_none());
+    }
+
+    #[test]
+    fn word_start_subsequence_still_matches() {
+        // 每个查询字符落在词首（也是缩写）：`as` → `App Search`。
+        // 单字符词首序列本质上就是缩写，故归入 WordAcronym 档。
+        let found = match_text("App Search", "as", true, true).expect("词首子序列应命中");
+        assert_eq!(found.tier, MatchTier::WordAcronym);
+    }
+
+    #[test]
+    fn word_subsequence_range_helper() {
+        // 底层词首子序列工具仍可用（多字符词首匹配）。
+        assert!(word_subsequence_range("app search", "as").is_some());
+        assert!(word_subsequence_range("app search", "aap").is_none());
     }
 
     #[test]
@@ -1294,6 +1337,36 @@ mod tests {
     #[test]
     fn subsequence_requires_order() {
         assert!(match_text("AppSearch", "rsap", true, true).is_none());
+    }
+
+    #[test]
+    fn word_acronym_matches_camel_and_space() {
+        // WeChat → wc
+        let found = match_text("WeChat", "wc", true, true).expect("驼峰缩写应命中");
+        assert_eq!(found.tier, MatchTier::WordAcronym);
+        // WPS Office → wo
+        let found = match_text("WPS Office", "wo", true, true).expect("空格分词缩写应命中");
+        assert_eq!(found.tier, MatchTier::WordAcronym);
+        // web_search → ws
+        let found = match_text("web_search", "ws", true, true).expect("下划线分词缩写应命中");
+        assert_eq!(found.tier, MatchTier::WordAcronym);
+    }
+
+    #[test]
+    fn word_acronym_rejects_non_prefix() {
+        // wcat 不是词首缩写
+        assert!(match_text("WeChat", "wcat", true, true).is_none());
+        // 单段词无缩写
+        assert!(match_text("Firefox", "ff", true, true).is_none());
+    }
+
+    #[test]
+    fn word_acronym_helper_extraction() {
+        assert_eq!(word_acronym("WeChat").as_deref(), Some("wc"));
+        assert_eq!(word_acronym("WPS Office").as_deref(), Some("wo"));
+        assert_eq!(word_acronym("web_search").as_deref(), Some("ws"));
+        assert_eq!(word_acronym("Firefox"), None);
+        assert_eq!(word_acronym("网页搜索"), None);
     }
 
     #[test]
