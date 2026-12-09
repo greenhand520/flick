@@ -22,7 +22,7 @@ flick-application :: ApplicationCoordinator
 ```
 
 - `flick-runtime` 负责「候选枚举 + 加锁 + 并行调用」，把候选按 `(plugin_id, action_id)` 稳定预排后交给本 crate。
-- 本 crate 负责「过滤（visibility / supported_inputs / file_extensions）、分档匹配、质量分、分类权重、排序、截断、合并、投影」。
+- 本 crate 负责「过滤（visibility）、分档匹配、质量分、分类权重、排序、截断、合并、投影」。
 - 协议与 UI 只消费 `SearchResult`；`RouteItem` 是运行时内部的中间形态。
 
 ## 一次搜索的完整流程
@@ -31,18 +31,22 @@ flick-application :: ApplicationCoordinator
 2. **输入兼容过滤 / 入口匹配** `match_input_with_plugin()`（[score.rs:181](src/score.rs#L181)）：按 ① 首词命中动作 keywords/标题 → 功能指令入口；② 首词命中插件 keywords/插件名 → 插件展开入口；③ 按 `input_matchers` 声明顺序取首个命中 → 匹配入口。所需 facet 由 `most_specific_facet()`（[score.rs:802](src/score.rs#L802)）从上下文 facet 中取优先级最高者。
 3. **字段匹配** `match_action_fields()`：依次看标题、关键词、插件描述，取「档位最高 → 字段权重最高 → 区间最靠前」的一个。**动作 id 不参与文本匹配**（id 是稳定标识，不应被搜索词命中）。
 4. **算分**：`档位基础分 + 字段质量分 + 分类权重`，插件场景再加 `frecency_boost`（0–180，由注册表注入）。
-5. **排序** `rank_candidates()`（[rank.rs:42](src/rank.rs#L42)）：`score` 降序 → `category_rank` 升序 → `title_len` 升序 → 稳定保持输入顺序。
+5. **排序** `rank_candidates()`（[rank.rs:46](src/rank.rs#L46)）：`score` 降序 → `category_rank` 升序 → `title_len` 升序 → 稳定保持输入顺序。
 6. **截断**：注册表取前 `MAX_ACTION_RESULTS = 100`；单次结果集另有 `MAX_RESULT_ROWS = 200` 的合并上限。
 7. **合并执行项** `merge_execution_batch()`：把 `search_invoke` 返回的执行项插到父 Action 之后。
 8. **投影** `project_route_item()` / `project_action_match()`：转成 `SearchResult`（含 `highlight`、`facet`、`execution`）。
 
 ## 评分模型
 
-### 1. 输入过滤：`select_input`
+### 1. 入口匹配与 facet 选择：`match_input_with_plugin` / `most_specific_facet`
 
-- `supported_inputs == [None]`：不需要输入，直接返回 `Some(None)`。
-- `supported_inputs` 为空：接受上下文中最具体的 facet。
-- 否则逐个匹配 `InputType` → `InputFacetKind`，多个命中时取 `facet_priority` 最大的一个：
+入口与所需 facet 由 `match_input_with_plugin()`（[score.rs:181](src/score.rs#L181)）判定，按以下顺序取**首个命中**：
+
+- ① **功能指令**：查询首词命中动作 `keywords` 或动作标题 → `EntryKind::Keyword`；
+- ② **插件关键词**：首词命中插件 `keywords` 或插件名 → `EntryKind::PluginKeyword`（展开该插件公开动作）；
+- ③ **匹配指令**：按 `input_matchers` 声明顺序，首个命中者 → `EntryKind::InputType`。
+
+facet 取上下文中最具体者（`most_specific_facet()`，[score.rs:802](src/score.rs#L802)），优先级：
 
 | facet | 优先级 |
 | --- | --- |
@@ -53,8 +57,8 @@ flick-application :: ApplicationCoordinator
 | File | 4 |
 | ClipboardImage | 5 |
 
-- `File` 只接受**单个**文件/文件夹；`Files` 接受一个或多个（设计文档 §2.3，避免隐式截断）。
-- 动作声明了 `file_extensions` 时，输入的第一个文件扩展名必须命中（大小写不敏感，可带或不带点；目录一律不通过）。
+- `InputMatcher::Files` 的 `file_type` 过滤条目类型：`File` 只匹配非目录文件、`Directory` 只匹配目录、`None` 不限；条目数量由 `min_length` / `max_length` 约束（不设则不限）。
+- `extensions` 非空时，文件扩展名必须命中（大小写不敏感，可带或不带点；目录天然不通过）；否则若配置 `match_pattern`，用其对显示名做正则匹配；`extensions` 与 `match_pattern` 同时配置时以 `extensions` 为准。
 
 ### 2. 匹配档位：`MatchTier`
 

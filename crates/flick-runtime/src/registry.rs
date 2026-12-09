@@ -1058,9 +1058,12 @@ mod tests {
         // demo 插件一个动作靠插件关键词 "demo" 展开；另一个独立插件（关键词不命中 demo）
         // 的一个动作靠类型匹配（Over matcher）入口。类型匹配应排在插件展开之前。
         let demo = demo_manifest("demo.plugin", "Demo", &["demo"]);
-        let other = demo_manifest("other.plugin", "Other", &["notdemo"]);
+        let mut other = demo_manifest("other.plugin", "Other", &["notdemo"]);
+        // typed 的 title/keywords 都不含 demo；靠描述字段命中取得评分（id 已不参与
+        // 文本匹配），入口仍是 Over 类型匹配 → InputType。
+        other.profile.description = "demo helper".into();
         let expanded = over_action("demo.plugin.v1.expanded", "Expanded");
-        // typed 的 title/keywords 都不含 demo，靠 id 含 demo 走弱字段匹配得 InputType。
+        // typed 的 title/keywords 都不含 demo，靠描述弱字段命中；入口走 Over 类型匹配。
         let typed = over_action("other.plugin.v1.demoThing", "Typed");
         let mut entries = HashMap::new();
         entries.insert(
