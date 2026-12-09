@@ -5,7 +5,7 @@
 //! 网站行一律直接打开浏览器（需求如此），测试只检查它携带的目标字段。
 
 use flick_domain::{
-    ActionOutcome, ActionRequest, Deadline, InputContext, InputSource, InvocationTarget,
+    ActionOutcome, ActionRequest, Deadline, InputContext, InputSource,
     QueryGeneration, SearchInputSnapshot, SearchResult,
 };
 use flick_runtime::ActionRuntime;
@@ -49,7 +49,7 @@ async fn engines_stay_listed_and_carry_current_query() {
 
     for engine in ["google", "bing", "duckduckgo", "github", "zhihu"] {
         let engine_row = row(&rows, &format!("web:engine:{engine}"));
-        let InvocationTarget::Action { input, .. } = &engine_row.target else {
+        let flick_domain::Entry::Invocation(flick_domain::EntryInvocation { input, .. }) = &engine_row.entry else {
             panic!("引擎行应指向 Action");
         };
         assert_eq!(input.text, "rust");
@@ -70,7 +70,7 @@ async fn query_narrows_sites_and_carries_site_field() {
         .collect();
     assert_eq!(sites, vec!["web:site:cnki"]);
 
-    let InvocationTarget::Action { input, .. } = &row(&rows, "web:site:cnki").target else {
+    let flick_domain::Entry::Invocation(flick_domain::EntryInvocation { input, .. }) = &row(&rows, "web:site:cnki").entry else {
         panic!("网站行应指向 Action");
     };
     assert_eq!(input.field("site"), Some("cnki"));
@@ -128,10 +128,10 @@ async fn unknown_engine_falls_back_to_generic_scope() {
         })
         .await;
     match outcome {
-        flick_domain::InvokeOutcome::Completed(ActionOutcome::NeedsInput {
-            label, ..
-        }) => assert_eq!(label, "网页搜索"),
-        other => panic!("应为 NeedsInput，实际为 {other:?}"),
+        flick_domain::InvokeOutcome::Completed(ActionOutcome::Error(
+            flick_domain::ActionError::Unavailable { .. },
+        )) => {}
+        other => panic!("引擎失效应为 Unavailable，实际为 {other:?}"),
     }
 }
 
@@ -192,7 +192,7 @@ async fn keyword_hit_engine_row_enters_search_mode_instead_of_opening() {
     let rows = runtime.search_providers(&context("goo")).await;
     let google = row(&rows, "web:engine:google");
 
-    let InvocationTarget::Action { action_id, input } = &google.target else {
+    let flick_domain::Entry::Invocation(flick_domain::EntryInvocation { action_id, input, .. }) = &google.entry else {
         panic!("引擎行应指向 Action");
     };
     // 命中关键词后行里不再带文本，动作据此进入补参模式。
@@ -222,7 +222,7 @@ async fn pinyin_keyword_hit_enters_search_mode() {
     let runtime = runtime().await;
     let rows = runtime.search_providers(&context("guge")).await;
     let google = row(&rows, "web:engine:google");
-    let InvocationTarget::Action { input, .. } = &google.target else {
+    let flick_domain::Entry::Invocation(flick_domain::EntryInvocation { input, .. }) = &google.entry else {
         panic!("引擎行应指向 Action");
     };
     assert_eq!(input.text, "", "拼音命中关键词也应剥离搜索词");
@@ -248,7 +248,7 @@ async fn non_keyword_engine_row_carries_full_text() {
     let runtime = runtime().await;
     let rows = runtime.search_providers(&context("rust")).await;
     let google = row(&rows, "web:engine:google");
-    let InvocationTarget::Action { input, .. } = &google.target else {
+    let flick_domain::Entry::Invocation(flick_domain::EntryInvocation { input, .. }) = &google.entry else {
         panic!("引擎行应指向 Action");
     };
     assert_eq!(input.text, "rust", "真搜索词应原样保留");

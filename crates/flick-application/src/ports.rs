@@ -6,7 +6,7 @@
 
 use async_trait::async_trait;
 use flick_domain::{
-    ActionId, ActionInput, ActionOutcome, ActionRequest, DependencyStatus, ExecutionEventKind,
+    ActionId, ActionInput, ActionRequest, DependencyStatus,
     HostToUi, InputContext, InputFacet, InputType, InvocationId, QueryGeneration, RouteItem,
     SurfaceSessionId,
 };
@@ -66,20 +66,6 @@ pub trait RuntimePort: Send + Sync {
     ///
     /// 默认实现忽略该存储（测试替身无需关心 frecency）。
     fn set_usage_store(&self, _store: std::sync::Arc<dyn flick_domain::UsageStore>) {}
-
-    /// 把 Execution 项的激活事件交给父 Action 处理。
-    ///
-    /// `input` 是产生该条目那次查询的输入（附件随代次由协调器保管）。
-    /// 返回 `None` 表示父 Action 未实现该事件（no-op）。默认实现即 no-op。
-    async fn execution_event(
-        &self,
-        _parent_action_id: ActionId,
-        _item_id: &str,
-        _event: ExecutionEventKind,
-        _input: ActionInput,
-    ) -> Option<ActionOutcome> {
-        None
-    }
 
     /// 执行动作请求并返回结果。
     ///

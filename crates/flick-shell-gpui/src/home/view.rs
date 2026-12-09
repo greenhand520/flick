@@ -85,7 +85,7 @@ impl HomeWindowView {
             match effect {
                 HomeEffect::Send(message) => {
                     // 主页发起的调用 id 上报给泵，让完成结果能路由回本窗口。
-                    if let UiToHost::InvokeAction { invocation_id, .. } = message {
+                    if let UiToHost::Invoke { invocation_id, .. } = message {
                         let _ = self.home_active_tx.send(*invocation_id);
                     }
                     let _ = self.host_tx.send(message.clone());

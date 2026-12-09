@@ -268,7 +268,7 @@ async fn newer_query_generation_wins_when_results_complete_out_of_order() {
             assert_eq!(*generation, gen2);
             assert_eq!(items.len(), 1);
             assert_eq!(
-                items[0].target.action_id().map(ActionId::as_str),
+                items[0].entry.action_id().map(ActionId::as_str),
                 Some("id_b")
             );
         }
@@ -308,13 +308,10 @@ async fn slow_invoke_returns_before_completion_and_then_completes() {
     let before = Instant::now();
     coord
         .handle_ui(UiToHost::Invoke {
-            generation: QueryGeneration::INITIAL,
+            generation: Some(QueryGeneration::INITIAL),
             result_id: format!("action:{action_id}"),
             invocation_id: InvocationId::new(),
-            target: InvocationTarget::action_with_input(
-                action_id,
-                ActionInput::plain_text("slow"),
-            ),
+            entry: Entry::action_with_input(action_id, ActionInput::plain_text("slow")),
         })
         .await;
     assert!(
@@ -363,10 +360,10 @@ async fn invoke_from_ui_uses_ui_caller_and_forwards_completion() {
 
     coord
         .handle_ui(UiToHost::Invoke {
-            generation: QueryGeneration::INITIAL,
+            generation: Some(QueryGeneration::INITIAL),
             result_id: format!("action:{action_id}"),
             invocation_id: inv_id,
-            target: InvocationTarget::action_with_input(action_id.clone(), ActionInput::plain_text("hello")),
+            entry: Entry::action_with_input(action_id.clone(), ActionInput::plain_text("hello")),
         })
         .await;
     wait_events(&events, 2).await;
@@ -422,10 +419,10 @@ async fn successful_invoke_records_usage_and_error_does_not() {
         .await;
     coord
         .handle_ui(UiToHost::Invoke {
-            generation: QueryGeneration::INITIAL,
+            generation: Some(QueryGeneration::INITIAL),
             result_id: format!("action:{action_id}"),
             invocation_id: InvocationId::new(),
-            target: InvocationTarget::action_with_input(action_id.clone(), ActionInput::plain_text("hello")),
+            entry: Entry::action_with_input(action_id.clone(), ActionInput::plain_text("hello")),
         })
         .await;
     wait_events(&events, 2).await;
@@ -445,10 +442,10 @@ async fn successful_invoke_records_usage_and_error_does_not() {
         .await;
     coord
         .handle_ui(UiToHost::Invoke {
-            generation: QueryGeneration::INITIAL,
+            generation: Some(QueryGeneration::INITIAL),
             result_id: format!("action:{action_id}"),
             invocation_id: InvocationId::new(),
-            target: InvocationTarget::action_with_input(action_id.clone(), ActionInput::plain_text("hello")),
+            entry: Entry::action_with_input(action_id.clone(), ActionInput::plain_text("hello")),
         })
         .await;
     wait_events(&events, 2).await;
@@ -486,13 +483,10 @@ async fn internal_action_success_does_not_record_usage() {
         .await;
     coord
         .handle_ui(UiToHost::Invoke {
-            generation: QueryGeneration::INITIAL,
+            generation: Some(QueryGeneration::INITIAL),
             result_id: format!("action:{action_id}"),
             invocation_id: InvocationId::new(),
-            target: InvocationTarget::action_with_input(
-                action_id.clone(),
-                ActionInput::plain_text("hello"),
-            ),
+            entry: Entry::action_with_input(action_id.clone(), ActionInput::plain_text("hello")),
         })
         .await;
     wait_events(&events, 2).await;
@@ -538,13 +532,10 @@ async fn invoke_action_opening_surface_emits_surface_opened() {
         .await;
     coord
         .handle_ui(UiToHost::Invoke {
-            generation: QueryGeneration::INITIAL,
+            generation: Some(QueryGeneration::INITIAL),
             result_id: format!("action:{action_id}"),
             invocation_id: inv_id,
-            target: InvocationTarget::action_with_input(
-                action_id.clone(),
-                ActionInput::plain_text("open"),
-            ),
+            entry: Entry::action_with_input(action_id.clone(), ActionInput::plain_text("open")),
         })
         .await;
     wait_events(&events, 2).await;
@@ -576,10 +567,10 @@ async fn invoke_without_current_routes_is_rejected() {
 
     coord
         .handle_ui(UiToHost::Invoke {
-            generation: QueryGeneration::INITIAL,
+            generation: Some(QueryGeneration::INITIAL),
             result_id: "action:test.action.v1.run".into(),
             invocation_id: inv_id,
-            target: InvocationTarget::action_with_input(ActionId::from_static("test.action.v1.run"), ActionInput::plain_text("hello")),
+            entry: Entry::action_with_input(ActionId::from_static("test.action.v1.run"), ActionInput::plain_text("hello")),
         })
         .await;
 
@@ -628,10 +619,10 @@ async fn invoke_with_future_generation_is_rejected() {
     let inv_id = InvocationId::new();
     coord
         .handle_ui(UiToHost::Invoke {
-            generation: future,
+            generation: Some(future),
             result_id: format!("action:{action_id}"),
             invocation_id: inv_id,
-            target: InvocationTarget::action_with_input(action_id, ActionInput::plain_text("hello")),
+            entry: Entry::action_with_input(action_id, ActionInput::plain_text("hello")),
         })
         .await;
 
@@ -681,10 +672,10 @@ async fn invoke_with_older_generation_candidate_is_rejected() {
     let inv_id = InvocationId::new();
     coord
         .handle_ui(UiToHost::Invoke {
-            generation: gen_b,
+            generation: Some(gen_b),
             result_id: format!("action:{action_a}"),
             invocation_id: inv_id,
-            target: InvocationTarget::action_with_input(action_a.clone(), ActionInput::plain_text("first")),
+            entry: Entry::action_with_input(action_a.clone(), ActionInput::plain_text("first")),
         })
         .await;
 
@@ -730,10 +721,10 @@ async fn invoke_with_unknown_item_id_is_rejected() {
 
     coord
         .handle_ui(UiToHost::Invoke {
-            generation: QueryGeneration::INITIAL,
+            generation: Some(QueryGeneration::INITIAL),
             result_id: "action:not.in.routes".into(),
             invocation_id: InvocationId::new(),
-            target: InvocationTarget::action_with_input(action_id, ActionInput::plain_text("hello")),
+            entry: Entry::action_with_input(action_id, ActionInput::plain_text("hello")),
         })
         .await;
 
@@ -919,7 +910,7 @@ async fn surface_closed_forwards_to_runtime_without_emitting() {
 // ─── 搜索阶段 Execution 项 ─────────────────────────────────────────────
 
 /// `ExecutionRuntime` 记录的调用参数：`(动作 ID, 输入文本, 事件种类, 输入载荷)`。
-type ExecutionCalls = Arc<Mutex<Vec<(ActionId, String, ExecutionEventKind, ActionInput)>>>;
+type ExecutionCalls = Arc<Mutex<Vec<(ActionId, ActionInput)>>>;
 
 /// 同时提供普通路由与搜索阶段执行结果的伪造 Runtime。
 struct ExecutionRuntime {
@@ -931,6 +922,8 @@ struct ExecutionRuntime {
 impl ExecutionRuntime {
     fn new() -> Self {
         let parent = ActionId::from_static("flick.builtin.apps.search");
+        // output 即绑定输入（会被投影成 EntryInvocation.input）；这里用默认输入，
+        // 重执行时附件由面板当前输入覆盖（见下）。
         let item = ExecutionItem {
             item_id: "app:firefox".into(),
             parent_action_id: parent.clone(),
@@ -939,7 +932,7 @@ impl ExecutionRuntime {
             subtitle: Some("firefox".into()),
             icon: None,
             badge: None,
-            output: Default::default(),
+            output: serde_json::to_value(ActionInput::none()).unwrap(),
         };
         Self {
             parent: parent.clone(),
@@ -963,25 +956,13 @@ impl RuntimePort for ExecutionRuntime {
         vec![self.execution.clone()]
     }
 
-    async fn execution_event(
-        &self,
-        parent_action_id: ActionId,
-        item_id: &str,
-        event: ExecutionEventKind,
-        input: ActionInput,
-    ) -> Option<ActionOutcome> {
+    async fn invoke(&self, request: ActionRequest) -> InvokeOutcome {
         self.calls
             .lock()
             .unwrap()
-            .push((parent_action_id, item_id.to_string(), event, input));
-        Some(ActionOutcome::Notice {
-            message: "已启动 Firefox".into(),
-        })
-    }
-
-    async fn invoke(&self, _request: ActionRequest) -> InvokeOutcome {
+            .push((request.action_id.clone(), request.input.clone()));
         InvokeOutcome::Completed(ActionOutcome::Notice {
-            message: "unused".into(),
+            message: "已启动 Firefox".into(),
         })
     }
 
@@ -993,7 +974,7 @@ impl RuntimePort for ExecutionRuntime {
 }
 
 /// 同一代次内必须先发 `Routes`（只含 action candidates），再补发
-/// `ExecutionResults`（执行项），两者代次相同。
+/// `ExecutionResults`（执行项），两者代次相同；执行项自带 `Entry`。
 #[tokio::test]
 async fn coordinator_emits_routes_then_execution_results() {
     let runtime = Arc::new(ExecutionRuntime::new());
@@ -1004,7 +985,6 @@ async fn coordinator_emits_routes_then_execution_results() {
         .handle_ui(text_query(QueryGeneration::INITIAL, "fire"))
         .await;
 
-    // ExecutionResults 由后台任务异步发出。
     wait_events(&events, 2).await;
 
     let emitted = events.lock().unwrap().clone();
@@ -1013,7 +993,10 @@ async fn coordinator_emits_routes_then_execution_results() {
         HostToUi::Routes { generation, items } => {
             assert_eq!(*generation, QueryGeneration::INITIAL);
             assert_eq!(items.len(), 1, "Routes must only carry action candidates");
-            assert!(items[0].execution.is_none(), "Routes 只含普通候选");
+            assert!(
+                !matches!(&items[0].entry, Entry::Invocation(inv) if inv.has_item()),
+                "Routes 只含普通候选"
+            );
         }
         other => panic!("expected Routes, got {other:?}"),
     }
@@ -1022,44 +1005,52 @@ async fn coordinator_emits_routes_then_execution_results() {
             assert_eq!(*generation, QueryGeneration::INITIAL);
             assert_eq!(items.len(), 1);
             assert_eq!(items[0].title, "Firefox");
-            assert!(items[0].execution.is_some(), "执行批次必须带执行项");
+            let Entry::Invocation(inv) = &items[0].entry else {
+                panic!("执行批次必须带 Invocation 条目");
+            };
+            assert_eq!(inv.item_id, "app:firefox");
         }
         other => panic!("expected ExecutionResults, got {other:?}"),
     }
 }
 
+/// 执行项（provider 结果）经统一 `Invoke{entry}` 到达运行时，输入被携带，
+/// 成功后回 `InvocationCompleted`。
 #[tokio::test]
-async fn execution_activated_forwards_to_parent_and_emits_completion() {
+async fn execution_item_invoked_through_unified_entry() {
     let runtime = Arc::new(ExecutionRuntime::new());
     let calls = runtime.calls.clone();
-    let parent = runtime.parent.clone();
     let (sink, events) = FakeSink::new();
     let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
     let invocation_id = InvocationId::new();
 
-    // ExecutionActivated 只对当前查询代次有效，先建立一次查询代次。
     coord
         .handle_ui(text_query(QueryGeneration::INITIAL, "fire"))
         .await;
-
+    wait_events(&events, 2).await;
+    // 取回执行项条目，模拟 UI 点击。
+    let entry = {
+        let emitted = events.lock().unwrap().clone();
+        match &emitted[1] {
+            HostToUi::ExecutionResults { items, .. } => items[0].entry.clone(),
+            other => panic!("expected ExecutionResults, got {other:?}"),
+        }
+    };
     coord
-        .handle_ui(UiToHost::ExecutionActivated {
-            generation: QueryGeneration::INITIAL,
-            parent_action_id: parent.clone(),
+        .handle_ui(UiToHost::Invoke {
+            generation: Some(QueryGeneration::INITIAL),
+            result_id: "app:firefox".into(),
             invocation_id,
-            item_id: Some("app:firefox".into()),
-            event: ExecutionEventKind::Activate,
+            entry,
         })
         .await;
-    wait_events(&events, 2).await;
+    wait_events(&events, 3).await;
 
     assert_eq!(
         *calls.lock().unwrap(),
         vec![(
-            parent,
-            "app:firefox".into(),
-            ExecutionEventKind::Activate,
-            ActionInput::plain_text("fire"),
+            ActionId::from_static("flick.builtin.apps.search"),
+            ActionInput::none(),
         )]
     );
     let emitted = events.lock().unwrap();
@@ -1076,12 +1067,11 @@ async fn execution_activated_forwards_to_parent_and_emits_completion() {
     }
 }
 
-/// 附件输入随代次保存：执行项激活时 handler 拿到同一份附件。
+/// 执行项条目携带附件输入（来自 provider 投影的绑定 input）时，重执行带上该输入。
 #[tokio::test]
-async fn execution_activated_receives_attachment_input_of_its_generation() {
+async fn execution_item_invokes_with_its_bound_attachment() {
     let runtime = Arc::new(ExecutionRuntime::new());
     let calls = runtime.calls.clone();
-    let parent = runtime.parent.clone();
     let (sink, events) = FakeSink::new();
     let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
     let file = FileInput {
@@ -1091,34 +1081,33 @@ async fn execution_activated_receives_attachment_input_of_its_generation() {
         is_dir: false,
         mime: Some("text/plain".into()),
     };
-    let snapshot = SearchInputSnapshot::files(vec![file.clone()], InputSource::DragDrop);
-
+    // 执行项条目自带带附件输入，模拟 provider 已把附件绑进条目。
+    let mut bound = ActionInput::none();
+    bound.files = vec![file.clone()];
+    let entry = Entry::Invocation(InvocationEntry_for_test(
+        ActionId::from_static("flick.builtin.apps.search"),
+        "app:firefox",
+        bound,
+    ));
     coord
-        .handle_ui(UiToHost::QueryChanged {
-            generation: QueryGeneration::INITIAL,
-            input: snapshot,
-        })
-        .await;
-    coord
-        .handle_ui(UiToHost::ExecutionActivated {
-            generation: QueryGeneration::INITIAL,
-            parent_action_id: parent,
+        .handle_ui(UiToHost::Invoke {
+            generation: None,
+            result_id: String::new(),
             invocation_id: InvocationId::new(),
-            item_id: Some("app:firefox".into()),
-            event: ExecutionEventKind::Activate,
+            entry,
         })
         .await;
-    wait_events(&events, 2).await;
+    wait_events(&events, 1).await;
 
     let recorded = calls.lock().unwrap();
-    let (_, _, _, input) = recorded.last().expect("recorded call");
+    let (_, input) = recorded.last().expect("recorded call");
     assert_eq!(input.files, vec![file]);
 }
 
-/// 执行项激活成功后：以「父动作 + 具体 item」记入最近使用，带展示覆盖与句柄，
-/// 且即便父动作不可见（默认 `action_visibility=None`）也照样记录。
+/// 执行项（provider 结果）成功后：以「动作 + 具体 item」记入最近使用，带展示
+/// 覆盖与句柄，且即便父动作不可见（默认 `action_visibility=None`）也照样记录。
 #[tokio::test]
-async fn execution_activated_records_item_with_handle_even_if_internal() {
+async fn execution_item_records_item_with_handle_even_if_internal() {
     let runtime = Arc::new(ExecutionRuntime::new());
     let parent = runtime.parent.clone();
     let (sink, events) = FakeSink::new();
@@ -1128,15 +1117,20 @@ async fn execution_activated_records_item_with_handle_even_if_internal() {
     coord
         .handle_ui(text_query(QueryGeneration::INITIAL, "fire"))
         .await;
-    // 先等阶段二的 ExecutionResults 到齐（执行项进入快照），再激活。
     wait_events(&events, 2).await;
+    let entry = {
+        let emitted = events.lock().unwrap().clone();
+        match &emitted[1] {
+            HostToUi::ExecutionResults { items, .. } => items[0].entry.clone(),
+            other => panic!("expected ExecutionResults, got {other:?}"),
+        }
+    };
     coord
-        .handle_ui(UiToHost::ExecutionActivated {
-            generation: QueryGeneration::INITIAL,
-            parent_action_id: parent.clone(),
+        .handle_ui(UiToHost::Invoke {
+            generation: Some(QueryGeneration::INITIAL),
+            result_id: "app:firefox".into(),
             invocation_id: InvocationId::new(),
-            item_id: Some("app:firefox".into()),
-            event: ExecutionEventKind::Activate,
+            entry,
         })
         .await;
     wait_events(&events, 3).await;
@@ -1150,47 +1144,53 @@ async fn execution_activated_records_item_with_handle_even_if_internal() {
     assert!(record.handle.is_some(), "应带不透明句柄");
 }
 
-/// 代次被新查询取代后，旧代次的执行项激活必须被拦在协调器入口。
+/// 代次被新查询取代后，旧代次的执行项 Invoke 必须被候选校验拦下（回错误）。
 #[tokio::test]
-async fn execution_activated_after_new_generation_gets_empty_input() {
+async fn stale_generation_execution_invoke_rejected() {
     let runtime = Arc::new(ExecutionRuntime::new());
     let calls = runtime.calls.clone();
-    let parent = runtime.parent.clone();
-    let (sink, _events) = FakeSink::new();
+    let (sink, events) = FakeSink::new();
     let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
-    let file = FileInput {
-        uri: "file:///tmp/a.txt".into(),
-        display_name: "a.txt".into(),
-        extension: Some("txt".into()),
-        is_dir: false,
-        mime: Some("text/plain".into()),
-    };
 
     coord
-        .handle_ui(UiToHost::QueryChanged {
-            generation: QueryGeneration::INITIAL,
-            input: SearchInputSnapshot::files(vec![file], InputSource::DragDrop),
-        })
+        .handle_ui(text_query(QueryGeneration::INITIAL, "fire"))
         .await;
-    // 新查询把最新代次推进到 INITIAL.next()，旧代次的输入被覆盖。
+    wait_events(&events, 2).await;
+    // 新查询推进最新代次；旧代次的候选不再被接受。
     coord
         .handle_ui(text_query(QueryGeneration::INITIAL.next(), "fire"))
         .await;
+
+    let entry = Entry::Invocation(InvocationEntry_for_test(
+        ActionId::from_static("flick.builtin.apps.search"),
+        "app:firefox",
+        ActionInput::none(),
+    ));
     coord
-        .handle_ui(UiToHost::ExecutionActivated {
-            generation: QueryGeneration::INITIAL,
-            parent_action_id: parent,
+        .handle_ui(UiToHost::Invoke {
+            generation: Some(QueryGeneration::INITIAL),
+            result_id: "app:firefox".into(),
             invocation_id: InvocationId::new(),
-            item_id: Some("app:firefox".into()),
-            event: ExecutionEventKind::Activate,
+            entry,
         })
         .await;
 
-    // 旧代次已被 `is_current` 挡在协调器入口，handler 根本不会被调用。
+    // 旧代次已被候选校验挡在协调器入口，运行时不会被调用。
     assert!(
         calls.lock().unwrap().is_empty(),
-        "stale generation must not reach the handler"
+        "stale generation must not reach runtime invoke"
     );
+}
+
+/// 测试辅助：构造一条带 item 身份的 Invocation 条目。
+#[allow(non_snake_case)]
+fn InvocationEntry_for_test(action_id: ActionId, item_id: &str, input: ActionInput) -> flick_domain::EntryInvocation {
+    flick_domain::EntryInvocation {
+        action_id,
+        item_id: item_id.to_string(),
+        input,
+        display: None,
+    }
 }
 
 // ─── 按代次取消在途搜索 ───────────────────────────────────────────────
@@ -1305,10 +1305,10 @@ async fn needs_input_action_accepts_refilled_submission() {
     });
     coord
         .handle_ui(UiToHost::Invoke {
-            generation: QueryGeneration::INITIAL,
+            generation: Some(QueryGeneration::INITIAL),
             result_id,
             invocation_id: InvocationId::new(),
-            target: InvocationTarget::action_with_input(
+            entry: Entry::action_with_input(
                 action_id.clone(),
                 ActionInput::plain_text(""),
             ),
@@ -1322,13 +1322,10 @@ async fn needs_input_action_accepts_refilled_submission() {
     });
     coord
         .handle_ui(UiToHost::Invoke {
-            generation: QueryGeneration::INITIAL,
+            generation: Some(QueryGeneration::INITIAL),
             result_id: "needs-input:query".into(),
             invocation_id: InvocationId::new(),
-            target: InvocationTarget::action_with_input(
-                action_id.clone(),
-                ActionInput::plain_text("rust"),
-            ),
+            entry: Entry::action_with_input(action_id.clone(), ActionInput::plain_text("rust")),
         })
         .await;
     wait_events(&events, 3).await;

@@ -103,12 +103,9 @@ impl SearchProvider for TestProvider {
                 subtitle: None,
                 icon: None,
                 score: 0.5,
-                target: flick_domain::InvocationTarget::action(ActionId::from_static(
-                    "demo.plugin.run",
-                )),
+                entry: flick_domain::Entry::action(ActionId::from_static("demo.plugin.run")),
                 group: None,
                 highlight: None,
-                execution: None,
                 facet: None,
                 source: None,
                 group_kind: flick_domain::ResultGroupKind::InputType,

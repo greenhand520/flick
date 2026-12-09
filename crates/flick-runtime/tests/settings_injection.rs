@@ -56,17 +56,6 @@ impl ActionHandler for Recorder {
         Ok(ActionOutcome::Text("ok".into()))
     }
 
-    async fn execution_event(
-        &self,
-        _parent: &ActionId,
-        _item: &str,
-        _event: ExecutionEventKind,
-        _input: &ActionInput,
-        c: PluginContext,
-    ) -> Result<Option<ActionOutcome>, ActionError> {
-        self.push(&c);
-        Ok(Some(ActionOutcome::Text("event".into())))
-    }
 }
 
 struct DemoLifecycle {
@@ -302,23 +291,6 @@ async fn lifecycle_activate_sees_snapshot() {
     assert_eq!(last.plugin_id.as_str(), "demo.settings");
 }
 
-#[tokio::test]
-async fn execution_event_sees_snapshot() {
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let rt = setup(Arc::clone(&seen)).await;
-    rt.set_settings_provider(Arc::new(FakeProvider::default()));
-
-    let outcome = rt
-        .execution_event(
-            ActionId::from_static("demo.settings.act"),
-            "item-1",
-            ExecutionEventKind::Activate,
-            ActionInput::none(),
-        )
-        .await;
-    assert!(matches!(outcome, Some(ActionOutcome::Text(_))));
-    assert_eq!(seen.lock().unwrap()[0].revision, 9);
-}
 
 #[tokio::test]
 async fn watch_settings_pushes_provider_updates() {

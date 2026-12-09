@@ -6,8 +6,8 @@
 //! 名称由动作在缺参时动态返回，不靠注册多个动作。
 
 use flick_domain::{
-    ActionDescriptor, ActionError, ActionId, ActionInput, ActionOutcome, ActionRequest,
-    ActionVisibility, ConcurrencyPolicy, ConfigSnapshot, ExecutionEventKind, PluginContext,
+    ActionDescriptor, ActionError, ActionId, ActionOutcome, ActionRequest, ActionVisibility,
+    ConcurrencyPolicy, ConfigSnapshot, PluginContext,
 };
 use flick_runtime::ActionHandler;
 
@@ -21,8 +21,6 @@ pub const WEB_SEARCH_SITE_ACTION_ID: &str = "flick.builtin.web_search.site";
 pub const ENGINE_FIELD: &str = "engine";
 /// 输入字段名：站点 id。
 pub const SITE_FIELD: &str = "site";
-/// 最近使用重执行时透传的不透明 JSON 句柄字段名（provider 自定义内容，宿主不解）。
-pub const RECENT_HANDLE_FIELD: &str = "recent_handle";
 
 /// 缺参时默认作用域名称。
 const DEFAULT_LABEL: &str = "网页搜索";
@@ -95,44 +93,23 @@ pub struct WebSearchHandler;
 
 #[async_trait::async_trait]
 impl ActionHandler for WebSearchHandler {
+    /// 统一入口：`fields.engine` 存在即点结果行重执行（引擎失效报 `Unavailable`，
+    /// 让最近使用清理死条目）；缺引擎则走通用补参。
     async fn invoke(
         &self,
         request: ActionRequest,
         ctx: PluginContext,
     ) -> Result<ActionOutcome, ActionError> {
-        let plan = plan_search(
-            &ctx.settings,
-            request.input.field(ENGINE_FIELD),
-            &request.input.text,
-        );
-        finish(plan, ENGINE_FIELD, &request.input.text)
-    }
-
-    async fn execution_event(
-        &self,
-        _parent_action_id: &ActionId,
-        item_id: &str,
-        event: ExecutionEventKind,
-        input: &ActionInput,
-        ctx: PluginContext,
-    ) -> Result<Option<ActionOutcome>, ActionError> {
-        if event != ExecutionEventKind::Activate {
-            return Ok(None);
-        }
-        // 优先用最近使用句柄（带历史搜索词）；否则用 item_id 前缀 + 当前输入文本。
-        let (engine_id, query) = parse_handle(input, ENGINE_FIELD).unwrap_or_else(|| {
-            (
-                strip_prefix(item_id, "engine:").to_string(),
-                input.text.clone(),
-            )
-        });
-        if config::find_engine(&ctx.settings, &engine_id).is_none() {
+        let engine = request.input.field(ENGINE_FIELD).map(str::trim).filter(|s| !s.is_empty());
+        if let Some(engine) = engine
+            && config::find_engine(&ctx.settings, engine).is_none()
+        {
             return Err(ActionError::Unavailable {
-                reason: format!("引擎 {engine_id} 已失效"),
+                reason: format!("引擎 {engine} 已失效"),
             });
         }
-        let plan = plan_search(&ctx.settings, Some(&engine_id), &query);
-        finish(plan, ENGINE_FIELD, &query).map(Some)
+        let plan = plan_search(&ctx.settings, engine, &request.input.text);
+        finish(plan, ENGINE_FIELD, &request.input.text)
     }
 }
 
@@ -141,59 +118,23 @@ pub struct WebSiteHandler;
 
 #[async_trait::async_trait]
 impl ActionHandler for WebSiteHandler {
+    /// 统一入口：`fields.site` 存在即点结果行重执行（站点失效报 `Unavailable`）。
     async fn invoke(
         &self,
         request: ActionRequest,
         ctx: PluginContext,
     ) -> Result<ActionOutcome, ActionError> {
-        let plan = plan_site(
-            &ctx.settings,
-            request.input.field(SITE_FIELD),
-            &request.input.text,
-        );
-        finish(plan, SITE_FIELD, &request.input.text)
-    }
-
-    async fn execution_event(
-        &self,
-        _parent_action_id: &ActionId,
-        item_id: &str,
-        event: ExecutionEventKind,
-        input: &ActionInput,
-        ctx: PluginContext,
-    ) -> Result<Option<ActionOutcome>, ActionError> {
-        if event != ExecutionEventKind::Activate {
-            return Ok(None);
-        }
-        let (site_id, query) = parse_handle(input, SITE_FIELD).unwrap_or_else(|| {
-            (strip_prefix(item_id, "site:").to_string(), input.text.clone())
-        });
-        if config::find_site(&ctx.settings, &site_id).is_none() {
+        let site = request.input.field(SITE_FIELD).map(str::trim).filter(|s| !s.is_empty());
+        if let Some(site) = site
+            && config::find_site(&ctx.settings, site).is_none()
+        {
             return Err(ActionError::Unavailable {
-                reason: format!("网站 {site_id} 已失效"),
+                reason: format!("网站 {site} 已失效"),
             });
         }
-        let plan = plan_site(&ctx.settings, Some(&site_id), &query);
-        finish(plan, SITE_FIELD, &query).map(Some)
+        let plan = plan_site(&ctx.settings, site, &request.input.text);
+        finish(plan, SITE_FIELD, &request.input.text)
     }
-}
-
-/// 去掉 `<prefix>` 前缀；不匹配则返回原串。
-fn strip_prefix<'a>(item_id: &'a str, prefix: &str) -> &'a str {
-    item_id.strip_prefix(prefix).unwrap_or(item_id)
-}
-
-/// 从输入字段读取并解析最近使用句柄 JSON，得到 `(id, query)`。
-fn parse_handle(input: &ActionInput, id_key: &str) -> Option<(String, String)> {
-    let raw = input.field(RECENT_HANDLE_FIELD)?;
-    let json: serde_json::Value = serde_json::from_str(raw).ok()?;
-    let id = json.get(id_key)?.as_str()?.to_string();
-    let query = json
-        .get("query")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    Some((id, query))
 }
 
 /// 把计划落地：缺参转成 `NeedsInput`，否则打开浏览器。
@@ -259,6 +200,7 @@ pub fn site_descriptor() -> ActionDescriptor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flick_domain::ActionInput;
     use std::sync::Arc;
 
     fn test_ctx() -> PluginContext {
@@ -378,47 +320,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn search_handler_execution_event_opens_from_handle() {
+    async fn search_handler_invoke_with_engine_opens_url() {
         let handler = WebSearchHandler;
         let mut fields = std::collections::BTreeMap::new();
-        fields.insert(
-            RECENT_HANDLE_FIELD.to_string(),
-            serde_json::json!({"engine": "google", "query": "rust"}).to_string(),
-        );
-        let input = ActionInput::plain_text("").with_fields(fields);
-        let result = handler
-            .execution_event(
-                &ActionId::from_static(WEB_SEARCH_ACTION_ID),
-                "engine:google",
-                ExecutionEventKind::Activate,
-                &input,
-                test_ctx(),
-            )
-            .await;
+        fields.insert(ENGINE_FIELD.to_string(), "google".to_string());
+        let input = ActionInput::plain_text("rust").with_fields(fields);
+        let request = ActionRequest {
+            invocation_id: flick_domain::InvocationId::new(),
+            action_id: ActionId::from_static(WEB_SEARCH_ACTION_ID),
+            input,
+            source: flick_domain::ActionSource::Ui,
+            deadline: flick_domain::Deadline::from_secs(5),
+        };
+        let result = handler.invoke(request, test_ctx()).await;
         // 无浏览器环境 open_url 会失败（InvalidInput），有浏览器则返回 Url；
         // 关键是不能是 Unavailable（说明引擎解析成功），且 url 含 rust。
         match result {
-            Ok(Some(ActionOutcome::Url(url))) => assert!(url.contains("rust")),
-            Ok(Some(other)) => panic!("期望打开 URL，得到 {other:?}"),
-            Ok(None) => panic!("期望 Some 结果，得到 None"),
+            Ok(ActionOutcome::Url(url)) => assert!(url.contains("rust")),
+            Ok(other) => panic!("期望打开 URL，得到 {other:?}"),
             Err(ActionError::InvalidInput { .. }) => {} // 无浏览器，可接受
             Err(other) => panic!("不应是 {other:?}"),
         }
     }
 
     #[tokio::test]
-    async fn search_handler_execution_event_missing_engine_is_unavailable() {
+    async fn search_handler_invoke_with_stale_engine_is_unavailable() {
         let handler = WebSearchHandler;
-        let err = handler
-            .execution_event(
-                &ActionId::from_static(WEB_SEARCH_ACTION_ID),
-                "engine:does-not-exist",
-                ExecutionEventKind::Activate,
-                &ActionInput::none(),
-                test_ctx(),
-            )
-            .await
-            .unwrap_err();
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert(ENGINE_FIELD.to_string(), "does-not-exist".to_string());
+        let input = ActionInput::plain_text("rust").with_fields(fields);
+        let request = ActionRequest {
+            invocation_id: flick_domain::InvocationId::new(),
+            action_id: ActionId::from_static(WEB_SEARCH_ACTION_ID),
+            input,
+            source: flick_domain::ActionSource::Ui,
+            deadline: flick_domain::Deadline::from_secs(5),
+        };
+        let err = handler.invoke(request, test_ctx()).await.unwrap_err();
         assert!(matches!(err, ActionError::Unavailable { .. }));
     }
 }

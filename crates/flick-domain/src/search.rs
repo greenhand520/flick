@@ -3,10 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::action::ActionInput;
-use crate::execution::ExecutionItem;
+use crate::execution::Entry;
 use crate::id::QueryGeneration;
 use crate::input::InputFacetKind;
-use crate::invocation::InvocationTarget;
 use crate::route::MatchField;
 use crate::schema::IconRef;
 
@@ -104,15 +103,14 @@ pub struct SearchResult {
     pub icon: Option<IconRef>,
     /// 排序分数，越大越靠前。
     pub score: f64,
-    /// 点击后要调用的目标；每行结果必须自带。
-    pub target: InvocationTarget,
+    /// 点击后要执行的条目；每行结果必须自带。
+    ///
+    /// 统一承载「普通 Action 调用」与「provider 结果」——见 [`Entry`]。
+    pub entry: Entry,
     /// 分组名（同组连续展示）。
     pub group: Option<String>,
     /// 高亮信息。
     pub highlight: Option<SearchHighlight>,
-    /// 搜索阶段执行项；仅「父 Action 的执行结果」行有值。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub execution: Option<ExecutionItem>,
     /// 该结果消费的最具体输入 facet（图标/分组提示用）。
     #[serde(default)]
     pub facet: Option<InputFacetKind>,
@@ -166,14 +164,13 @@ mod tests {
             subtitle: Some("浏览器".to_string()),
             icon: Some(IconRef::Path("icons/firefox.svg".to_string())),
             score: 0.92,
-            target: InvocationTarget::action(ActionId::from_static("flick.builtin.apps.launch")),
+            entry: Entry::action(ActionId::from_static("flick.builtin.apps.launch")),
             group: Some("应用".to_string()),
             highlight: Some(SearchHighlight {
                 field: MatchField::Name,
                 start: 0,
                 end: 3,
             }),
-            execution: None,
             facet: None,
             source: None,
             group_kind: ResultGroupKind::InputType,
@@ -196,10 +193,12 @@ mod tests {
             subtitle: None,
             icon: None,
             score: 0.0,
-            target: InvocationTarget::surface("flick.builtin.apps", "flick.builtin.apps.library"),
+            entry: Entry::Surface(crate::invocation::InvocationTarget::surface(
+                "flick.builtin.apps",
+                "flick.builtin.apps.library",
+            )),
             group: None,
             highlight: None,
-            execution: None,
             facet: None,
             source: None,
             group_kind: ResultGroupKind::InputType,

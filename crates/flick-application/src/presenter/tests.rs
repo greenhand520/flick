@@ -82,46 +82,50 @@ fn surface_submitted_is_noop_for_native_search() {
     assert!(st.surface_search());
 }
 
-/// Execution 项按 Enter 必须发 `ExecutionActivated`，而不是把它当普通 Action Invoke。
+/// Execution 项（provider 结果）按 Enter 走统一 `Invoke{entry}`，携带实例身份。
 #[test]
-fn submitted_execution_item_emits_execution_activated() {
+fn submitted_execution_item_emits_unified_invoke() {
     let mut st = PanelState::new();
     st.visible = true;
     st.query = "fire".into();
-    let parent = ActionId::from_static("flick.builtin.apps.search");
-    let invocation_id = InvocationId::new();
+    let parent = ActionId::from_static("flick.builtin.apps.launch");
     let item = ExecutionItem {
         item_id: "app:firefox".into(),
         parent_action_id: parent.clone(),
-        invocation_id,
+        invocation_id: InvocationId::new(),
         title: "Firefox".into(),
         subtitle: Some("firefox".into()),
         icon: None,
         badge: None,
-        output: Default::default(),
+        output: serde_json::to_value(
+            ActionInput::plain_text("fire").with_fields(
+                std::iter::once(("id".to_string(), "app:firefox".to_string())).collect(),
+            ),
+        )
+        .unwrap(),
     };
     st.routes = vec![project_route_item(&RouteItem::execution(item, 0.0))];
     st.selection.set_total(1);
 
     let actions = st.update(PanelEvent::Submitted);
-    assert_eq!(st.active_invocation, Some(invocation_id));
+    let invocation_id = st.active_invocation.expect("active invocation set");
     match actions.as_slice() {
-        [
-            PanelAction::SendToHost(UiToHost::ExecutionActivated {
-                generation,
-                parent_action_id,
-                invocation_id: sent_invocation,
-                item_id,
-                event,
-            }),
-        ] => {
-            assert_eq!(*generation, st.generation);
-            assert_eq!(parent_action_id, &parent);
+        [PanelAction::SendToHost(UiToHost::Invoke {
+            generation,
+            invocation_id: sent_invocation,
+            entry,
+            ..
+        })] => {
+            assert_eq!(*generation, Some(st.generation));
             assert_eq!(*sent_invocation, invocation_id);
-            assert_eq!(item_id.as_deref(), Some("app:firefox"));
-            assert_eq!(*event, ExecutionEventKind::Activate);
+            let Entry::Invocation(inv) = entry else {
+                panic!("expected Invocation entry");
+            };
+            assert_eq!(inv.action_id, parent);
+            assert_eq!(inv.item_id, "app:firefox");
+            assert_eq!(inv.input.field("id"), Some("app:firefox"));
         }
-        other => panic!("expected ExecutionActivated, got {other:?}"),
+        other => panic!("expected unified Invoke, got {other:?}"),
     }
 }
 
@@ -339,7 +343,7 @@ fn keyword_engine_route(text: &str) -> SearchResult {
     r.group_kind = ResultGroupKind::Keyword;
     let mut fields = std::collections::BTreeMap::new();
     fields.insert("engine".to_string(), "google".to_string());
-    r.target = InvocationTarget::action_with_input(
+    r.entry = Entry::action_with_input(
         ActionId::from_static("flick.builtin.web_search.search"),
         ActionInput::plain_text(text).with_fields(fields),
     );
@@ -361,10 +365,11 @@ fn enter_keyword_row_keeps_row_text_not_current_input() {
     );
     let actions = st.update_at(PanelEvent::Submitted, Instant::now());
     match actions.as_slice() {
-        [PanelAction::SendToHost(UiToHost::Invoke { target, .. })] => {
-            let InvocationTarget::Action { input, .. } = target else {
-                panic!("expected Action target, got {target:?}");
+        [PanelAction::SendToHost(UiToHost::Invoke { entry, .. })] => {
+            let Entry::Invocation(inv) = entry else {
+                panic!("expected Invocation entry, got {entry:?}");
             };
+            let input = &inv.input;
             assert_eq!(input.text, "", "关键词行应保留剥离后的空文本，而非覆盖成 gg");
             assert_eq!(
                 input.fields.get("engine").map(String::as_str),
@@ -383,7 +388,7 @@ fn enter_non_keyword_row_uses_current_input() {
     st.update_at(PanelEvent::InputChanged("rust".into()), Instant::now());
     let mut row = action_route("demo.action", "Demo", 1.0);
     row.group_kind = ResultGroupKind::InputType;
-    row.target = InvocationTarget::action_with_input(
+    row.entry = Entry::action_with_input(
         ActionId::from_static("demo.action"),
         ActionInput::plain_text("旧快照"),
     );
@@ -396,11 +401,11 @@ fn enter_non_keyword_row_uses_current_input() {
     );
     let actions = st.update_at(PanelEvent::Submitted, Instant::now());
     match actions.as_slice() {
-        [PanelAction::SendToHost(UiToHost::Invoke { target, .. })] => {
-            let InvocationTarget::Action { input, .. } = target else {
-                panic!("expected Action target");
+        [PanelAction::SendToHost(UiToHost::Invoke { entry, .. })] => {
+            let Entry::Invocation(inv) = entry else {
+                panic!("expected Invocation entry");
             };
-            assert_eq!(input.text, "rust", "普通行应使用当前输入文本");
+            assert_eq!(inv.input.text, "rust", "普通行应使用当前输入文本");
         }
         other => panic!("expected Invoke, got {other:?}"),
     }
@@ -740,7 +745,7 @@ fn execution_results_respect_result_limit() {
     );
     assert_eq!(st.routes.len(), 2);
     assert_eq!(
-        st.routes[0].target.action_id(),
+        st.routes[0].entry.action_id(),
         Some(&ActionId::from_static("a.v1.apps")),
         "父项必须保留"
     );
@@ -840,13 +845,13 @@ fn search_mode_submit_resubmits_with_retained_fields_and_new_text() {
     st.update_at(PanelEvent::InputChanged("rust".into()), Instant::now());
     let actions = st.update_at(PanelEvent::Submitted, Instant::now());
     match actions.as_slice() {
-        [PanelAction::SendToHost(UiToHost::Invoke { target, .. })] => {
-            let InvocationTarget::Action { action_id: aid, input } = target else {
-                panic!("应为 Action 目标");
+        [PanelAction::SendToHost(UiToHost::Invoke { entry, .. })] => {
+            let Entry::Invocation(inv) = entry else {
+                panic!("应为 Invocation 条目");
             };
-            assert_eq!(aid, &action_id);
-            assert_eq!(input.text, "rust", "新文本应带入");
-            assert_eq!(input.field("engine"), Some("google"), "引擎字段应保留");
+            assert_eq!(&inv.action_id, &action_id);
+            assert_eq!(inv.input.text, "rust", "新文本应带入");
+            assert_eq!(inv.input.field("engine"), Some("google"), "引擎字段应保留");
         }
         other => panic!("补参提交应发 Invoke，实际 {other:?}"),
     }
@@ -1319,17 +1324,17 @@ fn needs_input_enters_search_mode_and_submit_refills_target() {
     );
 
     let actions = st.update_at(PanelEvent::Submitted, Instant::now());
-    let Some(PanelAction::SendToHost(UiToHost::Invoke { target, .. })) =
+    let Some(PanelAction::SendToHost(UiToHost::Invoke { entry, .. })) =
         actions.into_iter().next()
     else {
         panic!("应发出 Invoke");
     };
-    match target {
-        InvocationTarget::Action { action_id: id, input } => {
-            assert_eq!(id, action_id);
-            assert_eq!(input.text, "rust");
+    match entry {
+        Entry::Invocation(inv) => {
+            assert_eq!(inv.action_id, action_id);
+            assert_eq!(inv.input.text, "rust");
         }
-        other => panic!("目标应为 Action，实际 {other:?}"),
+        other => panic!("条目应为 Invocation，实际 {other:?}"),
     }
 }
 

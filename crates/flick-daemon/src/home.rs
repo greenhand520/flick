@@ -9,9 +9,10 @@ use std::sync::Arc;
 
 use flick_application::invocation::InvocationService;
 use flick_domain::{
-    ActionEntry, ActionError, ActionId, ActionInput, ActionOutcome, Deadline, HomeSnapshot,
+    ActionEntry, ActionError, ActionId, ActionOutcome, Deadline, Entry,
+    HomeSnapshot,
     HostToUi, InvocationId, InvocationRequest, InvocationResult, InvocationSource,
-    InvocationTarget, PluginCatalog, PluginSize, PluginUsage, RecentEntry, SettingKey, SettingKind,
+    PluginCatalog, PluginSize, PluginUsage, RecentEntry, SettingKey, SettingKind,
     SettingNamespace, SettingSchema, SettingSnapshot, SettingValue, SettingsPageEntry, UsageStore,
 };
 use flick_runtime::ActionRuntime;
@@ -186,26 +187,34 @@ impl HomeService {
         })
     }
 
-    /// 执行主页条目上的一个动作。
+    /// 执行主页/最近使用发起的一次统一调用（无查询代次）。
     ///
-    /// 主页条目没有查询代次，因此不复用协调器的候选身份校验；但仍然走
-    /// [`InvocationService`]，保证 Surface/NeedsInput 等结果与搜索路径一致。
-    pub async fn invoke_action(
-        &self,
-        invocation_id: InvocationId,
-        action_id: ActionId,
-        input: ActionInput,
-    ) -> HostToUi {
+    /// 与搜索面板共用 [`Entry`] 模型：普通动作瓦片（`item_id` 为空）执行后记一次
+    /// 使用；最近使用项（`item_id` 非空）重执行且**不**重复记使用（避免刷高
+    /// frecency），失败时把该条从最近使用摘掉。仍然走 [`InvocationService`]，
+    /// 保证 Surface/NeedsInput 等结果与搜索路径一致。
+    pub async fn invoke_entry(&self, invocation_id: InvocationId, entry: Entry) -> HostToUi {
+        let action_id = entry
+            .action_id()
+            .cloned()
+            .unwrap_or_else(|| ActionId::from_static(""));
+        let item_id = entry
+            .as_invocation_key()
+            .map(|(_, id)| id)
+            .unwrap_or_default();
         let request = InvocationRequest {
             invocation_id,
-            target: InvocationTarget::action_with_input(action_id.clone(), input),
+            target: entry.into_target(),
             source: InvocationSource::Internal,
             deadline: Deadline::from_secs(30),
         };
         let outcome = match self.invocation.invoke(request).await {
             InvocationResult::Completed(outcome) => outcome,
             InvocationResult::SurfaceOpened(open) => {
-                // 主页只执行 Action；首开 Surface 与搜索路径走同一个 Host 事件。
+                // 首开 Surface 与搜索路径走同一个 Host 事件；成功即视为一次使用。
+                if item_id.is_empty() {
+                    self.usage.record_use(&action_id);
+                }
                 return HostToUi::SurfaceOpened {
                     from_session_id: None,
                     surface_id: open.surface_id.clone(),
@@ -224,62 +233,16 @@ impl HomeService {
                 })
             }
         };
-        // 与协调器一致：非错误结果都记一次使用，主页「最近使用」才有数据。
-        if !matches!(outcome, ActionOutcome::Error(_)) {
+        let failed = matches!(outcome, ActionOutcome::Error(_));
+        if !failed && item_id.is_empty() {
+            // 普通动作瓦片：记一次使用，主页「最近使用」才有数据。
             self.usage.record_use(&action_id);
         }
+        if failed && !item_id.is_empty() {
+            // 最近使用项失效：摘掉这条记录，前端据此刷新。
+            self.usage.forget(&action_id, &item_id);
+        }
         let plugin_icon = self.runtime.plugin_icon(&action_id).await;
-        HostToUi::InvocationCompleted {
-            invocation_id,
-            plugin_icon,
-            outcome,
-        }
-    }
-
-    /// 重新执行「最近使用」里的一个 provider 结果。
-    ///
-    /// 最近使用记录的是 `(parent_action_id, item_id)`，句柄（provider 自定义的
-    /// 不透明 JSON，如网页的 `{"engine":"google","query":"rust"}`）从存储取回，
-    /// 作为 `input.fields["recent_handle"]` 透传给插件，由插件自行解释。
-    ///
-    /// - 成功：不重复记录使用（避免每次点击都把 frecency 刷高），直接回完成。
-    /// - 失败（item 已失效，如引擎/网页被删）：删除该条最近使用并回错误，
-    ///   前端据此刷新「最近使用」。
-    pub async fn invoke_activation(
-        &self,
-        invocation_id: InvocationId,
-        parent_action_id: ActionId,
-        item_id: String,
-    ) -> HostToUi {
-        let handle = self.usage.usage_handle(&parent_action_id, &item_id);
-        let mut input = ActionInput::none();
-        if let Some(handle) = handle {
-            let mut fields = std::collections::BTreeMap::new();
-            fields.insert(
-                flick_builtins::web_favorite::action::RECENT_HANDLE_FIELD.to_string(),
-                handle,
-            );
-            input = input.with_fields(fields);
-        }
-        let outcome = self
-            .runtime
-            .execution_event(
-                parent_action_id.clone(),
-                &item_id,
-                flick_domain::ExecutionEventKind::Activate,
-                input,
-            )
-            .await
-            .unwrap_or_else(|| {
-                ActionOutcome::Error(ActionError::Unavailable {
-                    reason: "该最近使用项已失效".to_string(),
-                })
-            });
-        if matches!(outcome, ActionOutcome::Error(_)) {
-            // 失效清理：把打不开的记录从最近使用里摘掉。
-            self.usage.forget(&parent_action_id, &item_id);
-        }
-        let plugin_icon = self.runtime.plugin_icon(&parent_action_id).await;
         HostToUi::InvocationCompleted {
             invocation_id,
             plugin_icon,

@@ -1024,45 +1024,6 @@ impl ActionRuntime {
         token
     }
 
-    /// 用户对 Execution 项操作时，交给父 Action 的 handler 处理。
-    ///
-    /// `input` 原样透传给 handler —— 它来自产生该条目那次查询的输入，
-    /// 由协调器按查询代次取回（协议层不携带，避免 UI 伪造）。
-    /// 固定 30s 超时；未实现或出错时返回 `None`（仅记录日志）。
-    pub async fn execution_event(
-        &self,
-        parent_action_id: ActionId,
-        item_id: &str,
-        event: flick_domain::ExecutionEventKind,
-        input: ActionInput,
-    ) -> Option<ActionOutcome> {
-        let (handler, plugin_id) = {
-            let reg = self.registry.read().await;
-            let plugin_id = reg.plugin_id_for_action(&parent_action_id)?.to_string();
-            let handler = reg
-                .find_by_id(&parent_action_id)
-                .map(|(_, h)| Arc::clone(h))?;
-            (handler, plugin_id)
-        };
-        let ctx = self.context_with(CancellationToken::new(), &plugin_id);
-        match tokio::time::timeout(
-            std::time::Duration::from_secs(30),
-            handler.execution_event(&parent_action_id, item_id, event, &input, ctx),
-        )
-        .await
-        {
-            Ok(Ok(outcome)) => outcome,
-            Ok(Err(error)) => {
-                tracing::warn!(%parent_action_id, %item_id, ?error, "execution_event failed");
-                None
-            }
-            Err(_) => {
-                tracing::warn!(%parent_action_id, %item_id, "execution_event timed out");
-                None
-            }
-        }
-    }
-
     /// 调用一个动作。
     ///
     /// 委托给 [`InvocationCore::invoke`]；若动作请求打开 Surface，

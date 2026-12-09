@@ -1,7 +1,7 @@
 //! 把内部评分结果投影成对外统一的 `SearchResult`。
 
 use flick_domain::{
-    ActionDescriptor, InvocationTarget, ResultGroupKind, RouteItem, SearchHighlight, SearchResult,
+    ActionDescriptor, Entry, ResultGroupKind, RouteItem, SearchHighlight, SearchResult,
 };
 
 use crate::score::{ActionMatch, EntryKind};
@@ -17,14 +17,13 @@ pub fn project_action_match(descriptor: &ActionDescriptor, matched: &ActionMatch
         subtitle: None,
         icon: None,
         score: matched.score,
-        target: InvocationTarget::action(descriptor.id.clone()),
+        entry: Entry::action(descriptor.id.clone()),
         group: None,
         highlight: matched.matched_range.map(|(start, end)| SearchHighlight {
             field: matched.matched_field,
             start,
             end,
         }),
-        execution: None,
         facet: matched.facet,
         source: None,
         group_kind: match matched.entry.kind {
@@ -36,28 +35,31 @@ pub fn project_action_match(descriptor: &ActionDescriptor, matched: &ActionMatch
 
 /// 把 runtime 内部的 `RouteItem` 投影成对外的 `SearchResult`。
 ///
-/// 过渡期兼容层：`RouteItem` 仍是 runtime 内部的中间形态，协议与 UI 只消费
-/// `SearchResult`。执行项保留 `execution`，让 UI 仍能发起 `ExecutionActivated`。
+/// `RouteItem` 仍是 runtime 内部的中间形态，协议与 UI 只消费 `SearchResult`。
+/// 执行项（父 Action 搜索结果）投影成带实例身份与展示快照的 [`Entry::Invocation`]。
 pub fn project_route_item(item: &RouteItem) -> SearchResult {
     let id = if item.item_id.is_empty() {
         format!("action:{}", item.action_id)
     } else {
         item.item_id.clone()
     };
-    let target = InvocationTarget::action(item.action_id.clone());
+    let entry = match item.execution.as_ref() {
+        // 执行项：input 携带父动作激活所需的绑定输入（即历史 handle）。
+        Some(exec) => Entry::Invocation(exec.to_entry_invocation()),
+        None => Entry::action(item.action_id.clone()),
+    };
     SearchResult {
         id,
         title: item.title.clone(),
         subtitle: item.subtitle.clone(),
         icon: None,
         score: item.score,
-        target,
+        entry,
         group: item.parent_action_id.as_ref().map(|parent| parent.to_string()),
         highlight: match (item.matched_field, item.matched_range) {
             (Some(field), Some((start, end))) => Some(SearchHighlight { field, start, end }),
             _ => None,
         },
-        execution: item.execution.clone(),
         facet: item.facet,
         source: None,
         group_kind: item.group_kind,
@@ -70,25 +72,25 @@ pub fn project_route_item(item: &RouteItem) -> SearchResult {
 /// 找不到父行时追加到末尾。重复项以新分数原位替换。
 pub fn merge_execution_results(rows: &mut Vec<SearchResult>, batch: Vec<SearchResult>) {
     for incoming in batch {
-        let Some(execution) = incoming.execution.as_ref() else {
+        // 提取执行项身份 `(parent_action_id, item_id)`；非执行项直接追加。
+        let Some((parent, item_id)) = incoming.entry.as_invocation_key() else {
             rows.push(incoming);
             continue;
         };
-        let parent = execution.parent_action_id.clone();
-        let item_id = execution.item_id.clone();
         // 执行项继承父 Action 行的分数：子项不应越过父项单独排序。
-        let parent_index = rows
-            .iter()
-            .position(|row| row.execution.is_none() && row.target.action_id() == Some(&parent));
+        let parent_index = rows.iter().position(|row| {
+            row.entry.as_invocation_key().is_none()
+                && row.entry.action_id() == Some(&parent)
+        });
         let mut incoming = incoming;
         if let Some(index) = parent_index {
             incoming.score = rows[index].score;
         }
 
         let existing = rows.iter().position(|row| {
-            row.execution
-                .as_ref()
-                .is_some_and(|e| e.parent_action_id == parent && e.item_id == item_id)
+            row.entry
+                .as_invocation_key()
+                .is_some_and(|(p, i)| p == parent && i == item_id)
         });
         if let Some(index) = existing {
             rows[index] = incoming;
@@ -137,7 +139,7 @@ mod tests {
         assert_eq!(result.title, "Echo");
         assert_eq!(result.score, 800.0);
         assert_eq!(
-            result.target.action_id().map(|id| id.as_str()),
+            result.entry.action_id().map(|id| id.as_str()),
             Some("flick.builtin.echo.v1.echo")
         );
         assert!(result.highlight.is_none());
@@ -181,9 +183,10 @@ mod tests {
     }
 
     #[test]
-    fn projection_target_is_action_variant() {
+    fn projection_entry_is_action_variant() {
         let result = project_action_match(&descriptor(), &matched(None));
-        assert!(matches!(result.target, InvocationTarget::Action { .. }));
+        assert!(matches!(result.entry, Entry::Invocation(_)));
+        assert!(result.entry.as_invocation_key().is_none());
     }
 
     /// 构造一个执行项。
@@ -211,10 +214,10 @@ mod tests {
         assert_eq!(result.id, "action:flick.builtin.apps.launch");
         assert_eq!(result.title, "Firefox");
         assert_eq!(
-            result.target.action_id().map(ActionId::as_str),
+            result.entry.action_id().map(ActionId::as_str),
             Some("flick.builtin.apps.launch")
         );
-        assert!(result.execution.is_none());
+        assert!(result.entry.as_invocation_key().is_none());
     }
 
     #[test]
@@ -226,8 +229,8 @@ mod tests {
         let result = project_route_item(&item);
         assert_eq!(result.id, "app:firefox");
         assert_eq!(
-            result.execution.as_ref().map(|e| e.item_id.as_str()),
-            Some("app:firefox")
+            result.entry.as_invocation_key().map(|(_, i)| i),
+            Some("app:firefox".to_string())
         );
     }
 

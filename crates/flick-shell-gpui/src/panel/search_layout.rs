@@ -266,7 +266,7 @@ mod tests {
     use super::*;
     use crate::desired_size;
     use crate::panel::tests::state;
-    use flick_domain::{ActionId, InvocationTarget, ResultGroupKind, RouteItem, SearchSource};
+    use flick_domain::{ActionId, ResultGroupKind, RouteItem, SearchSource};
 
     fn item(id: &str, source: Option<(&str, &str, SearchResultView)>) -> SearchResult {
         SearchResult {
@@ -275,10 +275,9 @@ mod tests {
             subtitle: None,
             icon: None,
             score: 1.0,
-            target: InvocationTarget::action(ActionId::from_static("demo.action.v1.run")),
+            entry: flick_domain::Entry::action(ActionId::from_static("demo.action.v1.run")),
             group: None,
             highlight: None,
-            execution: None,
             facet: None,
             source: source.map(|(provider_id, title, view)| SearchSource {
                 provider_id: provider_id.to_string(),

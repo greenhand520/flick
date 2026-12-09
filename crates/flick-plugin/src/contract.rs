@@ -9,8 +9,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use flick_domain::settings::ConfigSnapshot;
 use flick_domain::{
-    ActionDescriptor, ActionError, ActionId, ActionInput, ActionOutcome, ActionRequest,
-    ExecutionEventKind, PluginContext, PluginManifest, SearchProvider, SurfaceSessionId,
+    ActionDescriptor, ActionError, ActionOutcome, ActionRequest, PluginContext, PluginManifest,
+    SearchProvider, SurfaceSessionId,
 };
 
 /// 每个注册的 Action 所实现的 trait。
@@ -35,20 +35,6 @@ pub trait ActionHandler: Send + Sync {
         ctx: PluginContext,
     ) -> Result<ActionOutcome, ActionError>;
 
-    /// 用户对 Execution 项的操作；默认 no-op。
-    ///
-    /// `input` 是产生该 Execution 项的那次查询的输入（可能带文件/图片附件），
-    /// 供处理器把「激活的是哪个文件」等信息用于实际动作。
-    async fn execution_event(
-        &self,
-        _parent_action_id: &ActionId,
-        _item_id: &str,
-        _event: ExecutionEventKind,
-        _input: &ActionInput,
-        _ctx: PluginContext,
-    ) -> Result<Option<ActionOutcome>, ActionError> {
-        Ok(None)
-    }
 }
 
 /// 宿主向运行时提供"插件设置"的抽象。

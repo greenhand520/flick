@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use flick_domain::{
-    ActionId, ActionInput, ConfigSnapshot, ExecutionItem, InputContext, InvocationId,
-    InvocationTarget, SearchProvider, SearchProviderDescriptor, SearchResult, SearchResultView,
+    ActionId, ActionInput, ConfigSnapshot, Entry, EntryDisplay, EntryInvocation, InputContext,
+    SearchProvider, SearchProviderDescriptor, SearchResult, SearchResultView,
 };
 
 use super::action::{ENGINE_FIELD, SITE_FIELD, WEB_SEARCH_ACTION_ID, WEB_SEARCH_SITE_ACTION_ID};
@@ -133,36 +133,34 @@ fn engine_row(engine: &Engine, query: &str) -> SearchResult {
     } else {
         format!("在 {} 搜索「{search_text}」", engine.title)
     };
+    let icon = engine.icon();
+    let icon_string = match &icon {
+        flick_domain::IconRef::Svg(svg) => svg.clone(),
+        flick_domain::IconRef::Path(path) => path.clone(),
+    };
     SearchResult {
         id: format!("web:engine:{}", engine.id),
         title: engine.title.clone(),
         subtitle: Some(subtitle.clone()),
-        icon: Some(engine.icon()),
+        icon: Some(icon),
         score: ENGINE_SCORE,
-        target: InvocationTarget::action_with_input(
-            ActionId::from_static(WEB_SEARCH_ACTION_ID),
-            ActionInput::plain_text(search_text.clone()).with_fields(fields.clone()),
-        ),
-        group: None,
-        highlight: None,
-        // 结果行是父动作下的 execution 项：激活时由父动作打开浏览器；句柄里带
-        // `engine` 与真搜索词，供「最近使用」重执行时自解释。
-        execution: Some(ExecutionItem {
+        // 结果行自带绑定输入：`fields.engine` + 真搜索词 `text`。点它即一次父动作
+        // 调用（统一模型），句柄即该输入本身，供「最近使用」重执行自解释。
+        entry: Entry::Invocation(EntryInvocation {
+            action_id: ActionId::from_static(WEB_SEARCH_ACTION_ID),
             item_id: format!("engine:{}", engine.id),
-            parent_action_id: ActionId::from_static(WEB_SEARCH_ACTION_ID),
-            invocation_id: InvocationId::new(),
-            title: engine.title.clone(),
-            subtitle: Some(subtitle.clone()),
-            icon: Some(match engine.icon() {
-                flick_domain::IconRef::Svg(svg) => svg,
-                flick_domain::IconRef::Path(path) => path,
-            }),
-            badge: None,
-            output: serde_json::json!({
-                "engine": engine.id,
-                "query": search_text,
+            input: ActionInput::plain_text(search_text.clone()).with_fields(fields.clone()),
+            display: Some(EntryDisplay {
+                title: engine.title.clone(),
+                subtitle: Some(subtitle.clone()),
+                icon: Some(flick_domain::IconRef::Path(icon_string)),
+                badge: None,
+                plugin_id: Some("flick.builtin.web_search".into()),
+                plugin_name: Some("网页搜索".into()),
             }),
         }),
+        group: None,
+        highlight: None,
         facet: None,
         source: None,
         group_kind: if hit {
@@ -232,25 +230,21 @@ fn site_row(site: &Site, query: &str) -> SearchResult {
         subtitle: Some(subtitle.clone()),
         icon: None,
         score: SITE_SCORE,
-        target: InvocationTarget::action_with_input(
-            ActionId::from_static(WEB_SEARCH_SITE_ACTION_ID),
-            ActionInput::plain_text(query).with_fields(fields.clone()),
-        ),
-        group: None,
-        highlight: None,
-        execution: Some(ExecutionItem {
+        entry: Entry::Invocation(EntryInvocation {
+            action_id: ActionId::from_static(WEB_SEARCH_SITE_ACTION_ID),
             item_id: format!("site:{}", site.id),
-            parent_action_id: ActionId::from_static(WEB_SEARCH_SITE_ACTION_ID),
-            invocation_id: InvocationId::new(),
-            title: site.title.clone(),
-            subtitle: Some(subtitle),
-            icon: None,
-            badge: None,
-            output: serde_json::json!({
-                "site": site.id,
-                "query": query,
+            input: ActionInput::plain_text(query).with_fields(fields.clone()),
+            display: Some(EntryDisplay {
+                title: site.title.clone(),
+                subtitle: Some(subtitle),
+                icon: None,
+                badge: None,
+                plugin_id: Some("flick.builtin.web_search".into()),
+                plugin_name: Some("网页搜索".into()),
             }),
         }),
+        group: None,
+        highlight: None,
         facet: None,
         source: None,
         group_kind: flick_domain::ResultGroupKind::InputType,
@@ -323,12 +317,13 @@ mod tests {
     #[test]
     fn engine_row_carries_engine_field_and_current_text() {
         let row = engine_row(&builtin_engines()[0], "rust");
-        let InvocationTarget::Action { action_id, input } = &row.target else {
-            panic!("结果行必须自带 Action 目标");
+        let Entry::Invocation(inv) = &row.entry else {
+            panic!("结果行必须自带 Action 条目");
         };
-        assert_eq!(action_id.as_str(), WEB_SEARCH_ACTION_ID);
-        assert_eq!(input.field(ENGINE_FIELD), Some("google"));
-        assert_eq!(input.text, "rust");
+        assert_eq!(inv.action_id.as_str(), WEB_SEARCH_ACTION_ID);
+        assert_eq!(inv.item_id, "engine:google");
+        assert_eq!(inv.input.field(ENGINE_FIELD), Some("google"));
+        assert_eq!(inv.input.text, "rust");
     }
 
     #[test]
@@ -338,11 +333,12 @@ mod tests {
             .find(|site| site.id == "bilibili")
             .expect("bilibili 为内置站点");
         let row = site_row(&bilibili, "");
-        let InvocationTarget::Action { action_id, input } = &row.target else {
-            panic!("结果行必须自带 Action 目标");
+        let Entry::Invocation(inv) = &row.entry else {
+            panic!("结果行必须自带 Action 条目");
         };
-        assert_eq!(action_id.as_str(), WEB_SEARCH_SITE_ACTION_ID);
-        assert_eq!(input.field(SITE_FIELD), Some("bilibili"));
+        assert_eq!(inv.action_id.as_str(), WEB_SEARCH_SITE_ACTION_ID);
+        assert_eq!(inv.item_id, "site:bilibili");
+        assert_eq!(inv.input.field(SITE_FIELD), Some("bilibili"));
     }
 
     #[test]
@@ -369,13 +365,15 @@ mod tests {
     }
 
     #[test]
-    fn engine_row_exposes_execution_item() {
+    fn engine_row_binds_engine_and_query_in_input() {
         let row = engine_row(&builtin_engines()[0], "goo rust");
-        let exec = row.execution.expect("引擎行应带 execution 项");
-        assert_eq!(exec.item_id, "engine:google");
-        assert_eq!(exec.parent_action_id.as_str(), WEB_SEARCH_ACTION_ID);
-        assert_eq!(exec.output["engine"], "google");
-        assert_eq!(exec.output["query"], "rust");
+        let Entry::Invocation(inv) = &row.entry else {
+            panic!("引擎行应带 Action 条目");
+        };
+        assert_eq!(inv.item_id, "engine:google");
+        assert_eq!(inv.action_id.as_str(), WEB_SEARCH_ACTION_ID);
+        assert_eq!(inv.input.field(ENGINE_FIELD), Some("google"));
+        assert_eq!(inv.input.text, "rust");
     }
 
     #[test]
@@ -385,11 +383,13 @@ mod tests {
             .find(|site| site.id == "bilibili")
             .expect("bilibili 为内置站点");
         let row = site_row(&bilibili, "rust");
-        let exec = row.execution.expect("网站行应带 execution 项");
-        assert_eq!(exec.item_id, "site:bilibili");
-        assert_eq!(exec.parent_action_id.as_str(), WEB_SEARCH_SITE_ACTION_ID);
-        assert_eq!(exec.output["site"], "bilibili");
-        assert_eq!(exec.output["query"], "rust");
+        let Entry::Invocation(inv) = &row.entry else {
+            panic!("网站行应带 Action 条目");
+        };
+        assert_eq!(inv.item_id, "site:bilibili");
+        assert_eq!(inv.action_id.as_str(), WEB_SEARCH_SITE_ACTION_ID);
+        assert_eq!(inv.input.field(SITE_FIELD), Some("bilibili"));
+        assert_eq!(inv.input.text, "rust");
     }
 }
 

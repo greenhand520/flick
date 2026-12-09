@@ -2,7 +2,8 @@
 use std::time::{Duration, Instant};
 
 use flick_domain::{
-    ActionId, ActionInput, ActionOutcome, HomeSnapshot, HomeTab, InvocationId, UiToHost,
+    ActionId, ActionInput, ActionOutcome, Entry, EntryInvocation, HomeSnapshot, HomeTab,
+    InvocationId, UiToHost,
 };
 
 use super::page::HOME_REFRESH_THROTTLE_MS;
@@ -137,10 +138,16 @@ impl HomeWindowState {
                 self.active_action = Some(action_id.clone());
                 self.notice = None;
                 self.pending_input = None;
-                vec![HomeEffect::Send(UiToHost::InvokeAction {
+                vec![HomeEffect::Send(UiToHost::Invoke {
+                    generation: None,
+                    result_id: String::new(),
                     invocation_id,
-                    action_id,
-                    input: ActionInput::plain_text(String::new()),
+                    entry: Entry::Invocation(EntryInvocation {
+                        action_id,
+                        item_id: String::new(),
+                        input: ActionInput::plain_text(String::new()),
+                        display: None,
+                    }),
                 })]
             }
             HomeEvent::InvocationCompleted {
@@ -179,10 +186,16 @@ impl HomeWindowState {
                 };
                 let invocation_id = InvocationId::new();
                 self.active_invocation = Some(invocation_id);
-                vec![HomeEffect::Send(UiToHost::InvokeAction {
+                vec![HomeEffect::Send(UiToHost::Invoke {
+                    generation: None,
+                    result_id: String::new(),
                     invocation_id,
-                    action_id: prompt.action_id,
-                    input: ActionInput::plain_text(text),
+                    entry: Entry::Invocation(EntryInvocation {
+                        action_id: prompt.action_id,
+                        item_id: String::new(),
+                        input: ActionInput::plain_text(text),
+                        display: None,
+                    }),
                 })]
             }
             HomeEvent::DismissNotice => {

@@ -55,17 +55,6 @@ impl RuntimePort for RuntimeAdapter {
     fn set_usage_store(&self, store: Arc<dyn UsageStore>) {
         self.runtime.set_usage_store(store);
     }
-    async fn execution_event(
-        &self,
-        parent_action_id: ActionId,
-        item_id: &str,
-        event: ExecutionEventKind,
-        input: ActionInput,
-    ) -> Option<ActionOutcome> {
-        self.runtime
-            .execution_event(parent_action_id, item_id, event, input)
-            .await
-    }
     async fn invoke(&self, request: ActionRequest) -> flick_domain::InvokeOutcome {
         self.runtime.invoke(request).await
     }

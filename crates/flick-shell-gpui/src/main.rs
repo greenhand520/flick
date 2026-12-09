@@ -61,12 +61,14 @@ async fn fake_host(
             }
             UiToHost::Invoke {
                 invocation_id,
-                target,
+                entry,
                 ..
             } => {
-                // demo 外壳只支持 Action 目标；Surface 目标留给正式外壳。
-                let outcome = match target {
-                    InvocationTarget::Action { action_id, input } => {
+                // demo 外壳只支持 Action 条目；Surface 条目留给正式外壳。
+                let outcome = match entry {
+                    Entry::Invocation(inv) => {
+                        let action_id = inv.action_id;
+                        let input = inv.input;
                         let request = ActionRequest {
                             invocation_id,
                             action_id,
@@ -86,9 +88,12 @@ async fn fake_host(
                             }
                         }
                     }
-                    InvocationTarget::Surface { surface_id, .. } => {
+                    Entry::Surface(target) => {
                         ActionOutcome::Error(ActionError::UnknownAction {
-                            action_id: surface_id,
+                            action_id: target
+                                .action_id()
+                                .map(|id| id.to_string())
+                                .unwrap_or_default(),
                         })
                     }
                 };
@@ -97,25 +102,6 @@ async fn fake_host(
                     plugin_icon: None,
                     outcome,
                 });
-            }
-            UiToHost::ExecutionActivated {
-                generation: _,
-                parent_action_id,
-                invocation_id,
-                item_id,
-                event,
-            } => {
-                let item_id = item_id.unwrap_or_default();
-                if let Some(outcome) = runtime
-                    .execution_event(parent_action_id, &item_id, event, ActionInput::none())
-                    .await
-                {
-                    let _ = host_tx.send(HostToUi::InvocationCompleted {
-                        invocation_id,
-                        plugin_icon: None,
-                        outcome,
-                    });
-                }
             }
             UiToHost::Cancel { .. } => {}
             UiToHost::SearchPanelClosed => {
@@ -134,8 +120,6 @@ async fn fake_host(
             UiToHost::SurfaceNotFound { .. } => {}
             // demo 不实现主页。
             UiToHost::HomeRequest { .. }
-            | UiToHost::InvokeAction { .. }
-            | UiToHost::ActivateExecution { .. }
             | UiToHost::SetSetting { .. }
             | UiToHost::ResetSetting { .. }
             | UiToHost::ImportTheme { .. }

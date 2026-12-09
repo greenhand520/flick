@@ -1,10 +1,10 @@
 //! UI ↔ Host 通信协议。
 
-use crate::action::{ActionInput, ActionOutcome};
-use crate::execution::ExecutionEventKind;
+use crate::action::ActionOutcome;
+use crate::execution::Entry;
 use crate::home::{HomeSnapshot, HomeTab, RecentEntry};
-use crate::invocation::{InvocationTarget, SurfaceOpen};
-use crate::id::{ActionId, InvocationId, QueryGeneration, SurfaceSessionId};
+use crate::invocation::SurfaceOpen;
+use crate::id::{InvocationId, QueryGeneration, SurfaceSessionId};
 use crate::input::SearchInputSnapshot;
 use crate::search::SearchResult;
 use crate::settings::{SettingKey, SettingValue};
@@ -167,66 +167,29 @@ pub enum UiToHost {
         generation: QueryGeneration,
         input: SearchInputSnapshot,
     },
-    /// 用户选择了一个结果行进行调用。
+    /// 用户执行一条结果条目（统一入口）。
     ///
-    /// `generation` 与 `result_id` 用于候选身份校验：宿主只接受属于当前
-    /// 查询代次、且仍在最近一次结果集中的候选（设计文档 §12.2-3）。
-    Invoke {
-        /// 该候选所属的查询代次。
-        generation: QueryGeneration,
-        /// 结果行的稳定标识（`RouteItem::item_id` / `SearchResult::id`）。
-        result_id: String,
-        /// 本次调用标识。
-        invocation_id: InvocationId,
-        /// 点击后要执行的唯一目标（Action 或 Surface）。
-        target: InvocationTarget,
-    },
-    /// 用户激活了一个搜索阶段 Execution 项。
-    ///
-    /// # 为什么不用 [`Self::Invoke`]
-    ///
-    /// Execution 项不是注册表里的独立 Action：它由某个 `search_invocable`
-    /// Action 在搜索阶段返回 `ActionOutcome::Data` 后，被 Runtime 展开成
-    /// 多行结果（见 `ActionRuntime::execution_route_items`）。这些行只有
-    /// 父 Action 定义的 `item_id`，没有可独立调用的 `ActionId`，因此不能
-    /// 走 `Invoke` 的「按目标调用」语义，而要发这条消息请父 Action 自己解释。
+    /// 普通 Action、SearchProvider 结果、主页「最近使用」重执行**全部**走这条
+    /// 消息——它们是同一件事：[`Entry`] 的一次 Action 调用，区别仅在 `entry`
+    /// 携带的 `item_id`（实例身份）与 `display`（展示快照）。
     ///
     /// # 往返路径
     ///
     /// 1. UI 发出本消息；
-    /// 2. 协调器按 `generation` 校验代次，旧代次的激活直接丢弃
-    ///    （那些行已被新查询替换）；
-    /// 3. 协调器调用 `ActionRuntime::execution_event`，后者把事件转交父
-    ///    Action 的 `execution_event`（30 秒超时）；
-    /// 4. 父 Action 返回 `Ok(Some(outcome))` 时，协调器以本消息的
-    ///    `invocation_id` 回送 [`HostToUi::InvocationCompleted`]；
-    ///    返回 `Ok(None)` 表示父 Action 未实现该事件，属于 no-op，
-    ///    **不回送错误**；返回 `Err` 或超时只记 warn 日志并丢弃。
-    ///
-    /// # 校验责任
-    ///
-    /// 与 `Invoke` 不同，这里**没有**候选快照校验：宿主不检查 `item_id`
-    /// 是否真实存在于最近一批结果中，只校验代次。条目是否有效由父 Action
-    /// 自行判断（找不到就 no-op 或返回错误）。
-    ExecutionActivated {
-        /// 产生该 Execution 项的查询代次；旧代次的激活必须丢弃。
-        generation: QueryGeneration,
-        /// 产出该 Execution 项的父 Action；宿主用它定位要转交的 handler。
-        parent_action_id: ActionId,
-        /// 本次激活使用的调用标识，用于把完成结果对应回 UI。
-        ///
-        /// 复用父 Action 搜索阶段那次调用的 `ExecutionItem::invocation_id`，
-        /// **不是**为本次激活新生成的 id。它只服务于宿主与 UI 的结果关联，
-        /// 不会传给父 Action —— `execution_event` 靠 `item_id` 识别条目。
+    /// 2. 协调器按 `generation` 校验（面板结果带代次，旧代次丢弃；主页/最近使用
+    ///    无代次，传 [`None`]）；
+    /// 3. 协调器调用 `ActionRuntime::invoke`，把 `entry` 转成一次 `ActionRequest`；
+    /// 4. 产出使用记录时：`item_id` 非空按 `(action_id, item_id)` 记，`display`
+    ///    作为展示覆盖；否则按 `action_id` 记，展示由 catalog 回查。
+    Invoke {
+        /// 该候选所属的查询代次；主页/最近使用入口无代次时为 `None`。
+        generation: Option<QueryGeneration>,
+        /// 结果行的稳定标识，仅用于候选身份校验；主页入口可为空串。
+        result_id: String,
+        /// 本次调用标识。
         invocation_id: InvocationId,
-        /// 父 Action 定义的结果项标识。
-        ///
-        /// 父 Action 在展开时没给 `id` 的情况下，Runtime 会生成
-        /// `{parent_action_id}:index:{index}` 形式的稳定标识，因此到达 UI
-        /// 时通常非空；`None` 只出现在没有走展开的边界场景。
-        item_id: Option<String>,
-        /// 用户操作类型（当前仅 `Activate`）。
-        event: ExecutionEventKind,
+        /// 要执行的条目。
+        entry: Entry,
     },
     /// 用户取消了一个进行中的调用。
     ///
@@ -273,31 +236,6 @@ pub enum UiToHost {
     HomeRequest {
         /// 请求序号。
         request_id: u64,
-    },
-    /// 从主页条目直接执行一个动作。
-    ///
-    /// 主页条目没有查询代次，因此不复用 [`UiToHost::Invoke`]（后者必须通过
-    /// 候选身份校验）。宿主仍会把完成结果回成 [`HostToUi::InvocationCompleted`]。
-    InvokeAction {
-        /// 本次调用标识。
-        invocation_id: InvocationId,
-        /// 要执行的动作。
-        action_id: ActionId,
-        /// 携带的输入（最近使用入口用插件 id 作为纯文本输入）。
-        input: ActionInput,
-    },
-    /// 从主页「最近使用」重新激活一条 provider 结果。
-    ///
-    /// 没有查询代次，但目标是父动作下的某个 execution item：宿主用
-    /// `(parent_action_id, item_id)` 从存储取回 provider 句柄并调用
-    /// `execution_event(Activate, ..)`。句柄不下发 UI（防泄漏/防篡改）。
-    ActivateExecution {
-        /// 本次调用标识。
-        invocation_id: InvocationId,
-        /// 产出该条目的父动作。
-        parent_action_id: ActionId,
-        /// 条目在父动作内的稳定 id。
-        item_id: String,
     },
     /// 主页偏好设置页写入一个设置值。
     SetSetting {

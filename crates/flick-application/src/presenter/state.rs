@@ -553,11 +553,22 @@ impl PanelState {
                 }
                 other => other.clone(),
             };
+            let entry = match target {
+                InvocationTarget::Action { action_id, input } => {
+                    Entry::Invocation(flick_domain::EntryInvocation {
+                        action_id,
+                        item_id: String::new(),
+                        input,
+                        display: None,
+                    })
+                }
+                other => Entry::Surface(other),
+            };
             return vec![PanelAction::SendToHost(UiToHost::Invoke {
-                generation: self.generation,
+                generation: Some(self.generation),
                 result_id: format!("needs-input:{}", mode.field),
                 invocation_id,
-                target,
+                entry,
             })];
         }
         // 原生 Surface 的搜索交互由外壳直接调用原生视图回调，不经过 presenter。
@@ -579,49 +590,48 @@ impl PanelState {
 
     /// 触发当前选中的一条结果（点击 / 回车 / 落定自动执行共用）。
     ///
-    /// 搜索阶段 Execution 项交给产出它的父 Action（`ExecutionActivated`）；
-    /// 其余走统一调用协议：结果行自带目标，Action 目标以行自带 input 为基底，
-    /// 只把 `text` 换成当前输入，保留行里声明的字段（如引擎/站点 id）。
+    /// 结果行自带 `Entry`，统一走 `Invoke`：普通 Action 用行自带 input 为基底，
+    /// 只把 `text` 换成当前输入（保留行里声明的字段，如引擎/站点 id）；带实例
+    /// 身份的执行项（provider 结果）保留其自带 input 直接重执行。
     fn invoke_result(&mut self, result: &SearchResult) -> Vec<PanelAction> {
-        // 搜索阶段 Execution 项不是独立 Action：交给产出它的父 Action 处理。
-        if let Some(execution) = result.execution.as_ref() {
-            let invocation_id = execution.invocation_id;
-            self.active_invocation = Some(invocation_id);
-            return vec![PanelAction::SendToHost(UiToHost::ExecutionActivated {
-                generation: self.generation,
-                parent_action_id: execution.parent_action_id.clone(),
-                invocation_id,
-                item_id: Some(execution.item_id.clone()),
-                event: ExecutionEventKind::Activate,
-            })];
-        }
-
         let invocation_id = InvocationId::new();
         self.active_invocation = Some(invocation_id);
-        let target = match &result.target {
-            InvocationTarget::Action { action_id, input } => {
-                let mut input = input.clone();
-                // 关键词命中行（如搜索引擎入口）的 `input.text` 已是剥离关键词后的
-                // 真搜索词（`goo rust`→`rust`、`gg`→空串）。这类行必须保留行自带文本，
-                // 否则空串会被当前整条输入覆盖回 `gg`，导致直接打开浏览器搜关键词。
-                // 普通命中行则用当前输入覆盖文本（行自带 text 可能是旧快照）。
+
+        let entry = match &result.entry {
+            Entry::Invocation(inv) => {
+                let mut input = inv.input.clone();
+                // 附件（文件/图片）永远用当前面板输入覆盖：provider 结果行在搜索
+                // 阶段拿不到附件，拖入文件后点应用/网页结果要能带上它。
+                let current = self.input.to_action_input();
+                input.files = current.files;
+                input.image = current.image;
+                // 文本覆盖规则：
+                // - 关键词命中行（如搜索引擎入口）的 `input.text` 已是剥离关键词后的
+                //   真搜索词（`goo rust`→`rust`、`gg`→空串），必须保留，否则空串会被
+                //   当前整条输入覆盖回 `gg`，直接开浏览器搜关键词。
+                // - 带实例身份的 provider 结果行（apps/web）文本是搜索阶段快照，仍以
+                //   当前输入为准更直观；但其结构化 `fields`（id/engine/site）保留。
+                // - 普通 Action 行用当前输入覆盖文本。
                 if result.group_kind != ResultGroupKind::Keyword {
-                    let current = self.input.to_action_input();
                     input.text = current.text;
                     input.kind = current.kind;
-                    input.files = current.files;
-                    input.image = current.image;
                 }
-                InvocationTarget::action_with_input(action_id.clone(), input)
+                Entry::Invocation(flick_domain::EntryInvocation {
+                    action_id: inv.action_id.clone(),
+                    item_id: inv.item_id.clone(),
+                    input,
+                    display: inv.display.clone(),
+                })
             }
-            other => other.clone(),
+            Entry::Surface(target) => Entry::Surface(target.clone()),
         };
-        self.last_invoke_target = Some(target.clone());
+
+        self.last_invoke_target = Some(entry.clone().into_target());
         vec![PanelAction::SendToHost(UiToHost::Invoke {
-            generation: self.generation,
+            generation: Some(self.generation),
             result_id: result.id.clone(),
             invocation_id,
-            target,
+            entry,
         })]
     }
 

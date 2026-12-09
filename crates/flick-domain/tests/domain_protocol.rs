@@ -126,10 +126,10 @@ fn ui_to_host_round_trips() {
         },
         UiToHost::SearchPanelClosed,
         UiToHost::Invoke {
-            generation: QueryGeneration::INITIAL,
+            generation: Some(QueryGeneration::INITIAL),
             result_id: "action:flick.builtin.echo.v1.echo".into(),
             invocation_id: InvocationId::new(),
-            target: InvocationTarget::action_with_input(
+            entry: flick_domain::Entry::action_with_input(
                 ActionId::from_static("flick.builtin.echo.v1.echo"),
                 ActionInput::plain_text("hello"),
             ),
@@ -146,23 +146,35 @@ fn ui_to_host_round_trips() {
         UiToHost::Cancel {
             invocation_id: InvocationId::new(),
         },
-        UiToHost::ExecutionActivated {
-            generation: QueryGeneration::INITIAL,
-            parent_action_id: ActionId::from_static("test.apps.search"),
+        UiToHost::Invoke {
+            generation: Some(QueryGeneration::INITIAL),
+            result_id: "app:firefox".into(),
             invocation_id: InvocationId::new(),
-            item_id: Some("app:firefox".into()),
-            event: ExecutionEventKind::Activate,
+            entry: flick_domain::Entry::Invocation(flick_domain::EntryInvocation {
+                action_id: ActionId::from_static("test.apps.search"),
+                item_id: "app:firefox".into(),
+                input: flick_domain::ActionInput::none(),
+                display: Some(flick_domain::EntryDisplay {
+                    title: "Firefox".into(),
+                    subtitle: Some("firefox".into()),
+                    icon: None,
+                    badge: None,
+                    plugin_id: Some("test.apps".into()),
+                    plugin_name: Some("应用".into()),
+                }),
+            }),
         },
         UiToHost::HomeRequest { request_id: 7 },
-        UiToHost::InvokeAction {
+        UiToHost::Invoke {
+            generation: None,
+            result_id: String::new(),
             invocation_id: InvocationId::new(),
-            action_id: ActionId::from_static("flick.builtin.echo.v1.echo"),
-            input: flick_domain::ActionInput::plain_text("demo.plugin"),
-        },
-        UiToHost::ActivateExecution {
-            invocation_id: InvocationId::new(),
-            parent_action_id: ActionId::from_static("flick.builtin.web_search.search"),
-            item_id: "engine:google".to_string(),
+            entry: flick_domain::Entry::Invocation(flick_domain::EntryInvocation {
+                action_id: ActionId::from_static("flick.builtin.web_search.search"),
+                item_id: "engine:google".to_string(),
+                input: flick_domain::ActionInput::none(),
+                display: None,
+            }),
         },
         UiToHost::SetSetting {
             key: flick_domain::SettingKey::new(
@@ -305,10 +317,9 @@ fn execution_results_event_carries_generation_and_items() {
             subtitle: None,
             icon: None,
             score: 0.5,
-            target: InvocationTarget::action(ActionId::from_static("test.apps.search")),
+            entry: flick_domain::Entry::action(ActionId::from_static("test.apps.search")),
             group: None,
             highlight: None,
-            execution: None,
             facet: None,
             source: None,
             group_kind: flick_domain::ResultGroupKind::InputType,

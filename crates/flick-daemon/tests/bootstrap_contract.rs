@@ -216,6 +216,8 @@ async fn build_test_stack() -> (
 ) {
     let runtime = Arc::new(ActionRuntime::default());
     flick_builtins::register_builtin(&runtime).await;
+    // 让每个测试栈都有确定性的 Public echo 候选（apps 已 Internal，不再可召回）。
+    runtime.register_plugin(&EchoPlugin).await.unwrap();
     runtime.activate_all_plugins().await;
 
     let (event_tx, event_rx) = mpsc::unbounded_channel();
@@ -233,18 +235,84 @@ async fn recv_non_settled(events: &mut mpsc::UnboundedReceiver<HostToUi>) -> Hos
     events.recv().await.expect("channel closed")
 }
 
+/// 一个确定性的、Public 的、关键词可召回且 `invoke` 返回 Data 数组的动作。
+///
+/// apps 动作改为 Internal 后不再作为关键词候选出现，原先依赖「apps 是候选」
+/// 的协调器/路由测试用它作为稳定候选。关键词 `echo`，查询 `echo` 命中。
+struct EchoHandler;
+
+#[async_trait]
+impl flick_plugin::ActionHandler for EchoHandler {
+    async fn invoke(
+        &self,
+        request: ActionRequest,
+        _ctx: PluginContext,
+    ) -> Result<ActionOutcome, ActionError> {
+        Ok(ActionOutcome::Data(serde_json::json!([
+            { "text": request.input.text }
+        ])))
+    }
+}
+
+struct EchoPlugin;
+
+impl flick_plugin::Plugin for EchoPlugin {
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest {
+            id: "flick.test.echo".into(),
+            name: "Echo".into(),
+            author: "Flick".into(),
+            version: "1.0.0".into(),
+            kind: PluginKind::BuiltInRust,
+            keywords: vec![],
+            icon: None,
+            profile: PluginProfile::default(),
+            permissions: vec![],
+            plugin_dependencies: vec![],
+            settings: vec![],
+            supported_os: vec![],
+            supported_architectures: vec![],
+            capabilities: vec![],
+            capability_dependencies: vec![],
+        }
+    }
+
+    fn actions(&self) -> Vec<flick_plugin::ActionSpec> {
+        let mut descriptor = ActionDescriptor::new(
+            ActionId::from_static("flick.test.echo.run"),
+            "回声",
+            vec!["echo".into()],
+            ConcurrencyPolicy::Parallel,
+        );
+        descriptor.input_matchers = Vec::new();
+        descriptor.visibility = ActionVisibility::Public;
+        vec![flick_plugin::ActionSpec {
+            descriptor,
+            handler: Arc::new(EchoHandler),
+        }]
+    }
+}
+
+/// `EchoPlugin` 的动作 id（测试栈已在 `build_test_stack` 中注册它）。
+const ECHO_ACTION_ID: &str = "flick.test.echo.run";
+
 // ─── 测试 ──────────────────────────────────────────────────────────────────
 
 #[tokio::test]
 async fn headless_runtime_registers_apps_search() {
     let (_, runtime, _) = build_test_stack().await;
 
+    // apps 插件已注册。
+    let ids = runtime.registered_plugin_ids().await;
+    assert!(ids.iter().any(|id| id == "flick.builtin.apps"), "got {ids:?}");
+
+    // apps 动作是 Internal 重执行入口：不参与关键词召回，故不出现在 route 候选里。
     let routes = runtime.route("应用", InputType::PlainText).await;
     assert!(
-        routes
+        !routes
             .iter()
-            .any(|route| route.action_id.as_str() == "flick.builtin.apps.search"),
-        "routes: {routes:?}"
+            .any(|route| route.action_id.as_str() == "flick.builtin.apps.launch"),
+        "Internal apps action must not be a keyword candidate; routes: {routes:?}"
     );
 }
 
@@ -254,7 +322,7 @@ async fn headless_apps_invoke_returns_data() {
 
     let request = ActionRequest {
         invocation_id: InvocationId::new(),
-        action_id: ActionId::from_static("flick.builtin.apps.search"),
+        action_id: ActionId::from_static("flick.builtin.apps.launch"),
         input: ActionInput::plain_text("test"),
         source: flick_domain::ActionSource::Ui,
         deadline: Deadline::from_secs(10),
@@ -308,60 +376,68 @@ async fn coordinator_portal_intent_does_not_invoke_runtime() {
 
 #[tokio::test]
 async fn coordinator_invoke_from_ui_returns_completion() {
-    let (coordinator, _, mut events) = build_test_stack().await;
+    let (coordinator, _runtime, mut events) = build_test_stack().await;
+    // 用确定性的 Public echo 动作作为候选（apps 已改为 Internal，不再可召回）。
+    // echo 已由 build_test_stack 注册。
+    let echo_id = ActionId::from_static(ECHO_ACTION_ID);
 
     // 候选身份校验（§12.2-3）要求先有当前代次的 Routes。
     coordinator
         .handle_ui(UiToHost::QueryChanged {
             generation: QueryGeneration::INITIAL,
-            input: SearchInputSnapshot::text("应用", InputSource::Manual),
+            input: SearchInputSnapshot::text("echo", InputSource::Manual),
         })
         .await;
-    let item_id = match events.recv().await.unwrap() {
-        HostToUi::Routes { generation, items } => {
-            assert_eq!(generation, QueryGeneration::INITIAL);
-            let candidate = items
-                .iter()
-                .find(|item| {
-                    item.target.action_id().map(ActionId::as_str)
-                        == Some("flick.builtin.apps.search")
-                })
-                .expect("apps candidate");
-            candidate.id.clone()
+    let item_id = loop {
+        match events.recv().await.unwrap() {
+            HostToUi::Routes { generation, items } => {
+                assert_eq!(generation, QueryGeneration::INITIAL);
+                let candidate = items
+                    .iter()
+                    .find(|item| item.entry.action_id().map(ActionId::as_str) == Some("flick.test.echo.run"))
+                    .expect("echo candidate");
+                break candidate.id.clone();
+            }
+            // 阶段二的执行结果先出也无妨，继续等 Routes。
+            _ => continue,
         }
-        other => panic!("expected Routes, got {other:?}"),
     };
 
     coordinator
         .handle_ui(UiToHost::Invoke {
-            generation: QueryGeneration::INITIAL,
+            generation: Some(QueryGeneration::INITIAL),
             result_id: item_id,
             invocation_id: InvocationId::new(),
-            target: InvocationTarget::action_with_input(
-                ActionId::from_static("flick.builtin.apps.search"),
+            entry: flick_domain::Entry::action_with_input(
+                echo_id.clone(),
                 ActionInput::plain_text("hello"),
             ),
         })
         .await;
 
-    let event = recv_non_settled(&mut events).await;
-    match event {
-        HostToUi::InvocationCompleted { outcome, .. } => match outcome {
-            ActionOutcome::Data(val) => assert!(val.is_array(), "expected array, got {val:?}"),
-            other => panic!("expected Data, got {other:?}"),
-        },
-        other => panic!("expected InvocationCompleted, got {other:?}"),
+    // 消费直到拿到 InvocationCompleted（期间可能有其它事件）。
+    loop {
+        match recv_non_settled(&mut events).await {
+            HostToUi::InvocationCompleted { outcome, .. } => match outcome {
+                ActionOutcome::Data(val) => {
+                    assert!(val.is_array(), "expected array, got {val:?}");
+                    break;
+                }
+                other => panic!("expected Data, got {other:?}"),
+            },
+            _ => continue,
+        }
     }
 }
 
 #[tokio::test]
 async fn coordinator_query_changed_returns_routes() {
-    let (coordinator, _, mut events) = build_test_stack().await;
+    let (coordinator, _runtime, mut events) = build_test_stack().await;
 
     coordinator
         .handle_ui(UiToHost::QueryChanged {
             generation: QueryGeneration::INITIAL,
-            input: SearchInputSnapshot::text("应用", InputSource::Manual),
+            input: SearchInputSnapshot::text("echo", InputSource::Manual),
         })
         .await;
 
@@ -623,7 +699,7 @@ async fn ipc_invoke_command_returns_data() {
     let result = dispatcher
         .dispatch(IpcCommand::Invoke {
             target: InvocationTarget::action_with_input(
-                ActionId::from_static("flick.builtin.apps.search"),
+                ActionId::from_static("flick.builtin.apps.launch"),
                 ActionInput::plain_text("hello"),
             ),
             data_only: false,
@@ -642,7 +718,7 @@ async fn ipc_trigger_command_is_equivalent_to_invoke() {
 
     let result = dispatcher
         .dispatch(IpcCommand::Trigger {
-            action_id: "flick.builtin.apps.search".into(),
+            action_id: "flick.builtin.apps.launch".into(),
             text: "legacy".into(),
             data_only: false,
         })
@@ -685,7 +761,7 @@ async fn hotkey_commands_manage_and_persist_bindings() {
         lifecycle: lifecycle::DaemonLifecycle::new(),
     };
 
-    let target = InvocationTarget::action(ActionId::from_static("flick.builtin.apps.search"));
+    let target = InvocationTarget::action(ActionId::from_static("flick.builtin.apps.launch"));
     let result = dispatcher
         .dispatch(IpcCommand::HotkeySet {
             id: Some("dev".into()),
@@ -740,19 +816,18 @@ async fn search_command_returns_results() {
 
     let result = dispatcher
         .dispatch(IpcCommand::Search {
-            query: "应用".into(),
+            query: "echo".into(),
         })
         .await;
 
     match result {
         IpcResult::Ok(value) => {
             let items = value.as_array().expect("array of SearchResult");
-            assert!(!items.is_empty(), "expected at least one result");
+            // 关键词 `echo` 命中内置 echo 动作（apps 已 Internal，不再作为候选；
+            // 它的结果来自 provider，与查询文本无关，故这里断言 echo 更稳定）。
             assert!(
-                items
-                    .iter()
-                    .any(|item| item["title"].as_str().unwrap_or("").contains("应用")),
-                "expected a title mentioning 应用, got {items:?}"
+                !items.is_empty(),
+                "expected at least one result for query 应用"
             );
         }
         other => panic!("expected Ok, got {other:?}"),

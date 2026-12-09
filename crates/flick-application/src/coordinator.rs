@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use flick_domain::{
-    ActionError, ActionId, ActionInput, ActionOutcome, Deadline, HostToUi, InputContext,
-    InvocationId, InvocationRequest, InvocationResult, InvocationSource, InvocationTarget, QueryGeneration,
-    UiIntent, UiToHost,
+    ActionError, ActionId, ActionOutcome, Deadline, Entry, HostToUi, InputContext,
+    InvocationId, InvocationRequest, InvocationResult, InvocationSource, InvocationTarget,
+    QueryGeneration, UiIntent, UiToHost,
 };
 
 use flick_search::project_route_item;
@@ -39,17 +39,15 @@ pub struct ApplicationCoordinator {
     pending_needs_input: Arc<Mutex<Option<flick_domain::InvocationTarget>>>,
 }
 
-/// 一条已发出的候选：代次 + 结果行标识 + 该行指向的目标。
+/// 一条已发出的候选：代次 + 结果行标识 + 该行指向的条目。
 #[derive(Debug, Clone)]
 struct SnapshotEntry {
     /// 该候选所属的查询代次。
     generation: QueryGeneration,
     /// 结果行的稳定标识（`RouteItem::item_id`）。
     result_id: String,
-    /// 该行点击后应执行的目标（记录时不含具体输入）。
-    target: InvocationTarget,
-    /// 该行若为 execution 项，随行携带的原始执行信息（供最近使用记录句柄）。
-    execution: Option<flick_domain::ExecutionItem>,
+    /// 该行点击后应执行的条目（记录时不含具体输入）。
+    entry: Entry,
 }
 
 /// 本面板会话内已发出的候选集合，用于校验 UI 回传的候选身份。
@@ -63,40 +61,33 @@ struct RouteSnapshot {
     entries: Vec<SnapshotEntry>,
     /// 见过的最大代次，用于拒绝 UI 不可能持有的「未来代次」。
     latest_generation: Option<QueryGeneration>,
-    /// 最近一次查询的输入，按代次保存；`ExecutionActivated` 靠它取回附件。
-    ///
-    /// 只保留最新代次：旧代次的执行项已被新查询替换，其激活会被代次校验
-    /// 挡掉，因此不需要历史累积。
-    input: Option<(QueryGeneration, ActionInput)>,
 }
 
-/// 目标是否指向同一实体。
+/// 条目是否指向同一实体。
 ///
-/// 记录快照时 `Action` 目标不带输入，UI 提交时会带上真实输入，因此比较
-/// Action 只比 `action_id`；Surface 只比 `surface_id`。
-fn same_target(left: &InvocationTarget, right: &InvocationTarget) -> bool {
+/// 记录快照时 `Action`/`Invocation` 条目不带具体输入，UI 提交时会带上真实
+/// 输入，因此比较只比「身份」：Action 比 `action_id`，带实例的执行项比
+/// `(action_id, item_id)`；Surface 比 `(plugin_id, surface_id)`。
+fn same_entry(left: &Entry, right: &Entry) -> bool {
     match (left, right) {
-        (
-            InvocationTarget::Action {
-                action_id: left_id, ..
-            },
-            InvocationTarget::Action {
-                action_id: right_id,
-                ..
-            },
-        ) => left_id == right_id,
-        (
-            InvocationTarget::Surface {
-                plugin_id: left_plugin,
-                surface_id: left_id,
-                ..
-            },
-            InvocationTarget::Surface {
-                plugin_id: right_plugin,
-                surface_id: right_id,
-                ..
-            },
-        ) => left_plugin == right_plugin && left_id == right_id,
+        (Entry::Surface(a), Entry::Surface(b)) => match (a, b) {
+            (
+                InvocationTarget::Surface {
+                    plugin_id: lp,
+                    surface_id: ls,
+                    ..
+                },
+                InvocationTarget::Surface {
+                    plugin_id: rp,
+                    surface_id: rs,
+                    ..
+                },
+            ) => lp == rp && ls == rs,
+            _ => false,
+        },
+        (Entry::Invocation(a), Entry::Invocation(b)) => {
+            a.action_id == b.action_id && a.item_id == b.item_id
+        }
         _ => false,
     }
 }
@@ -115,70 +106,36 @@ impl RouteSnapshot {
                 .find(|entry| entry.generation == generation && entry.result_id == item.id)
             {
                 Some(entry) => {
-                    entry.target = item.target.clone();
-                    entry.execution = item.execution.clone();
+                    entry.entry = item.entry.clone();
                 }
                 None => self.entries.push(SnapshotEntry {
                     generation,
                     result_id: item.id.clone(),
-                    target: item.target.clone(),
-                    execution: item.execution.clone(),
+                    entry: item.entry.clone(),
                 }),
             }
         }
     }
 
     /// 候选是否属于本会话已发出的集合；未来代次一律拒绝。
-    fn contains(&self, generation: QueryGeneration, result_id: &str, target: &InvocationTarget) -> bool {
+    fn contains(&self, generation: QueryGeneration, result_id: &str, entry: &Entry) -> bool {
         if self
             .latest_generation
             .is_some_and(|latest| generation > latest)
         {
             return false;
         }
-        self.entries.iter().any(|entry| {
-            entry.generation == generation
-                && entry.result_id == result_id
-                && same_target(&entry.target, target)
+        self.entries.iter().any(|stored| {
+            stored.generation == generation
+                && stored.result_id == result_id
+                && same_entry(&stored.entry, entry)
         })
-    }
-
-    /// 记录本次查询的输入，供同代次的执行项激活时取用。
-    fn record_input(&mut self, generation: QueryGeneration, input: ActionInput) {
-        self.input = Some((generation, input));
-    }
-
-    /// 取指定代次的输入；代次不匹配或尚未记录时返回 `None`。
-    fn input_for(&self, generation: QueryGeneration) -> Option<ActionInput> {
-        match &self.input {
-            Some((stored, input)) if *stored == generation => Some(input.clone()),
-            _ => None,
-        }
-    }
-
-    /// 按代次与条目 id 取回该 execution 项原始信息（供最近使用记录句柄）。
-    fn execution_item(
-        &self,
-        generation: QueryGeneration,
-        item_id: &str,
-    ) -> Option<flick_domain::ExecutionItem> {
-        self.entries
-            .iter()
-            .find(|entry| {
-                entry.generation == generation
-                    && entry
-                        .execution
-                        .as_ref()
-                        .is_some_and(|exec| exec.item_id == item_id)
-            })
-            .and_then(|entry| entry.execution.clone())
     }
 
     /// 面板会话结束时清空。
     fn clear(&mut self) {
         self.entries.clear();
         self.latest_generation = None;
-        self.input = None;
     }
 }
 
@@ -242,8 +199,6 @@ impl ApplicationCoordinator {
                 // 快照只记录 action candidates：执行项走 `ExecutionActivated` 分支。
                 if let Ok(mut snapshot) = self.routes.lock() {
                     snapshot.record(generation, &results);
-                    // 附件按代次保管：执行项激活时按同代次取回，UI 不参与。
-                    snapshot.record_input(generation, action_input.clone());
                 }
                 self.sink.send(HostToUi::Routes {
                     generation,
@@ -279,76 +234,30 @@ impl ApplicationCoordinator {
                 });
             }
 
-            UiToHost::ExecutionActivated {
-                generation,
-                parent_action_id,
-                invocation_id,
-                item_id,
-                event,
-            } => {
-                // 旧代次的 Execution 项已被新搜索替换，激活事件直接丢弃。
-                if !self.query_tracker.is_current(generation) {
-                    return;
-                }
-                let item_id = item_id.unwrap_or_default();
-                // 取回产生该条目的那次查询的输入；取不到时退化为「无输入」，
-                // 与不带附件的行为一致，不新增错误路径。
-                let input = self
-                    .routes
-                    .lock()
-                    .ok()
-                    .and_then(|snapshot| snapshot.input_for(generation))
-                    .unwrap_or_else(ActionInput::none);
-                // 取该 execution 项的原始信息（标题/图标/结构化句柄），供成功后
-                // 以「该具体结果」记入最近使用；取不到时退化为仅记 action_id。
-                let item_info = self
-                    .routes
-                    .lock()
-                    .ok()
-                    .and_then(|snapshot| snapshot.execution_item(generation, &item_id));
-                let runtime = Arc::clone(&self.runtime);
-                let sink = Arc::clone(&self.sink);
-                let usage = Arc::clone(&self.usage);
-                let usage_action_id = parent_action_id.clone();
-                tokio::spawn(async move {
-                    if let Some(outcome) = runtime
-                        .execution_event(parent_action_id, &item_id, event, input)
-                        .await
-                    {
-                        if !outcome_is_error(&outcome) {
-                            record_activation_use(&usage, &usage_action_id, &item_id, item_info);
-                        }
-                        sink.send(HostToUi::InvocationCompleted {
-                            invocation_id,
-                            plugin_icon: None,
-                            outcome,
-                        });
-                    }
-                });
-                // `None` 表示父 Action 未实现该事件（no-op），无需回送错误。
-            }
-
             UiToHost::Invoke {
                 generation,
                 result_id,
                 invocation_id,
-                target,
+                entry,
             } => {
-                // 候选身份校验：拒绝陈旧代次、不在结果集中的行、被替换过的目标。
-                // 拒绝也要回 `InvocationCompleted`，否则 UI 会一直停在
-                // 「调用中」状态（`active_invocation` 不会被清掉）。
-                let known = self
-                    .routes
-                    .lock()
-                    .map(|snapshot| snapshot.contains(generation, &result_id, &target))
-                    .unwrap_or(false);
+                // 候选身份校验：面板结果带代次，需校验其为当前代次且仍在快照
+                // 中的候选；主页/最近使用入口 `generation == None`，不做校验。
+                // 拒绝也要回 `InvocationCompleted`，否则 UI 会一直停在「调用中」。
+                let known = match generation {
+                    Some(generation) => self
+                        .routes
+                        .lock()
+                        .map(|snapshot| snapshot.contains(generation, &result_id, &entry))
+                        .unwrap_or(false),
+                    None => true,
+                };
                 // 缺参后的重提：目标来自已完成调用的 `NeedsInput.submit`，不在候选快照里。
                 let pending = {
                     let guard = self.pending_needs_input.lock().ok();
                     guard
                         .as_ref()
                         .and_then(|slot| slot.as_ref())
-                        .filter(|pending| pending.action_id() == target.action_id())
+                        .filter(|pending| pending.action_id() == entry.action_id())
                         .cloned()
                 };
                 if !known && pending.is_none() {
@@ -356,7 +265,7 @@ impl ApplicationCoordinator {
                         invocation_id,
                         plugin_icon: None,
                         outcome: ActionOutcome::Error(ActionError::UnknownAction {
-                            action_id: target
+                            action_id: entry
                                 .action_id()
                                 .map(ActionId::to_string)
                                 .unwrap_or(result_id),
@@ -376,7 +285,7 @@ impl ApplicationCoordinator {
                     Arc::clone(&self.pending_needs_input),
                     Arc::clone(&self.usage),
                     invocation_id,
-                    target,
+                    entry,
                 ));
             }
 
@@ -432,8 +341,6 @@ impl ApplicationCoordinator {
             // 主页消息由守护进程的 ui_worker 直接处理，协调器不需要参与；
             // 这里显式列出来保持 match 穷尽。
             UiToHost::HomeRequest { .. }
-            | UiToHost::InvokeAction { .. }
-            | UiToHost::ActivateExecution { .. }
             | UiToHost::SetSetting { .. }
             | UiToHost::ResetSetting { .. }
             | UiToHost::ImportTheme { .. }
@@ -498,9 +405,12 @@ async fn complete_invocation(
     pending: Arc<Mutex<Option<InvocationTarget>>>,
     usage: Arc<dyn flick_domain::UsageStore>,
     invocation_id: InvocationId,
-    target: InvocationTarget,
+    entry: Entry,
 ) {
     let service = InvocationService::new(Arc::clone(&runtime));
+    // 记录使用所需信息在转换目标前先取好（`Entry::into_target` 会消费 entry）。
+    let record = UsageRecordInfo::from_entry(&entry);
+    let target = entry.into_target();
     let request = InvocationRequest {
         invocation_id,
         target: target.clone(),
@@ -516,9 +426,7 @@ async fn complete_invocation(
     };
     // 首开与导航走同一个 Host 事件：外壳用同一段 restore_surface 处理。
     if let InvocationResult::SurfaceOpened(open) = result {
-        if let Some(action_id) = action_id {
-            record_use_if_public(&runtime, &usage, &action_id).await;
-        }
+        record_entry_use(&runtime, &usage, &record).await;
         sink.send(HostToUi::SurfaceOpened {
             from_session_id: None,
             surface_id: open.surface_id.clone(),
@@ -557,10 +465,8 @@ async fn complete_invocation(
         }
         InvocationResult::SurfaceOpened(_) => unreachable!("handled above"),
     };
-    if let Some(action_id) = action_id
-        && !outcome_is_error(&outcome)
-    {
-        record_use_if_public(&runtime, &usage, &action_id).await;
+    if !outcome_is_error(&outcome) {
+        record_entry_use(&runtime, &usage, &record).await;
     }
     sink.send(HostToUi::InvocationCompleted {
         invocation_id,
@@ -574,40 +480,103 @@ fn outcome_is_error(outcome: &ActionOutcome) -> bool {
     matches!(outcome, ActionOutcome::Error(_))
 }
 
-/// 仅在动作可见性为 `Public` 时记录使用；`Internal` 动作不进入最近使用。
-async fn record_use_if_public(
-    runtime: &Arc<dyn RuntimePort>,
-    usage: &Arc<dyn flick_domain::UsageStore>,
-    action_id: &ActionId,
-) {
-    if matches!(
-        runtime.action_visibility(action_id).await,
-        Some(flick_domain::ActionVisibility::Public)
-    ) {
-        usage.record_use(action_id);
+/// 记录一次使用所需的条目/展示信息；在 `Entry` 被消费成目标前先提取。
+struct UsageRecordInfo {
+    /// 动作 id。
+    action_id: ActionId,
+    /// 实例 item id；普通动作为空串。
+    item_id: String,
+    /// 展示覆盖（标题/图标/插件信息），来自 `EntryDisplay`。
+    display: Option<flick_domain::EntryDisplay>,
+    /// 绑定输入序列化成的句柄（带 item 的执行项才有，供重执行）。
+    handle: Option<String>,
+}
+
+impl UsageRecordInfo {
+    fn from_entry(entry: &Entry) -> Self {
+        match entry {
+            Entry::Invocation(inv) => UsageRecordInfo {
+                action_id: inv.action_id.clone(),
+                item_id: inv.item_id.clone(),
+                display: Some(
+                    inv.display
+                        .clone()
+                        .unwrap_or_else(|| flick_domain::EntryDisplay {
+                            title: String::new(),
+                            subtitle: None,
+                            icon: None,
+                            badge: None,
+                            plugin_id: None,
+                            plugin_name: None,
+                        }),
+                )
+                .filter(|_| inv.has_item()),
+                handle: if inv.has_item() {
+                    serde_json::to_string(&inv.input).ok()
+                } else {
+                    None
+                },
+            },
+            // Surface 目标不属于「动作使用」，不记最近使用。
+            Entry::Surface(target) => UsageRecordInfo {
+                action_id: target
+                    .action_id()
+                    .cloned()
+                    .unwrap_or_else(|| ActionId::from_static("")),
+                item_id: String::new(),
+                display: None,
+                handle: None,
+            },
+        }
     }
 }
 
-/// 记录一次 execution 项激活：以「父动作 + 该具体 item」记入最近使用，并携带
-/// 展示覆盖（标题/图标）与不透明句柄（`output` 的 JSON），供最近使用重执行。
+/// 记录一次使用：带实例 item 的结果按 `(action_id, item_id)` 记并携带展示覆盖
+/// 与句柄；普通动作按 `action_id` 记，且仅当其可见性为 `Public`。
 ///
-/// 与 [`record_use_if_public`] 不同，这里**不检查可见性**：provider 结果即使父
-/// 动作是 `Internal` 也要记录——用户点过的是具体结果，而非内部动作本身。
-fn record_activation_use(
+/// provider 结果（带 item）即使父动作是 `Internal` 也记录——用户点过的是具体
+/// 结果，而非内部动作本身。
+async fn record_entry_use(
+    runtime: &Arc<dyn RuntimePort>,
     usage: &Arc<dyn flick_domain::UsageStore>,
-    parent_action_id: &ActionId,
-    item_id: &str,
-    item: Option<flick_domain::ExecutionItem>,
+    info: &UsageRecordInfo,
 ) {
-    let display = flick_domain::UsageDisplay {
-        item_id: item_id.to_string(),
-        handle: item
-            .as_ref()
-            .and_then(|exec| serde_json::to_string(&exec.output).ok()),
-        title: item.as_ref().map(|exec| exec.title.clone()),
-        icon: item.as_ref().and_then(|exec| exec.icon.clone()),
-        plugin_id: None,
-        plugin_name: None,
-    };
-    usage.record_use_with_display(parent_action_id, display);
+    if info.action_id.as_str().is_empty() {
+        return;
+    }
+    if !info.item_id.is_empty() {
+        let display = flick_domain::UsageDisplay {
+            item_id: info.item_id.clone(),
+            handle: info.handle.clone(),
+            title: info.display.as_ref().and_then(|d| non_empty(&d.title)),
+            icon: info
+                .display
+                .as_ref()
+                .and_then(|d| d.icon.as_ref())
+                .map(icon_to_string),
+            plugin_id: info.display.as_ref().and_then(|d| d.plugin_id.clone()),
+            plugin_name: info.display.as_ref().and_then(|d| d.plugin_name.clone()),
+        };
+        usage.record_use_with_display(&info.action_id, display);
+        return;
+    }
+    if matches!(
+        runtime.action_visibility(&info.action_id).await,
+        Some(flick_domain::ActionVisibility::Public)
+    ) {
+        usage.record_use(&info.action_id);
+    }
+}
+
+/// 空串转 `None`。
+fn non_empty(s: &str) -> Option<String> {
+    (!s.is_empty()).then(|| s.to_string())
+}
+
+/// 图标引用转字符串（SVG 或路径）。
+fn icon_to_string(icon: &flick_domain::IconRef) -> String {
+    match icon {
+        flick_domain::IconRef::Svg(svg) => svg.clone(),
+        flick_domain::IconRef::Path(path) => path.clone(),
+    }
 }

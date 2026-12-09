@@ -36,39 +36,26 @@ impl flick_runtime::ActionHandler for NoopHandler {
     }
 }
 
-/// 执行项 handler：`execution_event(Activate)` 回 `Data({"activated": item_id})`；
-/// 若 `item_id` 以 `gone` 开头则回错误（模拟 item 已失效）。`invoke` 不参与。
+/// 重执行 handler：`invoke` 从输入 `fields.item` 取 item，回 `Data({"activated": item})`；
+/// 若以 `gone` 开头则回错误（模拟 item 已失效）。统一模型下不再有 `execution_event`。
 struct ActivationHandler;
 
 #[async_trait]
 impl flick_runtime::ActionHandler for ActivationHandler {
     async fn invoke(
         &self,
-        _request: ActionRequest,
+        request: ActionRequest,
         _context: PluginContext,
     ) -> Result<ActionOutcome, ActionError> {
-        Ok(ActionOutcome::Data(serde_json::json!({ "ok": true })))
-    }
-
-    async fn execution_event(
-        &self,
-        _parent_action_id: &ActionId,
-        item_id: &str,
-        event: ExecutionEventKind,
-        _input: &ActionInput,
-        _context: PluginContext,
-    ) -> Result<Option<ActionOutcome>, ActionError> {
-        if event != ExecutionEventKind::Activate {
-            return Ok(None);
-        }
-        if item_id.starts_with("gone") {
+        let item = request.input.field("item").unwrap_or_default().to_string();
+        if item.starts_with("gone") {
             return Err(ActionError::Unavailable {
                 reason: "gone".into(),
             });
         }
-        Ok(Some(ActionOutcome::Data(
-            serde_json::json!({ "activated": item_id }),
-        )))
+        Ok(ActionOutcome::Data(
+            serde_json::json!({ "activated": item }),
+        ))
     }
 }
 
@@ -607,10 +594,14 @@ async fn invoke_action_returns_completion() {
 
     let invocation_id = InvocationId::new();
     let event = service
-        .invoke_action(
+        .invoke_entry(
             invocation_id,
-            ActionId::new("demo.plugin.run").unwrap(),
-            flick_domain::ActionInput::none(),
+            flick_domain::Entry::Invocation(flick_domain::EntryInvocation {
+                action_id: ActionId::new("demo.plugin.run").unwrap(),
+                item_id: String::new(),
+                input: flick_domain::ActionInput::none(),
+                display: None,
+            }),
         )
         .await;
     match event {
@@ -629,7 +620,7 @@ async fn invoke_action_returns_completion() {
 /// `invoke_activation` 成功时：透传句柄给插件、回 `InvocationCompleted`，
 /// 且不因重建使用而报错。
 #[tokio::test]
-async fn invoke_activation_reactivates_item_with_handle() {
+async fn invoke_entry_reactivates_item_with_handle() {
     let action_id = ActionId::new("activation.plugin.run").unwrap();
     let runtime = Arc::new(ActionRuntime::default());
     runtime
@@ -643,7 +634,14 @@ async fn invoke_activation_reactivates_item_with_handle() {
         &action_id,
         flick_domain::UsageDisplay {
             item_id: "engine:google".into(),
-            handle: Some(r#"{"engine":"google","query":"rust"}"#.into()),
+            handle: Some(
+                serde_json::to_string(
+                    &flick_domain::ActionInput::plain_text("rust").with_fields(
+                        std::iter::once(("item".to_string(), "engine:google".to_string())).collect(),
+                    ),
+                )
+                .unwrap(),
+            ),
             title: Some("Google".into()),
             icon: None,
             plugin_id: None,
@@ -664,7 +662,20 @@ async fn invoke_activation_reactivates_item_with_handle() {
 
     let invocation_id = InvocationId::new();
     let event = service
-        .invoke_activation(invocation_id, action_id.clone(), "engine:google".into())
+        .invoke_entry(
+            invocation_id,
+            flick_domain::Entry::Invocation(flick_domain::EntryInvocation {
+                action_id: action_id.clone(),
+                item_id: "engine:google".into(),
+                // 模拟 UI 从存储句柄还原绑定输入（field item=engine:google）。
+                input: flick_domain::ActionInput::plain_text("rust").with_fields({
+                    let mut f = std::collections::BTreeMap::new();
+                    f.insert("item".to_string(), "engine:google".to_string());
+                    f
+                }),
+                display: None,
+            }),
+        )
         .await;
     match event {
         HostToUi::InvocationCompleted {
@@ -684,9 +695,9 @@ async fn invoke_activation_reactivates_item_with_handle() {
         .any(|r| r.action_id == action_id && r.item_id == "engine:google"));
 }
 
-/// `invoke_activation` 失效（item 已不存在）时：回错误并从最近使用里删除该条。
+/// `invoke_entry` 失效（item 已不存在）时：回错误并从最近使用里删除该条。
 #[tokio::test]
-async fn invoke_activation_forgets_record_when_item_is_gone() {
+async fn invoke_entry_forgets_record_when_item_is_gone() {
     let action_id = ActionId::new("activation.plugin.run").unwrap();
     let runtime = Arc::new(ActionRuntime::default());
     runtime
@@ -699,7 +710,14 @@ async fn invoke_activation_forgets_record_when_item_is_gone() {
         &action_id,
         flick_domain::UsageDisplay {
             item_id: "gone:1".into(),
-            handle: Some("{}".into()),
+            handle: Some(
+                serde_json::to_string(
+                    &flick_domain::ActionInput::plain_text("").with_fields(
+                        std::iter::once(("item".to_string(), "gone:1".to_string())).collect(),
+                    ),
+                )
+                .unwrap(),
+            ),
             title: Some("Gone".into()),
             icon: None,
             plugin_id: None,
@@ -719,7 +737,19 @@ async fn invoke_activation_forgets_record_when_item_is_gone() {
     );
 
     let event = service
-        .invoke_activation(InvocationId::new(), action_id.clone(), "gone:1".into())
+        .invoke_entry(
+            InvocationId::new(),
+            flick_domain::Entry::Invocation(flick_domain::EntryInvocation {
+                action_id: action_id.clone(),
+                item_id: "gone:1".into(),
+                input: flick_domain::ActionInput::plain_text("").with_fields({
+                    let mut f = std::collections::BTreeMap::new();
+                    f.insert("item".to_string(), "gone:1".to_string());
+                    f
+                }),
+                display: None,
+            }),
+        )
         .await;
     assert!(matches!(
         event,

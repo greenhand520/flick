@@ -100,8 +100,8 @@ fn invoke_action_tracks_invocation_and_needs_input_keeps_action_id() {
         Instant::now(),
     );
     let invocation_id = match effects.as_slice() {
-        [HomeEffect::Send(UiToHost::InvokeAction { invocation_id, .. })] => *invocation_id,
-        other => panic!("expected InvokeAction, got {other:?}"),
+        [HomeEffect::Send(UiToHost::Invoke { invocation_id, .. })] => *invocation_id,
+        other => panic!("expected Invoke, got {other:?}"),
     };
     assert_eq!(state.active_invocation, Some(invocation_id));
     let _ = state.update(
@@ -128,7 +128,7 @@ fn invoke_action_tracks_invocation_and_needs_input_keeps_action_id() {
         Instant::now(),
     );
     assert!(
-        matches!(effects.as_slice(), [HomeEffect::Send(UiToHost::InvokeAction { action_id: id, input, .. })] if id == &action_id && input.text == "next")
+        matches!(effects.as_slice(), [HomeEffect::Send(UiToHost::Invoke { entry: flick_domain::Entry::Invocation(inv), .. })] if &inv.action_id == &action_id && inv.input.text == "next")
     );
 }
 

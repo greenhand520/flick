@@ -384,36 +384,19 @@ fn run_graphical(
                                         let _ = tx.send(event);
                                     });
                                 }
-                                Some(UiToHost::InvokeAction {
-                                    invocation_id,
-                                    action_id,
-                                    input,
-                                }) => {
+                                // 主页/最近使用发起的统一 `Invoke`（无代次）：交给
+                                // `HomeService`，与搜索面板走同一 `Entry` 模型。
+                                Some(UiToHost::Invoke { generation: None, invocation_id, entry, .. }) => {
                                     let service = Arc::clone(&ui_home);
                                     let tx = ui_host_tx.clone();
                                     let notifier = Arc::clone(&ui_notifier);
                                     tokio::spawn(async move {
-                                        let event =
-                                            service.invoke_action(invocation_id, action_id, input).await;
+                                        let event = service.invoke_entry(invocation_id, entry).await;
                                         // 主页条目也可能返回 `Notice`：交给统一出口发系统通知。
                                         crate::bootstrap::send_host_event(&tx, event, &notifier);
                                     });
                                 }
-                                Some(UiToHost::ActivateExecution {
-                                    invocation_id,
-                                    parent_action_id,
-                                    item_id,
-                                }) => {
-                                    let service = Arc::clone(&ui_home);
-                                    let tx = ui_host_tx.clone();
-                                    let notifier = Arc::clone(&ui_notifier);
-                                    tokio::spawn(async move {
-                                        let event = service
-                                            .invoke_activation(invocation_id, parent_action_id, item_id)
-                                            .await;
-                                        crate::bootstrap::send_host_event(&tx, event, &notifier);
-                                    });
-                                }
+                                // 搜索面板的 `Invoke`（带代次）由协调器处理，落到默认分支。
                                 // 设置写入统一走 `HomeService`：它与主页快照共用
                                 // 「未初始化设置系统」的错误文案，避免两套实现漂移。
                                 // 这里用 `spawn_blocking` 而不是 `spawn`：`SettingsService::set`

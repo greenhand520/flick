@@ -345,6 +345,8 @@ pub const APP_SEARCH_ACTION_ID: &str = "flick.builtin.apps.launch";
 
 /// 应用动态搜索来源的稳定标识符；UI 用它在结果区单独渲染「应用」小节。
 pub const APP_PROVIDER_ID: &str = "flick.builtin.apps.provider";
+/// 结果行绑定输入里携带「要启动哪个应用」的字段名。
+pub const APP_ID_FIELD: &str = "id";
 
 /// 单次搜索返回的最大条目数，避免结果过多压垮 UI。
 const MAX_RESULTS: usize = 20;
@@ -416,39 +418,46 @@ impl SearchProvider for AppsProvider {
         matching_apps(&apps, &context.raw_text)
             .into_iter()
             .map(|app| {
-                // 每个候选携带一次父 Action 调用的标识，供 UI 回执关联使用。
-                let invocation_id = InvocationId::new();
+                let icon = app.icon.as_ref().and_then(|raw| {
+                    if raw.trim_start().starts_with("<svg") {
+                        Some(IconRef::Svg(raw.clone()))
+                    } else {
+                        app.icon_path
+                            .as_ref()
+                            .map(|path| IconRef::Path(path.to_string_lossy().into_owned()))
+                    }
+                });
+                let icon_string = app
+                    .icon_path
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .or_else(|| app.icon.clone());
+                // 结果行自带绑定输入：`fields.id` = 要启动的应用。
+                // 点它即一次该父动作的调用（统一模型），携带应用身份。
+                let mut fields = std::collections::BTreeMap::new();
+                fields.insert(APP_ID_FIELD.to_string(), app.id.clone());
+                let input = ActionInput::plain_text(context.raw_text.clone()).with_fields(fields);
                 SearchResult {
                     id: app.id.clone(),
                     title: app.name.clone(),
                     subtitle: Some(app.exec.clone()),
-                    icon: app.icon.as_ref().and_then(|raw| {
-                        if raw.trim_start().starts_with("<svg") {
-                            Some(IconRef::Svg(raw.clone()))
-                        } else {
-                            app.icon_path
-                                .as_ref()
-                                .map(|path| IconRef::Path(path.to_string_lossy().into_owned()))
-                        }
-                    }),
+                    icon,
                     score: 0.0,
-                    target: InvocationTarget::action(ActionId::from_static(APP_SEARCH_ACTION_ID)),
+                    entry: Entry::Invocation(EntryInvocation {
+                        action_id: ActionId::from_static(APP_SEARCH_ACTION_ID),
+                        item_id: app.id.clone(),
+                        input,
+                        display: Some(EntryDisplay {
+                            title: app.name.clone(),
+                            subtitle: Some(app.exec.clone()),
+                            icon: icon_string.clone().map(IconRef::Path),
+                            badge: None,
+                            plugin_id: Some("flick.builtin.apps".into()),
+                            plugin_name: Some("应用".into()),
+                        }),
+                    }),
                     group: None,
                     highlight: None,
-                    execution: Some(ExecutionItem {
-                        item_id: app.id.clone(),
-                        parent_action_id: ActionId::from_static(APP_SEARCH_ACTION_ID),
-                        invocation_id,
-                        title: app.name.clone(),
-                        subtitle: Some(app.exec.clone()),
-                        icon: app
-                            .icon_path
-                            .as_ref()
-                            .map(|path| path.to_string_lossy().into_owned())
-                            .or_else(|| app.icon.clone()),
-                        badge: None,
-                        output: serde_json::json!({ "id": app.id }),
-                    }),
                     facet: None,
                     source: None,
                     group_kind: ResultGroupKind::InputType,
@@ -508,7 +517,7 @@ impl Plugin for AppsPlugin {
     fn actions(&self) -> Vec<ActionSpec> {
         let mut descriptor = ActionDescriptor::new(
             ActionId::from_static(APP_SEARCH_ACTION_ID),
-            "应用启动",
+            "启动应用",
             vec![],
             ConcurrencyPolicy::Parallel,
         );
@@ -519,10 +528,11 @@ impl Plugin for AppsPlugin {
             min_length: None,
             max_length: None,
         }];
-        // 应用列表改由动态 Provider 提供；该 Action 只保留 `execution_event`
-        // 作为激活入口，避免同一应用同时以 Action 执行项与 Provider 结果出现。
+        // 应用列表改由动态 Provider 提供；该 Action 只作为结果行的重执行入口
+        // （统一 `invoke`，按绑定输入里的 `id` 启动），避免同一应用同时以 Action
+        // 候选与 Provider 结果出现。它是 Internal：不参与关键词召回，故无需关键词。
         descriptor.search_invocable = false;
-        descriptor.visibility = ActionVisibility::Public;
+        descriptor.visibility = ActionVisibility::Internal;
         vec![ActionSpec {
             descriptor,
             handler: Arc::new(AppsSearchHandler::from_state(self.state.clone())),
@@ -576,12 +586,43 @@ impl AppsSearchHandler {
 
 #[async_trait]
 impl ActionHandler for AppsSearchHandler {
-    /// 搜索阶段：字面量/关键词（忽略大小写）+ 拼音（全拼/简拼）匹配，无副作用。
+    /// 统一入口，按绑定输入是否带 `id` 分两路：
+    ///
+    /// - 带 `fields.id`：这是点结果行的重执行，按 Exec 启动该应用（唯一有副作用
+    ///   的路径）；附件非空时把文件路径追加为启动参数（「用这个应用打开文件」）。
+    /// - 不带 `id`：搜索框直接调用，返回 `Data` 数组（搜索阶段候选）。
     async fn invoke(
         &self,
         request: ActionRequest,
         _: PluginContext,
     ) -> Result<ActionOutcome, ActionError> {
+        // 重执行：`fields.id` 指向要启动的应用。
+        if let Some(app_id) = request.input.field(APP_ID_FIELD).map(str::to_string) {
+            let exec = {
+                let apps = self.state.read().unwrap();
+                apps.iter()
+                    .find(|app| app.id == app_id)
+                    .map(|app| app.exec.clone())
+            };
+            let Some(exec) = exec else {
+                return Err(ActionError::Unavailable {
+                    reason: format!("应用 {app_id} 已不存在"),
+                });
+            };
+            let Some(mut command) = activation_command(&exec, &request.input) else {
+                return Err(ActionError::Unavailable {
+                    reason: format!("无法解析应用 {app_id} 的启动命令"),
+                });
+            };
+            command.spawn().map_err(|error| ActionError::Unavailable {
+                reason: error.to_string(),
+            })?;
+            return Ok(ActionOutcome::Notice {
+                message: format!("已启动 {app_id}"),
+            });
+        }
+
+        // 搜索阶段：返回结果行数据（无副作用）。
         let apps = self.state.read().unwrap();
         let results: Vec<serde_json::Value> = matching_apps(&apps, &request.input.text)
             .into_iter()
@@ -599,39 +640,6 @@ impl ActionHandler for AppsSearchHandler {
             })
             .collect();
         Ok(ActionOutcome::Data(serde_json::Value::Array(results)))
-    }
-
-    /// 执行事件：仅 `Activate` 时按 Exec 启动进程（唯一有副作用的地方）。
-    ///
-    /// `input` 携带产生该条目的那次查询的输入；附件非空时把文件路径追加为
-    /// 启动参数，实现「用这个应用打开这个文件」。
-    async fn execution_event(
-        &self,
-        _parent_action_id: &ActionId,
-        item_id: &str,
-        event: ExecutionEventKind,
-        input: &ActionInput,
-        _ctx: PluginContext,
-    ) -> Result<Option<ActionOutcome>, ActionError> {
-        if event != ExecutionEventKind::Activate {
-            return Ok(None);
-        }
-        let exec = {
-            let apps = self.state.read().unwrap();
-            apps.iter()
-                .find(|app| app.id == item_id)
-                .map(|app| app.exec.clone())
-        };
-        let Some(exec) = exec else { return Ok(None) };
-        let Some(mut command) = activation_command(&exec, input) else {
-            return Ok(None);
-        };
-        command.spawn().map_err(|error| ActionError::Unavailable {
-            reason: error.to_string(),
-        })?;
-        Ok(Some(ActionOutcome::Notice {
-            message: format!("已启动 {item_id}"),
-        }))
     }
 }
 

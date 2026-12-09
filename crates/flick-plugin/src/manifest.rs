@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use flick_domain::{PluginManifest, KEYWORDS_MAX, KEYWORDS_MIN};
+use flick_domain::{ActionVisibility, PluginManifest, KEYWORDS_MAX, KEYWORDS_MIN};
 
 use crate::contract::{ActionSpec, PluginRegistrationError};
 
@@ -38,16 +38,22 @@ pub fn validate_manifest(
     if actions.is_empty() {
         return Err(PluginRegistrationError::NoActions);
     }
-    // 动作关键词数量必须在 [KEYWORDS_MIN, KEYWORDS_MAX] 内。
+    // 动作关键词数量必须在 [min, KEYWORDS_MAX] 内。关键词只用于纯文本搜索召回，
+    // 而 Internal 动作不参与召回，故允许其不带任何关键词；Public 动作仍需至少
+    // KEYWORDS_MIN 个。
     for spec in actions {
         let n = spec.descriptor.keywords.len();
-        if !(KEYWORDS_MIN..=KEYWORDS_MAX).contains(&n) {
+        let min = match spec.descriptor.visibility {
+            ActionVisibility::Internal => 0,
+            ActionVisibility::Public => KEYWORDS_MIN,
+        };
+        if n < min || n > KEYWORDS_MAX {
             return Err(PluginRegistrationError::InvalidManifest {
                 reason: format!(
                     "action {} 声明了 {} 个关键词，超出范围 [{}, {}]",
                     spec.descriptor.id.as_str(),
                     n,
-                    KEYWORDS_MIN,
+                    min,
                     KEYWORDS_MAX
                 ),
             });
@@ -282,12 +288,21 @@ mod tests {
     #[test]
     fn zero_action_keywords_rejected() {
         let m = manifest("demo.plugin");
+        // 默认 visibility = Public：仍必须至少 1 个关键词。
         let a = spec_kw("demo.plugin.run", vec![]);
         let err = validate_manifest(&m, &[a]).expect_err("0 个动作关键词应拒绝");
         assert!(matches!(
             err,
             PluginRegistrationError::InvalidManifest { .. }
         ));
+    }
+
+    #[test]
+    fn internal_action_without_keywords_allowed() {
+        let m = manifest("demo.plugin");
+        let mut a = spec_kw("demo.plugin.run", vec![]);
+        a.descriptor.visibility = ActionVisibility::Internal;
+        validate_manifest(&m, &[a]).expect("Internal 动作应允许无关键词");
     }
 
     #[test]

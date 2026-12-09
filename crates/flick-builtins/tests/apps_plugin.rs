@@ -7,13 +7,26 @@ use flick_runtime::ActionRuntime;
 async fn register_builtin_registers_apps_plugin() {
     let runtime = ActionRuntime::default();
     register_builtin(&runtime).await;
+    // apps 动作是 Internal 重执行入口（不参与关键词召回），因此不该出现在
+    // `route` 候选里；注册成功的判据是插件 id 已在册且无注册失败。
+    let registered = runtime.registered_plugin_ids().await;
+    assert!(
+        registered.iter().any(|id| id == "flick.builtin.apps"),
+        "apps 插件应注册成功，实际：{registered:?}"
+    );
+    assert!(
+        runtime.registration_failures().is_empty(),
+        "注册不应有失败：{:?}",
+        runtime.registration_failures()
+    );
+    // 确认它确实不作为搜索候选出现（Internal 动作不参与召回）。
     let route = runtime
         .route("app", flick_domain::InputType::PlainText)
         .await;
     assert!(
-        route
+        !route
             .iter()
-            .any(|item| item.action_id.as_str() == "flick.builtin.apps.search")
+            .any(|item| item.action_id.as_str() == "flick.builtin.apps.launch")
     );
 }
 
@@ -38,7 +51,7 @@ async fn register_builtin_continues_after_one_failure() {
         .register_action(
             "test.blocker",
             flick_domain::ActionDescriptor::new(
-                flick_domain::ActionId::from_static("flick.builtin.apps.search"),
+                flick_domain::ActionId::from_static("flick.builtin.apps.launch"),
                 "blocker",
                 vec!["kw".into()],
                 flick_domain::ConcurrencyPolicy::Parallel,
@@ -92,21 +105,23 @@ async fn apps_are_exposed_as_search_provider_with_application_section() {
     let source = app.source.as_ref().expect("app result must carry source");
     assert_eq!(source.provider_id, "flick.builtin.apps.provider");
     assert_eq!(source.title, "应用");
-    let execution = app.execution.as_ref().expect("app row must be executable");
+    let flick_domain::Entry::Invocation(inv) = &app.entry else {
+        panic!("app row must be an invocation entry");
+    };
     assert_eq!(
-        execution.parent_action_id.as_str(),
-        "flick.builtin.apps.search"
+        inv.action_id.as_str(),
+        flick_builtins::apps::APP_SEARCH_ACTION_ID
     );
-    assert_eq!(execution.item_id, "app:true");
+    assert_eq!(inv.item_id, "app:true");
+    assert_eq!(inv.input.field("id"), Some("app:true"));
 }
 
-/// 端到端：Provider 返回 Execution 项，激活时交给父 Action 启动进程。
+/// 端到端：Provider 结果行携带绑定输入，点击后由统一 invoke 启动进程。
 #[tokio::test]
-async fn apps_execution_item_activates_through_runtime() {
+async fn apps_provider_row_invokes_through_runtime() {
     use flick_builtins::apps::AppsPlugin;
     use flick_domain::{
-        ActionId, ExecutionEventKind, InputContext, InputSource, QueryGeneration,
-        SearchInputSnapshot,
+        ActionRequest, InputContext, InputSource, QueryGeneration, SearchInputSnapshot,
     };
 
     let dir = tempfile::tempdir().unwrap();
@@ -128,20 +143,22 @@ async fn apps_execution_item_activates_through_runtime() {
     let items = runtime.search_providers(&context).await;
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].title, "TrueApp");
-    let execution = items[0].execution.as_ref().expect("execution item");
-    assert_eq!(execution.item_id, "app:true");
-
+    let entry = items[0].entry.clone();
+    let target = entry.into_target();
+    let flick_domain::InvocationTarget::Action { action_id, input } = target else {
+        panic!("App entry must map to an Action target");
+    };
     let outcome = runtime
-        .execution_event(
-            ActionId::from_static("flick.builtin.apps.search"),
-            &execution.item_id,
-            ExecutionEventKind::Activate,
-            flick_domain::ActionInput::none(),
-        )
-        .await
-        .expect("activation outcome");
+        .invoke(ActionRequest {
+            invocation_id: flick_domain::InvocationId::new(),
+            action_id,
+            input,
+            source: flick_domain::ActionSource::Ui,
+            deadline: flick_domain::Deadline::from_secs(5),
+        })
+        .await;
     assert!(matches!(
         outcome,
-        flick_domain::ActionOutcome::Notice { .. }
+        flick_domain::InvokeOutcome::Completed(flick_domain::ActionOutcome::Notice { .. })
     ));
 }

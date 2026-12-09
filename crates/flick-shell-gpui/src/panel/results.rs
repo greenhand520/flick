@@ -269,7 +269,7 @@ impl PanelView {
             );
         }
         row = row.child(text_col);
-        if let Some(badge) = item.execution.as_ref().and_then(|e| e.badge.as_ref()) {
+        if let Some(badge) = item.entry.display_badge().as_ref() {
             row = row.child(
                 div()
                     .rounded_full()
@@ -366,21 +366,23 @@ impl PanelView {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _window, cx| {
-                            // 点击方块执行对应条目：provider 结果（带 item_id）走
-                            // `ActivateExecution` 重新激活该具体结果；普通动作走 `InvokeAction`。
+                            // 点击方块执行对应条目：统一 `Invoke`（无代次）。provider
+                            // 结果带 item_id（宿主按存储的绑定输入重执行）；普通动作
+                            // item_id 为空。二者同一 `Entry` 模型。
                             let invocation_id = flick_domain::InvocationId::new();
                             this.app_state.panel.active_invocation = Some(invocation_id);
-                            let command = match &item_id {
-                                Some(item_id) => UiToHost::ActivateExecution {
-                                    invocation_id,
-                                    parent_action_id: action_id.clone(),
-                                    item_id: item_id.clone(),
-                                },
-                                None => UiToHost::InvokeAction {
-                                    invocation_id,
-                                    action_id: action_id.clone(),
-                                    input: flick_domain::ActionInput::none(),
-                                },
+                            let command = UiToHost::Invoke {
+                                generation: None,
+                                result_id: String::new(),
+                                invocation_id,
+                                entry: flick_domain::Entry::Invocation(
+                                    flick_domain::EntryInvocation {
+                                        action_id: action_id.clone(),
+                                        item_id: item_id.clone().unwrap_or_default(),
+                                        input: flick_domain::ActionInput::none(),
+                                        display: None,
+                                    },
+                                ),
                             };
                             let _ = this.host_tx.send(command);
                             cx.stop_propagation();

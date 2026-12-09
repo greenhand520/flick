@@ -53,7 +53,7 @@ pub use descriptor::{
     ActionMetadata, NativeSurfaceMeta, SearchProviderDescriptor, SurfaceDescriptor,
 };
 pub use error::ActionError;
-pub use execution::{ActionSource, ExecutionEventKind, ExecutionItem};
+pub use execution::{ActionSource, Entry, EntryDisplay, EntryInvocation, ExecutionEventKind, ExecutionItem};
 pub use home::{
     ActionEntry, HomeSnapshot, HomeTab, PluginSize, PluginUsage, RecentEntry, SettingsPageEntry,
 };
