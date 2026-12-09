@@ -10,10 +10,12 @@ pub mod provider;
 pub mod rank;
 pub mod result;
 pub mod score;
+pub mod searcher;
 
 pub use merge::{MAX_RESULT_ROWS, merge_execution_batch};
 pub use plugin_index::PluginIndex;
 pub use provider::{ProviderHandle, ProviderRegistry, SearchProvider};
+pub use searcher::Searcher;
 pub use rank::{rank_candidates, RankCandidate, RankedAction};
 pub use result::{merge_execution_results, project_action_match, project_route_item};
 pub use score::{

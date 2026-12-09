@@ -9,7 +9,7 @@ use flick_domain::*;
 use flick_runtime::{
     ActionHandler, ActionSpec, Plugin, PluginLifecycle, PluginRuntimeError, uri_to_path,
 };
-use ib_pinyin::{matcher::PinyinMatcher, pinyin::PinyinNotation};
+use flick_search::Searcher;
 
 /// 一个可启动的桌面应用条目（扫描 `.desktop` 得到）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -353,25 +353,35 @@ const MAX_RESULTS: usize = 20;
 
 /// 返回与查询匹配的应用（字面量/关键词忽略大小写，另支持拼音全拼与简拼）。
 ///
-/// 结果顺序沿用索引顺序（启动时已按名称排序），并截断到 [`MAX_RESULTS`]。
-fn matching_apps<'a>(apps: &'a [DesktopApp], query: &str) -> Vec<&'a DesktopApp> {
-    let query = query.trim().to_lowercase();
+/// 复用 [`flick_search::Searcher`]：把「应用名 + 各关键词」交给统一打分，命中档位
+/// 越高越靠前（精确 > 前缀 > 拼音 > 子序列），与宿主 Action 搜索口径一致。
+/// 同档位时沿用索引顺序（启动时已按名称排序），并截断到 [`MAX_RESULTS`]。
+fn matching_apps<'a>(
+    searcher: &Searcher,
+    apps: &'a [DesktopApp],
+    query: &str,
+) -> Vec<&'a DesktopApp> {
+    let query = query.trim();
     if query.is_empty() {
         return Vec::new();
     }
-    let matcher = PinyinMatcher::builder(query.as_str())
-        .pinyin_notations(PinyinNotation::Ascii | PinyinNotation::AsciiFirstLetter)
-        .build();
-    apps.iter()
-        .filter(|app| {
-            app.name.to_lowercase().contains(&query)
-                || matcher.is_match(app.name.as_str())
-                || app
-                    .keywords
-                    .iter()
-                    .any(|keyword| keyword.to_lowercase().contains(&query))
+    let mut scored: Vec<(flick_search::score::MatchTier, usize, &'a DesktopApp)> = apps
+        .iter()
+        .enumerate()
+        .filter_map(|(index, app)| {
+            let fields = std::iter::once(app.name.as_str())
+                .chain(app.keywords.iter().map(String::as_str));
+            searcher
+                .score_fields(fields, query)
+                .map(|tier| (tier, index, app))
         })
+        .collect();
+    // 档位分降序；同档位按原索引升序（稳定保留启动期名称排序）。
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    scored
+        .into_iter()
         .take(MAX_RESULTS)
+        .map(|(_, _, app)| app)
         .collect()
 }
 
@@ -384,6 +394,8 @@ pub struct AppsProvider {
     state: Arc<RwLock<Vec<DesktopApp>>>,
     /// Provider 静态描述。
     descriptor: SearchProviderDescriptor,
+    /// 共享搜索器：拼音缓存进程内复用，跨查询命中。
+    searcher: Searcher,
 }
 
 impl AppsProvider {
@@ -399,6 +411,7 @@ impl AppsProvider {
                 max_results: MAX_RESULTS,
                 result_view: SearchResultView::Grid,
             },
+            searcher: Searcher::shared(),
         }
     }
 }
@@ -415,7 +428,7 @@ impl SearchProvider for AppsProvider {
         _settings: &ConfigSnapshot,
     ) -> Vec<SearchResult> {
         let apps = self.state.read().unwrap();
-        matching_apps(&apps, &context.raw_text)
+        matching_apps(&self.searcher, &apps, &context.raw_text)
             .into_iter()
             .map(|app| {
                 let icon = app.icon.as_ref().and_then(|raw| {
@@ -576,11 +589,16 @@ impl PluginLifecycle for AppsLifecycle {
 struct AppLaunchHandler {
     /// 与插件共享的应用索引。
     state: Arc<RwLock<Vec<DesktopApp>>>,
+    /// 共享搜索器（搜索阶段复用同一套拼音缓存）。
+    searcher: Searcher,
 }
 
 impl AppLaunchHandler {
     fn from_state(state: Arc<RwLock<Vec<DesktopApp>>>) -> Self {
-        Self { state }
+        Self {
+            state,
+            searcher: Searcher::shared(),
+        }
     }
 }
 
@@ -624,7 +642,7 @@ impl ActionHandler for AppLaunchHandler {
 
         // 搜索阶段：返回结果行数据（无副作用）。
         let apps = self.state.read().unwrap();
-        let results: Vec<serde_json::Value> = matching_apps(&apps, &request.input.text)
+        let results: Vec<serde_json::Value> = matching_apps(&self.searcher, &apps, &request.input.text)
             .into_iter()
             .map(|app| {
                 serde_json::json!({

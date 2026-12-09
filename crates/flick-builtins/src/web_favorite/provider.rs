@@ -22,6 +22,7 @@ use flick_domain::{
     ActionId, ActionInput, ConfigSnapshot, Entry, EntryDisplay, EntryInvocation, InputContext,
     SearchProvider, SearchProviderDescriptor, SearchResult, SearchResultView,
 };
+use flick_search::Searcher;
 
 use super::action::{ENGINE_FIELD, SITE_FIELD, WEB_SEARCH_ACTION_ID, WEB_SEARCH_SITE_ACTION_ID};
 use super::config::{self, Engine, Site};
@@ -39,6 +40,7 @@ const SITE_SCORE: f64 = 0.8;
 /// 引擎来源。
 pub struct EnginesProvider {
     descriptor: SearchProviderDescriptor,
+    searcher: Searcher,
 }
 
 impl EnginesProvider {
@@ -53,7 +55,14 @@ impl EnginesProvider {
                 max_results: 20,
                 result_view: SearchResultView::Grid,
             },
+            searcher: Searcher::shared(),
         }
+    }
+}
+
+impl Default for EnginesProvider {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -68,8 +77,8 @@ impl SearchProvider for EnginesProvider {
         let pinned = config::engines_pinned(settings);
         config::engines(settings)
             .into_iter()
-            .filter(|engine| pinned || keyword_hit(engine, query))
-            .map(|engine| engine_row(&engine, query))
+            .filter(|engine| pinned || keyword_hit(&self.searcher, engine, query))
+            .map(|engine| engine_row(&self.searcher, &engine, query))
             .collect()
     }
 }
@@ -95,6 +104,12 @@ impl SitesProvider {
     }
 }
 
+impl Default for SitesProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[async_trait]
 impl SearchProvider for SitesProvider {
     fn descriptor(&self) -> &SearchProviderDescriptor {
@@ -109,9 +124,7 @@ impl SearchProvider for SitesProvider {
             .map(|site| site_row(&site, query))
             .collect()
     }
-}
-
-/// 引擎行：`fields.engine` 决定搜哪个引擎，`text` 是真正要搜的词。
+}/// 引擎行：`fields.engine` 决定搜哪个引擎，`text` 是真正要搜的词。
 ///
 /// 关键词命中（`goo`/`谷歌`/`google` 等首词命中引擎名，含拼音）与「真搜索词」
 /// 要分开处理，否则点命中行会直接把关键词当搜索词开浏览器：
@@ -121,11 +134,11 @@ impl SearchProvider for SitesProvider {
 ///   文本调 [`super::action::plan_search`]，空则回 `NeedsInput` 进入搜索模式。
 /// - 未命中关键词（如 `rust`，引擎只是常驻列出）：`text` 保留整条输入，
 ///   动作直接打开浏览器搜它。
-fn engine_row(engine: &Engine, query: &str) -> SearchResult {
+fn engine_row(searcher: &Searcher, engine: &Engine, query: &str) -> SearchResult {
     let mut fields = BTreeMap::new();
     fields.insert(ENGINE_FIELD.to_string(), engine.id.clone());
-    let search_text = strip_keyword(engine, query);
-    let hit = keyword_hit(engine, query);
+    let search_text = strip_keyword(searcher, engine, query);
+    let hit = keyword_hit(searcher, engine, query);
     let subtitle = if query.is_empty() {
         "搜索引擎".to_string()
     } else if search_text.is_empty() && hit {
@@ -175,23 +188,23 @@ fn engine_row(engine: &Engine, query: &str) -> SearchResult {
 ///
 /// 复用 `flick_search::trigger_matches`：只比较第一个词，且支持中文触发词的
 /// 拼音全拼与首字母缩写（如「谷歌」可被 `gu`/`guge`/`gg` 命中）。
-fn keyword_hit(engine: &Engine, query: &str) -> bool {
+fn keyword_hit(searcher: &Searcher, engine: &Engine, query: &str) -> bool {
     let query = query.trim();
     if query.is_empty() {
         return false;
     }
     engine_keywords(engine)
         .iter()
-        .any(|keyword| flick_search::score::trigger_matches(keyword, query))
+        .any(|keyword| searcher.trigger_matches(keyword, query))
 }
 
 /// 剥掉查询里的「关键词」部分，返回真正要搜的词。
 ///
 /// 命中关键词时只保留关键词之后的内容（去掉中间空白）；未命中时原样返回
 /// 整条查询（作为真搜索词）。
-fn strip_keyword(engine: &Engine, query: &str) -> String {
+fn strip_keyword(searcher: &Searcher, engine: &Engine, query: &str) -> String {
     let query = query.trim();
-    if !keyword_hit(engine, query) {
+    if !keyword_hit(searcher, engine, query) {
         return query.to_string();
     }
     let (_, rest) = match query.split_once(char::is_whitespace) {
@@ -316,7 +329,7 @@ mod tests {
 
     #[test]
     fn engine_row_carries_engine_field_and_current_text() {
-        let row = engine_row(&builtin_engines()[0], "rust");
+        let row = engine_row(&Searcher::shared(), &builtin_engines()[0], "rust");
         let Entry::Invocation(inv) = &row.entry else {
             panic!("结果行必须自带 Action 条目");
         };
@@ -366,7 +379,7 @@ mod tests {
 
     #[test]
     fn engine_row_binds_engine_and_query_in_input() {
-        let row = engine_row(&builtin_engines()[0], "goo rust");
+        let row = engine_row(&Searcher::shared(), &builtin_engines()[0], "goo rust");
         let Entry::Invocation(inv) = &row.entry else {
             panic!("引擎行应带 Action 条目");
         };
@@ -409,36 +422,36 @@ mod keyword_tests {
     fn keyword_hit_matches_alias_name_and_pinyin() {
         let g = google();
         // 字面别名 / id / 展示名
-        assert!(keyword_hit(&g, "goo"));
-        assert!(keyword_hit(&g, "谷歌"));
-        assert!(keyword_hit(&g, "google"));
+        assert!(keyword_hit(&Searcher::shared(), &g, "goo"));
+        assert!(keyword_hit(&Searcher::shared(), &g, "谷歌"));
+        assert!(keyword_hit(&Searcher::shared(), &g, "google"));
         // 拼音全拼 / 首字母
-        assert!(keyword_hit(&g, "gu"));
-        assert!(keyword_hit(&g, "guge"));
-        assert!(keyword_hit(&g, "gg"));
+        assert!(keyword_hit(&Searcher::shared(), &g, "gu"));
+        assert!(keyword_hit(&Searcher::shared(), &g, "guge"));
+        assert!(keyword_hit(&Searcher::shared(), &g, "gg"));
         // 真搜索词不命中
-        assert!(!keyword_hit(&g, "rust"));
+        assert!(!keyword_hit(&Searcher::shared(), &g, "rust"));
     }
 
     #[test]
     fn keyword_only_strips_to_empty_so_action_asks() {
         let g = google();
-        assert_eq!(strip_keyword(&g, "goo"), "");
-        assert_eq!(strip_keyword(&g, "谷歌"), "");
-        assert_eq!(strip_keyword(&g, "google"), "");
+        assert_eq!(strip_keyword(&Searcher::shared(), &g, "goo"), "");
+        assert_eq!(strip_keyword(&Searcher::shared(), &g, "谷歌"), "");
+        assert_eq!(strip_keyword(&Searcher::shared(), &g, "google"), "");
     }
 
     #[test]
     fn keyword_plus_term_strips_to_remaining_term() {
         let g = google();
-        assert_eq!(strip_keyword(&g, "goo rust"), "rust");
-        assert_eq!(strip_keyword(&g, "谷歌 rust 语言"), "rust 语言");
+        assert_eq!(strip_keyword(&Searcher::shared(), &g, "goo rust"), "rust");
+        assert_eq!(strip_keyword(&Searcher::shared(), &g, "谷歌 rust 语言"), "rust 语言");
     }
 
     #[test]
     fn non_keyword_keeps_whole_query_as_search_term() {
         let g = google();
-        assert_eq!(strip_keyword(&g, "rust"), "rust");
-        assert_eq!(strip_keyword(&g, "rust 语言"), "rust 语言");
+        assert_eq!(strip_keyword(&Searcher::shared(), &g, "rust"), "rust");
+        assert_eq!(strip_keyword(&Searcher::shared(), &g, "rust 语言"), "rust 语言");
     }
 }
