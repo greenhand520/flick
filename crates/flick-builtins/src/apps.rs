@@ -535,7 +535,7 @@ impl Plugin for AppsPlugin {
         descriptor.visibility = ActionVisibility::Internal;
         vec![ActionSpec {
             descriptor,
-            handler: Arc::new(AppsSearchHandler::from_state(self.state.clone())),
+            handler: Arc::new(AppLaunchHandler::from_state(self.state.clone())),
         }]
     }
 
@@ -573,19 +573,19 @@ impl PluginLifecycle for AppsLifecycle {
 }
 
 /// 应用搜索处理器：只读索引，返回 `Data` 数组执行项。
-struct AppsSearchHandler {
+struct AppLaunchHandler {
     /// 与插件共享的应用索引。
     state: Arc<RwLock<Vec<DesktopApp>>>,
 }
 
-impl AppsSearchHandler {
+impl AppLaunchHandler {
     fn from_state(state: Arc<RwLock<Vec<DesktopApp>>>) -> Self {
         Self { state }
     }
 }
 
 #[async_trait]
-impl ActionHandler for AppsSearchHandler {
+impl ActionHandler for AppLaunchHandler {
     /// 统一入口，按绑定输入是否带 `id` 分两路：
     ///
     /// - 带 `fields.id`：这是点结果行的重执行，按 Exec 启动该应用（唯一有副作用
@@ -777,7 +777,7 @@ mod tests {
         );
         let plugin = AppsPlugin::with_dirs(vec![apps_dir]);
         plugin.lifecycle.activate(test_ctx()).await.unwrap();
-        let handler = AppsSearchHandler::from_state(plugin.state.clone());
+        let handler = AppLaunchHandler::from_state(plugin.state.clone());
         let request = ActionRequest {
             invocation_id: InvocationId::new(),
             action_id: ActionId::from_static(APP_LAUNCH_ACTION_ID),

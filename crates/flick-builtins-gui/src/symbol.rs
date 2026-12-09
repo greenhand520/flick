@@ -438,7 +438,7 @@ impl Render for EmojiView {
                 .hover(|s| s.opacity(0.88))
                 .child(txt(
                     format!("{name} {first}"),
-                    11.0,
+                    12.0,
                     if active { (255, 255, 255, 255) } else { p.text },
                 ))
                 .on_mouse_down(
@@ -456,15 +456,6 @@ impl Render for EmojiView {
         }
         let tab_card = card(&p)
             .w_full()
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .w_full()
-                    .child(txt("Emoji 表情", 13.0, p.text).font_weight(FontWeight::SEMIBOLD)),
-            )
             .child(tabs);
 
         // 变体下拉：选中带变体条目时，在标签下方展开一行颜色/肤色选项。
@@ -856,7 +847,7 @@ impl Render for SymbolView {
                 .hover(|s| s.opacity(0.88))
                 .child(txt(
                     (*name).to_string(),
-                    10.0,
+                    12.0,
                     if active { (255, 255, 255, 255) } else { p.text },
                 ))
                 .on_mouse_down(
@@ -872,15 +863,6 @@ impl Render for SymbolView {
         }
         let tab_card = card(&p)
             .w_full()
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .w_full()
-                    .child(txt("特殊符号", 13.0, p.text).font_weight(FontWeight::SEMIBOLD)),
-            )
             .child(tabs)
             .child(
                 // 数据来源说明：点击在新窗口打开 lddgo 符号页。
