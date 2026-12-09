@@ -170,13 +170,11 @@ impl PanelState {
         now: Instant,
     ) {
         let needs_search = open.needs_search;
-        self.query = query;
-        self.pending_query.clone_from(&self.query);
-        self.input = SearchInputSnapshot::text(self.query.clone(), InputSource::Manual);
-        self.opened_surface = Some(open);
-        self.surface_session = self.opened_surface.as_ref().map(|o| o.session_id);
-        self.surface_search = surface_search;
-        self.surface_entered_at = Some(now);
+        // 先按「进入 Surface 前」的当前状态抓快照，再改写 `self.query` 等字段。
+        // 否则 `self.query = query` 会先用 Surface 的初始查询（搜索面板首开为
+        // 空串）覆盖掉用户的真实输入，导致 `pre_surface.query` 永远为空；退出
+        // Surface 时把空查询恢复回去，`on_submitted` 的 `has_input` 守卫不成立，
+        // 点击任何结果都不再触发执行。路由/选中/代次同理须在改写前抓取。
         self.pre_surface = if needs_search {
             None
         } else {
@@ -189,6 +187,13 @@ impl PanelState {
                 generation: self.generation,
             })
         };
+        self.query = query;
+        self.pending_query.clone_from(&self.query);
+        self.input = SearchInputSnapshot::text(self.query.clone(), InputSource::Manual);
+        self.opened_surface = Some(open);
+        self.surface_session = self.opened_surface.as_ref().map(|o| o.session_id);
+        self.surface_search = surface_search;
+        self.surface_entered_at = Some(now);
         if !needs_search {
             self.query.clear();
             self.pending_query.clear();

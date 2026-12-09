@@ -1341,3 +1341,211 @@ async fn needs_input_action_accepts_refilled_submission() {
         other => panic!("expected InvocationCompleted, got {other:?}"),
     }
 }
+
+/// 协调器层：进入 Surface 再关闭后，同一代次下的候选快照仍然有效，
+/// 点击另一条结果必须被接受（而不是被 `UnknownAction` 拒绝）。
+///
+/// 真实 UI 的恢复由 presenter（`restore_surface` / `on_exit_surface`）负责把
+/// 代次与候选恢复到进入前的状态；本测试只验证协调器在该代次下仍能匹配快照。
+/// 端到端（真实 `PanelState` + 协调器）的复现见
+/// `presenter_after_surface_roundtrip_can_invoke_other_result`。
+#[tokio::test]
+async fn invoke_after_surface_roundtrip_is_accepted() {
+    let host_id = ActionId::from_static("flick.builtin.host.info");
+    let ip_id = ActionId::from_static("flick.builtin.ip.info");
+    let mut routes = HashMap::new();
+    routes.insert(
+        "host".to_string(),
+        (
+            vec![
+                RouteItem::action(host_id.clone(), "Host", 1.0),
+                RouteItem::action(ip_id.clone(), "IP", 0.9),
+            ],
+            Duration::ZERO,
+        ),
+    );
+    let runtime = Arc::new(FakeRuntime::with_routes(routes));
+    let invocations = runtime.invocations.clone();
+    // host 是一个打开 Surface 的动作。
+    *runtime.invoke_outcome.lock().unwrap() = InvokeOutcome::SurfaceOpened(SurfaceOpen {
+        surface_id: "flick.builtin.host.surface".into(),
+        session_id: SurfaceSessionId::new(),
+        needs_search: false,
+        plugin_id: Some("flick.builtin.host".into()),
+        params: BTreeMap::new(),
+        from_plugin_id: None,
+        from_surface_id: None,
+        search_placeholder: None,
+        geometry: None,
+    });
+    let (sink, events) = FakeSink::new();
+    let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
+
+    let gen1 = QueryGeneration::INITIAL;
+    coord.handle_ui(text_query(gen1, "host")).await;
+    wait_events(&events, 1).await;
+
+    // 点击 host：进入 Surface。
+    coord
+        .handle_ui(UiToHost::Invoke {
+            generation: Some(gen1),
+            result_id: format!("action:{host_id}"),
+            invocation_id: InvocationId::new(),
+            entry: Entry::action_with_input(host_id.clone(), ActionInput::plain_text("host")),
+        })
+        .await;
+    wait_events(&events, 2).await;
+    assert_eq!(invocations.lock().unwrap().len(), 1, "host 应被调用");
+
+    // 用户关闭 Surface（面板不隐藏，仅退出 surface，发 SurfaceClosed）；
+    // presenter 的 on_exit_surface 会 RESTORE 到进入前的代次（不推进）。
+    // 因此不重新查询，直接点击另一条 ip 结果——代次仍是 gen1。
+    coord
+        .handle_ui(UiToHost::SurfaceClosed {
+            session_id: SurfaceSessionId::new(),
+        })
+        .await;
+
+    // 点击另一条结果 ip：必须被接受。
+    coord
+        .handle_ui(UiToHost::Invoke {
+            generation: Some(gen1),
+            result_id: format!("action:{ip_id}"),
+            invocation_id: InvocationId::new(),
+            entry: Entry::action_with_input(ip_id.clone(), ActionInput::plain_text("host")),
+        })
+        .await;
+    wait_events(&events, 3).await;
+
+    let invocs = invocations.lock().unwrap();
+    let reached_ip = invocs.iter().any(|r| r.action_id == ip_id);
+    let last = events.lock().unwrap().last().cloned();
+    assert!(
+        reached_ip,
+        "surface 返回后点击 ip 必须被接受；实际运行时收到 {invocs:?}，最后一个事件 {last:?}"
+    );
+}
+
+/// 端到端复现：真实 `PanelState` + 真实协调器。
+/// 场景：输入 "host" → 点击打开 Surface 的 host 结果 → 退出 Surface → 点击 ip 结果。
+/// 期望：ip 必须被调起（进入 `invocations`）。
+#[tokio::test]
+async fn presenter_after_surface_roundtrip_can_invoke_other_result() {
+    use flick_application::{PanelAction, PanelEvent, PanelState};
+
+    let host_id = ActionId::from_static("flick.builtin.host.info");
+    let ip_id = ActionId::from_static("flick.builtin.ip.info");
+    let mut routes = HashMap::new();
+    routes.insert(
+        "host".to_string(),
+        (
+            vec![
+                RouteItem::action(host_id.clone(), "Host", 1.0),
+                RouteItem::action(ip_id.clone(), "IP", 0.9),
+            ],
+            Duration::ZERO,
+        ),
+    );
+    let runtime = Arc::new(FakeRuntime::with_routes(routes));
+    let invocations = runtime.invocations.clone();
+    *runtime.invoke_outcome.lock().unwrap() = InvokeOutcome::SurfaceOpened(SurfaceOpen {
+        surface_id: "flick.builtin.host.surface".into(),
+        session_id: SurfaceSessionId::new(),
+        needs_search: false,
+        plugin_id: Some("flick.builtin.host".into()),
+        params: BTreeMap::new(),
+        from_plugin_id: None,
+        from_surface_id: None,
+        search_placeholder: None,
+        geometry: None,
+    });
+    let (sink, events) = FakeSink::new();
+    let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
+    let mut panel = PanelState::new();
+    let now = Instant::now();
+
+    // 面板可见。
+    let _ = panel.update_at(PanelEvent::Show { activation_token: None }, now);
+
+    // 用户输入 "host" → 防抖刷新 → 发出 QueryChanged。
+    let _ = panel.update_at(PanelEvent::InputChanged("host".into()), now);
+    let acts = panel.update_at(
+        PanelEvent::DebounceFlush { revision: panel.debounce_revision() },
+        now,
+    );
+    for a in &acts {
+        if let PanelAction::SendToHost(msg) = a {
+            coord.handle_ui(msg.clone()).await;
+        }
+    }
+    wait_events(&events, 1).await;
+
+    // 把协调器发出的 Routes 回灌 presenter。
+    let routes_evt = {
+        let ev = events.lock().unwrap();
+        ev.iter()
+            .find(|e| matches!(e, HostToUi::Routes { .. }))
+            .cloned()
+            .expect("应有 Routes")
+    };
+    if let HostToUi::Routes { generation, items } = routes_evt {
+        let _ = panel.update_at(PanelEvent::Routes { generation, items }, now);
+    }
+    assert_eq!(panel.routes.len(), 2, "presenter 应有两条候选");
+
+    // 选中第一条（host）并触发 → Invoke。
+    panel.selection.index = 0;
+    let acts = panel.update_at(PanelEvent::Submitted, now);
+    for a in &acts {
+        if let PanelAction::SendToHost(msg) = a {
+            coord.handle_ui(msg.clone()).await;
+        }
+    }
+    wait_events(&events, 2).await;
+    assert_eq!(invocations.lock().unwrap().len(), 1, "host 应被调起");
+
+    // 协调器发出 SurfaceOpened{None} → 外壳调用 restore_surface。
+    if let Some(HostToUi::SurfaceOpened { open, .. }) = events
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|e| matches!(e, HostToUi::SurfaceOpened { .. }))
+        .cloned()
+    {
+        let needs_search = open.needs_search;
+        panel.restore_surface(open, String::new(), needs_search, now);
+    }
+
+    // 用户点击左上角图标 → CloseSurface（栈空 → SurfaceBack → on_exit_surface）。
+    let acts = panel.update_at(PanelEvent::SurfaceBack, now);
+    for a in &acts {
+        if let PanelAction::SendToHost(msg) = a {
+            coord.handle_ui(msg.clone()).await;
+        }
+    }
+
+    // 退出后应回到含两条候选的结果列表。
+    assert_eq!(
+        panel.routes.len(),
+        2,
+        "退出 Surface 后应恢复原来的两条候选"
+    );
+
+    // 选中第二条（ip）并触发。
+    panel.selection.index = 1;
+    let acts = panel.update_at(PanelEvent::Submitted, now);
+    let mut ip_msg = None;
+    for a in &acts {
+        if let PanelAction::SendToHost(msg) = a {
+            ip_msg = Some(msg.clone());
+            coord.handle_ui(msg.clone()).await;
+        }
+    }
+    wait_events(&events, 3).await;
+
+    let invocs = invocations.lock().unwrap();
+    assert!(
+        invocs.iter().any(|r| r.action_id == ip_id),
+        "退出 Surface 后点击 ip 必须被接受；实际收到 {invocs:?}；发出的消息 {ip_msg:?}"
+    );
+}

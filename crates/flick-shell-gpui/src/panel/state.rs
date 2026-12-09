@@ -465,4 +465,51 @@ mod tests {
         assert_eq!(state.surface_stack[0].session_id, from);
         assert!(state.pop_surface_frame());
     }
+    /// 复现回归：退出（关闭按钮 → CloseSurface）不可搜索 Surface 后，必须把
+    /// 进入 Surface 前的搜索状态（含查询文本与结果）恢复回来。
+    ///
+    /// 关闭不可搜索 Surface 走 `restore_surface` 的恢复分支。曾有的 bug：进入
+    /// Surface 时 `restore_surface` 先用 Surface 的初始查询（此处为空串）覆盖了
+    /// `self.query`，再抓 `pre_surface` 快照，导致快照里的 query 永远为空；退出
+    /// 后查询被恢复成空串，点结果因 `has_input` 守卫不成立而无法执行。
+    #[test]
+    fn close_surface_restores_query_and_routes() {
+        let mut state = state();
+        // 面板可见并已有一次搜索的输入与结果。
+        state.update(UiEvent::Host(HostToUi::ShowSearchPanel { activation_token: None }));
+        state.panel.query = "host".into();
+        state.panel.input =
+            flick_domain::SearchInputSnapshot::text("host", flick_domain::InputSource::Manual);
+        state.panel.routes = vec![flick_domain::SearchResult {
+            id: "action:flick.builtin.host.info".into(),
+            title: "Host".into(),
+            subtitle: None,
+            icon: None,
+            score: 1.0,
+            entry: flick_domain::Entry::action(flick_domain::ActionId::from_static(
+                "flick.builtin.host.info",
+            )),
+            group: None,
+            highlight: None,
+            facet: None,
+            source: None,
+            group_kind: flick_domain::ResultGroupKind::InputType,
+        }];
+        state.panel.selection.set_total(1);
+
+        // 进入不可搜索 Surface（内部会抓 pre_surface 快照并清空当前结果）。
+        open_surface(&mut state, false);
+        assert!(
+            state.panel.query.is_empty(),
+            "进入 Surface 后搜索框应为空"
+        );
+
+        // 用户点左上角关闭按钮退出 Surface。
+        let _ = state.update(UiEvent::CloseSurface);
+
+        // 退回到搜索界面时，查询与结果都必须恢复，否则点击结果无效。
+        assert_eq!(state.panel.query, "host", "退出 Surface 后应恢复原查询");
+        assert_eq!(state.panel.routes.len(), 1, "退出 Surface 后应恢复原结果");
+    }
+
 }
