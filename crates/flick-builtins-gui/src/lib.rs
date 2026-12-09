@@ -5,11 +5,13 @@
 pub mod file_search;
 pub mod recent;
 pub mod symbol;
+pub mod web_favorite;
 
 use flick_ui::native::NativeSurfaceRegistry;
 
 /// 注册全部内置原生工厂；由宿主在启动时调用。
 pub fn register_native(registry: &mut NativeSurfaceRegistry) {
     symbol::register(registry);
+    web_favorite::register(registry);
     file_search::register(registry);
 }

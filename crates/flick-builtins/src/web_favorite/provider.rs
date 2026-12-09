@@ -1,31 +1,42 @@
-//! 搜索来源：把引擎与网站变成可搜索的结果行。
+//! 搜索来源：把引擎、网站与分类变成可搜索的结果行。
 //!
 //! Provider 无触发词（`trigger: None`）：任何非空输入都会问它，出行与否由
-//! 自己的过滤决定（可用 `engines_pinned` 让引擎始终常驻）。空输入由 runtime
-//! 统一短路，任何 Provider 都不会被调用。
+//! 自己的过滤决定。数据来自插件自管的 [`Store`](super::store::Store)（经
+//! [`StoreSlot`](super::store::StoreSlot) 共享）。
 //!
 //! 每一行自带 `InvocationTarget::Action { input }`，`input.fields` 里放
 //! `engine` / `site` 的 id。引擎行的 `text` 是**真正要搜的词**：
 //!
-//! - 查询的第一个词命中该引擎的关键词（名称 / id / 别名，含拼音与首字母）时，
-//!   这一行是「选这个引擎」的入口，`text` 只留关键词之后的内容（`goo` → 空、
-//!   `goo rust` → `rust`）。为空时动作回 `NeedsInput`，面板进入补参模式并显示
-//!   引擎名；非空则直接搜剩余内容。
+//! - 查询的第一个词命中该引擎的关键词（名称 / id / 别名，含拼音与首字母）
+//!   时，这一行是「选这个引擎」的入口，`text` 只留关键词之后的内容
+//!   （`goo` → 空、`goo rust` → `rust`）。为空时动作回 `NeedsInput`，面板
+//!   进入补参模式并显示引擎名；非空则直接搜剩余内容。
 //! - 未命中关键词（如 `rust`，引擎只是常驻列出）时 `text` 保留整条输入，
 //!   动作直接打开浏览器搜它。
+//!
+//! 排序：常驻引擎（无条件出行，排最前）→ 关键词命中的引擎 → 分类 → 站点。
+//!
+//! 分类行：输入命中分类名（字面或拼音首字母，如「开发」`kf`/`kaifa`）时，
+//! 返回一行「打开 <分类>」，点击经「打开分类」动作在浏览器打开该分类下的
+//! 全部网站首页。
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use flick_domain::{
-    ActionId, ActionInput, ConfigSnapshot, Entry, EntryDisplay, EntryInvocation, InputContext,
-    SearchProvider, SearchProviderDescriptor, SearchResult, SearchResultView,
+    ActionId, ActionInput, ConfigSnapshot, Entry, EntryDisplay, EntryInvocation,
+    InputContext, ResultGroupKind, SearchProvider, SearchProviderDescriptor, SearchResult,
+    SearchResultView,
 };
 use flick_search::Searcher;
 
-use super::action::{ENGINE_FIELD, SITE_FIELD, WEB_SEARCH_ACTION_ID, WEB_SEARCH_SITE_ACTION_ID};
-use super::config::{self, Engine, Site};
+use super::action::{
+    CATEGORY_FIELD, ENGINE_FIELD, SITE_FIELD, WEB_SEARCH_ACTION_ID, WEB_SEARCH_SITE_ACTION_ID,
+    WEB_SEARCH_CATEGORY_ACTION_ID,
+};
+use super::model::{Category, Engine, Site};
+use super::store::StoreSlot;
 
 /// 引擎来源 id。
 pub const ENGINE_PROVIDER_ID: &str = "flick.builtin.web_favorite.engines";
@@ -34,6 +45,8 @@ pub const SITE_PROVIDER_ID: &str = "flick.builtin.web_favorite.sites";
 
 /// 引擎行的基础分数：排在网站行与普通动作结果之前。
 const ENGINE_SCORE: f64 = 0.95;
+/// 分类行的基础分数。
+const CATEGORY_SCORE: f64 = 0.85;
 /// 网站行的基础分数。
 const SITE_SCORE: f64 = 0.8;
 
@@ -41,11 +54,12 @@ const SITE_SCORE: f64 = 0.8;
 pub struct EnginesProvider {
     descriptor: SearchProviderDescriptor,
     searcher: Searcher,
+    store: Arc<StoreSlot>,
 }
 
 impl EnginesProvider {
     /// 构造引擎来源。
-    pub fn new() -> Self {
+    pub fn new(store: Arc<StoreSlot>) -> Self {
         Self {
             descriptor: SearchProviderDescriptor {
                 id: ENGINE_PROVIDER_ID.into(),
@@ -56,13 +70,8 @@ impl EnginesProvider {
                 result_view: SearchResultView::Grid,
             },
             searcher: Searcher::shared(),
+            store,
         }
-    }
-}
-
-impl Default for EnginesProvider {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -72,25 +81,30 @@ impl SearchProvider for EnginesProvider {
         &self.descriptor
     }
 
-    async fn search(&self, context: &InputContext, settings: &ConfigSnapshot) -> Vec<SearchResult> {
+    async fn search(&self, context: &InputContext, _settings: &ConfigSnapshot) -> Vec<SearchResult> {
         let query = context.raw_text.trim();
-        let pinned = config::engines_pinned(settings);
-        config::engines(settings)
-            .into_iter()
-            .filter(|engine| pinned || keyword_hit(&self.searcher, engine, query))
-            .map(|engine| engine_row(&self.searcher, &engine, query))
-            .collect()
+        let icons_dir = self.store.icons_dir();
+        let searcher = &self.searcher;
+        self.store.get().with(|data| {
+            data.engines
+                .iter()
+                .filter(|engine| engine.resident || keyword_hit(searcher, engine, query))
+                .map(|engine| engine_row(searcher, engine, query, icons_dir.as_deref()))
+                .collect()
+        })
     }
 }
 
-/// 网站来源。
+/// 网站来源：网站行 + 分类行。
 pub struct SitesProvider {
     descriptor: SearchProviderDescriptor,
+    searcher: Searcher,
+    store: Arc<StoreSlot>,
 }
 
 impl SitesProvider {
     /// 构造网站来源。
-    pub fn new() -> Self {
+    pub fn new(store: Arc<StoreSlot>) -> Self {
         Self {
             descriptor: SearchProviderDescriptor {
                 id: SITE_PROVIDER_ID.into(),
@@ -100,13 +114,9 @@ impl SitesProvider {
                 max_results: 20,
                 result_view: SearchResultView::Grid,
             },
+            searcher: Searcher::shared(),
+            store,
         }
-    }
-}
-
-impl Default for SitesProvider {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -116,15 +126,34 @@ impl SearchProvider for SitesProvider {
         &self.descriptor
     }
 
-    async fn search(&self, context: &InputContext, settings: &ConfigSnapshot) -> Vec<SearchResult> {
+    async fn search(&self, context: &InputContext, _settings: &ConfigSnapshot) -> Vec<SearchResult> {
         let query = context.raw_text.trim();
-        config::sites(settings)
-            .into_iter()
-            .filter(|site| title_matches(&site.title, query))
-            .map(|site| site_row(&site, query))
-            .collect()
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let icons_dir = self.store.icons_dir();
+        let searcher = &self.searcher;
+        self.store.get().with(|data| {
+            // 分类行：名称（字面或拼音）命中时给「打开该分类全部网站」的入口。
+            let mut rows: Vec<SearchResult> = data
+                .categories
+                .iter()
+                .filter(|category| title_matches(searcher, &category.title, query))
+                .map(|category| category_row(data, category, icons_dir.as_deref()))
+                .collect();
+            // 站点行：标题（字面或拼音）命中即出行。
+            rows.extend(
+                data.sites
+                    .iter()
+                    .filter(|site| title_matches(searcher, &site.title, query))
+                    .map(|site| site_row(site, query, icons_dir.as_deref())),
+            );
+            rows
+        })
     }
-}/// 引擎行：`fields.engine` 决定搜哪个引擎，`text` 是真正要搜的词。
+}
+
+/// 引擎行：`fields.engine` 决定搜哪个引擎，`text` 是真正要搜的词。
 ///
 /// 关键词命中（`goo`/`谷歌`/`google` 等首词命中引擎名，含拼音）与「真搜索词」
 /// 要分开处理，否则点命中行会直接把关键词当搜索词开浏览器：
@@ -134,7 +163,12 @@ impl SearchProvider for SitesProvider {
 ///   文本调 [`super::action::plan_search`]，空则回 `NeedsInput` 进入搜索模式。
 /// - 未命中关键词（如 `rust`，引擎只是常驻列出）：`text` 保留整条输入，
 ///   动作直接打开浏览器搜它。
-fn engine_row(searcher: &Searcher, engine: &Engine, query: &str) -> SearchResult {
+fn engine_row(
+    searcher: &Searcher,
+    engine: &Engine,
+    query: &str,
+    icons_dir: Option<&std::path::Path>,
+) -> SearchResult {
     let mut fields = BTreeMap::new();
     fields.insert(ENGINE_FIELD.to_string(), engine.id.clone());
     let search_text = strip_keyword(searcher, engine, query);
@@ -146,29 +180,25 @@ fn engine_row(searcher: &Searcher, engine: &Engine, query: &str) -> SearchResult
     } else {
         format!("在 {} 搜索「{search_text}」", engine.title)
     };
-    let icon = engine.icon();
-    let icon_string = match &icon {
-        flick_domain::IconRef::Svg(svg) => svg.clone(),
-        flick_domain::IconRef::Path(path) => path.clone(),
-    };
+    let icon = super::config::engine_icon(engine, icons_dir);
     SearchResult {
         id: format!("web:engine:{}", engine.id),
         title: engine.title.clone(),
         subtitle: Some(subtitle.clone()),
-        icon: Some(icon),
+        icon: Some(icon.clone()),
         score: ENGINE_SCORE,
         // 结果行自带绑定输入：`fields.engine` + 真搜索词 `text`。点它即一次父动作
         // 调用（统一模型），句柄即该输入本身，供「最近使用」重执行自解释。
         entry: Entry::Invocation(EntryInvocation {
             action_id: ActionId::from_static(WEB_SEARCH_ACTION_ID),
             item_id: format!("engine:{}", engine.id),
-            input: ActionInput::plain_text(search_text.clone()).with_fields(fields.clone()),
+            input: ActionInput::plain_text(search_text).with_fields(fields),
             display: Some(EntryDisplay {
                 title: engine.title.clone(),
-                subtitle: Some(subtitle.clone()),
-                icon: Some(flick_domain::IconRef::Path(icon_string)),
+                subtitle: Some(subtitle),
+                icon: Some(icon),
                 badge: None,
-                plugin_id: Some("flick.builtin.web_favorite".into()),
+                plugin_id: Some(super::PLUGIN_ID.into()),
                 plugin_name: Some("网页搜索".into()),
             }),
         }),
@@ -177,10 +207,86 @@ fn engine_row(searcher: &Searcher, engine: &Engine, query: &str) -> SearchResult
         facet: None,
         source: None,
         group_kind: if hit {
-            flick_domain::ResultGroupKind::Keyword
+            ResultGroupKind::Keyword
         } else {
-            flick_domain::ResultGroupKind::InputType
+            ResultGroupKind::InputType
         },
+    }
+}
+
+/// 分类行：`fields.category` 决定打开哪个分类，点击经「打开分类」动作在
+/// 浏览器打开该分类下全部网站。
+fn category_row(data: &super::model::AppData, category: &Category, icons_dir: Option<&std::path::Path>) -> SearchResult {
+    let mut fields = BTreeMap::new();
+    fields.insert(CATEGORY_FIELD.to_string(), category.id.clone());
+    let count = data
+        .sites
+        .iter()
+        .filter(|site| site.category_id.as_deref().unwrap_or(super::model::DEFAULT_CATEGORY_ID) == category.id)
+        .count();
+    let subtitle = format!("打开分类下全部 {count} 个网站");
+    let icon = super::config::category_icon(category, icons_dir);
+    SearchResult {
+        id: format!("web:category:{}", category.id),
+        title: category.title.clone(),
+        subtitle: Some(subtitle.clone()),
+        icon: Some(icon.clone()),
+        score: CATEGORY_SCORE,
+        entry: Entry::Invocation(EntryInvocation {
+            action_id: ActionId::from_static(WEB_SEARCH_CATEGORY_ACTION_ID),
+            item_id: format!("category:{}", category.id),
+            input: ActionInput::plain_text("").with_fields(fields),
+            display: Some(EntryDisplay {
+                title: category.title.clone(),
+                subtitle: Some(subtitle),
+                icon: Some(icon),
+                badge: None,
+                plugin_id: Some(super::PLUGIN_ID.into()),
+                plugin_name: Some("网页收藏".into()),
+            }),
+        }),
+        group: None,
+        highlight: None,
+        facet: None,
+        source: None,
+        group_kind: ResultGroupKind::Keyword,
+    }
+}
+
+/// 网站行：`fields.site` 决定打开哪个站；`text` 非空且站点支持站内搜索时
+/// 直接带上查询词。
+fn site_row(site: &Site, query: &str, icons_dir: Option<&std::path::Path>) -> SearchResult {
+    let mut fields = BTreeMap::new();
+    fields.insert(SITE_FIELD.to_string(), site.id.clone());
+    let subtitle = match (&site.search, query.is_empty()) {
+        (Some(_), false) => format!("在 {} 搜索「{query}」", site.title),
+        _ => site.home.clone(),
+    };
+    let icon = super::config::site_icon(site, icons_dir);
+    SearchResult {
+        id: format!("web:site:{}", site.id),
+        title: site.title.clone(),
+        subtitle: Some(subtitle.clone()),
+        icon: Some(icon.clone()),
+        score: SITE_SCORE,
+        entry: Entry::Invocation(EntryInvocation {
+            action_id: ActionId::from_static(WEB_SEARCH_SITE_ACTION_ID),
+            item_id: format!("site:{}", site.id),
+            input: ActionInput::plain_text(query).with_fields(fields),
+            display: Some(EntryDisplay {
+                title: site.title.clone(),
+                subtitle: Some(subtitle),
+                icon: Some(icon),
+                badge: None,
+                plugin_id: Some(super::PLUGIN_ID.into()),
+                plugin_name: Some("网页收藏".into()),
+            }),
+        }),
+        group: None,
+        highlight: None,
+        facet: None,
+        source: None,
+        group_kind: ResultGroupKind::InputType,
     }
 }
 
@@ -228,53 +334,13 @@ fn engine_keywords(engine: &Engine) -> Vec<String> {
     out
 }
 
-/// 网站行：`fields.site` 决定打开哪个站；`text` 非空且站点支持站内搜索时
-/// 直接带上查询词。
-fn site_row(site: &Site, query: &str) -> SearchResult {
-    let mut fields = BTreeMap::new();
-    fields.insert(SITE_FIELD.to_string(), site.id.clone());
-    let subtitle = match (&site.search, query.is_empty()) {
-        (Some(_), false) => format!("在 {} 搜索「{query}」", site.title),
-        _ => site.home.clone(),
-    };
-    SearchResult {
-        id: format!("web:site:{}", site.id),
-        title: site.title.clone(),
-        subtitle: Some(subtitle.clone()),
-        icon: None,
-        score: SITE_SCORE,
-        entry: Entry::Invocation(EntryInvocation {
-            action_id: ActionId::from_static(WEB_SEARCH_SITE_ACTION_ID),
-            item_id: format!("site:{}", site.id),
-            input: ActionInput::plain_text(query).with_fields(fields.clone()),
-            display: Some(EntryDisplay {
-                title: site.title.clone(),
-                subtitle: Some(subtitle),
-                icon: None,
-                badge: None,
-                plugin_id: Some("flick.builtin.web_favorite".into()),
-                plugin_name: Some("网页搜索".into()),
-            }),
-        }),
-        group: None,
-        highlight: None,
-        facet: None,
-        source: None,
-        group_kind: flick_domain::ResultGroupKind::InputType,
-    }
-}
-
-/// 名称是否包含查询词（大小写无关，用于网站行的名称收窄）。
-fn title_matches(title: &str, query: &str) -> bool {
-    !query.is_empty() && title.to_lowercase().contains(query)
-}
-
-/// 插件把两个来源交给宿主。
-pub fn providers() -> Vec<Arc<dyn SearchProvider>> {
-    vec![
-        Arc::new(EnginesProvider::new()),
-        Arc::new(SitesProvider::new()),
-    ]
+/// 名称是否命中查询词：字面子串或拼音全拼/首字母匹配。
+///
+/// 用 [`Searcher::any_field_matches`]：标题字面 + 拼音同时参与打分，
+/// 「知乎」可被 `zhihu`/`zh`/`知乎` 命中，`title_matches` 本身不再 lowercase
+/// 子串（Searcher 的打分已含大小写无关匹配）。
+fn title_matches(searcher: &Searcher, title: &str, query: &str) -> bool {
+    searcher.any_field_matches([title], query)
 }
 
 #[cfg(test)]
@@ -282,12 +348,13 @@ mod tests {
     use std::future::Future;
     use std::pin::pin;
     use std::sync::Arc as StdArc;
-    use std::task::{Context as TaskContext, Poll, Wake, Waker};
+    use std::task::{Context as TaskContext, Poll, Waker};
 
-    use flick_domain::{InputSource, QueryGeneration, SearchInputSnapshot, SettingValue};
+    use flick_domain::{InputSource, QueryGeneration, SearchInputSnapshot};
 
     use super::*;
-    use crate::web_favorite::config::{ENGINES_PINNED_KEY, builtin_engines, builtin_sites};
+    use crate::web_favorite::model::builtin_engines;
+    use crate::web_favorite::store::StoreSlot;
 
     fn context(text: &str) -> InputContext {
         let snapshot = SearchInputSnapshot::text(text, InputSource::Manual);
@@ -296,12 +363,8 @@ mod tests {
 
     /// 极简阻塞执行器：这些 future 立即就绪，测试内不必引入运行时。
     fn block_on<F: Future>(future: F) -> F::Output {
-        struct NoopWaker;
-        impl Wake for NoopWaker {
-            fn wake(self: StdArc<Self>) {}
-        }
-        let waker = Waker::from(StdArc::new(NoopWaker));
-        let mut cx = TaskContext::from_waker(&waker);
+        let waker = Waker::noop();
+        let mut cx = TaskContext::from_waker(waker);
         let mut future = pin!(future);
         loop {
             if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
@@ -310,26 +373,26 @@ mod tests {
         }
     }
 
-    fn settings(values: &[(&str, SettingValue)]) -> ConfigSnapshot {
-        let mut snapshot = ConfigSnapshot::empty();
-        snapshot.namespace = "flick.builtin.web_search".to_string();
-        for (key, value) in values {
-            snapshot.values.insert((*key).to_string(), value.clone());
-        }
-        snapshot
+    fn empty_settings() -> ConfigSnapshot {
+        ConfigSnapshot::empty()
     }
 
     #[test]
     fn engine_rows_are_pinned_by_default() {
-        let engines =
-            block_on(EnginesProvider::new().search(&context("rust"), &ConfigSnapshot::empty()));
-        assert_eq!(engines.len(), 5);
+        let engines = block_on(EnginesProvider::new(StdArc::new(StoreSlot::new()))
+            .search(&context("rust"), &empty_settings()));
+        // 默认只有 Google 常驻；`rust` 不命中任何关键词 → 只有常驻行。
+        assert_eq!(engines.len(), 1);
         assert_eq!(engines[0].title, "Google");
     }
 
     #[test]
     fn engine_row_carries_engine_field_and_current_text() {
-        let row = engine_row(&Searcher::shared(), &builtin_engines()[0], "rust");
+        let google = builtin_engines()
+            .into_iter()
+            .find(|e| e.id == "google")
+            .expect("google 内置");
+        let row = engine_row(&Searcher::shared(), &google, "rust", None);
         let Entry::Invocation(inv) = &row.entry else {
             panic!("结果行必须自带 Action 条目");
         };
@@ -341,11 +404,11 @@ mod tests {
 
     #[test]
     fn site_row_carries_site_field() {
-        let bilibili = builtin_sites()
+        let bilibili = crate::web_favorite::model::builtin_sites()
             .into_iter()
             .find(|site| site.id == "bilibili")
             .expect("bilibili 为内置站点");
-        let row = site_row(&bilibili, "");
+        let row = site_row(&bilibili, "", None);
         let Entry::Invocation(inv) = &row.entry else {
             panic!("结果行必须自带 Action 条目");
         };
@@ -355,31 +418,49 @@ mod tests {
     }
 
     #[test]
-    fn query_narrows_sites_by_title() {
-        let sites =
-            block_on(SitesProvider::new().search(&context("知乎"), &ConfigSnapshot::empty()));
-        assert_eq!(sites.len(), 1);
-        assert_eq!(sites[0].title, "知乎");
+    fn query_narrows_sites_by_title_and_pinyin() {
+        let provider = SitesProvider::new(StdArc::new(StoreSlot::new()));
+        let by_literal =
+            block_on(provider.search(&context("知乎"), &empty_settings()));
+        assert_eq!(by_literal.len(), 1);
+        assert_eq!(by_literal[0].title, "知乎");
+        // 拼音首字母同样命中。
+        let by_initials =
+            block_on(provider.search(&context("zh"), &empty_settings()));
+        assert!(by_initials
+            .iter()
+            .any(|row| row.title == "知乎"), "拼音首字母 zh 应命中知乎");
     }
 
     #[test]
-    fn engines_stay_pinned_by_default_and_can_be_unpinned() {
-        let pinned =
-            block_on(EnginesProvider::new().search(&context("rust"), &ConfigSnapshot::empty()));
-        assert_eq!(pinned.len(), 5, "默认始终列出全部引擎");
+    fn category_row_opens_all_sites_in_category() {
+        let provider = SitesProvider::new(StdArc::new(StoreSlot::new()));
+        let rows = block_on(provider.search(&context("默认"), &empty_settings()));
+        assert_eq!(rows.len(), 1, "默认分类应命中");
+        assert_eq!(rows[0].id, "web:category:default");
+        let Entry::Invocation(inv) = &rows[0].entry else {
+            panic!("分类行必须自带 Action 条目");
+        };
+        assert_eq!(inv.action_id.as_str(), WEB_SEARCH_CATEGORY_ACTION_ID);
+        assert_eq!(inv.input.field(CATEGORY_FIELD), Some("default"));
+    }
 
-        let unpinned = settings(&[(ENGINES_PINNED_KEY, SettingValue::Bool(false))]);
-        let filtered = block_on(EnginesProvider::new().search(&context("rust"), &unpinned));
-        assert!(filtered.is_empty(), "关闭常驻后无关查询不再出引擎行");
-
-        let by_name = block_on(EnginesProvider::new().search(&context("goo"), &unpinned));
-        assert_eq!(by_name.len(), 1, "按名称仍能搜到");
-        assert_eq!(by_name[0].title, "Google");
+    #[test]
+    fn engines_stay_resident_and_keyword_hit_still_rows() {
+        let provider = EnginesProvider::new(StdArc::new(StoreSlot::new()));
+        // 非常驻引擎靠关键词出行。
+        let by_name = block_on(provider.search(&context("ddg"), &empty_settings()));
+        assert!(by_name.iter().any(|row| row.title == "DuckDuckGo"));
+        assert!(by_name.iter().any(|row| row.title == "Google"), "常驻引擎始终出行");
     }
 
     #[test]
     fn engine_row_binds_engine_and_query_in_input() {
-        let row = engine_row(&Searcher::shared(), &builtin_engines()[0], "goo rust");
+        let google = builtin_engines()
+            .into_iter()
+            .find(|e| e.id == "google")
+            .expect("google 内置");
+        let row = engine_row(&Searcher::shared(), &google, "goo rust", None);
         let Entry::Invocation(inv) = &row.entry else {
             panic!("引擎行应带 Action 条目");
         };
@@ -388,28 +469,12 @@ mod tests {
         assert_eq!(inv.input.field(ENGINE_FIELD), Some("google"));
         assert_eq!(inv.input.text, "rust");
     }
-
-    #[test]
-    fn site_row_exposes_execution_item() {
-        let bilibili = builtin_sites()
-            .into_iter()
-            .find(|site| site.id == "bilibili")
-            .expect("bilibili 为内置站点");
-        let row = site_row(&bilibili, "rust");
-        let Entry::Invocation(inv) = &row.entry else {
-            panic!("网站行应带 Action 条目");
-        };
-        assert_eq!(inv.item_id, "site:bilibili");
-        assert_eq!(inv.action_id.as_str(), WEB_SEARCH_SITE_ACTION_ID);
-        assert_eq!(inv.input.field(SITE_FIELD), Some("bilibili"));
-        assert_eq!(inv.input.text, "rust");
-    }
 }
 
 #[cfg(test)]
 mod keyword_tests {
     use super::*;
-    use crate::web_favorite::config::builtin_engines;
+    use crate::web_favorite::model::builtin_engines;
 
     fn google() -> Engine {
         builtin_engines()

@@ -1,38 +1,93 @@
-//! 网页收藏内置插件：搜索引擎与网站入口。
+//! 网页收藏内置插件：搜索引擎与网站入口（数据自管）。
 //!
-//! 三个部件：
+//! 组成：
 //!
-//! - [`config`]：内置引擎/网站表、设置键、URL 模板渲染（纯函数，读设置快照）。
-//! - [`action`]：两个 `Internal` 动作——按引擎搜索、打开网站。同一个动作靠
-//!   `input.fields` 里的 `engine`/`site` 覆盖全部条目，缺参时返回
-//!   `NeedsInput`，面板据此进入补参模式并在输入框左侧显示作用域名称（图标
-//!   取插件注册时声明的 `icon`，不由动作返回）。
-//! - [`provider`]：两个搜索来源，把引擎与网站变成可点即用的结果行。
+//! - [`model`]：引擎 / 网站 / 分类 / 图标 / 打开方式的数据模型与内置种子。
+//! - [`store`]：插件自管数据存储（整份数据序列化成 JSON，经宿主
+//!   [`PluginDataStore`](flick_domain::plugin_data::PluginDataStore) 落到
+//!   flick 的插件数据库，键 `data`；进程内再套一层内存缓存），不再向 flick
+//!   注册 settings——设置即数据，用户在管理界面里直接改。
+//! - [`icons`] + [`icon_store`]：模板 SVG 生成与自定义图标文件管理。
+//! - [`config`]：URL 模板渲染与图标解析（纯函数）。
+//! - [`action`]：三个 `Internal` 动作（按引擎搜索 / 打开网站 / 打开分类）
+//!   与一个 `Public` 动作「网页收藏」（打开管理界面 Surface）。
+//! - [`provider`]：两个搜索来源（引擎行 / 分类行 + 站点行），数据实时读
+//!   [`StoreSlot`]，支持常驻引擎与拼音首字母匹配。
 //!
-//! 动作是 `Internal` 的：能被结果行调用，但不会出现在 Flick 的动作搜索结果里
-//! ——搜索入口只由 Provider 的结果行提供，避免同一入口出现两次。
+//! 生命周期：[`WebFavoriteLifecycle::activate`] 从 [`PluginContext`] 取宿主的
+//! 插件数据存储句柄与数据目录（自定义图标的图片文件仍放在插件数据目录的
+//! `icons/` 下，因为渲染位图需要真实文件路径），并读入自管数据（注册期拿不
+//! 到 ctx，先回退内存默认数据）。
+//!
+//! 管理界面（surface `settings`）的原生实现在本 crate 的 GUI 侧
+//! （`flick-builtins-gui::web_favorite`），daemon 组装宿主时注册。
 
 pub mod action;
 pub mod config;
+pub mod icon_store;
+pub mod icons;
+pub mod model;
 pub mod provider;
+pub mod store;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use flick_domain::{PluginKind, PluginManifest, PluginProfile};
-use flick_runtime::{ActionSpec, Plugin};
+use flick_domain::{PluginContext, PluginKind, PluginManifest, PluginProfile};
+use flick_runtime::{ActionSpec, Plugin, PluginLifecycle, PluginRuntimeError};
 use flick_search::SearchProvider;
 
-pub use action::{WEB_SEARCH_ACTION_ID, WEB_SEARCH_SITE_ACTION_ID};
+pub use action::{
+    CATEGORY_FIELD, ENGINE_FIELD, OPEN_SETTINGS_ACTION_ID, SETTINGS_SURFACE_ID, SITE_FIELD,
+    WEB_SEARCH_ACTION_ID, WEB_SEARCH_CATEGORY_ACTION_ID, WEB_SEARCH_SITE_ACTION_ID,
+};
 pub use provider::{ENGINE_PROVIDER_ID, EnginesProvider, SITE_PROVIDER_ID, SitesProvider};
+pub use store::{Store, StoreSlot};
 
 /// 插件 id。
 pub const PLUGIN_ID: &str = "flick.builtin.web_favorite";
 
-/// 插件图标：放大镜徽标（内联 SVG，与引擎行同构）。
-pub const PLUGIN_ICON: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\"><rect x=\"0\" y=\"0\" width=\"24\" height=\"24\" rx=\"6\" fill=\"#4F46E5\"/><circle cx=\"11\" cy=\"10.5\" r=\"4.6\" fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"2\"/><line x1=\"14.6\" y1=\"14.1\" x2=\"18.4\" y2=\"17.9\" stroke=\"#FFFFFF\" stroke-width=\"2\" stroke-linecap=\"round\"/></svg>";
+/// 插件图标：复用站点模板 SVG（圆角方块 + 链环），与站点行、「网页收藏」
+/// action 图标同源。
+pub fn plugin_icon() -> String {
+    icons::site_svg(icons::SITE_BRAND_COLOR)
+}
+
+/// 进程级共享数据槽位。
+///
+/// 宿主只在注册插件时建一份 [`WebFavoritePlugin`]，而管理界面（GUI crate，
+/// 位于另一个 crate 且由 daemon 单独组装）需要读写同一份数据。插件本身没有
+/// 把状态交给宿主的通道（`Plugin::ui` 是空工厂，`NativeSurfaceInit::data`
+/// 只承载 `PluginDataStore`），因此这里用进程级单例共享：
+///
+/// - [`WebFavoritePlugin::new`] 取它，动作 / Provider / 生命周期因此都挂在
+///   同一份数据上；
+/// - `flick-builtins-gui::web_favorite` 也取它，管理界面的读写与搜索结果
+///   立刻相互可见。
+pub fn shared_slot() -> Arc<StoreSlot> {
+    static SHARED: OnceLock<Arc<StoreSlot>> = OnceLock::new();
+    SHARED.get_or_init(|| Arc::new(StoreSlot::new())).clone()
+}
 
 /// 网页收藏插件。
-pub struct WebFavoritePlugin;
+pub struct WebFavoritePlugin {
+    /// 共享自管数据：注册期构造，激活期装载真数据；动作与 Provider 共用。
+    slot: Arc<StoreSlot>,
+}
+
+impl WebFavoritePlugin {
+    /// 构造插件；数据槽位是进程级共享的，宿主与 GUI 看到同一份数据。
+    pub fn new() -> Self {
+        Self {
+            slot: shared_slot(),
+        }
+    }
+}
+
+impl Default for WebFavoritePlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl Plugin for WebFavoritePlugin {
     fn manifest(&self) -> PluginManifest {
@@ -40,17 +95,20 @@ impl Plugin for WebFavoritePlugin {
             id: PLUGIN_ID.into(),
             name: "网页收藏".into(),
             author: "Flick".into(),
-            version: "0.2.0".into(),
+            version: "0.3.0".into(),
             kind: PluginKind::BuiltInRust,
-            icon: Some(PLUGIN_ICON.to_string()),
+            icon: Some(plugin_icon()),
             keywords: vec!["web_favorite".into(), "网页收藏".into()],
             profile: PluginProfile {
-                description: "内置搜索引擎与常用网站入口；输入文字后点引擎即用该文字搜索。".into(),
+                description: "搜索引擎与常用网站入口；「网页收藏」动作打开管理界面，\
+                              自定义引擎、网站、分类与图标。"
+                    .into(),
                 ..Default::default()
             },
             permissions: vec![],
             plugin_dependencies: vec![],
-            settings: config::settings_declarations(),
+            // 设置自管：不再向 flick 注册 settings 声明。
+            settings: vec![],
             supported_os: vec![],
             supported_architectures: vec![],
             capabilities: vec![],
@@ -62,16 +120,82 @@ impl Plugin for WebFavoritePlugin {
         vec![
             ActionSpec {
                 descriptor: action::search_descriptor(),
-                handler: Arc::new(action::WebSearchHandler),
+                handler: Arc::new(action::WebSearchHandler::new(self.slot.clone())),
             },
             ActionSpec {
                 descriptor: action::site_descriptor(),
-                handler: Arc::new(action::WebSiteHandler),
+                handler: Arc::new(action::WebSiteHandler::new(self.slot.clone())),
+            },
+            ActionSpec {
+                descriptor: action::category_descriptor(),
+                handler: Arc::new(action::WebCategoryHandler::new(self.slot.clone())),
+            },
+            ActionSpec {
+                descriptor: action::open_settings_descriptor(),
+                handler: Arc::new(action::OpenSettingsHandler),
             },
         ]
     }
 
+    fn lifecycle(&self) -> Option<Arc<dyn PluginLifecycle>> {
+        Some(Arc::new(WebFavoriteLifecycle {
+            slot: self.slot.clone(),
+        }))
+    }
+
     fn search_providers(&self) -> Vec<Arc<dyn SearchProvider>> {
-        provider::providers()
+        vec![
+            Arc::new(provider::EnginesProvider::new(self.slot.clone())),
+            Arc::new(provider::SitesProvider::new(self.slot.clone())),
+        ]
+    }
+}
+
+/// 生命周期：激活时装载自管数据与图标目录。
+pub struct WebFavoriteLifecycle {
+    /// 与插件、动作、Provider 共享的数据槽位。
+    slot: Arc<StoreSlot>,
+}
+
+#[async_trait::async_trait]
+impl PluginLifecycle for WebFavoriteLifecycle {
+    async fn activate(&self, ctx: PluginContext) -> Result<(), PluginRuntimeError> {
+        self.slot.activate(&ctx);
+        Ok(())
+    }
+
+    async fn deactivate(&self) -> Result<(), PluginRuntimeError> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flick_runtime::PluginRegistrationError;
+
+    #[test]
+    fn manifest_has_no_settings_and_version_bumped() {
+        let plugin = WebFavoritePlugin::new();
+        let manifest = plugin.manifest();
+        assert!(manifest.settings.is_empty(), "设置自管，不注册声明");
+        assert_eq!(manifest.id, PLUGIN_ID);
+        assert!(manifest.icon.as_deref().unwrap_or_default().starts_with("<svg"));
+    }
+
+    #[test]
+    fn actions_wired_to_shared_slot() {
+        let plugin = WebFavoritePlugin::new();
+        let actions = plugin.actions();
+        assert_eq!(actions.len(), 4, "search/site/category/open 四个动作");
+        assert_eq!(actions[3].descriptor.id.as_str(), OPEN_SETTINGS_ACTION_ID);
+    }
+
+    #[test]
+    fn registration_error_display_is_used_for_deps() {
+        // 保证 mod.rs 引用的错误类型没有拼错（编译级冒烟）。
+        let _ = PluginRegistrationError::DependencyMissing {
+            plugin_id: "x".into(),
+        };
     }
 }

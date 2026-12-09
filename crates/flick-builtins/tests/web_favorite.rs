@@ -41,20 +41,25 @@ async fn empty_query_returns_no_engine_or_site_rows() {
     );
 }
 
-/// 引擎默认常驻：输入文字后全部列出，且行内带上当前查询词与引擎 id。
+/// 引擎默认常驻（仅 google）：输入文字后列出，且行内带上当前查询词与引擎 id。
+/// 其余引擎只在关键词命中时出现（见 keyword_hit 相关用例）。
 #[tokio::test]
 async fn engines_stay_listed_and_carry_current_query() {
     let runtime = runtime().await;
     let rows = runtime.search_providers(&context("rust")).await;
 
-    for engine in ["google", "bing", "duckduckgo", "github", "zhihu"] {
-        let engine_row = row(&rows, &format!("web:engine:{engine}"));
-        let flick_domain::Entry::Invocation(flick_domain::EntryInvocation { input, .. }) = &engine_row.entry else {
-            panic!("引擎行应指向 Action");
-        };
-        assert_eq!(input.text, "rust");
-        assert_eq!(input.field("engine"), Some(engine));
-    }
+    let engine_row = row(&rows, "web:engine:google");
+    let flick_domain::Entry::Invocation(flick_domain::EntryInvocation { input, .. }) = &engine_row.entry else {
+        panic!("引擎行应指向 Action");
+    };
+    assert_eq!(input.text, "rust");
+    assert_eq!(input.field("engine"), Some("google"));
+
+    // 未设常驻且未命中关键词的引擎不应出现。
+    assert!(
+        !rows.iter().any(|row| row.id == "web:engine:bing"),
+        "非常驻引擎不应在普通查询时列出"
+    );
 }
 
 /// 网站行按名称收窄；行里带 `site` 字段与当前查询词。

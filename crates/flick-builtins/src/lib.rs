@@ -44,7 +44,7 @@ pub async fn register_builtin(runtime: &ActionRuntime) {
     let plugins: [&dyn Plugin; 6] = [
         &apps,
         &SymbolPlugin,
-        &WebFavoritePlugin,
+        &WebFavoritePlugin::default(),
         &OcrPlugin,
         &ProbePlugin,
         &file_search,
