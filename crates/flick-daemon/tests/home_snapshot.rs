@@ -975,3 +975,53 @@ async fn snapshot_includes_gnome_and_example_themes() {
         .collect();
     assert_eq!(ids, vec!["gnome", "example"]);
 }
+
+/// 回归（apps 最近使用重执行）：`recent_entries` 必须把 provider 结果的
+/// `handle`（序列化 ActionInput，含 fields.id）透出到 `RecentEntry`，否则
+/// 前端重执行时只能构造空输入，apps 会退化成「无输入」搜索分支返回空数组。
+#[tokio::test]
+async fn recent_entries_carry_provider_handle() {
+    let action_id = ActionId::new("activation.plugin.run").unwrap();
+    let runtime = Arc::new(ActionRuntime::default());
+    runtime
+        .register_plugin(&activation_plugin("activation.plugin.run"))
+        .await
+        .unwrap();
+    let (_root, dirs) = temp_dirs();
+    let usage = InMemoryUsageStore::new();
+    let handle = serde_json::to_string(
+        &flick_domain::ActionInput::plain_text("").with_fields(
+            std::iter::once(("id".to_string(), "firefox".to_string())).collect(),
+        ),
+    )
+    .unwrap();
+    usage.record_display_at(
+        &action_id,
+        flick_domain::UsageDisplay {
+            item_id: "firefox".into(),
+            handle: Some(handle.clone()),
+            title: Some("Firefox".into()),
+            icon: None,
+            plugin_id: Some("activation.plugin".into()),
+            plugin_name: Some("Activation".into()),
+        },
+        1_000,
+    );
+    let service = home::HomeService::new(
+        Arc::clone(&runtime),
+        InvocationService::new(Arc::new(StubPort(runtime))),
+        None,
+        dirs,
+        Arc::new(flick_data::HotkeyStore::with_path(
+            tempfile::tempdir().unwrap().path().join("hotkeys.json"),
+        )),
+        Arc::new(usage),
+    );
+
+    let entries = service.recent_entries();
+    let entry = entries
+        .iter()
+        .find(|e| e.action_id == action_id && e.item_id.as_deref() == Some("firefox"))
+        .expect("应出现该最近使用项");
+    assert_eq!(entry.handle.as_deref(), Some(handle.as_str()), "必须透出 handle");
+}

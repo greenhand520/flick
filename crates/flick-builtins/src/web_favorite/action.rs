@@ -14,9 +14,9 @@ use flick_runtime::ActionHandler;
 use super::config;
 
 /// 按引擎搜索的动作 id。
-pub const WEB_SEARCH_ACTION_ID: &str = "flick.builtin.web_search.search";
+pub const WEB_SEARCH_ACTION_ID: &str = "flick.builtin.web_favorite.search";
 /// 打开网站的动作 id。
-pub const WEB_SEARCH_SITE_ACTION_ID: &str = "flick.builtin.web_search.site";
+pub const WEB_SEARCH_SITE_ACTION_ID: &str = "flick.builtin.web_favorite.site";
 /// 输入字段名：引擎 id。
 pub const ENGINE_FIELD: &str = "engine";
 /// 输入字段名：站点 id。
@@ -189,7 +189,7 @@ pub fn site_descriptor() -> ActionDescriptor {
     );
     descriptor.visibility = ActionVisibility::Internal;
     descriptor.input_matchers = vec![flick_domain::InputMatcher::Over {
-        label: "网页搜索".into(),
+        label: "打开网站".into(),
         exclude: None,
         min_length: None,
         max_length: None,
@@ -207,14 +207,14 @@ mod tests {
         PluginContext::new(
             flick_domain::uncancelable(),
             ConfigSnapshot::empty(),
-            "flick.builtin.web_search",
+            "flick.builtin.web_favorite",
             Arc::new(flick_domain::NoopPaths),
         )
     }
 
     fn settings(values: &[(&str, &str)]) -> ConfigSnapshot {
         ConfigSnapshot {
-            namespace: "flick.builtin.web_search".to_string(),
+            namespace: "flick.builtin.web_favorite".to_string(),
             revision: 1,
             values: values
                 .iter()

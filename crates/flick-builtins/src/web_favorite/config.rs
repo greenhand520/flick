@@ -383,7 +383,7 @@ mod tests {
 
     fn snapshot(values: &[(&str, SettingValue)]) -> ConfigSnapshot {
         ConfigSnapshot {
-            namespace: "flick.builtin.web_search".to_string(),
+            namespace: "flick.builtin.web_favorite".to_string(),
             revision: 1,
             values: values
                 .iter()

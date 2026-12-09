@@ -82,7 +82,7 @@ async fn query_narrows_sites_and_carries_site_field() {
 #[tokio::test]
 async fn engine_action_without_text_asks_for_input_with_engine_label() {
     let runtime = runtime().await;
-    let action_id = flick_domain::ActionId::from_static("flick.builtin.web_search.search");
+    let action_id = flick_domain::ActionId::from_static("flick.builtin.web_favorite.search");
     let mut input = flick_domain::ActionInput::plain_text("");
     input
         .fields
@@ -112,7 +112,7 @@ async fn engine_action_without_text_asks_for_input_with_engine_label() {
 #[tokio::test]
 async fn unknown_engine_falls_back_to_generic_scope() {
     let runtime = runtime().await;
-    let action_id = flick_domain::ActionId::from_static("flick.builtin.web_search.search");
+    let action_id = flick_domain::ActionId::from_static("flick.builtin.web_favorite.search");
     let mut input = flick_domain::ActionInput::plain_text("");
     input
         .fields
@@ -143,7 +143,7 @@ async fn providers_are_registered_through_plugin() {
     let runtime = runtime().await;
     let catalog = runtime.catalog_snapshot();
     let contributions = catalog
-        .contributions("flick.builtin.web_search")
+        .contributions("flick.builtin.web_favorite")
         .expect("网页搜索插件存在");
     let ids: Vec<&str> = contributions
         .providers
@@ -153,8 +153,8 @@ async fn providers_are_registered_through_plugin() {
     assert_eq!(
         ids,
         vec![
-            "flick.builtin.web_search.engines",
-            "flick.builtin.web_search.sites"
+            "flick.builtin.web_favorite.engines",
+            "flick.builtin.web_favorite.sites"
         ]
     );
     for provider in &contributions.providers {
@@ -165,8 +165,8 @@ async fn providers_are_registered_through_plugin() {
         .iter()
         .map(|action| action.id.as_str())
         .collect();
-    assert!(actions.contains(&"flick.builtin.web_search.search"));
-    assert!(actions.contains(&"flick.builtin.web_search.site"));
+    assert!(actions.contains(&"flick.builtin.web_favorite.search"));
+    assert!(actions.contains(&"flick.builtin.web_favorite.site"));
 }
 
 /// 内部动作不出现在普通动作搜索里。
@@ -179,7 +179,7 @@ async fn internal_actions_are_not_searchable() {
     assert!(
         !route
             .iter()
-            .any(|item| item.action_id.as_str() == "flick.builtin.web_search.search"),
+            .any(|item| item.action_id.as_str() == "flick.builtin.web_favorite.search"),
         "内部动作不应参与动作搜索"
     );
 }

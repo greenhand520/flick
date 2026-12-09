@@ -340,8 +340,8 @@ fn strip_field_codes(exec: &str) -> String {
         .join(" ")
 }
 
-/// 应用搜索动作的稳定标识符。
-pub const APP_SEARCH_ACTION_ID: &str = "flick.builtin.apps.launch";
+/// 应用启动动作的稳定标识符。
+pub const APP_LAUNCH_ACTION_ID: &str = "flick.builtin.apps.launch";
 
 /// 应用动态搜索来源的稳定标识符；UI 用它在结果区单独渲染「应用」小节。
 pub const APP_PROVIDER_ID: &str = "flick.builtin.apps.provider";
@@ -444,7 +444,7 @@ impl SearchProvider for AppsProvider {
                     icon,
                     score: 0.0,
                     entry: Entry::Invocation(EntryInvocation {
-                        action_id: ActionId::from_static(APP_SEARCH_ACTION_ID),
+                        action_id: ActionId::from_static(APP_LAUNCH_ACTION_ID),
                         item_id: app.id.clone(),
                         input,
                         display: Some(EntryDisplay {
@@ -516,8 +516,8 @@ impl Plugin for AppsPlugin {
 
     fn actions(&self) -> Vec<ActionSpec> {
         let mut descriptor = ActionDescriptor::new(
-            ActionId::from_static(APP_SEARCH_ACTION_ID),
-            "启动应用",
+            ActionId::from_static(APP_LAUNCH_ACTION_ID),
+            "应用启动",
             vec![],
             ConcurrencyPolicy::Parallel,
         );
@@ -780,7 +780,7 @@ mod tests {
         let handler = AppsSearchHandler::from_state(plugin.state.clone());
         let request = ActionRequest {
             invocation_id: InvocationId::new(),
-            action_id: ActionId::from_static(APP_SEARCH_ACTION_ID),
+            action_id: ActionId::from_static(APP_LAUNCH_ACTION_ID),
             input: ActionInput::plain_text("fire"),
             source: ActionSource::SearchRoute,
             deadline: Deadline::from_secs(1),
@@ -799,7 +799,7 @@ mod tests {
 
         let request = ActionRequest {
             invocation_id: InvocationId::new(),
-            action_id: ActionId::from_static(APP_SEARCH_ACTION_ID),
+            action_id: ActionId::from_static(APP_LAUNCH_ACTION_ID),
             input: ActionInput::plain_text("huo"),
             source: ActionSource::SearchRoute,
             deadline: Deadline::from_secs(1),

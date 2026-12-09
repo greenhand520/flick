@@ -27,9 +27,9 @@ use super::action::{ENGINE_FIELD, SITE_FIELD, WEB_SEARCH_ACTION_ID, WEB_SEARCH_S
 use super::config::{self, Engine, Site};
 
 /// 引擎来源 id。
-pub const ENGINE_PROVIDER_ID: &str = "flick.builtin.web_search.engines";
+pub const ENGINE_PROVIDER_ID: &str = "flick.builtin.web_favorite.engines";
 /// 网站来源 id。
-pub const SITE_PROVIDER_ID: &str = "flick.builtin.web_search.sites";
+pub const SITE_PROVIDER_ID: &str = "flick.builtin.web_favorite.sites";
 
 /// 引擎行的基础分数：排在网站行与普通动作结果之前。
 const ENGINE_SCORE: f64 = 0.95;
@@ -155,7 +155,7 @@ fn engine_row(engine: &Engine, query: &str) -> SearchResult {
                 subtitle: Some(subtitle.clone()),
                 icon: Some(flick_domain::IconRef::Path(icon_string)),
                 badge: None,
-                plugin_id: Some("flick.builtin.web_search".into()),
+                plugin_id: Some("flick.builtin.web_favorite".into()),
                 plugin_name: Some("网页搜索".into()),
             }),
         }),
@@ -239,7 +239,7 @@ fn site_row(site: &Site, query: &str) -> SearchResult {
                 subtitle: Some(subtitle),
                 icon: None,
                 badge: None,
-                plugin_id: Some("flick.builtin.web_search".into()),
+                plugin_id: Some("flick.builtin.web_favorite".into()),
                 plugin_name: Some("网页搜索".into()),
             }),
         }),

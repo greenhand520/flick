@@ -317,6 +317,8 @@ impl PanelView {
             };
             let action_id = entry.action_id.clone();
             let item_id = entry.item_id.clone();
+            let handle = entry.handle.clone();
+            let title_for_display = entry.title.clone();
             let bytes = entry
                 .plugin_icon
                 .as_deref()
@@ -367,10 +369,26 @@ impl PanelView {
                         MouseButton::Left,
                         cx.listener(move |this, _, _window, cx| {
                             // 点击方块执行对应条目：统一 `Invoke`（无代次）。provider
-                            // 结果带 item_id（宿主按存储的绑定输入重执行）；普通动作
-                            // item_id 为空。二者同一 `Entry` 模型。
+                            // 结果带 item_id，并把记录里保存的 handle（序列化的
+                            // `ActionInput`，含 fields.id 等绑定字段）反序列化还原为
+                            // 输入，否则 apps 等会退化成「无输入」分支返回空数组。
                             let invocation_id = flick_domain::InvocationId::new();
                             this.app_state.panel.active_invocation = Some(invocation_id);
+                            let item = item_id.clone().unwrap_or_default();
+                            let input = handle
+                                .as_deref()
+                                .and_then(|json| {
+                                    serde_json::from_str::<flick_domain::ActionInput>(json).ok()
+                                })
+                                .unwrap_or_else(flick_domain::ActionInput::none);
+                            let display = (!item.is_empty()).then(|| flick_domain::EntryDisplay {
+                                title: title_for_display.clone(),
+                                subtitle: None,
+                                icon: None,
+                                badge: None,
+                                plugin_id: None,
+                                plugin_name: None,
+                            });
                             let command = UiToHost::Invoke {
                                 generation: None,
                                 result_id: String::new(),
@@ -378,9 +396,9 @@ impl PanelView {
                                 entry: flick_domain::Entry::Invocation(
                                     flick_domain::EntryInvocation {
                                         action_id: action_id.clone(),
-                                        item_id: item_id.clone().unwrap_or_default(),
-                                        input: flick_domain::ActionInput::none(),
-                                        display: None,
+                                        item_id: item,
+                                        input,
+                                        display,
                                     },
                                 ),
                             };

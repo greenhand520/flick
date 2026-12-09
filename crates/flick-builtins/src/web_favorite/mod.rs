@@ -26,7 +26,7 @@ pub use action::{WEB_SEARCH_ACTION_ID, WEB_SEARCH_SITE_ACTION_ID};
 pub use provider::{ENGINE_PROVIDER_ID, EnginesProvider, SITE_PROVIDER_ID, SitesProvider};
 
 /// 插件 id。
-pub const PLUGIN_ID: &str = "flick.builtin.web_search";
+pub const PLUGIN_ID: &str = "flick.builtin.web_favorite";
 
 /// 插件图标：放大镜徽标（内联 SVG，与引擎行同构）。
 pub const PLUGIN_ICON: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\"><rect x=\"0\" y=\"0\" width=\"24\" height=\"24\" rx=\"6\" fill=\"#4F46E5\"/><circle cx=\"11\" cy=\"10.5\" r=\"4.6\" fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"2\"/><line x1=\"14.6\" y1=\"14.1\" x2=\"18.4\" y2=\"17.9\" stroke=\"#FFFFFF\" stroke-width=\"2\" stroke-linecap=\"round\"/></svg>";

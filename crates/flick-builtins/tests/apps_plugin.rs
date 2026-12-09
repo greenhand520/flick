@@ -110,7 +110,7 @@ async fn apps_are_exposed_as_search_provider_with_application_section() {
     };
     assert_eq!(
         inv.action_id.as_str(),
-        flick_builtins::apps::APP_SEARCH_ACTION_ID
+        flick_builtins::apps::APP_LAUNCH_ACTION_ID
     );
     assert_eq!(inv.item_id, "app:true");
     assert_eq!(inv.input.field("id"), Some("app:true"));
