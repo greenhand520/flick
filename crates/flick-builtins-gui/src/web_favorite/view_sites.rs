@@ -30,17 +30,14 @@ pub(in crate::web_favorite) fn render_sites(
     });
     let mut list = div().flex().flex_col().gap(px(12.0));
 
-    // 顶部「新增」按钮：点击展开新增网站表单。
+    // 顶部：右侧「新增/取消」按钮（强调色边框+背景，复用引擎分页的组件）。
     let header = div().flex().items_center().justify_between().child(
-        Button::new(SharedString::from("web-favorite-add-toggle-site"))
-            .small()
-            .outline()
-            .rounded(px(8.0))
-            .label("新增")
-            .on_click(cx.listener(move |this, _event, _window, cx| {
-                this.adding = !this.adding;
-                cx.notify();
-            })),
+        crate::web_favorite::view_engines::add_toggle_button(
+            "web-favorite-add-toggle-site",
+            palette,
+            view.adding,
+            cx,
+        ),
     );
 
     for category in &categories {
@@ -215,9 +212,10 @@ fn site_row(
                 .items_center()
                 .gap(px(8.0))
                 .child(icon_view(&icon, ICON_SIZE))
-                .child(view.input_box(&title_input, Some(140.0)))
+                .child(view.site_input_box(&title_input, Some(140.0)))
                 .child(txt("首页", 11.0, palette.muted))
-                .child(view.input_box(&home_input, Some(220.0))),
+                .child(view.site_input_box(&home_input, Some(220.0)))
+                .child(delete_button),
         )
         .child(
             div()
@@ -225,7 +223,7 @@ fn site_row(
                 .items_center()
                 .gap(px(8.0))
                 .child(txt("站内搜索", 11.0, palette.muted))
-                .child(view.input_box(&search_input, None)),
+                .child(view.site_input_box(&search_input, None)),
         )
         .child(
             div()
@@ -233,8 +231,7 @@ fn site_row(
                 .items_center()
                 .gap(px(12.0))
                 .child(category_controls)
-                .child(icon_controls)
-                .child(delete_button),
+                .child(icon_controls),
         )
         .into_any_element()
 }
@@ -318,16 +315,44 @@ fn add_site_row(
         .unwrap_or_else(|| {
             flick_builtins::web_favorite::model::DEFAULT_CATEGORY_ID.to_string()
         });
+    // 暂存图标预览 + 选择按钮（先存运行目录，添加时转正）。
+    let staged_icon = view
+        .staged_icons
+        .get("draft-site")
+        .map(|path| flick_domain::IconRef::Path(path.display().to_string()));
+    let pick_button = Button::new("web-favorite-stage-site-icon")
+        .small()
+        .outline()
+        .rounded(px(8.0))
+        .label("选择图标")
+        .on_click(cx.listener(move |this, _event, _window, cx| {
+            this.stage_picked_icon("draft-site", cx);
+        }));
     card(&palette)
         .child(txt("新增网站", 12.0, palette.text))
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(8.0))
-                .child(view.input_box(&title_input, Some(140.0)))
-                .child(view.input_box(&home_input, Some(260.0)))
-                .child(view.input_box(&search_input, None)),
+                .child(staged_icon
+                    .as_ref()
+                    .map(|icon| icon_view(icon, ICON_SIZE))
+                    .unwrap_or_else(|| {
+                        div().w(px(ICON_SIZE)).h(px(ICON_SIZE)).into_any_element()
+                    }))
+                .child(pick_button)
+                .child(view.site_input_box(&title_input, Some(140.0)))
+                .child(view.site_input_box(&home_input, Some(260.0))),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(txt("站内搜索", 11.0, palette.muted))
+                .child(view.site_input_box(&search_input, None)),
         )
         .child(
             Button::new("web-favorite-add-site")
@@ -347,18 +372,29 @@ fn add_site_row(
                     let category_id = default_category.clone();
                     let search = if search.is_empty() { None } else { Some(search) };
                     let id = new_id("site");
+                    // 暂存图标先转正；失败则中止添加（表单保留可重试）。
+                    let icon = match this.commit_staged_icon("draft-site", &id) {
+                        Ok(Some(file)) => Icon::Custom { file },
+                        Ok(None) => Icon::Template,
+                        Err(reason) => {
+                            this.notice = Some(reason);
+                            cx.notify();
+                            return;
+                        }
+                    };
                     this.commit(cx, move |data| {
                         data.sites.push(Site {
                             id,
                             title,
                             home,
                             search,
-                            icon: Icon::Template,
+                            icon,
                             category_id: Some(category_id),
                             builtin: false,
                         });
                         Ok(())
                     });
+                    this.discard_staged_icon("draft-site");
                     this.clear_drafts(&["site-title", "site-home", "site-search"], window, cx);
                 })),
         )

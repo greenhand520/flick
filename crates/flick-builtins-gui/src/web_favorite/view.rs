@@ -36,6 +36,11 @@ pub(super) struct ManagerView {
     pub(super) notice: Option<String>,
     /// 每行的文本输入控件缓存（`kind:id:field` / `draft:key` → 输入实体）。
     pub(super) inputs: std::collections::HashMap<String, Entity<InputState>>,
+    /// 新增表单暂存的图标：暂存键（`draft-engine` 等）→ 暂存文件绝对路径。
+    ///
+    /// 暂存文件在运行目录（`<tmp>/icons/`），点「添加」时才转正进数据目录；
+    /// 收起表单（取消）时丢弃。
+    pub(super) staged_icons: std::collections::HashMap<String, std::path::PathBuf>,
     /// 输入订阅，随视图一起释放。
     pub(super) _subscriptions: Vec<Subscription>,
 }
@@ -50,6 +55,7 @@ impl ManagerView {
             adding: false,
             notice: None,
             inputs: std::collections::HashMap::new(),
+            staged_icons: std::collections::HashMap::new(),
             _subscriptions: Vec::new(),
         }
     }
@@ -62,6 +68,11 @@ impl ManagerView {
     /// 图标目录；没有（宿主未注入数据目录）时图标回退模板。
     pub(super) fn icons_dir(&self) -> Option<std::path::PathBuf> {
         self.slot.icons_dir()
+    }
+
+    /// 新增表单暂存图标的目录（运行目录下）；没有时暂存不可用。
+    pub(super) fn tmp_icons_dir(&self) -> Option<std::path::PathBuf> {
+        self.slot.tmp_icons_dir()
     }
 
     /// 读取数据（只读回调）。
@@ -128,13 +139,22 @@ impl ManagerView {
         input
     }
 
-    /// 渲染文本输入框：底色与卡片一致，只留边框区分。
-    pub(super) fn input_box(&self, input: &Entity<InputState>, width: Option<f32>) -> AnyElement {
+    /// 渲染文本输入框：底色与所在容器背景一致，只用边框区分。
+    ///
+    /// 引擎卡片背景是 `card`（边框用页面背景色 `bg`，比卡片浅/深一档刚好
+    /// 浮出来）；网站行背景是 `bg`（边框用外围分组卡片色 `card`）。
+    /// 核心诉求：输入框与背景同色，靠边框区分。
+    pub(super) fn input_box(
+        &self,
+        input: &Entity<InputState>,
+        width: Option<f32>,
+        border: (u8, u8, u8, u8),
+    ) -> AnyElement {
         let mut element = Input::new(input)
             .appearance(false)
             .rounded(px(8.0))
             .border_1()
-            .border_color(col(self.palette.border))
+            .border_color(col(border))
             .bg(col(self.palette.card))
             .px(px(8.0))
             .with_size(Size::Small);
@@ -142,6 +162,25 @@ impl ManagerView {
             element = element.w(px(width));
         }
         element.into_any_element()
+    }
+
+    /// 引擎卡片内的输入框：底色 = 卡片色，边框 = 页面背景色。
+    pub(super) fn engine_input_box(
+        &self,
+        input: &Entity<InputState>,
+        width: Option<f32>,
+    ) -> AnyElement {
+        self.input_box(input, width, self.palette.bg)
+    }
+
+    /// 网站行内的输入框：底色 = 页面背景色（与行容器一致），边框 = 外围
+    /// 分组卡片色。
+    pub(super) fn site_input_box(
+        &self,
+        input: &Entity<InputState>,
+        width: Option<f32>,
+    ) -> AnyElement {
+        self.input_box(input, width, self.palette.card)
     }
 
     /// 渲染一个分页胶囊。
@@ -280,6 +319,93 @@ impl ManagerView {
             });
         })
         .detach();
+    }
+
+    /// 打开文件选择器挑一个图标文件，**暂存**进运行目录（`<tmp>/icons/`）。
+    ///
+    /// 新条目还没有 id、也没确认要保存，直接写数据目录会留孤儿文件；先存
+    /// 运行目录，点「添加」时由 [`Self::commit_staged_icon`] 转正。暂存键
+    /// 固定（如 `draft-engine`），重复选择覆盖。
+    pub(super) fn stage_picked_icon(
+        &mut self,
+        staging_id: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tmp_dir) = self.tmp_icons_dir() else {
+            self.notice = Some("宿主未提供运行目录，无法暂存图标".into());
+            cx.notify();
+            return;
+        };
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("选择图标文件（png / jpg / gif / webp / bmp / ico / svg）".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let picked = match receiver.await {
+                Ok(Ok(paths)) => paths.and_then(|paths| paths.into_iter().next()),
+                Ok(Err(error)) => {
+                    let reason = format!("打开文件选择器失败：{error}");
+                    let _ = this.update(cx, |this, cx| {
+                        this.notice = Some(reason);
+                        cx.notify();
+                    });
+                    return;
+                }
+                Err(_) => None,
+            };
+            let Some(source) = picked else {
+                return;
+            };
+            let result = icon_store::stage_icon(&tmp_dir, staging_id, &source);
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(staged) => {
+                    this.staged_icons
+                        .insert(staging_id.to_string(), std::path::PathBuf::from(staged));
+                    cx.notify();
+                }
+                Err(reason) => {
+                    this.notice = Some(reason);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 把暂存图标转正进数据目录（点「添加」时调用），返回正式文件名。
+    ///
+    /// 新条目 id 已生成（`new_id`）；转正失败时返回错误文案（添加流程
+    /// 中止，暂存文件保留待重试）。没有暂存图标返回 `Ok(None)`（用模板）。
+    pub(super) fn commit_staged_icon(
+        &self,
+        staging_id: &str,
+        entry_id: &str,
+    ) -> Result<Option<String>, String> {
+        let Some(staged) = self.staged_icons.get(staging_id) else {
+            return Ok(None);
+        };
+        let Some(icons_dir) = self.icons_dir() else {
+            return Err("宿主未提供数据目录，无法保存自定义图标".into());
+        };
+        icon_store::commit_staged(&icons_dir, entry_id, staged).map(Some)
+    }
+
+    /// 丢弃某个新增表单的暂存图标（收起表单/取消时调用）。
+    pub(super) fn discard_staged_icon(&mut self, staging_id: &str) {
+        if let Some(staged) = self.staged_icons.remove(staging_id) {
+            icon_store::discard_staged(&staged);
+        }
+    }
+
+    /// 收起新增表单：清草稿、丢暂存图标（三个分页的「取消」共用）。
+    pub(super) fn collapse_adding(&mut self) {
+        let ids: Vec<String> = self.staged_icons.keys().cloned().collect();
+        for id in ids {
+            self.discard_staged_icon(&id);
+        }
+        self.adding = false;
     }
 
     /// 取得（或懒建）一个「新增表单」用的输入控件。

@@ -61,6 +61,40 @@ pub fn copy_icon(
     Ok(file_name)
 }
 
+/// 新增表单暂存用：把选中的图标先拷进**临时目录**。
+///
+/// 新条目还没生成 id、也没确认要保存，直接写数据目录会留下孤儿文件；先
+/// 存运行目录（`<tmp>/icons/`），等用户点「添加」时再由 [`commit_staged`]
+/// 转正。`staging_id` 是调用方的暂存键（如 `draft-engine`），同名覆盖。
+pub fn stage_icon(
+    tmp_dir: &Path,
+    staging_id: &str,
+    source: &Path,
+) -> Result<String, String> {
+    let staged_dir = tmp_dir.join(ICONS_DIR);
+    let staged = copy_icon(&staged_dir, staging_id, source)?;
+    Ok(staged_dir.join(&staged).display().to_string())
+}
+
+/// 转正暂存图标：拷进数据目录的 icons 下，返回正式文件名。
+///
+/// `staged` 是 [`stage_icon`] 返回的路径。转正后顺带删掉暂存文件；失败时
+/// 暂存文件保留，下次可重试。
+pub fn commit_staged(
+    icons_dir: &Path,
+    entry_id: &str,
+    staged: &Path,
+) -> Result<String, String> {
+    let file = copy_icon(icons_dir, entry_id, staged)?;
+    let _ = std::fs::remove_file(staged);
+    Ok(file)
+}
+
+/// 丢弃暂存图标（取消新增表单时调用，文件不存在则忽略）。
+pub fn discard_staged(staged: &Path) {
+    let _ = std::fs::remove_file(staged);
+}
+
 /// 删除条目的自定义图标文件（存在即删，不存在忽略）。
 pub fn remove_icon(icons_dir: &Path, file: &str) {
     // file 来自内部数据，仍防御一下路径逃逸。
@@ -113,5 +147,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_file(&source);
         let _ = std::fs::remove_file(&bad);
+    }
+
+    #[test]
+    fn stage_commit_and_discard() {
+        let tmp = temp_dir("stage-tmp");
+        let data = temp_dir("stage-data");
+        let source = tmp.parent().unwrap().join("staged.svg");
+        std::fs::write(&source, "<svg xmlns=\"http://www.w3.org/2000/svg\"/>").expect("写源文件");
+
+        // 暂存进运行目录，路径存在、文件名带暂存键。
+        let staged = stage_icon(&tmp, "draft-site", &source).expect("暂存成功");
+        let staged_path = std::path::PathBuf::from(&staged);
+        assert!(staged_path.exists());
+        assert!(staged_path.ends_with("draft-site.svg"));
+
+        // 转正：拷进数据目录并返回正式文件名，暂存文件被清掉。
+        let file = commit_staged(&data, "site-abc", &staged_path).expect("转正成功");
+        assert_eq!(file, "site-abc.svg");
+        assert!(data.join(&file).exists());
+        assert!(!staged_path.exists());
+
+        // 丢弃：直接删除暂存文件。
+        let staged2 = stage_icon(&tmp, "draft-site", &source).expect("再次暂存");
+        discard_staged(std::path::Path::new(&staged2));
+        assert!(!std::path::PathBuf::from(&staged2).exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+        let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_file(&source);
     }
 }

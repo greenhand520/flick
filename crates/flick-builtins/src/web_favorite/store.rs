@@ -233,12 +233,14 @@ impl Store {
 /// 所以用 `OnceLock` 在激活时把真正的 [`Store`] 填进去；读取方在未激活时
 /// 回退到内存默认数据，保证注册期快照不缺内容。
 ///
-/// 同时记住 `<data_dir>/icons/` 路径（激活期从 `ctx.paths` 提取——
-/// `PluginContext` 不能 Clone，激活结束后就没了），供图标解析使用。
+/// 同时记住 `<data_dir>/icons/` 与 `<tmp_dir>/icons/` 路径（激活期从
+/// `ctx.paths` 提取——`PluginContext` 不能 Clone，激活结束后就没了）：
+/// 前者存正式图标，后者给新增表单暂存候选图标，确认后再转正。
 #[derive(Default)]
 pub struct StoreSlot {
     slot: std::sync::OnceLock<Arc<Store>>,
     icons_dir: std::sync::OnceLock<Option<std::path::PathBuf>>,
+    tmp_icons_dir: std::sync::OnceLock<Option<std::path::PathBuf>>,
 }
 
 impl StoreSlot {
@@ -247,7 +249,7 @@ impl StoreSlot {
         Self::default()
     }
 
-    /// 激活时装载存储，并确保 `<data_dir>/icons/` 目录存在。
+    /// 激活时装载存储，并确保图标目录存在。
     pub fn activate(&self, ctx: &PluginContext) {
         let icons_dir = ctx
             .paths
@@ -256,8 +258,16 @@ impl StoreSlot {
         if let Some(dir) = icons_dir.as_deref() {
             std::fs::create_dir_all(dir).ok();
         }
+        let tmp_icons_dir = ctx
+            .paths
+            .tmp_dir(&ctx.plugin_id)
+            .map(|dir| dir.join(super::icon_store::ICONS_DIR));
+        if let Some(dir) = tmp_icons_dir.as_deref() {
+            std::fs::create_dir_all(dir).ok();
+        }
         let store = Store::init(ctx);
         let _ = self.icons_dir.set(icons_dir);
+        let _ = self.tmp_icons_dir.set(tmp_icons_dir);
         let _ = self.slot.set(store);
     }
 
@@ -269,6 +279,11 @@ impl StoreSlot {
     /// 图标目录；未激活或宿主没有 `data_dir` 时为 `None`（图标回退模板）。
     pub fn icons_dir(&self) -> Option<std::path::PathBuf> {
         self.icons_dir.get().cloned().flatten()
+    }
+
+    /// 新增表单暂存图标的目录（运行目录下）；没有时暂存不可用。
+    pub fn tmp_icons_dir(&self) -> Option<std::path::PathBuf> {
+        self.tmp_icons_dir.get().cloned().flatten()
     }
 }
 

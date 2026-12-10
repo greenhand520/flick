@@ -152,6 +152,12 @@ pub(super) fn sync_component_theme(snapshot: &flick_domain::theme::ThemeSnapshot
         theme.colors.popover_foreground = color(palette.text);
         theme.colors.accent = color(palette.accent);
         theme.colors.accent_foreground = color(palette.accent_fg);
+        // 暗色模式下开关内部圆圈用白色（用户要求），亮色模式回到组件默认。
+        // `Theme::update` 结束时 reconcile 会把这个 colors 编辑同步到
+        // tokens.switch_thumb（Switch 的 thumb 色只读 tokens）。
+        if snapshot.mode == flick_domain::ThemeMode::Dark {
+            theme.colors.switch_thumb = rgba_to_hsla((255, 255, 255, 255));
+        }
         theme.radius = gpui_kit::px(snapshot.pack.radii.button);
         theme.font_family = ui_font_family().into();
     });

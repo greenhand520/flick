@@ -1,5 +1,6 @@
 //! 搜索引擎分页：列表（编辑/常驻/删除）+ 新增表单。
 
+use flick_builtins::web_favorite::config;
 use flick_builtins::web_favorite::model::{AppData, Engine, Icon, RESIDENT_LIMIT};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::switch::Switch;
@@ -7,8 +8,13 @@ use gpui_kit::component::Sizable;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::web_favorite::common::{new_id, parse_keywords, rgba_to_hsla, txt, card};
+use crate::web_favorite::common::{
+    ICON_SIZE, icon_view, new_id, parse_keywords, rgba_to_hsla, txt, card,
+};
 use crate::web_favorite::view::ManagerView;
+
+/// 暂存图标的键（新增搜索引擎表单专用）。
+const STAGING_ID: &str = "draft-engine";
 
 /// 渲染搜索引擎分页。
 pub(in crate::web_favorite) fn render_engines(
@@ -17,12 +23,14 @@ pub(in crate::web_favorite) fn render_engines(
     cx: &mut Context<ManagerView>,
 ) -> AnyElement {
     let palette = view.palette;
+    let icons_dir = view.icons_dir();
     let resident_count = view.read(|data| data.resident_count());
     let engines: Vec<Engine> = view.read(|data| data.engines.clone());
     let mut list = div().flex().flex_col().gap(px(10.0));
 
     for engine in engines {
         let id = engine.id.clone();
+        let icon = config::engine_icon(&engine, icons_dir.as_deref());
         let title_input = {
             let apply_id = id.clone();
             view.field(
@@ -144,29 +152,32 @@ pub(in crate::web_favorite) fn render_engines(
 
         list = list.child(
             card(&palette)
-                // 一行：图标选择 + 常驻开关 + 名称 + 关键词（需求：紧凑布局）。
                 .child(
+                    // 第一行：图标 + 常驻开关 + 名称 + 关键词 + 选择图标 +
+                    // 删除（紧凑布局；选择图标放关键词输入框后面）。
                     div()
                         .flex()
                         .flex_wrap()
                         .items_center()
                         .gap(px(8.0))
-                        .child(icon_controls)
+                        .child(icon_view(&icon, ICON_SIZE))
                         .child(resident_switch)
                         .child(txt("名称", 11.0, palette.muted))
-                        .child(view.input_box(&title_input, Some(140.0)))
+                        .child(view.engine_input_box(&title_input, Some(140.0)))
                         .child(txt("关键词", 11.0, palette.muted))
-                        .child(view.input_box(&keywords_input, Some(140.0)))
+                        .child(view.engine_input_box(&keywords_input, Some(140.0)))
+                        .child(icon_controls)
                         .child(delete_button),
                 )
                 .child(
+                    // 第二行：模板文字和输入框同一行。
                     div()
                         .flex()
                         .flex_wrap()
                         .items_center()
                         .gap(px(8.0))
                         .child(txt("模板", 11.0, palette.muted))
-                        .child(view.input_box(&template_input, None)),
+                        .child(view.engine_input_box(&template_input, None)),
                 ),
         );
     }
@@ -182,31 +193,52 @@ pub(in crate::web_favorite) fn render_engines(
         .gap(px(10.0))
         .w_full()
         .child(
-            // 顶部：左侧常驻计数，右侧「新增」按钮（点击展开表单）。
+            // 顶部：左侧常驻计数，右侧「新增/取消」按钮（强调色边框+背景）。
             div()
                 .flex()
                 .items_center()
                 .justify_between()
                 .child(counter)
-                .child(
-                    // 右上角「新增」按钮：点击展开/收起新增表单。
-                    Button::new(SharedString::from("web-favorite-add-toggle-engine"))
-                        .small()
-                        .outline()
-                        .rounded(px(8.0))
-                        .label("新增")
-                        .on_click(cx.listener(
-                            move |this, _event, _window, cx| {
-                                this.adding = !this.adding;
-                                cx.notify();
-                            },
-                        )),
-                ),
+                .child(add_toggle_button(
+                    "web-favorite-add-toggle-engine",
+                    palette,
+                    view.adding,
+                    cx,
+                )),
         )
         .when(view.adding, |column| {
             column.child(add_engine_row(view, window, cx))
         })
         .child(list)
+        .into_any_element()
+}
+
+/// 右上角「新增/取消」切换按钮：强调色边框+背景，展开后文字变「取消」。
+///
+/// 调色板从渲染期间的视图状态读出（主题切换会触发重渲染，颜色随之更新）。
+pub(in crate::web_favorite) fn add_toggle_button(
+    id: &str,
+    palette: crate::web_favorite::common::Palette,
+    adding: bool,
+    cx: &mut Context<ManagerView>,
+) -> AnyElement {
+    let accent = rgba_to_hsla(palette.accent);
+    Button::new(SharedString::from(id))
+        .small()
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(accent)
+        .bg(accent)
+        .label(if adding { "取消" } else { "新增" })
+        .on_click(cx.listener(move |this, _event, _window, cx| {
+            // 展开时只是切状态；收起（取消）时丢弃暂存图标。
+            if this.adding {
+                this.collapse_adding();
+            } else {
+                this.adding = true;
+            }
+            cx.notify();
+        }))
         .into_any_element()
 }
 
@@ -220,16 +252,43 @@ fn add_engine_row(
     let name_input = view.new_draft("engine-title", window, cx);
     let keyword_input = view.new_draft("engine-keyword", window, cx);
     let template_input = view.new_draft("engine-template", window, cx);
+    // 暂存图标的预览：还没转正，直接从暂存路径渲染。
+    let staged_icon = view
+        .staged_icons
+        .get(STAGING_ID)
+        .map(|path| flick_domain::IconRef::Path(path.display().to_string()));
+    let pick_icon_button = Button::new("web-favorite-stage-engine-icon")
+        .small()
+        .outline()
+        .rounded(px(8.0))
+        .label("选择图标")
+        .on_click(cx.listener(move |this, _event, _window, cx| {
+            this.stage_picked_icon(STAGING_ID, cx);
+        }));
     card(&palette)
         .child(txt("新增搜索引擎", 12.0, palette.text))
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(8.0))
-                .child(view.input_box(&name_input, Some(140.0)))
-                .child(view.input_box(&keyword_input, Some(140.0)))
-                .child(view.input_box(&template_input, None)),
+                .child(staged_icon
+                    .as_ref()
+                    .map(|icon| icon_view(icon, ICON_SIZE))
+                    .unwrap_or_else(|| div().w(px(ICON_SIZE)).h(px(ICON_SIZE)).into_any_element()))
+                .child(pick_icon_button)
+                .child(view.engine_input_box(&name_input, Some(140.0)))
+                .child(view.engine_input_box(&keyword_input, Some(140.0))),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .child(txt("模板", 11.0, palette.muted))
+                .child(view.engine_input_box(&template_input, None)),
         )
         .child(
             Button::new("web-favorite-add-engine")
@@ -269,21 +328,31 @@ fn add_engine_row(
                     let title = title.trim().to_string();
                     let template = template.trim().to_string();
                     let id = new_id("engine");
+                    // 暂存图标先转正；失败则中止添加（表单保留可重试）。
+                    let icon = match this.commit_staged_icon(STAGING_ID, &id) {
+                        Ok(Some(file)) => Icon::Custom { file },
+                        Ok(None) => Icon::Template,
+                        Err(reason) => {
+                            this.notice = Some(reason);
+                            cx.notify();
+                            return;
+                        }
+                    };
                     this.commit(cx, move |data| {
                         data.engines.push(Engine {
                             id,
                             title,
                             keywords,
                             template,
-                            icon: Icon::Template,
+                            icon,
                             resident: false,
                             builtin: false,
                         });
                         Ok(())
                     });
+                    this.discard_staged_icon(STAGING_ID);
                     this.clear_drafts(&["engine-title", "engine-keyword", "engine-template"], window, cx);
                 })),
         )
         .into_any_element()
 }
-
