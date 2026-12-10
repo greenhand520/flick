@@ -2,19 +2,57 @@
 
 use flick_builtins::web_favorite::config;
 use flick_builtins::web_favorite::model::{AppData, Engine, Icon, RESIDENT_LIMIT};
-use gpui_kit::component::button::Button;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::Sizable;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::input::InputState;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::web_favorite::common::{
-    ICON_SIZE, LABEL_SIZE, icon_view, new_id, parse_keywords, rgba_to_hsla, txt, card,
+    ICON_SIZE, LABEL_SIZE, card, icon_view, new_id, parse_keywords, rgba_to_hsla, txt,
 };
 use crate::web_favorite::view::ManagerView;
 
 /// 暂存图标的键（新增搜索引擎表单专用）。
 const STAGING_ID: &str = "draft-engine";
+
+/// 模板行里输入框最小宽度；窗口再窄也保持同一行。
+const TEMPLATE_INPUT_MIN_W: f32 = 160.0;
+
+/// 「模板」标签与输入框的同一行容器。
+///
+/// 两个坑让标签掉出了这一行：
+/// 1. 行容器带 `flex_wrap`，输入框又没有可缩的宽度 → 宽度不够时整块折行；
+/// 2. 标签是裸 `Label`（中文行盒约 18px），而输入框 26px 高，`items_center`
+///    只对齐盒子中线，文字会贴着行顶显得「在另一行」。
+///
+/// 这里标签盒子撑到输入框同样的 26px 高并居中，输入框 `flex_1` 吃掉剩余宽度，
+/// 整行 `flex_nowrap` 不再折行。
+fn template_row(view: &ManagerView, template_input: &Entity<InputState>) -> Div {
+    let palette = view.palette;
+    div()
+        .flex()
+        .flex_nowrap()
+        .items_center()
+        .gap(px(8.0))
+        .w_full()
+        // 标签固定不压缩；只有输入框参与伸缩。
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .flex_none()
+                .h(px(26.0))
+                .child(txt("模板", LABEL_SIZE, palette.muted)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(TEMPLATE_INPUT_MIN_W))
+                .child(view.engine_input_box(template_input, None)),
+        )
+}
 
 /// 渲染搜索引擎分页。
 pub(in crate::web_favorite) fn render_engines(
@@ -73,8 +111,7 @@ pub(in crate::web_favorite) fn render_engines(
                 format!("engine:{id}:template"),
                 &engine.template,
                 move |data, text| {
-                    let Some(engine) = data.engines.iter_mut().find(|e| e.id == apply_id)
-                    else {
+                    let Some(engine) = data.engines.iter_mut().find(|e| e.id == apply_id) else {
                         return Err("该搜索引擎已不存在".into());
                     };
                     if text.trim().is_empty() {
@@ -138,7 +175,8 @@ pub(in crate::web_favorite) fn render_engines(
             })
         };
 
-        let icon_controls = view.icon_controls(format!("engine-{id}"), &engine.icon, apply_icon, cx);
+        let icon_controls =
+            view.icon_controls(format!("engine-{id}"), &engine.icon, apply_icon, cx);
 
         list = list.child(
             card(&palette)
@@ -159,16 +197,8 @@ pub(in crate::web_favorite) fn render_engines(
                         .child(icon_controls)
                         .child(delete_button),
                 )
-                .child(
-                    // 第二行：模板文字和输入框同一行。
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(txt("模板", LABEL_SIZE, palette.muted))
-                        .child(view.engine_input_box(&template_input, None)),
-                ),
+                // 第二行：模板文字和输入框同一行（高度与输入框对齐）。
+                .child(template_row(view, &template_input)),
         );
     }
 
@@ -267,23 +297,19 @@ fn add_engine_row(
                 .flex_wrap()
                 .items_center()
                 .gap(px(8.0))
-                .child(staged_icon
-                    .as_ref()
-                    .map(|icon| icon_view(icon, ICON_SIZE))
-                    .unwrap_or_else(|| div().w(px(ICON_SIZE)).h(px(ICON_SIZE)).into_any_element()))
+                .child(
+                    staged_icon
+                        .as_ref()
+                        .map(|icon| icon_view(icon, ICON_SIZE))
+                        .unwrap_or_else(|| {
+                            div().w(px(ICON_SIZE)).h(px(ICON_SIZE)).into_any_element()
+                        }),
+                )
                 .child(pick_icon_button)
                 .child(view.engine_input_box(&name_input, Some(140.0)))
                 .child(view.engine_input_box(&keyword_input, Some(140.0))),
         )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(8.0))
-                .child(txt("模板", LABEL_SIZE, palette.muted))
-                .child(view.engine_input_box(&template_input, None)),
-        )
+        .child(template_row(view, &template_input))
         .child(
             Button::new("web-favorite-add-engine")
                 .small()
@@ -347,7 +373,11 @@ fn add_engine_row(
                         Ok(())
                     });
                     this.discard_staged_icon(STAGING_ID);
-                    this.clear_drafts(&["engine-title", "engine-keyword", "engine-template"], window, cx);
+                    this.clear_drafts(
+                        &["engine-title", "engine-keyword", "engine-template"],
+                        window,
+                        cx,
+                    );
                 })),
         )
         .into_any_element()
