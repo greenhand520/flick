@@ -1,0 +1,376 @@
+//! `ManagerView`：管理界面视图的状态、数据读写与 `Render` 入口。
+//!
+//! 本文件只保留「视图是什么、能做什么」：状态字段、构造、数据读写
+//! （`read`/`commit`/`field`）、通用控件（输入框、分页胶囊、图标选择）、
+//! 新增表单的草稿管理，以及 `Render` 分发。
+//! **三个分页的布局实现拆到同目录的 `render.rs`**，`render` 只负责分发。
+
+use std::sync::Arc;
+
+use flick_builtins::web_favorite::icon_store;
+use flick_builtins::web_favorite::model::{AppData, Icon};
+use flick_builtins::web_favorite::{Store, StoreSlot};
+use flick_ui::col;
+use gpui_kit::component::Sizable;
+use gpui_kit::component::Size;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::*;
+
+use super::common::{Palette, Tab, txt};
+use crate::web_favorite::view_categories::render_categories;
+use crate::web_favorite::view_engines::render_engines;
+use crate::web_favorite::view_sites::render_sites;
+
+/// 管理界面视图。
+pub(super) struct ManagerView {
+    /// 语义配色。
+    pub(super) palette: Palette,
+    /// 共享数据槽位。
+    pub(super) slot: Arc<StoreSlot>,
+    /// 当前分页。
+    pub(super) tab: Tab,
+    /// 新增表单是否展开（右上角「新增」按钮切换）。
+    pub(super) adding: bool,
+    /// 底部提示（保存结果 / 校验失败原因）。
+    pub(super) notice: Option<String>,
+    /// 每行的文本输入控件缓存（`kind:id:field` / `draft:key` → 输入实体）。
+    pub(super) inputs: std::collections::HashMap<String, Entity<InputState>>,
+    /// 输入订阅，随视图一起释放。
+    pub(super) _subscriptions: Vec<Subscription>,
+}
+
+impl ManagerView {
+    /// 构造视图。
+    pub(super) fn new(palette: Palette, slot: Arc<StoreSlot>) -> Self {
+        Self {
+            palette,
+            slot,
+            tab: Tab::Engines,
+            adding: false,
+            notice: None,
+            inputs: std::collections::HashMap::new(),
+            _subscriptions: Vec::new(),
+        }
+    }
+
+    /// 当前数据快照存储。
+    pub(super) fn store(&self) -> Arc<Store> {
+        self.slot.get()
+    }
+
+    /// 图标目录；没有（宿主未注入数据目录）时图标回退模板。
+    pub(super) fn icons_dir(&self) -> Option<std::path::PathBuf> {
+        self.slot.icons_dir()
+    }
+
+    /// 读取数据（只读回调）。
+    pub(super) fn read<R>(&self, reader: impl FnOnce(&AppData) -> R) -> R {
+        self.store().with(reader)
+    }
+
+    /// 提交一次修改；失败时把原因显示在提示区。
+    pub(super) fn commit(
+        &mut self,
+        cx: &mut Context<Self>,
+        mutate: impl FnOnce(&mut AppData) -> Result<(), String>,
+    ) {
+        match self.store().update(mutate) {
+            Ok(()) => {
+                self.notice = None;
+                cx.notify();
+            }
+            Err(reason) => {
+                self.notice = Some(reason);
+                cx.notify();
+            }
+        }
+    }
+
+    /// 取得（或懒建）某行某字段的文本输入。
+    ///
+    /// 输入变化时把文本写回数据——只在焦点离开时才落库会丢改动，所以这里
+    /// 每次 `InputEvent::Change` 都提交（数据量小，写库是内存 + 一次 SQLite
+    /// upsert）。
+    pub(super) fn field(
+        &mut self,
+        key: String,
+        initial: &str,
+        apply: impl Fn(&mut AppData, String) -> Result<(), String> + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        if let Some(input) = self.inputs.get(&key).cloned() {
+            return input;
+        }
+        let input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx);
+            state.set_value(initial.to_string(), window, cx);
+            state
+        });
+        let sub = cx.subscribe_in(&input, window, move |this, state, event, _window, cx| {
+            if let InputEvent::Change = event {
+                let text = state.read(cx).value().to_string();
+                match this.store().update(|data| apply(data, text)) {
+                    Ok(()) => {
+                        this.notice = None;
+                        cx.notify();
+                    }
+                    Err(reason) => {
+                        this.notice = Some(reason);
+                        cx.notify();
+                    }
+                }
+            }
+        });
+        self._subscriptions.push(sub);
+        self.inputs.insert(key, input.clone());
+        input
+    }
+
+    /// 渲染文本输入框：底色与卡片一致，只留边框区分。
+    pub(super) fn input_box(&self, input: &Entity<InputState>, width: Option<f32>) -> AnyElement {
+        let mut element = Input::new(input)
+            .appearance(false)
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(col(self.palette.border))
+            .bg(col(self.palette.card))
+            .px(px(8.0))
+            .with_size(Size::Small);
+        if let Some(width) = width {
+            element = element.w(px(width));
+        }
+        element.into_any_element()
+    }
+
+    /// 渲染一个分页胶囊。
+    pub(super) fn tab_chip(&self, tab: Tab, cx: &mut Context<Self>) -> AnyElement {
+        let active = self.tab == tab;
+        div()
+            .id(format!("web-favorite-tab-{:?}", tab))
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(84.0))
+            .py(px(5.0))
+            .rounded(px(9.0))
+            .bg(col(if active {
+                self.palette.card
+            } else {
+                self.palette.bg
+            }))
+            .border_1()
+            .border_color(col(if active {
+                self.palette.accent
+            } else {
+                self.palette.border
+            }))
+            .cursor_pointer()
+            .hover(|style| style.opacity(0.88))
+            .child(txt(
+                tab.label(),
+                12.0,
+                if active {
+                    self.palette.text
+                } else {
+                    self.palette.muted
+                },
+            ))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _event, _window, cx| {
+                    this.tab = tab;
+                    cx.notify();
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// 渲染图标选择与「恢复模板」两个按钮。
+    ///
+    /// `slot_id` 用于按钮元素 id；`apply` 把新的图标写回对应条目。
+    pub(super) fn icon_controls(
+        &self,
+        slot_id: String,
+        icon: &Icon,
+        apply: impl Fn(&mut AppData, Icon) -> Result<(), String> + Clone + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let has_custom = matches!(icon, Icon::Custom { .. });
+        let icons_dir = self.icons_dir();
+        let pick_apply = apply.clone();
+        let reset_apply = apply;
+        let pick_slot = slot_id.clone();
+        let mut row = div().flex().items_center().gap(px(6.0)).child(
+            Button::new(format!("web-favorite-pick-{slot_id}"))
+                .small()
+                .outline()
+                .rounded(px(8.0))
+                .label("选择图标")
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.pick_icon(pick_slot.clone(), pick_apply.clone(), cx);
+                })),
+        );
+        if has_custom {
+            row = row.child(
+                Button::new(format!("web-favorite-reset-{slot_id}"))
+                    .small()
+                    .outline()
+                    .rounded(px(8.0))
+                    .label("恢复模板")
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        let apply = reset_apply.clone();
+                        this.commit(cx, move |data| apply(data, Icon::Template));
+                    })),
+            );
+        }
+        // 图标目录不存在时提示（不阻断其它编辑）。
+        if icons_dir.is_none() {
+            row = row.child(txt(
+                "宿主未提供数据目录，无法保存自定义图标",
+                11.0,
+                self.palette.muted,
+            ));
+        }
+        row.into_any_element()
+    }
+
+    /// 打开文件选择器挑一个图标文件并复制进插件图标目录。
+    pub(super) fn pick_icon(
+        &mut self,
+        slot_id: String,
+        apply: impl Fn(&mut AppData, Icon) -> Result<(), String> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(icons_dir) = self.icons_dir() else {
+            self.notice = Some("宿主未提供数据目录，无法保存自定义图标".into());
+            cx.notify();
+            return;
+        };
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("选择图标文件（png / jpg / gif / webp / bmp / ico / svg）".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let picked = match receiver.await {
+                Ok(Ok(paths)) => paths.and_then(|paths| paths.into_iter().next()),
+                Ok(Err(error)) => {
+                    let reason = format!("打开文件选择器失败：{error}");
+                    let _ = this.update(cx, |this, cx| {
+                        this.notice = Some(reason);
+                        cx.notify();
+                    });
+                    return;
+                }
+                Err(_) => None,
+            };
+            let Some(source) = picked else {
+                return;
+            };
+            let result = icon_store::copy_icon(&icons_dir, &slot_id, &source);
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(file) => this.commit(cx, move |data| apply(data, Icon::Custom { file })),
+                Err(reason) => {
+                    this.notice = Some(reason);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 取得（或懒建）一个「新增表单」用的输入控件。
+    pub(super) fn new_draft(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let cache_key = format!("draft:{key}");
+        if let Some(input) = self.inputs.get(&cache_key).cloned() {
+            return input;
+        }
+        let placeholder = match key {
+            "engine-title" => "名称",
+            "engine-keyword" => "关键词（空格分隔）",
+            "engine-template" => "搜索模板，含 {query}",
+            "site-title" => "名称",
+            "site-home" => "首页地址",
+            "site-search" => "站内搜索模板（可空）",
+            "category-title" => "分类名称",
+            _ => "",
+        };
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        self.inputs.insert(cache_key, input.clone());
+        input
+    }
+
+    /// 读取某个新增表单当前文本。
+    pub(super) fn draft_text(&self, key: &str, cx: &Context<Self>) -> String {
+        self.inputs
+            .get(&format!("draft:{key}"))
+            .map(|input| input.read(cx).value().trim().to_string())
+            .unwrap_or_default()
+    }
+
+    /// 清空新增表单。
+    pub(super) fn clear_drafts(
+        &mut self,
+        keys: &[&str],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for key in keys {
+            if let Some(input) = self.inputs.get(&format!("draft:{key}")).cloned() {
+                input.update(cx, |state, cx| state.set_value(String::new(), window, cx));
+            }
+        }
+    }
+
+    /// 丢弃某条目的全部输入缓存（删除条目后调用，避免 id 复用串数据）。
+    pub(super) fn forget_inputs(&mut self, kind: &str, id: &str) {
+        let prefix = format!("{kind}:{id}:");
+        self.inputs.retain(|key, _| !key.starts_with(&prefix));
+    }
+}
+
+impl Render for ManagerView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.palette;
+        let body = match self.tab {
+            Tab::Engines => render_engines(self, window, cx),
+            Tab::Sites => render_sites(self, window, cx),
+            Tab::Categories => render_categories(self, window, cx),
+        };
+        let tabs: Vec<AnyElement> = Tab::ALL
+            .into_iter()
+            .map(|tab| self.tab_chip(tab, cx))
+            .collect();
+        let notice = self.notice.clone();
+
+        let mut root = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .w_full()
+            .p(px(6.0))
+            .bg(col(palette.bg))
+            .child(div().flex().items_center().gap(px(8.0)).children(tabs))
+            .child(body);
+        if let Some(notice) = notice {
+            root = root.child(
+                div()
+                    .rounded(px(8.0))
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .border_1()
+                    .border_color(col(palette.accent))
+                    .child(txt(notice, 11.0, palette.accent)),
+            );
+        }
+        root
+    }
+}
