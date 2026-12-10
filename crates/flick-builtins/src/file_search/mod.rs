@@ -29,12 +29,10 @@ use flick_domain::{PluginContext, PluginKind, PluginManifest, PluginProfile};
 use flick_runtime::{ActionSpec, Plugin, PluginLifecycle, PluginRuntimeError};
 use flick_search::SearchProvider;
 
-pub use action::{
-    OPEN_ACTION_ID, OPEN_HIT_ACTION_ID, PATH_FIELD, QUERY_PARAM, SURFACE_ID,
-};
+pub use action::{OPEN_ACTION_ID, OPEN_HIT_ACTION_ID, PATH_FIELD, QUERY_PARAM, SURFACE_ID};
 pub use backend::{
-    BackendError, BackendRegistry, FileQuery, FileSearchBackend, LocalSearchBackend,
-    backend_slot, shared_backend,
+    BackendError, BackendRegistry, FileQuery, FileSearchBackend, LocalSearchBackend, backend_slot,
+    shared_backend,
 };
 pub use model::{FileHit, FileKind};
 pub use provider::PROVIDER_ID;
@@ -150,7 +148,9 @@ impl Plugin for FileSearchPlugin {
     }
 
     fn search_providers(&self) -> Vec<Arc<dyn SearchProvider>> {
-        vec![Arc::new(provider::FileSearchProvider::new(self.state.clone()))]
+        vec![Arc::new(provider::FileSearchProvider::new(
+            self.state.clone(),
+        ))]
     }
 }
 

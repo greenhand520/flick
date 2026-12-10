@@ -19,6 +19,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 
 use flick_builtins::file_search::backend::{self, BackendError, FileQuery};
 use flick_builtins::file_search::model::FileHit;
@@ -54,6 +55,41 @@ const PREVIEW_ICON: f32 = 72.0;
 const RESULT_LIMIT: usize = 200;
 /// 输入防抖（毫秒）。搜索在后台线程里跑，防抖只是少发几次。
 const DEBOUNCE_MS: u64 = 220;
+
+/// 在**独立的 OS 线程**里跑一段阻塞任务（配合 [`run_async`] 驱动后端）。
+///
+/// 不能用 `tokio::task::spawn_blocking`：GPUI 的事件循环跑在没有 tokio
+/// 运行时的线程上（daemon 里 UI 在主线程、tokio 在后台线程），调用时会
+/// 直接 panic「there is no reactor running」。panic 被 `catch_unwind` 收成
+/// 错误，界面照常显示失败原因而不是整个进程崩溃。
+fn spawn_blocking<R, F>(task: F) -> JoinHandle<Result<R, String>>
+where
+    R: Send + 'static,
+    F: FnOnce() -> Result<R, String> + Send + 'static,
+{
+    std::thread::Builder::new()
+        .name("flick-file-search".into())
+        .spawn(move || {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(task))
+                .unwrap_or_else(|_| Err("后台任务 panic".to_string()))
+        })
+        .expect("创建文件搜索工作线程")
+}
+
+/// 驱动一个异步动作到完成（新建 current-thread 运行时，供后台线程使用）。
+///
+/// 返回值是 `Result<T, String>`：运行时建不起来或动作 panic 都变成可展示的
+/// 错误，而不是让界面线程崩掉。
+fn run_async<T, Fut>(future: Fut) -> Result<T, String>
+where
+    Fut: std::future::Future<Output = T>,
+{
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| format!("创建异步运行时失败：{error}"))?;
+    Ok(runtime.block_on(future))
+}
 
 /// 语义配色面板（与「网页收藏」「符号表情」保持一致）。
 #[derive(Clone, Copy)]
@@ -436,45 +472,52 @@ impl FileSearchView {
         };
         let type_id = self.selected_type.clone();
         let state = shared_state();
-        cx.spawn(async move |this, cx| {
-            // 后端是异步的，但这里跑在 GPUI 主线程上：把整段查询交给阻塞线程池，
-            // 由它自建一个 current-thread 运行时驱动（不依赖宿主是否在 tokio 里）。
-            let reply = tokio::task::spawn_blocking(move || {
-                let file_query = query;
-                let reply_text = text.clone();
-                let reply_type = type_id.clone();
-                let ready = move |result, total| SearchReply {
-                    query: reply_text.clone(),
-                    type_id: reply_type.clone(),
+        // 后端的调用链是异步的，但 GPUI 主线程上没有 tokio 运行时：整段查询
+        // 丢进独立线程，由它自建 current-thread 运行时驱动。
+        let worker = spawn_blocking(move || {
+            run_async(async move {
+                let backend = match state.backend.activate().await {
+                    Ok(backend) => backend,
+                    Err(error) => {
+                        return SearchReply {
+                            query: text.clone(),
+                            type_id: type_id.clone(),
+                            result: Err(error),
+                            total: None,
+                        };
+                    }
+                };
+                let result = backend.search(&query).await;
+                let total = backend.total(&query).await;
+                SearchReply {
+                    query: text.clone(),
+                    type_id: type_id.clone(),
                     result,
                     total,
-                };
-                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                else {
-                    return ready(Err(BackendError::unavailable("创建异步运行时失败")), None);
-                };
-                runtime.block_on(async move {
-                    let backend = match state.backend.activate().await {
-                        Ok(backend) => backend,
-                        Err(error) => return ready(Err(error), None),
-                    };
-                    let result = backend.search(&file_query).await;
-                    let total = backend.total(&file_query).await;
-                    ready(result, total)
-                })
-            })
-            .await;
-            let _ = this.update(cx, |this, cx| match reply {
-                Ok(reply) => this.apply_reply(reply, cx),
-                Err(error) => {
-                    this.state = SearchState::Failed(BackendError::unavailable(format!(
-                        "搜索任务失败：{error}"
-                    )));
-                    cx.notify();
                 }
-            });
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let reply = match worker.join() {
+                Ok(Ok(reply)) => reply,
+                Ok(Err(reason)) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.state = SearchState::Failed(BackendError::unavailable(format!(
+                            "搜索任务失败：{reason}"
+                        )));
+                        cx.notify();
+                    });
+                    return;
+                }
+                Err(_) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.state = SearchState::Failed(BackendError::unavailable("搜索任务崩溃"));
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            let _ = this.update(cx, |this, cx| this.apply_reply(reply, cx));
         })
         .detach();
     }
@@ -504,6 +547,8 @@ impl FileSearchView {
                 self.focus = if self.hits.is_empty() { None } else { Some(0) };
                 self.total = reply.total;
                 self.state = SearchState::Ready;
+                // 搜通了就把上次「后端未就绪」之类的提示清掉。
+                self.notice = None;
                 self.sort_results();
             }
             Err(error) => {
@@ -619,25 +664,22 @@ impl FileSearchView {
     fn recheck_backend(&mut self, cx: &mut Context<Self>) {
         self.notice = Some("正在重新探测搜索后端…".into());
         let state = shared_state();
+        let worker = spawn_blocking(move || run_async(async move { state.backend.reset().await }));
         cx.spawn(async move |this, cx| {
-            let result = tokio::task::spawn_blocking(move || {
-                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                else {
-                    return Err(BackendError::unavailable("创建异步运行时失败"));
-                };
-                runtime.block_on(state.backend.reset())
-            })
-            .await;
+            let result = match worker.join() {
+                Ok(Ok(result)) => result.map(|backend| backend.label().to_string()),
+                Ok(Err(reason)) => {
+                    Err(BackendError::unavailable(format!("探测任务失败：{reason}")))
+                }
+                Err(_) => Err(BackendError::unavailable("探测任务崩溃")),
+            };
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(Ok(backend)) => {
-                        this.notice = Some(format!("后端已就绪：{}", backend.label()));
+                    Ok(label) => {
+                        this.notice = Some(format!("后端已就绪：{label}"));
                         this.run_search(true, cx);
                     }
-                    Ok(Err(error)) => this.notice = Some(format!("仍不可用：{error}")),
-                    Err(error) => this.notice = Some(format!("探测任务失败：{error}")),
+                    Err(error) => this.notice = Some(format!("仍不可用：{error}")),
                 }
                 cx.notify();
             });
@@ -1014,7 +1056,7 @@ impl FileSearchView {
                 list.into_any_element()
             }
             (SearchState::Failed(error), _) => self.render_error(
-                "搜索失败",
+                &self.backend_message("搜索失败"),
                 error,
                 Some((
                     "重试",
@@ -1022,7 +1064,8 @@ impl FileSearchView {
                 )),
             ),
             (SearchState::NoBackend(error), _) => self.render_error(
-                "没有可用的文件搜索后端",
+                // 标题带上具体后端名，例如「LocalSearch3 后端未就绪」。
+                &self.backend_message("后端未就绪"),
                 error,
                 Some((
                     "重新探测",
@@ -1047,7 +1090,7 @@ impl FileSearchView {
     /// 错误 / 无后端提示卡。
     fn render_error(
         &self,
-        title: &str,
+        title: &String,
         error: &BackendError,
         action: Option<(
             &'static str,
@@ -1085,6 +1128,43 @@ impl FileSearchView {
         card.into_any_element()
     }
 
+    /// 后端显示名：优先取当前生效的后端，其次取注册表里的第一个候选，
+    /// 保证提示里说的是「LocalSearch3」而不是笼统的「后端」。
+    fn backend_name(&self) -> String {
+        let state = shared_state();
+        if let Some(backend) = state.backend.current() {
+            return backend.label().to_string();
+        }
+        if let Some(label) = &self.backend_label {
+            return label.clone();
+        }
+        state
+            .backend
+            .registry()
+            .candidate_labels()
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| "文件搜索".into())
+    }
+
+    /// 「LocalSearch3 后端未就绪」——句子主体由调用方给，后端名统一在前。
+    fn backend_message(&self, suffix: &str) -> String {
+        format!("{} {suffix}", self.backend_name())
+    }
+
+    /// 状态行用的后端文案：就绪时只有名字，未就绪时附上探测失败原因。
+    fn backend_status(&self) -> String {
+        let state = shared_state();
+        if state.backend.current().is_some() {
+            return self.backend_name();
+        }
+        let name = self.backend_name();
+        match state.backend.last_error() {
+            Some(error) => format!("{name} 后端未就绪（{}）", error.message),
+            None => format!("{name} 后端未就绪"),
+        }
+    }
+
     /// 状态行：数量、后端、勾选与操作按钮。
     fn status_line(&self, cx: &mut Context<Self>) -> AnyElement {
         let palette = self.palette;
@@ -1099,17 +1179,7 @@ impl FileSearchView {
         if !self.checked.is_empty() {
             text.push_str(&format!(" · 已勾选 {}", self.checked.len()));
         }
-        let backend = self
-            .backend_label
-            .clone()
-            .or_else(|| {
-                shared_state()
-                    .backend
-                    .current()
-                    .map(|b| b.label().to_string())
-            })
-            .unwrap_or_else(|| "后端未就绪".into());
-        text.push_str(&format!(" · {backend}"));
+        text.push_str(&format!(" · {}", self.backend_status()));
         if let Some(notice) = self.notice.clone() {
             text.push_str(&format!(" · {notice}"));
         }
@@ -1606,4 +1676,34 @@ pub fn register(registry: &mut NativeSurfaceRegistry) {
         },
         Arc::new(FileSearchFactory),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{run_async, spawn_blocking};
+
+    /// 回归：`tokio::task::spawn_blocking` 在 GPUI 回调线程上会 panic
+    /// 「there is no reactor running」。这里在没有运行时的普通测试线程上跑，
+    /// 确保工作线程方案不依赖调用方环境。
+    #[test]
+    fn spawn_blocking_works_without_runtime() {
+        let worker = spawn_blocking(|| run_async(async { 7 }));
+        assert_eq!(worker.join().expect("线程应正常结束"), Ok(7));
+    }
+
+    #[test]
+    fn spawn_blocking_reports_panic() {
+        let worker = spawn_blocking(|| -> Result<u8, String> { panic!("boom") });
+        assert_eq!(
+            worker.join().expect("线程应正常结束"),
+            Err("后台任务 panic".to_string())
+        );
+    }
+
+    #[test]
+    fn run_async_reports_task_errors() {
+        // 业务错误原样传出（`Ok(Err(..))`），只有运行时/线程级故障才是外层 `Err`。
+        let result = run_async(async { Err::<(), String>("失败".to_string()) });
+        assert_eq!(result, Ok(Err("失败".to_string())));
+    }
 }

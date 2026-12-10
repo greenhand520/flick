@@ -11,7 +11,6 @@ use flick_domain::{
 };
 use flick_runtime::ActionHandler;
 
-
 /// 「文件搜索」动作 id（打开三栏搜索界面）。
 pub const OPEN_ACTION_ID: &str = "flick.builtin.file_search.open";
 /// 「打开文件」动作 id（结果行重执行）。
@@ -178,7 +177,10 @@ mod tests {
     #[tokio::test]
     async fn open_action_opens_surface() {
         let outcome = OpenSearchHandler
-            .invoke(request(OPEN_ACTION_ID, flick_domain::ActionInput::none()), context())
+            .invoke(
+                request(OPEN_ACTION_ID, flick_domain::ActionInput::none()),
+                context(),
+            )
             .await
             .expect("打开界面");
         assert_eq!(outcome, ActionOutcome::open_surface(SURFACE_ID));
@@ -209,7 +211,10 @@ mod tests {
     async fn open_hit_requires_path() {
         let error = OpenHitHandler
             .invoke(
-                request(OPEN_HIT_ACTION_ID, flick_domain::ActionInput::plain_text("x")),
+                request(
+                    OPEN_HIT_ACTION_ID,
+                    flick_domain::ActionInput::plain_text("x"),
+                ),
                 context(),
             )
             .await
@@ -220,7 +225,10 @@ mod tests {
     #[tokio::test]
     async fn open_hit_rejects_missing_file() {
         let mut fields = std::collections::BTreeMap::new();
-        fields.insert(PATH_FIELD.to_string(), "/definitely/not/here.txt".to_string());
+        fields.insert(
+            PATH_FIELD.to_string(),
+            "/definitely/not/here.txt".to_string(),
+        );
         let error = OpenHitHandler
             .invoke(
                 request(

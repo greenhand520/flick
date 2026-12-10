@@ -9,8 +9,8 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use serde::{Deserialize, Serialize};
 
-use flick_domain::plugin_data::PluginDataStore;
 use flick_domain::PluginContext;
+use flick_domain::plugin_data::PluginDataStore;
 
 use super::PLUGIN_ID;
 
@@ -47,7 +47,9 @@ impl FileType {
         let Some(ext) = extension_of(name) else {
             return false;
         };
-        self.exts.iter().any(|known| known.eq_ignore_ascii_case(&ext))
+        self.exts
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(&ext))
     }
 
     /// 是否是「文件夹」类型。
@@ -89,7 +91,11 @@ pub fn builtin_types() -> Vec<FileType> {
             "EXCEL",
             &["xls", "xlsx", "xlsm", "xlsb", "csv", "ods", "numbers"],
         ),
-        t("word", "WORD", &["doc", "docx", "docm", "odt", "rtf", "pages"]),
+        t(
+            "word",
+            "WORD",
+            &["doc", "docx", "docm", "odt", "rtf", "pages"],
+        ),
         t("ppt", "PPT", &["ppt", "pptx", "pptm", "odp", "key"]),
         t("pdf", "PDF", &["pdf"]),
         t(
@@ -103,17 +109,23 @@ pub fn builtin_types() -> Vec<FileType> {
         t(
             "video",
             "视频",
-            &["mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "ts", "mpg", "mpeg"],
+            &[
+                "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "ts", "mpg", "mpeg",
+            ],
         ),
         t(
             "audio",
             "音频",
-            &["mp3", "wav", "flac", "aac", "ogg", "m4a", "wma", "opus", "ape"],
+            &[
+                "mp3", "wav", "flac", "aac", "ogg", "m4a", "wma", "opus", "ape",
+            ],
         ),
         t(
             "archive",
             "压缩文件",
-            &["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "tgz", "iso", "cab"],
+            &[
+                "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "tgz", "iso", "cab",
+            ],
         ),
         t(
             "code",
@@ -128,7 +140,9 @@ pub fn builtin_types() -> Vec<FileType> {
         t(
             "text",
             "文本",
-            &["txt", "md", "markdown", "log", "ini", "cfg", "conf", "rst", "org", "tex"],
+            &[
+                "txt", "md", "markdown", "log", "ini", "cfg", "conf", "rst", "org", "tex",
+            ],
         ),
     ]
 }
@@ -143,42 +157,58 @@ pub fn type_id_for_name(name: &str) -> &'static str {
     };
     BUILTIN_EXT_TABLE
         .iter()
-        .find(|(_, exts)| exts.iter().any(|known| *known == ext.as_str()))
+        .find(|(_, exts)| exts.contains(&ext.as_str()))
         .map(|(id, _)| *id)
         .unwrap_or(OTHER_TYPE_ID)
 }
 
 /// 内置「扩展名 → 类型 id」静态表（与 [`builtin_types`] 保持一致）。
 static BUILTIN_EXT_TABLE: &[(&str, &[&str])] = &[
-    ("excel", &["xls", "xlsx", "xlsm", "xlsb", "csv", "ods", "numbers"]),
+    (
+        "excel",
+        &["xls", "xlsx", "xlsm", "xlsb", "csv", "ods", "numbers"],
+    ),
     ("word", &["doc", "docx", "docm", "odt", "rtf", "pages"]),
     ("ppt", &["ppt", "pptx", "pptm", "odp", "key"]),
     ("pdf", &["pdf"]),
     (
         "image",
-        &["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "tif", "tiff", "heic", "avif"],
+        &[
+            "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "tif", "tiff", "heic", "avif",
+        ],
     ),
     (
         "video",
-        &["mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "ts", "mpg", "mpeg"],
+        &[
+            "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "ts", "mpg", "mpeg",
+        ],
     ),
-    ("audio", &["mp3", "wav", "flac", "aac", "ogg", "m4a", "wma", "opus", "ape"]),
+    (
+        "audio",
+        &[
+            "mp3", "wav", "flac", "aac", "ogg", "m4a", "wma", "opus", "ape",
+        ],
+    ),
     (
         "archive",
-        &["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "tgz", "iso", "cab"],
+        &[
+            "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "tgz", "iso", "cab",
+        ],
     ),
     (
         "code",
         &[
-            "rs", "c", "h", "cpp", "hpp", "cc", "cs", "go", "java", "kt", "py", "js", "jsx",
-            "ts", "tsx", "rb", "php", "sh", "bash", "zsh", "lua", "swift", "scala", "html",
-            "css", "scss", "less", "vue", "svelte", "sql", "toml", "yaml", "yml", "json",
-            "xml", "nix", "dart",
+            "rs", "c", "h", "cpp", "hpp", "cc", "cs", "go", "java", "kt", "py", "js", "jsx", "ts",
+            "tsx", "rb", "php", "sh", "bash", "zsh", "lua", "swift", "scala", "html", "css",
+            "scss", "less", "vue", "svelte", "sql", "toml", "yaml", "yml", "json", "xml", "nix",
+            "dart",
         ],
     ),
     (
         "text",
-        &["txt", "md", "markdown", "log", "ini", "cfg", "conf", "rst", "org", "tex"],
+        &[
+            "txt", "md", "markdown", "log", "ini", "cfg", "conf", "rst", "org", "tex",
+        ],
     ),
 ];
 
@@ -204,9 +234,7 @@ pub fn normalize_exts(raw: &str) -> Vec<String> {
 /// 把 `epub` 加进自定义类型后就该算进去。内置表只在
 /// [`type_id_for_name`] 生成默认配置时使用，这里不再参与判定。
 pub fn detect_type<'a>(name: &str, types: &'a [FileType]) -> Option<&'a FileType> {
-    types
-        .iter()
-        .find(|t| !t.is_folder() && t.matches(name))
+    types.iter().find(|t| !t.is_folder() && t.matches(name))
 }
 
 /// 命中所属的筛选类型：文件夹按 `is_dir`，文件按扩展名（见 [`detect_type`]）。
@@ -238,7 +266,8 @@ impl TypeConfig {
             self.types.insert(0, folder_type());
         }
         let mut seen = std::collections::HashSet::new();
-        self.types.retain(|t| !t.id.is_empty() && seen.insert(t.id.clone()));
+        self.types
+            .retain(|t| !t.id.is_empty() && seen.insert(t.id.clone()));
         self
     }
 
@@ -300,7 +329,12 @@ impl TypeStore {
 
     /// 只读访问配置。
     pub fn with<R>(&self, reader: impl FnOnce(&TypeConfig) -> R) -> R {
-        reader(&self.config.read().unwrap_or_else(|poison| poison.into_inner()))
+        reader(
+            &self
+                .config
+                .read()
+                .unwrap_or_else(|poison| poison.into_inner()),
+        )
     }
 
     /// 当前全部类型（克隆）。
@@ -319,7 +353,10 @@ impl TypeStore {
         mutate: impl FnOnce(&mut TypeConfig) -> Result<(), String>,
     ) -> Result<(), String> {
         let committed = {
-            let mut guard = self.config.write().unwrap_or_else(|poison| poison.into_inner());
+            let mut guard = self
+                .config
+                .write()
+                .unwrap_or_else(|poison| poison.into_inner());
             let mut next = guard.clone();
             mutate(&mut next)?;
             *guard = next.clone();
@@ -359,7 +396,11 @@ impl TypeStore {
         };
         let created_for_store = created.clone();
         self.update(move |config| {
-            if config.types.iter().any(|t| t.name.eq_ignore_ascii_case(&name)) {
+            if config
+                .types
+                .iter()
+                .any(|t| t.name.eq_ignore_ascii_case(&name))
+            {
                 return Err(format!("已存在同名类型「{name}」"));
             }
             config.types.push(created_for_store);
@@ -445,7 +486,10 @@ impl TypeStoreSlot {
 
     /// 取存储；未激活时退回内存默认值。
     pub fn get(&self) -> Arc<TypeStore> {
-        self.slot.get().cloned().unwrap_or_else(TypeStore::in_memory)
+        self.slot
+            .get()
+            .cloned()
+            .unwrap_or_else(TypeStore::in_memory)
     }
 }
 
@@ -458,7 +502,9 @@ impl Default for TypeStoreSlot {
 /// 进程级共享的类型存储槽位（GUI 与 Provider 共用）。
 pub fn shared_types() -> Arc<TypeStoreSlot> {
     static SHARED: OnceLock<Arc<TypeStoreSlot>> = OnceLock::new();
-    SHARED.get_or_init(|| Arc::new(TypeStoreSlot::new())).clone()
+    SHARED
+        .get_or_init(|| Arc::new(TypeStoreSlot::new()))
+        .clone()
 }
 
 #[cfg(test)]
@@ -511,9 +557,17 @@ mod tests {
         let found = classify("小说.epub", false, &types).expect("命中自定义类型");
         assert_eq!(found.id, "ebook");
         // 内置扩展名仍按配置归类。
-        assert_eq!(detect_type("报告.PDF", &types).map(|t| t.id.as_str()), Some("pdf"));
+        assert_eq!(
+            detect_type("报告.PDF", &types).map(|t| t.id.as_str()),
+            Some("pdf")
+        );
         // 从「图片」里删掉 heic 后不再算图片。
-        types.iter_mut().find(|t| t.id == "image").unwrap().exts.retain(|e| e != "heic");
+        types
+            .iter_mut()
+            .find(|t| t.id == "image")
+            .unwrap()
+            .exts
+            .retain(|e| e != "heic");
         assert!(detect_type("a.heic", &types).is_none());
         // 从配置里删掉整个类型后也不再命中。
         types.retain(|t| t.id != "excel");

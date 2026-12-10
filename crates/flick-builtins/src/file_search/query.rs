@@ -63,23 +63,19 @@ pub fn parse(query: &str) -> Option<SearchIntent> {
     let (keyword, rest) = split_keyword(query)?;
     let mut text = rest;
     let mut ext = None;
-    if let Some((head, tail)) = text.rsplit_once(|ch: char| ch.is_whitespace()) {
-        if let Some(candidate) = tail.strip_prefix('.') {
-            let candidate = candidate.trim();
-            if !candidate.is_empty()
-                && candidate.chars().all(|ch| ch.is_ascii_alphanumeric())
-                && !head.trim().is_empty()
-            {
-                ext = Some(candidate.to_ascii_lowercase());
-                text = head.trim().to_string();
-            }
+    if let Some((head, tail)) = text.rsplit_once(|ch: char| ch.is_whitespace())
+        && let Some(candidate) = tail.strip_prefix('.')
+    {
+        let candidate = candidate.trim();
+        if !candidate.is_empty()
+            && candidate.chars().all(|ch| ch.is_ascii_alphanumeric())
+            && !head.trim().is_empty()
+        {
+            ext = Some(candidate.to_ascii_lowercase());
+            text = head.trim().to_string();
         }
     }
-    Some(SearchIntent {
-        keyword,
-        text,
-        ext,
-    })
+    Some(SearchIntent { keyword, text, ext })
 }
 
 /// 结果行到搜索展示：去掉扩展名并加注释里的类型名（给 Provider 标题用）。
@@ -129,9 +125,10 @@ pub fn score(hit: &FileHit, query: &str) -> f64 {
 }
 
 /// 排序方式（界面与 Provider 共用）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SortBy {
     /// 相关度（默认）。
+    #[default]
     Relevance,
     /// 文件名。
     Name,
@@ -139,12 +136,6 @@ pub enum SortBy {
     Modified,
     /// 大小，大的在前。
     Size,
-}
-
-impl Default for SortBy {
-    fn default() -> Self {
-        Self::Relevance
-    }
 }
 
 /// 按给定方式排序并截断。
@@ -157,10 +148,8 @@ pub fn sort_hits(hits: &mut Vec<FileHit>, query: &str, sort: SortBy, limit: usiz
                 .then_with(|| a.name.cmp(&b.name))
         }),
         SortBy::Name => hits.sort_by_key(|hit| hit.name.to_lowercase()),
-        SortBy::Modified => {
-            hits.sort_by(|a, b| b.modified.unwrap_or(0).cmp(&a.modified.unwrap_or(0)))
-        }
-        SortBy::Size => hits.sort_by(|a, b| b.size.unwrap_or(0).cmp(&a.size.unwrap_or(0))),
+        SortBy::Modified => hits.sort_by_key(|hit| std::cmp::Reverse(hit.modified.unwrap_or(0))),
+        SortBy::Size => hits.sort_by_key(|hit| std::cmp::Reverse(hit.size.unwrap_or(0))),
     }
     hits.truncate(limit);
 }
@@ -225,11 +214,7 @@ mod tests {
 
     #[test]
     fn sort_and_truncate() {
-        let mut hits = vec![
-            hit("/a/b.txt"),
-            hit("/a/a.txt"),
-            hit("/a/c.txt"),
-        ];
+        let mut hits = vec![hit("/a/b.txt"), hit("/a/a.txt"), hit("/a/c.txt")];
         sort_hits(&mut hits, "", SortBy::Name, 2);
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].name, "a.txt");

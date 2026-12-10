@@ -28,7 +28,7 @@
 //! 本模块是平台相关的（只面向 Unix 会话总线），用条件编译挂在模块树上；
 //! 见 `super::platform_backends()`。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
@@ -63,8 +63,8 @@ pub const ROW_BUDGET: usize = 400;
 /// [`sparql_for`] 的列顺序（用来给无列名游标命名）。
 pub const COLUMNS: [&str; 4] = ["file", "uri", "mtime", "size"];
 
-/// 后台读取时每轮等待数据的时长。
-const FRAME_WAIT: Duration = Duration::from_millis(150);
+/// 后台读线程两次尝试之间的间隔。
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// 整体搜索的最长等待（含 D-Bus 调用与读回）。
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(8);
@@ -72,8 +72,13 @@ const SEARCH_TIMEOUT: Duration = Duration::from_secs(8);
 /// 单次 D-Bus 调用的最长等待。
 const CALL_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// 后台读线程的空转上限（每轮 [`FRAME_WAIT`]）。
-const IDLE_ROUNDS: u32 = 20;
+/// 连续这么久读不到新字节，就认为这一批已经写完，收下最后一行（最多等
+/// [`IDLE_LIMIT`]）。
+///
+/// 索引器分页写管道：写完一页后要等 D-Bus 消息循环把剩余数据继续送回，所以
+/// 批次之间会有几十毫秒的空档；窗口取 2 秒，既不会把「写到一半」当成结束，
+/// 又能在索引器卡住时正常收尾。
+const IDLE_LIMIT: Duration = Duration::from_secs(2);
 
 /// SPARQL 查询：按文件名片段（大小写不敏感）+ 扩展名约束取文件。
 ///
@@ -237,20 +242,95 @@ fn decode_cell(value_type: ValueType, payload: &[u8]) -> ValueCell {
     }
 }
 
-/// 解析出的块头。
+/// 一帧的块头。
 struct Header {
+    /// 列数。
     n: usize,
+    /// 每列的取值类型。
     types: Vec<ValueType>,
+    /// 每列的分隔符偏移（相对块头末尾 `base`）。
     offsets: Vec<usize>,
-    /// 结果段起点（块头之后）。
-    base: usize,
+}
+
+impl Header {
+    /// 尝试在 `data[at..]` 处解析一个块头；成功时返回块头与块头长度。
+    ///
+    /// 实机数据（GNOME LocalSearch3，`TrackerEndpointDBus::write_cursor`）：
+    /// `n`、每列类型、每列偏移全是小端 `gint32`。偏移**相对块头末尾 `base`**，
+    /// 且**包含分隔 NUL**：
+    ///
+    /// - 第 0 列从 `base` 开始，**不带前置 NUL**（偏移 0 的哨兵）；
+    /// - 第 i+1 列从上一列的结束 NUL 起算，所以它的字节区间包含前置 NUL；
+    /// - `base + offsets[i]` 就是第 `i` 列允许的最后一个字节（含结尾 NUL），
+    ///   即第二列起从 `base + offsets[i-1]`（前置 NUL）到 `base + offsets[i]`。
+    ///
+    /// 因此一行的总长度就是 `base + offsets[n-1]`：首列到末列一路覆盖完，
+    /// 不需要扫描找结尾 NUL。
+    fn parse(data: &[u8], at: usize) -> Option<(Self, usize)> {
+        let rest = data.get(at..)?;
+        let int_at = |offset: usize| -> Option<i32> {
+            let bytes = rest.get(offset..offset + 4)?;
+            Some(i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+        };
+        let raw_n = int_at(0)?;
+        let n = usize::try_from(raw_n)
+            .ok()
+            .filter(|n| (1..=128).contains(n))?;
+        // 块头 = 列数 + 每列类型 + 每列偏移，定长。
+        let base = 4 + n * 8;
+        if rest.len() < base {
+            return None;
+        }
+        let mut types = Vec::with_capacity(n);
+        let mut offsets = Vec::with_capacity(n);
+        for index in 0..n {
+            types.push(ValueType::from_raw(int_at(4 + index * 4)?));
+            offsets.push(usize::try_from(int_at(4 + n * 4 + index * 4)?).ok()?);
+        }
+        // 偏移必须落在块内且严格递增（每列至少一个字节）。
+        let mut previous = None;
+        for offset in &offsets {
+            if *offset >= rest.len() || previous.is_some_and(|p| *offset <= p) {
+                return None;
+            }
+            previous = Some(*offset);
+        }
+        // 第 0 列从块头末尾起，不应带前置 NUL：分隔 NUL 只有 `n - 1` 个，
+        // 但首列后面就有一个，所以首字节必须非 NUL。
+        if rest[base] == 0 {
+            return None;
+        }
+        Some((Self { n, types, offsets }, base))
+    }
+
+    /// 第 `index` 列值的绝对起点。
+    ///
+    /// 实机字节里列与列之间恰好一个 NUL：`offsets[i]` 是第 i 列值**后面**
+    /// 那个 NUL 的位置，所以第 i 列的值从 `offsets[i-1] + 1` 起（第 0 列
+    /// 紧贴块头）。
+    fn start(&self, base: usize, index: usize) -> usize {
+        if index == 0 {
+            base
+        } else {
+            base + self.offsets[index - 1] + 1
+        }
+    }
+
+    /// 第 `index` 列值的绝对终点（不含结尾 NUL = `offsets[index]` 处）。
+    fn stop(&self, base: usize, index: usize) -> usize {
+        base + self.offsets[index]
+    }
+
+    /// 一行的总长度（含末列结尾 NUL）。
+    fn row_len(&self, base: usize) -> Option<usize> {
+        Some(base + *self.offsets.last()? + 1)
+    }
 }
 
 /// 读取游标字节流的状态机。
 ///
-/// 块头是定长的，但结果段长度未知（最后一段没有后续偏移可用），所以只有
-/// 等到「下一行块头出现」或数据流结束（[`CursorParser::finish`]）时，普通
-/// 行才算完整；中间卡住的最后一行用 [`CursorParser::stop`] 强制收下。
+/// 一行的布局是「定长块头 + 定长长度的值段」：块头里的偏移已经给出每列
+/// 结尾 NUL 的位置，所以只要字节够长就能切出一整行，无需扫描分隔符。
 #[derive(Debug, Default)]
 pub struct CursorParser {
     /// 未消费的字节。
@@ -265,13 +345,9 @@ impl CursorParser {
         Self::default()
     }
 
-    /// 追加数据并尝试解析新行。
-    pub fn push(&mut self, bytes: &[u8]) {
-        self.buffer.extend_from_slice(bytes);
-        while let Some((row, consumed)) = self.split_at_boundary(true) {
-            self.buffer.drain(..consumed);
-            self.rows.push(row);
-        }
+    /// 追加一段游标字节。
+    pub fn push(&mut self, chunk: &[u8]) {
+        self.buffer.extend_from_slice(chunk);
     }
 
     /// 已解析的行。
@@ -279,124 +355,55 @@ impl CursorParser {
         &self.rows
     }
 
-    /// 数据流结束：剩余字节是一整行。
-    pub fn finish(&mut self) {
-        while let Some((row, consumed)) = self.split_at_boundary(false) {
-            self.buffer.drain(..consumed);
-            self.rows.push(row);
-        }
-    }
-
-    /// 收尾（不要求找到下一行边界）：把首行当作完整行解析掉。
+    /// 解析缓冲区里所有「后面还有完整一行」的行。
     ///
-    /// 索引器按页写游标、页内边界不可见，所以「读到预算」时最后一行往往卡在
-    /// 缓冲区里；它的长度就是「到目前收到的字节末尾」。
-    pub fn stop(&mut self) {
-        if let Some((row, consumed)) = self.split_at_boundary(false) {
+    /// 返回 `true` 表示消费掉了字节（可以继续读）。
+    pub fn parse_frames(&mut self) -> bool {
+        let mut progressed = false;
+        while let Some((row, consumed)) = self.split_at_boundary() {
             self.buffer.drain(..consumed);
             self.rows.push(row);
+            progressed = true;
         }
+        progressed
     }
 
-    /// 读块头并校验。
-    fn header(&self) -> Option<Header> {
-        let data = &self.buffer;
-        if data.len() < 4 {
-            return None;
-        }
-        let int_at = |at: usize| -> Option<i32> {
-            Some(i32::from_be_bytes([
-                *data.get(at)?,
-                *data.get(at + 1)?,
-                *data.get(at + 2)?,
-                *data.get(at + 3)?,
-            ]))
-        };
-        let n = int_at(0)?;
-        if !(1..=128).contains(&n) {
-            return None;
-        }
-        let n = n as usize;
-        let base = 4 + n * 8;
-        if data.len() < base {
-            return None;
-        }
-        let mut types = Vec::with_capacity(n);
-        let mut offsets = Vec::with_capacity(n);
-        for index in 0..n {
-            types.push(ValueType::from_raw(int_at(4 + index * 4)?));
-            offsets.push(usize::try_from(int_at(4 + n * 4 + index * 4)?).ok()?);
-        }
-        if offsets[0] != 0 || offsets.windows(2).any(|pair| pair[0] > pair[1]) {
-            return None;
-        }
-        Some(Header {
-            n,
-            types,
-            offsets,
-            base,
-        })
+    /// 数据流结束：把缓冲区里剩下的完整行全部解析掉。
+    pub fn finish(&mut self) {
+        self.parse_frames();
+        self.buffer.clear();
     }
 
-    /// 从缓冲区头部切出一行；`need_next` 为真时必须有明确的下一行边界。
-    fn split_at_boundary(&self, need_next: bool) -> Option<(Row, usize)> {
-        let header = self.header()?;
-        let n = header.n;
-        let last_start = header.base + header.offsets[n - 1];
-        if last_start + 1 > self.buffer.len() {
+    /// 索引器停写但连接没关：与 [`Self::finish`] 相同，只解析完整行。
+    pub fn stop(&mut self) {
+        self.parse_frames();
+    }
+
+    /// 从缓冲区头部切出一行。
+    ///
+    /// 行尾位置由块头直接给出（`base + offsets[n-1]` 是末列结尾 NUL），
+    /// 字节没到齐时返回 `None` 等下一次读取。
+    fn split_at_boundary(&self) -> Option<(Row, usize)> {
+        let data: &[u8] = &self.buffer;
+        let (header, base) = Header::parse(data, 0)?;
+        let end = header.row_len(base)?;
+        if end > data.len() {
             return None;
         }
-        // 结果段里全是 NUL 结尾的字符串：从最后一段起点开始，逐个 NUL 试。
-        let mut end = None;
-        for position in last_start..self.buffer.len() {
-            if self.buffer[position] != 0 {
-                continue;
-            }
-            let next = position + 1;
-            if need_next && !is_row_boundary(&self.buffer[next..]) {
-                continue;
-            }
-            end = Some(next);
-            break;
-        }
-        let end = end?;
-        let mut row = Vec::with_capacity(n);
-        for index in 0..n {
-            let start = header.base + header.offsets[index];
-            let stop = if index + 1 < n {
-                header.base + header.offsets[index + 1]
-            } else {
-                end
-            };
-            if stop < start || stop > self.buffer.len() {
+        let mut row = Vec::with_capacity(header.n);
+        for index in 0..header.n {
+            let start = header.start(base, index);
+            let stop = header.stop(base, index);
+            if stop < start || stop > data.len() {
                 return None;
             }
             let name = COLUMNS.get(index).copied().unwrap_or("col").to_string();
-            row.push((name, decode_cell(header.types[index], &self.buffer[start..stop])));
+            let payload = &data[start..stop];
+            let payload = payload.strip_prefix(&[0u8][..]).unwrap_or(payload);
+            row.push((name, decode_cell(header.types[index], payload)));
         }
         Some((row, end))
     }
-}
-
-/// 某个位置是否像一行的开头：`i32 n_columns` + 第一列偏移 0。
-fn is_row_boundary(data: &[u8]) -> bool {
-    if data.len() < 4 {
-        return false;
-    }
-    let n = i32::from_be_bytes([data[0], data[1], data[2], data[3]]);
-    if !(1..=128).contains(&n) {
-        return false;
-    }
-    let offset_at = 4 + n as usize * 4;
-    if data.len() < offset_at + 4 {
-        return false;
-    }
-    i32::from_be_bytes([
-        data[offset_at],
-        data[offset_at + 1],
-        data[offset_at + 2],
-        data[offset_at + 3],
-    ]) == 0
 }
 
 /// 一行结果 → 一条命中。
@@ -404,27 +411,93 @@ pub fn hit_from_row(row: &Row) -> Option<FileHit> {
     let mut file = None;
     let mut uri = None;
     let mut modified = None;
+    let mut mtime = None;
     let mut size = None;
     for (name, cell) in row {
         match name.as_str() {
             "file" => file = cell.as_str().map(str::to_string),
             "uri" => uri = cell.as_str().map(str::to_string),
-            "mtime" => modified = cell.as_i64(),
+            "mtime" => {
+                modified = cell.as_i64();
+                mtime = cell.as_str().map(str::to_string);
+            }
             "size" => size = cell.as_i64().and_then(|value| u64::try_from(value).ok()),
             _ => {}
         }
     }
-    let raw = file.or(uri)?;
+    // `?file` 只是文件名，`?uri` 才是路径，所以按两者特性选。
+    let raw = if file.as_deref().is_some_and(|value| value.contains('/')) {
+        file.or(uri)
+    } else {
+        uri.or(file)
+    }?;
     let raw = raw.trim();
     if raw.is_empty() {
         return None;
     }
     let mut hit = FileHit::from_path(path_from_uri(raw));
     hit.size = size;
-    // 索引器在 fixture 数据里会给相对时间，只接受像 Unix 时间戳的值。
-    hit.modified = modified.filter(|value| value.abs() > 1_000_000_000);
+    // 索引器可能给 ISO-8601（`2026-12-01T07:34:55Z`），也可能给 Unix 时间戳；
+    // 相对时间之类不可信的值一律丢弃。
+    hit.modified = modified.or_else(|| mtime.as_deref().and_then(parse_iso8601));
+    hit.modified = hit.modified.filter(|value| value.abs() > 1_000_000_000);
     hit.encoding = Some("UTF-8".into());
     Some(hit)
+}
+
+/// 行 → 命中：按路径去重，并按查询词打相关度、从高到低排序。
+///
+/// 索引器对同一个文件可能返回多条（解释层与内容层各一条、内容重复时同路径
+/// 多行），不去重界面上就是一堆重复项；而 SPARQL 的顺序也不是分值，界面的
+/// 「按相关度」排序要靠这里算出来。
+pub fn dedupe_and_score(rows: Vec<Row>, query: &str) -> Vec<FileHit> {
+    let mut seen = HashSet::new();
+    let mut hits: Vec<FileHit> = rows
+        .iter()
+        .filter_map(hit_from_row)
+        .filter(|hit| match &hit.path {
+            Some(path) => seen.insert(path.clone()),
+            None => true,
+        })
+        .collect();
+    for hit in &mut hits {
+        hit.relevance = crate::file_search::query::score(hit, query);
+    }
+    hits.sort_by(|a, b| {
+        b.relevance
+            .partial_cmp(&a.relevance)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    hits
+}
+
+/// 解析 `2026-12-01T07:34:55Z` 这类 UTC 时间戳（不引入日期库的最小实现）。
+fn parse_iso8601(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let bytes = text.as_bytes();
+    if bytes.len() < 19 {
+        return None;
+    }
+    let field = |range: std::ops::Range<usize>| -> Option<i64> {
+        std::str::from_utf8(bytes.get(range)?).ok()?.parse().ok()
+    };
+    let (year, month, day) = (field(0..4)?, field(5..7)?, field(8..10)?);
+    let (hour, minute, second) = (field(11..13)?, field(14..16)?, field(17..19)?);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || !(0..24).contains(&hour) {
+        return None;
+    }
+    Some(days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
+/// 公历日期 → 自 1970-01-01 起的天数（Howard Hinnant 的 `days_from_civil`）。
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
 }
 
 /// `file://` URI 或路径 → 本地路径。
@@ -468,8 +541,6 @@ fn percent_decode(input: &str) -> String {
 
 /// GNOME LocalSearch3 后端。
 pub struct LocalSearchBackend {
-    /// 作用域（主目录），用于过滤不属于本用户的命中。
-    base_dir: PathBuf,
     /// 探测结果缓存。
     probed: Mutex<Option<Result<(), String>>>,
 }
@@ -481,12 +552,9 @@ impl Default for LocalSearchBackend {
 }
 
 impl LocalSearchBackend {
-    /// 构造（作用域取 `$HOME`）。
+    /// 构造。
     pub fn new() -> Self {
         Self {
-            base_dir: std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/")),
             probed: Mutex::new(None),
         }
     }
@@ -511,9 +579,7 @@ impl LocalSearchBackend {
         timeout(CALL_TIMEOUT, zbus::Connection::session())
             .await
             .map_err(|_| BackendError::new(BACKEND_ID, "连接会话总线超时"))?
-            .map_err(|error| {
-                BackendError::new(BACKEND_ID, format!("连接会话总线失败：{error}"))
-            })
+            .map_err(|error| BackendError::new(BACKEND_ID, format!("连接会话总线失败：{error}")))
     }
 
     /// 执行一次查询并读回前 [`ROW_BUDGET`] 行。
@@ -524,44 +590,62 @@ impl LocalSearchBackend {
 
         let (reader, writer) = UnixStream::pair()
             .map_err(|error| BackendError::new(BACKEND_ID, format!("创建管道失败：{error}")))?;
-        reader
-            .set_nonblocking(false)
-            .map_err(|error| BackendError::new(BACKEND_ID, format!("管道设置失败：{error}")))?;
-        let read_task = tokio::task::spawn_blocking(move || read_rows(reader));
 
         let body = QueryBody {
             query: &sparql,
             output_stream: Fd::from(&writer),
             arguments: HashMap::new(),
         };
-        let message = zbus::Message::method_call(ENDPOINT_PATH, "Query")
-            .and_then(|builder| builder.destination(BUS_NAME))
-            .and_then(|builder| builder.interface(ENDPOINT_INTERFACE))
-            .map_err(|error| BackendError::new(BACKEND_ID, error.to_string()))?
-            .build(&body)
-            .map_err(|error| BackendError::new(BACKEND_ID, format!("构造 Query 失败：{error}")))?;
-        connection
-            .send(&message)
-            .await
-            .map_err(|error| BackendError::new(BACKEND_ID, format!("发送 Query 失败：{error}")))?;
-        // 写端已通过消息交出去（索引器持有自己的副本），本进程用完即关。
-        drop(writer);
+        // 必须走普通方法调用（而不是 `Message::method_call .. build(..)` + `send`）：
+        // 索引器分页写管道，每写满一页就要等 zbus 的内部消息循环把下一轮的
+        // 写操作送回本连接；用 `send` 绕过消息循环会让后续数据永远送不回来，
+        // 只有第一页能读到。
+        let columns = timeout(
+            CALL_TIMEOUT,
+            connection.call_method(
+                Some(BUS_NAME),
+                ENDPOINT_PATH,
+                Some(ENDPOINT_INTERFACE),
+                "Query",
+                &body,
+            ),
+        )
+        .await
+        .map_err(|_| BackendError::new(BACKEND_ID, "调用 Query 超时"))?
+        .map_err(|error| BackendError::new(BACKEND_ID, format!("调用 Query 失败：{error}")))?
+        .body()
+        .deserialize::<Vec<String>>()
+        .map_err(|error| BackendError::new(BACKEND_ID, format!("解析列名失败：{error}")))?;
 
-        let rows = timeout(SEARCH_TIMEOUT, read_task)
-            .await
-            .map_err(|_| BackendError::new(BACKEND_ID, "读取搜索结果超时"))?
-            .map_err(|error| BackendError::new(BACKEND_ID, format!("读取任务失败：{error}")))?;
+        // 本进程这份写端不能立刻关：索引器关闭自己那份最多还要两轮写
+        // （见 `tracker-endpoint-dbus.c` 的 write_cursor），太早关闭会让它
+        // 在连上写到一半就 EPIPE。这里由一个后台任务在所有读取结束后关闭。
+        let _keepalive = tokio::spawn(async move {
+            // 写端最终由读侧释放：先等一段时间再丢弃。
+            tokio::time::sleep(SEARCH_TIMEOUT + Duration::from_secs(1)).await;
+            drop(writer);
+        });
+
+        let rows = timeout(
+            SEARCH_TIMEOUT,
+            tokio::task::spawn_blocking(move || read_rows(reader)),
+        )
+        .await
+        .map_err(|_| BackendError::new(BACKEND_ID, "读取搜索结果超时"))?
+        .map_err(|error| BackendError::new(BACKEND_ID, format!("读取任务失败：{error}")))?;
         let rows = rows.map_err(|error| BackendError::new(BACKEND_ID, error))?;
-        debug!(rows = rows.len(), "file_search: LocalSearch3 cursor rows");
-        Ok(rows
-            .into_iter()
-            .filter_map(|row| hit_from_row(&row))
-            .filter(|hit| {
-                hit.path
-                    .as_deref()
-                    .is_some_and(|path| path.starts_with(&self.base_dir))
-            })
-            .collect())
+        debug!(
+            rows = rows.len(),
+            columns = columns.len(),
+            "file_search: LocalSearch3 cursor rows"
+        );
+        // 不做「只在 $HOME 之下」的过滤：索引器索引的是本用户的挂载点
+        // （挂载到 /mnt、/run/media 之类的目录），按主目录裁剪会把外挂盘的
+        // 结果全部丢掉。
+        //
+        // 同一个文件可能被索引成多条（解释层 / 内容层各一条，或者内容重复
+        // 时出现同路径多行），这里按路径去重，保留第一条。
+        Ok(dedupe_and_score(rows, &query.text))
     }
 
     /// 真正探测：总线名可达 + endpoint 上有 `Query` 方法。
@@ -585,10 +669,21 @@ impl LocalSearchBackend {
                 "未找到 org.freedesktop.LocalSearch3（GNOME 本地索引服务）",
             ));
         }
-        let proxy = zbus::Proxy::new(&connection, name, ENDPOINT_PATH, ENDPOINT_INTERFACE)
-            .await
-            .map_err(|error| BackendError::new(BACKEND_ID, error.to_string()))?;
-        match proxy.call_method("Introspect", &()).await {
+        // 探测用 `org.freedesktop.DBus.Peer.Ping`：它与 endpoint 的真实接口无关，
+        // 又只有 endpoint 对象存在时才应成功。
+        //
+        // 注意不能拿 `Introspect` 探测：`zbus::Proxy::call_method` 只允许调用
+        // proxy 接口上声明过的方法，`Introspect` 属于 `DBus.Introspectable`，
+        // 会被 zbus 在本地直接拒绝（`UnknownMethod`），无论服务端是否可用。
+        let proxy = zbus::Proxy::new(
+            &connection,
+            name,
+            ENDPOINT_PATH,
+            "org.freedesktop.DBus.Peer",
+        )
+        .await
+        .map_err(|error| BackendError::new(BACKEND_ID, error.to_string()))?;
+        match proxy.call_method("Ping", &()).await {
             Ok(_) => Ok(()),
             Err(error) => {
                 // 索引器激活时 endpoint 可能晚一步注册，当作不可用处理即可。
@@ -613,13 +708,18 @@ struct QueryBody<'a> {
 }
 
 /// 后台线程：从管道读游标数据，攒够 [`ROW_BUDGET`] 行或流结束就返回。
+///
+/// 读端保持非阻塞 + 轮询（而不是 `set_read_timeout`）：管道里是消息式数据，
+/// 一次 `read` 拿到的可能只是半行；阻塞读会让「索引器还在写、本线程却已经
+/// 读到 EOF」这类时序问题变成偶发丢行，轮询则能明确区分「暂时没数据」和
+/// 「对端已关闭」。
 fn read_rows(mut stream: UnixStream) -> Result<Vec<Row>, String> {
     stream
-        .set_read_timeout(Some(FRAME_WAIT))
-        .map_err(|error| format!("设置读超时失败：{error}"))?;
+        .set_nonblocking(true)
+        .map_err(|error| format!("设置非阻塞失败：{error}"))?;
     let mut parser = CursorParser::new();
     let mut chunk = [0u8; 64 * 1024];
-    let mut idle = 0u32;
+    let mut idle_since = std::time::Instant::now();
     loop {
         match stream.read(&mut chunk) {
             Ok(0) => {
@@ -627,8 +727,11 @@ fn read_rows(mut stream: UnixStream) -> Result<Vec<Row>, String> {
                 break;
             }
             Ok(size) => {
-                idle = 0;
+                idle_since = std::time::Instant::now();
                 parser.push(&chunk[..size]);
+                // 每次都尽量把缓冲区里的整行解析掉：一行至少要等下一行的
+                // 块头出现才算完整，攒着不解析会让缓冲区越滚越大。
+                parser.parse_frames();
                 if parser.rows().len() >= ROW_BUDGET {
                     break;
                 }
@@ -639,11 +742,13 @@ fn read_rows(mut stream: UnixStream) -> Result<Vec<Row>, String> {
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) =>
             {
-                idle += 1;
-                if idle > IDLE_ROUNDS && !parser.rows().is_empty() {
-                    parser.finish();
+                // 已经有行、且安静了足够久：把最后一行的残段收下来。
+                if !parser.rows().is_empty() && idle_since.elapsed() >= IDLE_LIMIT {
+                    // 末尾半行收不掉，丢弃即可：后面没有数据了。
+                    parser.stop();
                     break;
                 }
+                std::thread::sleep(POLL_INTERVAL);
             }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(format!("读结果管道失败：{error}")),
@@ -661,7 +766,7 @@ impl FileSearchBackend for LocalSearchBackend {
     }
 
     fn label(&self) -> &'static str {
-        "GNOME 本地索引（LocalSearch3）"
+        "LocalSearch3"
     }
 
     async fn probe(&self) -> Result<(), BackendError> {
@@ -687,6 +792,7 @@ impl FileSearchBackend for LocalSearchBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn query(text: &str, exts: &[&str]) -> FileQuery {
         FileQuery {
@@ -696,19 +802,119 @@ mod tests {
         }
     }
 
-    /// 造一行游标数据（无 langtag）。
+    #[test]
+    fn parses_synthetic_local_search_payload() {
+        // 同一条结果里混着 ASCII、非 ASCII 和整数列，用来盯住字节布局：
+        // 小端块头、偏移指向每列结尾 NUL、首列紧贴块头。数据是构造的，
+        // 不含任何真实路径。
+        let temp = temp_dir();
+        let dir = temp.path();
+        let files = [
+            dir.join("季度报告 2026.pdf"),
+            dir.join("notes.txt"),
+            dir.join("数据.tar.gz"),
+            dir.join("readme.md"),
+            dir.join("图片 01.png"),
+        ];
+        let mut data = Vec::new();
+        for (index, file) in files.iter().enumerate() {
+            let uri = format!("file://{}", file.display());
+            let size = (index as i64 + 1) * 128;
+            let name = file.display().to_string();
+            let size = size.to_string();
+            data.extend(row_frame(
+                &[&name, &uri, "2026-01-02T03:04:05Z", &size],
+                &[2, 1, 5, 3],
+            ));
+        }
+        let mut parser = CursorParser::new();
+        for chunk in data.chunks(97) {
+            parser.push(chunk);
+            parser.parse_frames();
+        }
+        parser.finish();
+        let rows = parser.rows();
+        assert_eq!(rows.len(), files.len(), "{rows:?}");
+        for (index, file) in files.iter().enumerate() {
+            let hit = hit_from_row(&rows[index]).expect("命中");
+            assert_eq!(hit.path.as_deref(), Some(file.as_path()));
+            assert_eq!(hit.name, file.file_name().unwrap().to_string_lossy());
+            assert_eq!(hit.size, Some(((index as i64 + 1) * 128) as u64));
+            assert!(hit.modified.is_some(), "ISO-8601 应解析成时间戳");
+        }
+    }
+
+    /// 回归：同一个文件被索引成多条时要合并，且相关度不能永远是 0
+    /// （否则界面「按相关度」排序等于没排）。
+    #[test]
+    fn dedupes_by_path_and_scores() {
+        let temp = temp_dir();
+        let dir = temp.path();
+        let pdf = dir.join("demo.pdf");
+        let folder = dir.join("demo");
+        let mut data = Vec::new();
+        // 索引器会把同一个文件报在多条结果里，路径完全相同：只留一条。
+        let pdf_name = pdf.display().to_string();
+        let pdf_uri = format!("file://{pdf_name}");
+        for _ in 0..3 {
+            data.extend(row_frame(&[&pdf_name, &pdf_uri], &[2, 1]));
+        }
+        let folder_name = folder.display().to_string();
+        let folder_uri = format!("file://{folder_name}");
+        data.extend(row_frame(&[&folder_name, &folder_uri], &[2, 1]));
+        let mut parser = CursorParser::new();
+        parser.push(&data);
+        parser.finish();
+        let rows = parser.rows().to_vec();
+        assert_eq!(rows.len(), 4, "去重前 4 行");
+        let merged = dedupe_and_score(rows, "demo");
+        let names: Vec<&str> = merged.iter().map(|hit| hit.name.as_str()).collect();
+        assert_eq!(names, vec!["demo", "demo.pdf"]);
+        let paths: std::collections::HashSet<_> =
+            merged.iter().filter_map(|hit| hit.path.clone()).collect();
+        assert_eq!(paths.len(), merged.len(), "不应再有同路径重复");
+        assert!(
+            merged[0].relevance > merged[1].relevance,
+            "文件名更短更贴合应排前"
+        );
+    }
+
+    /// 每次调用给一个独立的临时目录（用完由守卫删除）。
+    fn temp_dir() -> tempfile::TempDir {
+        tempfile::tempdir().expect("临时目录")
+    }
+
+    /// 造一行游标数据。
+    ///
+    /// 布局与实机一致：小端块头（列数、每列类型、每列偏移），偏移是**每列
+    /// 结尾 NUL 相对块头末尾的位置**；第 0 列紧接块头且不带前置 NUL，其余
+    /// 列前面各带一个分隔 NUL。
     fn row_frame(values: &[&str], types: &[i32]) -> Vec<u8> {
+        let n = values.len();
+        let base = 4 + n * 8;
+        // 偏移相对块头末尾：第 0 列紧跟块头，其余列前面各有一个分隔 NUL。
+        let mut ends = Vec::with_capacity(n);
+        let mut position = base;
+        for (index, value) in values.iter().enumerate() {
+            if index > 0 {
+                position += 1;
+            }
+            position += value.len();
+            ends.push(position - base);
+            position += 1;
+        }
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(&(values.len() as i32).to_be_bytes());
+        bytes.extend_from_slice(&(n as i32).to_le_bytes());
         for ty in types {
-            bytes.extend_from_slice(&ty.to_be_bytes());
+            bytes.extend_from_slice(&ty.to_le_bytes());
         }
-        let mut offset = 0i32;
-        for value in values {
-            bytes.extend_from_slice(&offset.to_be_bytes());
-            offset += value.len() as i32 + 1;
+        for end in ends {
+            bytes.extend_from_slice(&(end as i32).to_le_bytes());
         }
-        for value in values {
+        for (index, value) in values.iter().enumerate() {
+            if index > 0 {
+                bytes.push(0);
+            }
             bytes.extend_from_slice(value.as_bytes());
             bytes.push(0);
         }
@@ -741,6 +947,7 @@ mod tests {
         let mut parser = CursorParser::new();
         for chunk in data.chunks(7) {
             parser.push(chunk);
+            parser.parse_frames();
         }
         parser.finish();
         assert_eq!(parser.rows().len(), 2, "{:?}", parser.rows());
@@ -751,14 +958,18 @@ mod tests {
     }
 
     #[test]
-    fn stop_accepts_trailing_row() {
+    fn parses_all_complete_rows() {
         let mut data = row_frame(&["/tmp/a.txt", "/tmp/a.txt", "0", "1"], &[1, 1, 3, 3]);
-        data.extend(row_frame(&["/tmp/b.txt", "/tmp/b.txt", "0", "1"], &[1, 1, 3, 3]));
+        data.extend(row_frame(
+            &["/tmp/b.txt", "/tmp/b.txt", "0", "1"],
+            &[1, 1, 3, 3],
+        ));
         let mut parser = CursorParser::new();
         parser.push(&data);
-        assert_eq!(parser.rows().len(), 1, "第二行缺边界，先卡住");
-        parser.stop();
+        // 行尾由块头直接给出：两行都在缓冲区里，一次就能全部解析。
+        assert!(parser.parse_frames());
         assert_eq!(parser.rows().len(), 2);
+        parser.stop();
         parser.finish();
         assert_eq!(parser.rows().len(), 2);
     }

@@ -19,11 +19,16 @@ pub mod local_search;
 ///
 /// 新增平台后端时在这里追加：Windows 可以放 Everything（es 协议 / HTTP），
 /// 其它桌面同理；前端（Provider、界面）不需要任何改动。
+#[cfg(unix)]
 pub fn platform_backends() -> Vec<Arc<dyn FileSearchBackend>> {
-    let mut backends: Vec<Arc<dyn FileSearchBackend>> = Vec::new();
-    #[cfg(unix)]
-    backends.push(Arc::new(local_search::LocalSearchBackend::new()));
-    backends
+    vec![Arc::new(local_search::LocalSearchBackend::new())]
+}
+
+/// 非 unix 平台暂无内置后端：`BackendRegistry` 仍可注册自定义实现
+/// （例如以后给 Windows 加 Everything），界面在候选为空时会明确提示。
+#[cfg(not(unix))]
+pub fn platform_backends() -> Vec<Arc<dyn FileSearchBackend>> {
+    Vec::new()
 }
 
 use std::sync::{Arc, LazyLock, RwLock};
@@ -161,7 +166,10 @@ impl BackendRegistry {
 
     /// 注册一个候选后端（重复 id 忽略）。
     pub fn register(&self, backend: Arc<dyn FileSearchBackend>) {
-        let mut guard = self.candidates.write().unwrap_or_else(|poison| poison.into_inner());
+        let mut guard = self
+            .candidates
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
         if guard.iter().any(|known| known.id() == backend.id()) {
             return;
         }
@@ -175,6 +183,16 @@ impl BackendRegistry {
             .unwrap_or_else(|poison| poison.into_inner())
             .iter()
             .map(|backend| backend.id())
+            .collect()
+    }
+
+    /// 已注册后端的显示名（界面上「谁没就绪」要说清楚）。
+    pub fn candidate_labels(&self) -> Vec<String> {
+        self.candidates
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .iter()
+            .map(|backend| backend.label().to_string())
             .collect()
     }
 
@@ -196,9 +214,7 @@ impl BackendRegistry {
             }
         }
         self.set_active(None);
-        Err(last_error.unwrap_or_else(|| {
-            BackendError::unavailable("没有注册任何搜索后端")
-        }))
+        Err(last_error.unwrap_or_else(|| BackendError::unavailable("没有注册任何搜索后端")))
     }
 
     /// 放弃当前生效的后端（下次探测重新选择）。
@@ -228,6 +244,8 @@ pub struct BackendSlot {
     registry: Arc<BackendRegistry>,
     /// 探测中互斥（避免并发重复探测）。
     probing: tokio::sync::Mutex<()>,
+    /// 最近一次探测失败的原因：界面据此显示「<后端名> 不可用：<原因>」。
+    last_error: std::sync::Mutex<Option<BackendError>>,
 }
 
 impl Default for BackendSlot {
@@ -247,12 +265,30 @@ impl BackendSlot {
         Self {
             registry,
             probing: tokio::sync::Mutex::new(()),
+            last_error: std::sync::Mutex::new(None),
         }
     }
 
     /// 后端注册表。
     pub fn registry(&self) -> Arc<BackendRegistry> {
         self.registry.clone()
+    }
+
+    /// 最近一次探测失败的原因（探测成功后清空）。
+    pub fn last_error(&self) -> Option<BackendError> {
+        self.last_error
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    /// 记录探测结果。
+    fn remember(&self, result: &Result<Arc<dyn FileSearchBackend>, BackendError>) {
+        let mut slot = self
+            .last_error
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        *slot = result.as_ref().err().cloned();
     }
 
     /// 取当前后端；还没探测就探测一次。
@@ -264,7 +300,9 @@ impl BackendSlot {
         if let Some(active) = self.registry.active() {
             return Ok(active);
         }
-        self.probe_fresh().await
+        let result = self.probe_fresh().await;
+        self.remember(&result);
+        result
     }
 
     /// 当前已确定的后端（不触发探测）。
@@ -276,7 +314,9 @@ impl BackendSlot {
     pub async fn reset(&self) -> Result<Arc<dyn FileSearchBackend>, BackendError> {
         let _guard = self.probing.lock().await;
         self.registry.clear_active();
-        self.probe_all().await
+        let result = self.probe_all().await;
+        self.remember(&result);
+        result
     }
 
     /// 重新探测全部候选：成功就切换；全部失败时**保留**原来的后端
@@ -303,8 +343,7 @@ impl BackendSlot {
 
 /// 进程级共享后端槽位（Provider 与搜索界面共用一个实例）。
 pub fn backend_slot() -> Arc<BackendSlot> {
-    static SHARED: LazyLock<Arc<BackendSlot>> =
-        LazyLock::new(|| Arc::new(BackendSlot::new()));
+    static SHARED: LazyLock<Arc<BackendSlot>> = LazyLock::new(|| Arc::new(BackendSlot::new()));
     SHARED.clone()
 }
 
@@ -359,17 +398,20 @@ mod tests {
             hits: vec![],
             seen: Arc::default(),
         }));
+        // 平台后端依赖运行环境（装了 LocalSearch3 的机器上它可用），这里只
+        // 断言注册顺序与「全部不可用时报错」两条不随环境变化的性质。
         for backend in platform_backends() {
             registry.register(backend);
         }
         let slot = BackendSlot::with_registry(registry.clone());
-        // 第一次探测：mock 不可用、LocalSearch3 在无 GNOME 的环境里也不可用。
-        let error = match slot.activate().await {
-            Ok(backend) => panic!("不应有可用后端：{}", backend.id()),
-            Err(error) => error,
-        };
-        assert!(error.backend.is_some(), "应带上最后一个后端的原因");
         assert_eq!(registry.candidate_ids()[0], "mock");
+        match slot.activate().await {
+            Ok(backend) => assert_eq!(backend.id(), platform_backends()[0].id()),
+            Err(error) => {
+                assert!(error.backend.is_some(), "应带上最后一个后端的原因");
+                assert_eq!(registry.candidate_ids()[0], "mock");
+            }
+        }
     }
 
     #[tokio::test]

@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use flick_domain::{
-    ActionId, ActionInput, ConfigSnapshot, Entry, EntryDisplay, EntryInvocation, InputContext, ResultGroupKind, SearchProvider, SearchProviderDescriptor, SearchResult,
-    SearchResultView,
+    ActionId, ActionInput, ConfigSnapshot, Entry, EntryDisplay, EntryInvocation, InputContext,
+    ResultGroupKind, SearchProvider, SearchProviderDescriptor, SearchResult, SearchResultView,
 };
 use flick_search::Searcher;
 use tracing::debug;
@@ -101,7 +101,11 @@ impl SearchProvider for FileSearchProvider {
         &self.descriptor
     }
 
-    async fn search(&self, context: &InputContext, _settings: &ConfigSnapshot) -> Vec<SearchResult> {
+    async fn search(
+        &self,
+        context: &InputContext,
+        _settings: &ConfigSnapshot,
+    ) -> Vec<SearchResult> {
         let raw = context.raw_text.trim();
         if !self.accepts(raw) {
             return Vec::new();
@@ -137,10 +141,7 @@ impl SearchProvider for FileSearchProvider {
                 return Vec::new();
             }
         };
-        let mut hits: Vec<FileHit> = hits
-            .into_iter()
-            .filter(|hit| hit.path.is_some())
-            .collect();
+        let mut hits: Vec<FileHit> = hits.into_iter().filter(|hit| hit.path.is_some()).collect();
         query::sort_hits(&mut hits, &text, query::SortBy::Relevance, MAX_RESULTS);
         hits.iter()
             .enumerate()
