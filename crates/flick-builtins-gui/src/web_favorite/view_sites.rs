@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::web_favorite::common::{ICON_SIZE, MenuEntry, MenuHandler, icon_view, new_id, txt, card};
-use crate::web_favorite::view::ManagerView;
+use crate::web_favorite::view::{COLLAPSE_THRESHOLD, ManagerView};
 
 
 /// 渲染网站分页（按分类分组）。
@@ -51,27 +51,75 @@ pub(in crate::web_favorite) fn render_sites(
             })
             .cloned()
             .collect();
-        let mut group = card(&palette)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(icon_view(
-                        &config::category_icon(category, icons_dir.as_deref()),
-                        ICON_SIZE,
-                    ))
-                    .child(txt(
-                        format!("{}（{}）", category.title, in_category.len()),
-                        12.0,
-                        palette.text,
-                    )),
-            );
+        // 收起状态：站点数达到 `COLLAPSE_THRESHOLD` 默认收起；点击卡片
+        // 头部切换并记为手动覆盖（此后该分类按用户的选择走）。
+        let big = in_category.len() >= COLLAPSE_THRESHOLD;
+        let collapsed = view
+            .collapsed_categories
+            .get(&category.id)
+            .copied()
+            .unwrap_or(big);
+
+        let header_row = {
+            let category_id = category.id.clone();
+            let count = in_category.len();
+            div()
+                .id(format!("web-favorite-category-toggle-{category_id}"))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .cursor_pointer()
+                .hover(|style| style.opacity(0.88))
+                .child(icon_view(
+                    &config::category_icon(category, icons_dir.as_deref()),
+                    ICON_SIZE,
+                ))
+                .child(txt(
+                    format!("{}（{}）", category.title, count),
+                    12.0,
+                    palette.text,
+                ))
+                .when(count > 0, |row| {
+                    // 右上角展开/收起指示（整行头部可点）。
+                    row.child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .justify_end()
+                            .child(txt(
+                                if collapsed { "展开 ▸" } else { "收起 ▾" },
+                                11.0,
+                                palette.muted,
+                            )),
+                    )
+                })
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Left,
+                    cx.listener(move |this, _event, _window, cx| {
+                        // 以当前展示状态为基准翻转；缺省时用阈值默认值补齐。
+                        let category_id = category_id.clone();
+                        let current = this
+                            .collapsed_categories
+                            .entry(category_id)
+                            .or_insert(big);
+                        *current = !*current;
+                        cx.notify();
+                    }),
+                )
+        };
+        let mut group = card(&palette).child(header_row);
         if in_category.is_empty() {
             group = group.child(txt("该分类下还没有网站", 11.0, palette.muted));
-        }
-        for site in in_category {
-            group = group.child(site_row(view, &site, &categories, window, cx));
+        } else if collapsed {
+            group = group.child(txt(
+                format!("已收起 {} 个网站，点击头部展开", in_category.len()),
+                11.0,
+                palette.muted,
+            ));
+        } else {
+            for site in in_category {
+                group = group.child(site_row(view, &site, &categories, window, cx));
+            }
         }
         list = list.child(group);
     }

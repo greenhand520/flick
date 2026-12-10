@@ -41,9 +41,18 @@ pub(super) struct ManagerView {
     /// 暂存文件在运行目录（`<tmp>/icons/`），点「添加」时才转正进数据目录；
     /// 收起表单（取消）时丢弃。
     pub(super) staged_icons: std::collections::HashMap<String, std::path::PathBuf>,
+    /// 网站分页里分类卡的手动折叠覆盖：分类 id → 是否收起。
+    ///
+    /// 网站数达到 [`COLLAPSE_THRESHOLD`] 的分类**默认收起**；点击分类卡
+    /// 头部翻转并记入这里，此后按用户的选择走（三态：默认收起/手动展开/
+    /// 手动收起）。
+    pub(super) collapsed_categories: std::collections::HashMap<String, bool>,
     /// 输入订阅，随视图一起释放。
     pub(super) _subscriptions: Vec<Subscription>,
 }
+
+/// 网站数达到该值的分类默认收起（点击卡片头部可展开）。
+pub(super) const COLLAPSE_THRESHOLD: usize = 5;
 
 impl ManagerView {
     /// 构造视图。
@@ -56,6 +65,7 @@ impl ManagerView {
             notice: None,
             inputs: std::collections::HashMap::new(),
             staged_icons: std::collections::HashMap::new(),
+            collapsed_categories: std::collections::HashMap::new(),
             _subscriptions: Vec::new(),
         }
     }
@@ -144,6 +154,12 @@ impl ManagerView {
     /// 引擎卡片背景是 `card`（边框用页面背景色 `bg`，比卡片浅/深一档刚好
     /// 浮出来）；网站行背景是 `bg`（边框用外围分组卡片色 `card`）。
     /// 核心诉求：输入框与背景同色，靠边框区分。
+    ///
+    /// 垂直居中：`Input` 默认 `Rems(1.25)` 行高 + 组件主题的中文字体
+    /// 度量（上升 1.16em/下降 0.29em）在 14px 文字下字形块约 20.3px，
+    /// 会顶出行盒并在 24px 高的框里偏上/偏下漂移。这里用绝对像素
+    /// 覆盖：行高 20px、框高 26px（20 + 上下 padding 2×2 + 边框 1×2），
+    /// 文字块严格居中（`refine_style` 最后应用，可覆盖组件默认）。
     pub(super) fn input_box(
         &self,
         input: &Entity<InputState>,
@@ -157,6 +173,9 @@ impl ManagerView {
             .border_color(col(border))
             .bg(col(self.palette.card))
             .px(px(8.0))
+            .text_size(px(14.0))
+            .line_height(px(20.0))
+            .h(px(26.0))
             .with_size(Size::Small);
         if let Some(width) = width {
             element = element.w(px(width));
