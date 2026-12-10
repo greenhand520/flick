@@ -9,7 +9,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::web_favorite::common::{
-    ICON_SIZE, icon_view, new_id, parse_keywords, rgba_to_hsla, txt, card,
+    ICON_SIZE, LABEL_SIZE, icon_view, new_id, parse_keywords, rgba_to_hsla, txt, card,
 };
 use crate::web_favorite::view::ManagerView;
 
@@ -132,20 +132,10 @@ pub(in crate::web_favorite) fn render_engines(
                 .into_any_element()
         } else {
             let apply_id = id.clone();
-            Button::new(format!("web-favorite-delete-engine-{id}"))
-                .small()
-                .outline()
-                .rounded(px(8.0))
-                .label("删除")
-                .on_click(cx.listener(move |this, _event, _window, cx| {
-                    let apply_id = apply_id.clone();
-                    this.forget_inputs("engine", &apply_id);
-                    this.commit(cx, move |data| {
-                        data.engines.retain(|e| e.id != apply_id);
-                        Ok(())
-                    });
-                }))
-                .into_any_element()
+            view.delete_button("engine", &id, cx, move |data| {
+                data.engines.retain(|e| e.id != apply_id);
+                Ok(())
+            })
         };
 
         let icon_controls = view.icon_controls(format!("engine-{id}"), &engine.icon, apply_icon, cx);
@@ -162,9 +152,9 @@ pub(in crate::web_favorite) fn render_engines(
                         .gap(px(8.0))
                         .child(icon_view(&icon, ICON_SIZE))
                         .child(resident_switch)
-                        .child(txt("名称", 11.0, palette.muted))
+                        .child(txt("名称", LABEL_SIZE, palette.muted))
                         .child(view.engine_input_box(&title_input, Some(140.0)))
-                        .child(txt("关键词", 11.0, palette.muted))
+                        .child(txt("关键词", LABEL_SIZE, palette.muted))
                         .child(view.engine_input_box(&keywords_input, Some(140.0)))
                         .child(icon_controls)
                         .child(delete_button),
@@ -176,7 +166,7 @@ pub(in crate::web_favorite) fn render_engines(
                         .flex_wrap()
                         .items_center()
                         .gap(px(8.0))
-                        .child(txt("模板", 11.0, palette.muted))
+                        .child(txt("模板", LABEL_SIZE, palette.muted))
                         .child(view.engine_input_box(&template_input, None)),
                 ),
         );
@@ -226,6 +216,8 @@ pub(in crate::web_favorite) fn add_toggle_button(
     Button::new(SharedString::from(id))
         .small()
         .rounded(px(8.0))
+        .line_height(px(20.0))
+        .h(px(26.0))
         .border_1()
         .border_color(accent)
         .bg(accent)
@@ -261,6 +253,8 @@ fn add_engine_row(
         .small()
         .outline()
         .rounded(px(8.0))
+        .line_height(px(20.0))
+        .h(px(26.0))
         .label("选择图标")
         .on_click(cx.listener(move |this, _event, _window, cx| {
             this.stage_picked_icon(STAGING_ID, cx);
@@ -287,7 +281,7 @@ fn add_engine_row(
                 .flex_wrap()
                 .items_center()
                 .gap(px(8.0))
-                .child(txt("模板", 11.0, palette.muted))
+                .child(txt("模板", LABEL_SIZE, palette.muted))
                 .child(view.engine_input_box(&template_input, None)),
         )
         .child(
@@ -295,6 +289,8 @@ fn add_engine_row(
                 .small()
                 .outline()
                 .rounded(px(8.0))
+                .line_height(px(20.0))
+                .h(px(26.0))
                 .label("添加")
                 .on_click(cx.listener(move |this, _event, window, cx| {
                     let title = this.draft_text("engine-title", cx);

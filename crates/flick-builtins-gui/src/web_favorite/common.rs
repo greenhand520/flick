@@ -166,6 +166,11 @@ pub(super) fn sync_component_theme(snapshot: &flick_domain::theme::ThemeSnapshot
 /// 图标展示尺寸（逻辑像素）。
 pub(super) const ICON_SIZE: f32 = 22.0;
 
+/// 字段标签（「名称」「关键词」「首页」等输入框旁的小字）字号。
+///
+/// 统一常量便于调档；当前 13px（用户要求在 11px 基础上增大 2 号）。
+pub(super) const LABEL_SIZE: f32 = 13.0;
+
 /// 渲染一个图标：内联 SVG 或位图文件。
 pub(super) fn icon_view(icon: &IconRef, size: f32) -> AnyElement {
     match icon {

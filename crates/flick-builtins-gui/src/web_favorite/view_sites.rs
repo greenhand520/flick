@@ -9,7 +9,7 @@ use gpui_kit::component::Sizable;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::web_favorite::common::{ICON_SIZE, MenuEntry, MenuHandler, icon_view, new_id, txt, card};
+use crate::web_favorite::common::{ICON_SIZE, LABEL_SIZE, MenuEntry, MenuHandler, icon_view, new_id, txt, card};
 use crate::web_favorite::view::{COLLAPSE_THRESHOLD, ManagerView};
 
 
@@ -31,14 +31,18 @@ pub(in crate::web_favorite) fn render_sites(
     let mut list = div().flex().flex_col().gap(px(12.0));
 
     // 顶部：右侧「新增/取消」按钮（强调色边框+背景，复用引擎分页的组件）。
-    let header = div().flex().items_center().justify_between().child(
-        crate::web_favorite::view_engines::add_toggle_button(
+    // 左侧占位（分类名由下方分组卡片承担），右侧「新增/取消」。
+    let header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(div())
+        .child(crate::web_favorite::view_engines::add_toggle_button(
             "web-favorite-add-toggle-site",
             palette,
             view.adding,
             cx,
-        ),
-    );
+        ));
 
     for category in &categories {
         let in_category: Vec<Site> = sites
@@ -229,20 +233,10 @@ fn site_row(
             .into_any_element()
     } else {
         let apply_id = id.clone();
-        Button::new(format!("web-favorite-delete-site-{id}"))
-            .small()
-            .outline()
-            .rounded(px(8.0))
-            .label("删除")
-            .on_click(cx.listener(move |this, _event, _window, cx| {
-                let apply_id = apply_id.clone();
-                this.forget_inputs("site", &apply_id);
-                this.commit(cx, move |data| {
-                    data.sites.retain(|s| s.id != apply_id);
-                    Ok(())
-                });
-            }))
-            .into_any_element()
+        view.delete_button("site", &id, cx, move |data| {
+            data.sites.retain(|s| s.id != apply_id);
+            Ok(())
+        })
     };
 
     div()
@@ -261,7 +255,7 @@ fn site_row(
                 .gap(px(8.0))
                 .child(icon_view(&icon, ICON_SIZE))
                 .child(view.site_input_box(&title_input, Some(140.0)))
-                .child(txt("首页", 11.0, palette.muted))
+                .child(txt("首页", LABEL_SIZE, palette.muted))
                 .child(view.site_input_box(&home_input, Some(220.0)))
                 .child(delete_button),
         )
@@ -270,7 +264,7 @@ fn site_row(
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .child(txt("站内搜索", 11.0, palette.muted))
+                .child(txt("站内搜索", LABEL_SIZE, palette.muted))
                 .child(view.site_input_box(&search_input, None)),
         )
         .child(
@@ -333,6 +327,8 @@ fn category_picker(
         .small()
         .outline()
         .rounded(px(8.0))
+        .line_height(px(20.0))
+        .h(px(26.0))
         .label(format!("分类：{current_title}"))
         .dropdown_menu(move |mut menu, _window, _cx| {
             for (title, handler) in entries.clone() {
@@ -368,14 +364,15 @@ fn add_site_row(
         .staged_icons
         .get("draft-site")
         .map(|path| flick_domain::IconRef::Path(path.display().to_string()));
-    let pick_button = Button::new("web-favorite-stage-site-icon")
-        .small()
-        .outline()
-        .rounded(px(8.0))
-        .label("选择图标")
-        .on_click(cx.listener(move |this, _event, _window, cx| {
+    let pick_button = view.small_button(
+        "web-favorite-stage-site-icon".into(),
+        "选择图标",
+        cx,
+        move |this, _event, _window, cx| {
             this.stage_picked_icon("draft-site", cx);
-        }));
+        },
+        |button| button.outline(),
+    );
     card(&palette)
         .child(txt("新增网站", 12.0, palette.text))
         .child(
@@ -399,16 +396,11 @@ fn add_site_row(
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .child(txt("站内搜索", 11.0, palette.muted))
+                .child(txt("站内搜索", LABEL_SIZE, palette.muted))
                 .child(view.site_input_box(&search_input, None)),
         )
         .child(
-            Button::new("web-favorite-add-site")
-                .small()
-                .outline()
-                .rounded(px(8.0))
-                .label("添加")
-                .on_click(cx.listener(move |this, _event, window, cx| {
+            view.small_button("web-favorite-add-site".into(), "添加", cx, move |this, _event, window, cx| {
                     let title = this.draft_text("site-title", cx);
                     let home = this.draft_text("site-home", cx);
                     let search = this.draft_text("site-search", cx);
@@ -444,7 +436,9 @@ fn add_site_row(
                     });
                     this.discard_staged_icon("draft-site");
                     this.clear_drafts(&["site-title", "site-home", "site-search"], window, cx);
-                })),
+                },
+                |button| button.outline(),
+            ),
         )
         .into_any_element()
 }

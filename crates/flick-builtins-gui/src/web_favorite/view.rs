@@ -13,7 +13,7 @@ use flick_builtins::web_favorite::{Store, StoreSlot};
 use flick_ui::col;
 use gpui_kit::component::Sizable;
 use gpui_kit::component::Size;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::*;
 
@@ -47,6 +47,12 @@ pub(super) struct ManagerView {
     /// 头部翻转并记入这里，此后按用户的选择走（三态：默认收起/手动展开/
     /// 手动收起）。
     pub(super) collapsed_categories: std::collections::HashMap<String, bool>,
+    /// 正在等待二次确认的删除按钮（「种类:id」，如 `engine:google`）。
+    ///
+    /// 首次点击「删除」只进入待确认状态（按钮变红色「确认删除」+旁
+    /// 边「取消」）；再点一次才真正删除。任何其它交互（切换分页、
+    /// 点其它删除按钮）都会清掉这个状态。
+    pub(super) confirming_delete: Option<String>,
     /// 输入订阅，随视图一起释放。
     pub(super) _subscriptions: Vec<Subscription>,
 }
@@ -66,6 +72,7 @@ impl ManagerView {
             inputs: std::collections::HashMap::new(),
             staged_icons: std::collections::HashMap::new(),
             collapsed_categories: std::collections::HashMap::new(),
+            confirming_delete: None,
             _subscriptions: Vec::new(),
         }
     }
@@ -176,11 +183,39 @@ impl ManagerView {
             .text_size(px(14.0))
             .line_height(px(20.0))
             .h(px(26.0))
-            .with_size(Size::Small);
+            .with_size(Size::Medium);
         if let Some(width) = width {
             element = element.w(px(width));
         }
         element.into_any_element()
+    }
+
+    /// 统一的小按钮样式：与 [`Self::input_box`] 相同的垂直居中修正。
+    ///
+    /// `Button`（`Size::Small`）默认高 24px、行高 `relative(1.25)`×14px
+    /// = 17.5px，中文字形块约 18.5px 又顶出行盒——和输入框同一个漂移
+    /// 问题（「选择图标」「分类」按钮文字不居中的原因）。调用方通过
+    /// `styled` 闭包继续叠自己的配色；行高 20px + 高 26px 让文字块
+    /// 严格居中。**本视图所有按钮都必须走这里**，否则行内混排时高度
+    /// 不齐（26px 输入框 vs 24px 按钮）。
+    pub(super) fn small_button(
+        &self,
+        id: SharedString,
+        label: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + 'static,
+        styled: impl FnOnce(Button) -> Button,
+    ) -> AnyElement {
+        styled(
+            Button::new(id)
+                .small()
+                .rounded(px(8.0))
+                .line_height(px(20.0))
+                .h(px(26.0))
+                .label(label)
+                .on_click(cx.listener(on_click)),
+        )
+        .into_any_element()
     }
 
     /// 引擎卡片内的输入框：底色 = 卡片色，边框 = 页面背景色。
@@ -261,27 +296,30 @@ impl ManagerView {
         let reset_apply = apply;
         let pick_slot = slot_id.clone();
         let mut row = div().flex().items_center().gap(px(6.0)).child(
-            Button::new(format!("web-favorite-pick-{slot_id}"))
-                .small()
-                .outline()
-                .rounded(px(8.0))
-                .label("选择图标")
-                .on_click(cx.listener(move |this, _event, _window, cx| {
-                    this.pick_icon(pick_slot.clone(), pick_apply.clone(), cx);
-                })),
+            self.small_button(
+                SharedString::from(format!("web-favorite-pick-{slot_id}")),
+                "选择图标",
+                cx,
+                {
+                    let pick_slot = pick_slot.clone();
+                    move |this, _event, _window, cx| {
+                        this.pick_icon(pick_slot.clone(), pick_apply.clone(), cx);
+                    }
+                },
+                |button| button.outline(),
+            ),
         );
         if has_custom {
-            row = row.child(
-                Button::new(format!("web-favorite-reset-{slot_id}"))
-                    .small()
-                    .outline()
-                    .rounded(px(8.0))
-                    .label("恢复模板")
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
-                        let apply = reset_apply.clone();
-                        this.commit(cx, move |data| apply(data, Icon::Template));
-                    })),
-            );
+            row = row.child(self.small_button(
+                SharedString::from(format!("web-favorite-reset-{slot_id}")),
+                "恢复模板",
+                cx,
+                move |this, _event, _window, cx| {
+                    let apply = reset_apply.clone();
+                    this.commit(cx, move |data| apply(data, Icon::Template));
+                },
+                |button| button.outline(),
+            ));
         }
         // 图标目录不存在时提示（不阻断其它编辑）。
         if icons_dir.is_none() {
@@ -479,6 +517,79 @@ impl ManagerView {
     pub(super) fn forget_inputs(&mut self, kind: &str, id: &str) {
         let prefix = format!("{kind}:{id}:");
         self.inputs.retain(|key, _| !key.starts_with(&prefix));
+    }
+
+    /// 渲染删除按钮（两段式确认）。
+    ///
+    /// 首次点击只把 `confirming_delete` 指到这一行（`kind:id`），按钮变成
+    /// 红色「确认删除」，旁边多一个「取消」；再点一次执行 `delete`（删
+    /// 数据 + 清确认状态）。点其它行删除、切分页都会重置确认状态。
+    /// danger 变体的红来自组件主题（确认态红底白字更醒目；outline 态
+    /// 红字红边）。
+    pub(super) fn delete_button(
+        &mut self,
+        kind: &str,
+        id: &str,
+        cx: &mut Context<Self>,
+        delete: impl Fn(&mut AppData) -> Result<(), String> + 'static,
+    ) -> AnyElement {
+        let kind = kind.to_string();
+        let id = id.to_string();
+        let key = format!("{kind}:{id}");
+        let confirming = self.confirming_delete.as_deref() == Some(&key);
+        if confirming {
+            type DeleteFn = Box<dyn Fn(&mut AppData) -> Result<(), String>>;
+            let delete: DeleteFn = Box::new(delete);
+            let cancel_key = key.clone();
+            let delete_for_confirm = std::rc::Rc::new(delete);
+            let confirm = {
+                let delete = delete_for_confirm.clone();
+                let kind = kind.clone();
+                let id = id.clone();
+                move |this: &mut Self, _event: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>| {
+                    this.confirming_delete = None;
+                    let delete = delete.clone();
+                    this.forget_inputs(&kind, &id);
+                    this.commit(cx, move |data| delete(data));
+                }
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(self.small_button(
+                    SharedString::from(format!("web-favorite-confirm-delete-{kind}-{id}")),
+                    "确认删除",
+                    cx,
+                    confirm,
+                    |button| button.danger(),
+                ))
+                .child(self.small_button(
+                    SharedString::from(format!("web-favorite-cancel-delete-{kind}-{id}")),
+                    "取消",
+                    cx,
+                    move |this, _event, _window, cx| {
+                        if this.confirming_delete.as_deref() == Some(cancel_key.as_str()) {
+                            this.confirming_delete = None;
+                        }
+                        cx.notify();
+                    },
+                    |button| button.outline(),
+                ))
+                .into_any_element()
+        } else {
+            let arm_key = key;
+            self.small_button(
+                SharedString::from(format!("web-favorite-delete-{kind}-{id}")),
+                "删除",
+                cx,
+                move |this, _event, _window, cx| {
+                    this.confirming_delete = Some(arm_key.clone());
+                    cx.notify();
+                },
+                |button| button.outline(),
+            )
+        }
     }
 }
 

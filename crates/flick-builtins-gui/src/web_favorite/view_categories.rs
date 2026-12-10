@@ -2,8 +2,6 @@
 
 use flick_builtins::web_favorite::config;
 use flick_builtins::web_favorite::model::{AppData, Category, Icon, DEFAULT_CATEGORY_ID};
-use gpui_kit::component::button::Button;
-use gpui_kit::component::Sizable;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -69,27 +67,17 @@ pub(in crate::web_favorite) fn render_categories(
                 .into_any_element()
         } else {
             let apply_id = id.clone();
-            Button::new(format!("web-favorite-delete-category-{id}"))
-                .small()
-                .outline()
-                .rounded(px(8.0))
-                .label("删除")
-                .on_click(cx.listener(move |this, _event, _window, cx| {
-                    let apply_id = apply_id.clone();
-                    this.forget_inputs("category", &apply_id);
-                    this.commit(cx, move |data| {
-                        // 删分类时把其下网站挪回默认分类，避免出现孤儿。
-                        let fallback = data.default_category_id().to_string();
-                        for site in &mut data.sites {
-                            if site.category_id.as_deref() == Some(apply_id.as_str()) {
-                                site.category_id = Some(fallback.clone());
-                            }
-                        }
-                        data.categories.retain(|c| c.id != apply_id);
-                        Ok(())
-                    });
-                }))
-                .into_any_element()
+            view.delete_button("category", &id, cx, move |data| {
+                // 删分类时把其下网站挪回默认分类，避免出现孤儿。
+                let fallback = data.default_category_id().to_string();
+                for site in &mut data.sites {
+                    if site.category_id.as_deref() == Some(apply_id.as_str()) {
+                        site.category_id = Some(fallback.clone());
+                    }
+                }
+                data.categories.retain(|c| c.id != apply_id);
+                Ok(())
+            })
         };
 
         list = list.child(
@@ -115,14 +103,17 @@ pub(in crate::web_favorite) fn render_categories(
     }
 
     // 顶部：右侧「新增/取消」按钮（强调色边框+背景）。
-    let header = div().flex().items_center().justify_between().child(
-        crate::web_favorite::view_engines::add_toggle_button(
+    let header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(div())
+        .child(crate::web_favorite::view_engines::add_toggle_button(
             "web-favorite-add-toggle-category",
             palette,
             view.adding,
             cx,
-        ),
-    );
+        ));
 
     let draft = view.new_draft("category-title", window, cx);
     div()
@@ -138,14 +129,15 @@ pub(in crate::web_favorite) fn render_categories(
                 .staged_icons
                 .get(staging_id)
                 .map(|path| flick_domain::IconRef::Path(path.display().to_string()));
-            let pick_button = Button::new("web-favorite-stage-category-icon")
-                .small()
-                .outline()
-                .rounded(px(8.0))
-                .label("选择图标")
-                .on_click(cx.listener(move |this, _event, _window, cx| {
+            let pick_button = view.small_button(
+                "web-favorite-stage-category-icon".into(),
+                "选择图标",
+                cx,
+                move |this, _event, _window, cx| {
                     this.stage_picked_icon("draft-category", cx);
-                }));
+                },
+                |button| button.outline(),
+            );
             column.child(
                 card(&palette)
                     .child(txt("新增分类", 12.0, palette.text))
@@ -162,14 +154,11 @@ pub(in crate::web_favorite) fn render_categories(
                                 }))
                             .child(pick_button)
                             .child(view.engine_input_box(&draft, Some(160.0)))
-                            .child(
-                                Button::new("web-favorite-add-category")
-                                    .small()
-                                    .outline()
-                                    .rounded(px(8.0))
-                                    .label("添加")
-                                    .on_click(cx.listener(
-                                        move |this, _event, window, cx| {
+                            .child(view.small_button(
+                                "web-favorite-add-category".into(),
+                                "添加",
+                                cx,
+                                move |this, _event, window, cx| {
                                             let title =
                                                 this.draft_text("category-title", cx);
                                             if title.trim().is_empty() {
@@ -204,8 +193,8 @@ pub(in crate::web_favorite) fn render_categories(
                                                 cx,
                                             );
                                         },
+                                        |button| button.outline(),
                                     )),
-                            ),
                     ),
             )
         })
