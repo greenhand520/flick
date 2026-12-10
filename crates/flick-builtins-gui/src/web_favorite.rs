@@ -14,8 +14,7 @@ use flick_builtins::web_favorite::icon_store;
 use flick_builtins::web_favorite::model::{
     AppData, Category, DEFAULT_CATEGORY_ID, Engine, Icon, RESIDENT_LIMIT, Site,
 };
-use flick_builtins::web_favorite::{SETTINGS_SURFACE_ID, Store, StoreSlot, config, shared_slot};
-use flick_builtins::web_favorite::{PLUGIN_ID, WEB_SEARCH_ACTION_ID};
+use flick_builtins::web_favorite::{PLUGIN_ID, SETTINGS_SURFACE_ID, Store, StoreSlot, config, shared_slot};
 use flick_domain::IconRef;
 use flick_ui::col;
 use flick_ui::native::{
@@ -28,6 +27,7 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::Sizable;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 /// 由 RGBA 四元组构成的颜色别名。
@@ -140,6 +140,43 @@ fn card(p: &Palette) -> Div {
         .border_color(col(p.border))
 }
 
+/// 把 RGBA 四元组转成 gpui-kit 的 Hsla（供 gpui-component 组件用）。
+fn rgba_to_hsla(color: Rgba8) -> gpui_kit::Hsla {
+    gpui_kit::Rgba {
+        r: color.0 as f32 / 255.0,
+        g: color.1 as f32 / 255.0,
+        b: color.2 as f32 / 255.0,
+        a: color.3 as f32 / 255.0,
+    }
+    .into()
+}
+
+/// 把宿主主题快照同步到 gpui-component 的全局 Theme。
+///
+/// 独立 Surface 窗口不在面板窗口里，`ThemeChanged` 广播时宿主只刷新了
+/// 它自己的全局 Theme；gpui-component 组件（输入框、按钮、开关、下拉）
+/// 的颜色从这份全局 Theme 读取，插件视图在 `apply_theme_snapshot`
+/// 回调里再同步一次，组件颜色才能跟着主题切换。
+fn sync_component_theme(snapshot: &flick_domain::theme::ThemeSnapshot, cx: &mut App) {
+    use gpui_kit::component::{Theme, ThemeMode as KitMode};
+
+    let palette = snapshot.palette();
+    let mode = match snapshot.mode {
+        flick_domain::ThemeMode::Dark => KitMode::Dark,
+        flick_domain::ThemeMode::Light => KitMode::Light,
+    };
+    Theme::change(mode, None, cx);
+    Theme::update(cx, |theme| {
+        let color = |value: flick_domain::theme::ThemeColor| rgba_to_hsla((value.r, value.g, value.b, value.a));
+        theme.colors.popover = color(palette.panel_bg);
+        theme.colors.popover_foreground = color(palette.text);
+        theme.colors.accent = color(palette.accent);
+        theme.colors.accent_foreground = color(palette.accent_fg);
+        theme.radius = gpui_kit::px(snapshot.pack.radii.button);
+        theme.font_family = ui_font_family().into();
+    });
+}
+
 /// 图标展示尺寸（逻辑像素）。
 const ICON_SIZE: f32 = 22.0;
 
@@ -190,6 +227,8 @@ struct ManagerView {
     slot: Arc<StoreSlot>,
     /// 当前分页。
     tab: Tab,
+    /// 新增表单是否展开（右上角「新增」按钮切换）。
+    adding: bool,
     /// 底部提示（保存结果 / 校验失败原因）。
     notice: Option<String>,
     /// 每行的文本输入控件缓存（`kind:id:field` → 输入实体）。
@@ -205,6 +244,7 @@ impl ManagerView {
             palette,
             slot,
             tab: Tab::Engines,
+            adding: false,
             notice: None,
             inputs: std::collections::HashMap::new(),
             _subscriptions: Vec::new(),
@@ -281,14 +321,14 @@ impl ManagerView {
         input
     }
 
-    /// 渲染文本输入框。
+    /// 渲染文本输入框：底色与卡片一致，只留边框区分。
     fn input_box(&self, input: &Entity<InputState>, width: Option<f32>) -> AnyElement {
         let mut element = Input::new(input)
             .appearance(false)
             .rounded(px(8.0))
             .border_1()
             .border_color(col(self.palette.border))
-            .bg(col(self.palette.bg))
+            .bg(col(self.palette.card))
             .px(px(8.0))
             .with_size(Size::Small);
         if let Some(width) = width {
@@ -430,14 +470,12 @@ impl ManagerView {
     /// 渲染搜索引擎分页。
     fn render_engines(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let palette = self.palette;
-        let icons_dir = self.icons_dir();
         let resident_count = self.read(|data| data.resident_count());
         let engines: Vec<Engine> = self.read(|data| data.engines.clone());
         let mut list = div().flex().flex_col().gap(px(10.0));
 
         for engine in engines {
             let id = engine.id.clone();
-            let icon = config::engine_icon(&engine, icons_dir.as_deref());
             let title_input = {
                 let apply_id = id.clone();
                 self.field(
@@ -466,13 +504,7 @@ impl ManagerView {
                         let Some(engine) = data.engines.iter_mut().find(|e| e.id == apply_id) else {
                             return Err("该搜索引擎已不存在".into());
                         };
-                        let keywords: Vec<String> = text
-                            .split_whitespace()
-                            .map(|word| word.to_string())
-                            .collect();
-                        if keywords.is_empty() {
-                            return Err("至少保留一个关键词".into());
-                        }
+                        let keywords = parse_keywords(&text)?;
                         engine.keywords = keywords;
                         Ok(())
                     },
@@ -505,6 +537,7 @@ impl ManagerView {
                 let apply_id = id.clone();
                 Switch::new(format!("web-favorite-resident-{id}"))
                     .checked(engine.resident)
+                    .color(rgba_to_hsla(palette.accent))
                     .on_click(cx.listener(move |this, value: &bool, _window, cx| {
                         let wanted = *value;
                         let apply_id = apply_id.clone();
@@ -564,52 +597,29 @@ impl ManagerView {
 
             list = list.child(
                 card(&palette)
+                    // 一行：图标选择 + 常驻开关 + 名称 + 关键词（需求：紧凑布局）。
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(icon_view(&icon, ICON_SIZE))
-                            .child(txt(engine.title.clone(), 13.0, palette.text))
-                            .child(txt(
-                                if engine.resident { "常驻" } else { "按关键词" },
-                                11.0,
-                                palette.muted,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap(px(8.0))
-                            .child(txt("名称", 11.0, palette.muted))
-                            .child(self.input_box(&title_input, Some(160.0)))
-                            .child(txt("关键词", 11.0, palette.muted))
-                            .child(self.input_box(&keywords_input, Some(160.0))),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(txt("模板", 11.0, palette.muted))
-                            .child(self.input_box(&template_input, None)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(12.0))
                             .child(icon_controls)
+                            .child(resident_switch)
+                            .child(txt("名称", 11.0, palette.muted))
+                            .child(self.input_box(&title_input, Some(140.0)))
+                            .child(txt("关键词", 11.0, palette.muted))
+                            .child(self.input_box(&keywords_input, Some(140.0)))
                             .child(delete_button),
                     )
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap(px(8.0))
-                            .child(resident_switch)
-                            .child(txt("常驻搜索（每次搜索都列出）", 11.0, palette.muted)),
+                            .child(txt("模板", 11.0, palette.muted))
+                            .child(self.input_box(&template_input, None)),
                     ),
             );
         }
@@ -624,9 +634,32 @@ impl ManagerView {
             .flex_col()
             .gap(px(10.0))
             .w_full()
-            .child(counter)
+            .child(
+                // 顶部：左侧常驻计数，右侧「新增」按钮（点击展开表单）。
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(counter)
+                    .child(
+                        // 右上角「新增」按钮：点击展开/收起新增表单。
+                        Button::new(SharedString::from("web-favorite-add-toggle-engine"))
+                            .small()
+                            .outline()
+                            .rounded(px(8.0))
+                            .label("新增")
+                            .on_click(cx.listener(
+                                move |this, _event, _window, cx| {
+                                    this.adding = !this.adding;
+                                    cx.notify();
+                                },
+                            )),
+                    ),
+            )
+            .when(self.adding, |column| {
+                column.child(self.add_engine_row(window, cx))
+            })
             .child(list)
-            .child(self.add_engine_row(window, cx))
             .into_any_element()
     }
 
@@ -657,20 +690,33 @@ impl ManagerView {
                         let title = this.draft_text("engine-title", cx);
                         let keywords = this.draft_text("engine-keyword", cx);
                         let template = this.draft_text("engine-template", cx);
-                        if title.is_empty() || template.is_empty() {
+                        if title.trim().is_empty() || template.trim().is_empty() {
                             this.notice = Some("名称与模板都要填".into());
                             cx.notify();
                             return;
                         }
-                        let keywords: Vec<String> = keywords
-                            .split_whitespace()
-                            .map(|word| word.to_string())
-                            .collect();
-                        let keywords = if keywords.is_empty() {
-                            vec![title.clone()]
+                        // 关键词留空时用名称兜底；填了就按规则校验。
+                        let keywords = if keywords.trim().is_empty() {
+                            match parse_keywords(title.trim()) {
+                                Ok(keywords) => keywords,
+                                Err(reason) => {
+                                    this.notice = Some(reason);
+                                    cx.notify();
+                                    return;
+                                }
+                            }
                         } else {
-                            keywords
+                            match parse_keywords(&keywords) {
+                                Ok(keywords) => keywords,
+                                Err(reason) => {
+                                    this.notice = Some(reason);
+                                    cx.notify();
+                                    return;
+                                }
+                            }
                         };
+                        let title = title.trim().to_string();
+                        let template = template.trim().to_string();
                         let id = new_id("engine");
                         this.commit(cx, move |data| {
                             data.engines.push(Engine {
@@ -702,6 +748,19 @@ impl ManagerView {
             )
         });
         let mut list = div().flex().flex_col().gap(px(12.0));
+
+        // 顶部「新增」按钮：点击展开新增网站表单。
+        let header = div().flex().items_center().justify_between().child(
+            Button::new(SharedString::from("web-favorite-add-toggle-site"))
+                .small()
+                .outline()
+                .rounded(px(8.0))
+                .label("新增")
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.adding = !this.adding;
+                    cx.notify();
+                })),
+        );
 
         for category in &categories {
             let in_category: Vec<Site> = sites
@@ -744,8 +803,11 @@ impl ManagerView {
             .flex_col()
             .gap(px(10.0))
             .w_full()
+            .child(header)
+            .when(self.adding, |column| {
+                column.child(self.add_site_row(&categories, window, cx))
+            })
             .child(list)
-            .child(self.add_site_row(&categories, window, cx))
             .into_any_element()
     }
 
@@ -1119,50 +1181,74 @@ impl ManagerView {
             );
         }
 
+        // 顶部「新增」按钮：点击展开新增分类表单。
+        let header = div().flex().items_center().justify_between().child(
+            Button::new(SharedString::from("web-favorite-add-toggle-category"))
+                .small()
+                .outline()
+                .rounded(px(8.0))
+                .label("新增")
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.adding = !this.adding;
+                    cx.notify();
+                })),
+        );
+
         let draft = self.new_draft("category-title", window, cx);
         div()
             .flex()
             .flex_col()
             .gap(px(10.0))
             .w_full()
+            .child(header)
+            .when(self.adding, |column| {
+                column.child(
+                    card(&palette)
+                        .child(txt("新增分类", 12.0, palette.text))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(self.input_box(&draft, Some(160.0)))
+                                .child(
+                                    Button::new("web-favorite-add-category")
+                                        .small()
+                                        .outline()
+                                        .rounded(px(8.0))
+                                        .label("添加")
+                                        .on_click(cx.listener(
+                                            move |this, _event, window, cx| {
+                                                let title =
+                                                    this.draft_text("category-title", cx);
+                                                if title.trim().is_empty() {
+                                                    this.notice = Some("分类名称不能为空".into());
+                                                    cx.notify();
+                                                    return;
+                                                }
+                                                let title = title.trim().to_string();
+                                                let id = new_id("category");
+                                                this.commit(cx, move |data| {
+                                                    data.categories.push(Category {
+                                                        id,
+                                                        title,
+                                                        icon: Icon::Template,
+                                                        builtin: false,
+                                                    });
+                                                    Ok(())
+                                                });
+                                                this.clear_drafts(
+                                                    &["category-title"],
+                                                    window,
+                                                    cx,
+                                                );
+                                            },
+                                        )),
+                                ),
+                        ),
+                )
+            })
             .child(list)
-            .child(
-                card(&palette)
-                    .child(txt("新增分类", 12.0, palette.text))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(self.input_box(&draft, Some(160.0)))
-                            .child(
-                                Button::new("web-favorite-add-category")
-                                    .small()
-                                    .outline()
-                                    .rounded(px(8.0))
-                                    .label("添加")
-                                    .on_click(cx.listener(move |this, _event, window, cx| {
-                                        let title = this.draft_text("category-title", cx);
-                                        if title.is_empty() {
-                                            this.notice = Some("分类名称不能为空".into());
-                                            cx.notify();
-                                            return;
-                                        }
-                                        let id = new_id("category");
-                                        this.commit(cx, move |data| {
-                                            data.categories.push(Category {
-                                                id,
-                                                title,
-                                                icon: Icon::Template,
-                                                builtin: false,
-                                            });
-                                            Ok(())
-                                        });
-                                        this.clear_drafts(&["category-title"], window, cx);
-                                    })),
-                            ),
-                    ),
-            )
             .into_any_element()
     }
 
@@ -1226,6 +1312,26 @@ fn new_id(kind: &str) -> String {
     format!("{kind}-{}", nanos % 1_000_000_000)
 }
 
+/// 解析关键词输入：按空白切分并校验每个词。
+///
+/// 关键词用于触发匹配，不能包含符号或空格（词内出现符号直接拒绝，
+/// 让提示区告知用户），返回 `Err` 说明原因。
+fn parse_keywords(text: &str) -> Result<Vec<String>, String> {
+    let keywords: Vec<String> = text
+        .split_whitespace()
+        .map(|word| word.to_string())
+        .collect();
+    if keywords.is_empty() {
+        return Err("至少保留一个关键词".into());
+    }
+    for word in &keywords {
+        if !word.chars().all(|ch| ch.is_alphanumeric()) {
+            return Err(format!("关键词「{word}」不能包含符号或空格（仅限字母/数字）"));
+        }
+    }
+    Ok(keywords)
+}
+
 impl Render for ManagerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.palette;
@@ -1239,14 +1345,6 @@ impl Render for ManagerView {
             .map(|tab| self.tab_chip(tab, cx))
             .collect();
         let notice = self.notice.clone();
-        let hint = txt(
-            format!(
-                "数据存在宿主插件数据库里；搜索动作 {} 由此界面管理。",
-                WEB_SEARCH_ACTION_ID
-            ),
-            10.0,
-            palette.muted,
-        );
 
         let mut root = div()
             .flex()
@@ -1255,14 +1353,6 @@ impl Render for ManagerView {
             .w_full()
             .p(px(6.0))
             .bg(col(palette.bg))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(txt("网页收藏", 15.0, palette.text))
-                    .child(txt("自管设置：搜索引擎 / 分类 / 网站", 11.0, palette.muted)),
-            )
             .child(div().flex().items_center().gap(px(8.0)).children(tabs))
             .child(body);
         if let Some(notice) = notice {
@@ -1276,7 +1366,7 @@ impl Render for ManagerView {
                     .child(txt(notice, 11.0, palette.accent)),
             );
         }
-        root.child(hint)
+        root
     }
 }
 
@@ -1285,11 +1375,17 @@ struct ManagerFactory;
 
 impl NativeSurfaceFactory for ManagerFactory {
     fn create(&self, init: NativeSurfaceInit<'_>, cx: &mut App) -> NativeSurface {
+        // 创建时同步一次 gpui-component 全局 Theme，保证首帧组件配色正确
+        //（宿主可能从未切过主题，全局 Theme 还停在默认值）。
+        sync_component_theme(init.theme_snapshot, cx);
         let palette = Palette::from_snapshot(init.theme_snapshot);
         let entity = cx.new(|_cx| ManagerView::new(palette, shared_slot()));
         let weak = entity.downgrade();
         let mut surface = NativeSurface::new(entity.into(), None);
         surface.apply_theme_snapshot = Some(Box::new(move |cx, theme, _style| {
+            // 先同步 gpui-component 全局 Theme（组件底色/强调色随主题走），
+            // 再刷新自己的调色板。
+            sync_component_theme(theme, cx);
             let palette = Palette::from_snapshot(theme);
             let _ = weak.update(cx, |this, cx| {
                 this.palette = palette;
