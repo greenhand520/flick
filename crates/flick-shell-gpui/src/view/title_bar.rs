@@ -1,6 +1,6 @@
 //! 主页窗口与独立 Surface 窗口共用的标题栏。
 //!
-//! 一次绘制完整标题栏：**图标（插件图标 / 默认文字）+ 标题 + 搜索框（可选）+
+//! 一次绘制完整标题栏：**图标（插件图标 / 默认 Flick 图标）+ 标题 + 搜索框（可选）+
 //! 最小化 / 最大化 / 关闭**。窗口行为由调用方通过 [`TitleBarActions`] 注入，
 //! 未注入的最小化 / 最大化走 gpui 默认行为；按钮悬停态由组件内部持有，
 //! 调用方无需再维护任何状态。
@@ -25,16 +25,21 @@ use gpui_kit::*;
 use crate::theme::{Metrics, UiTheme};
 use crate::window_controls::{WindowControlIconSet, WindowControlKind};
 
-/// 标题栏左侧默认文字（无插件图标时使用）。
-const DEFAULT_ICON_TEXT: &str = "Flick";
+/// 无插件图标时左侧显示的默认图标（应用自身的 Flick 图标）。
+const DEFAULT_ICON: &[u8] = include_bytes!("../../assets/flick_icon.svg");
 
-/// 插件图标尺寸。
-const PLUGIN_ICON_SIZE: f32 = 28.0;
+/// 标题栏左侧图标尺寸。
+const TITLE_ICON_SIZE: f32 = 24.0;
+
+/// 标题栏图标与标题文字之间的间距（由图标自身的外边距给出）。
+const TITLE_ICON_GAP: f32 = 6.0;
 
 /// 标题文字的最大宽度；超出截断。
 const TITLE_MAX_WIDTH: f32 = 160.0;
 
 /// 标题栏左侧图标：插件提供的 SVG，保留原始颜色绘制。
+///
+/// 为 `None` 时绘制编译期内嵌的默认 Flick 图标（`assets/flick_icon.svg`）。
 pub(crate) struct TitleIcon {
     bytes: Arc<[u8]>,
 }
@@ -113,7 +118,7 @@ impl TitleBar {
         }
     }
 
-    /// 插件图标；不调用（或传 `None`）时左侧显示默认文字。
+    /// 插件图标；不调用（或传 `None`）时左侧显示默认 Flick 图标。
     pub(crate) fn icon(mut self, icon: Option<TitleIcon>) -> Self {
         self.icon = icon;
         self
@@ -168,32 +173,31 @@ impl TitleBar {
             // 空白处拖动窗口；子控件各自 stop_propagation。
             .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move());
 
-        // 先取宽度再移动：标题块的 max_w 需要叠加图标宽度。
-        let icon_width = match &self.icon {
-            Some(_) => PLUGIN_ICON_SIZE,
-            None => 0.0,
-        };
+        // 先取宽度再移动：标题块的 max_w 需要叠加图标宽度与图标间距。
+        // 默认图标与插件图标占同样的 24px 盒子，所以这里不再区分两种情况。
+        let icon_width = TITLE_ICON_SIZE + TITLE_ICON_GAP;
         bar = bar.child(match &self.icon {
             Some(icon) => div()
                 .id("flick-titlebar-icon")
-                .w(px(PLUGIN_ICON_SIZE))
-                .h(px(PLUGIN_ICON_SIZE))
+                .w(px(TITLE_ICON_SIZE))
+                .h(px(TITLE_ICON_SIZE))
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
                 // 走 SVG 渲染器而非 `Icon::data`：插件图标可能是彩色的，
                 // 蒙版染色会丢掉颜色。
-                .child(render_svg(icon.bytes.as_ref(), PLUGIN_ICON_SIZE))
+                .child(render_svg(icon.bytes.as_ref(), TITLE_ICON_SIZE))
                 .into_any_element(),
             None => div()
                 .id("flick-titlebar-default-icon")
-                .h_full()
+                .w(px(TITLE_ICON_SIZE))
+                .h(px(TITLE_ICON_SIZE))
+                .flex_none()
                 .flex()
                 .items_center()
-                .flex_none()
-                .truncate()
-                .child(Label::new(DEFAULT_ICON_TEXT).text_size(px(16.0)))
+                .justify_center()
+                .child(render_svg(DEFAULT_ICON, TITLE_ICON_SIZE))
                 .into_any_element(),
         });
         if let Some(title) = self.title.clone() {
