@@ -35,3 +35,5 @@ task_plan.md
 /plugin-bridges/flick-plugin-register/src/lib.rs
 # 外部插件的路径依赖因机器而异，锁文件由本地构建生成
 /Cargo.lock
+
+.scratch
