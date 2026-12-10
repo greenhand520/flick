@@ -191,28 +191,6 @@ fn site_row(
             cx,
         )
     };
-    let search_input = {
-        let apply_id = id.clone();
-        view.field(
-            format!("site:{id}:search"),
-            site.search.as_deref().unwrap_or_default(),
-            move |data, text| {
-                let Some(site) = data.sites.iter_mut().find(|s| s.id == apply_id) else {
-                    return Err("该网站已不存在".into());
-                };
-                let trimmed = text.trim();
-                site.search = if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(trimmed.to_string())
-                };
-                Ok(())
-            },
-            window,
-            cx,
-        )
-    };
-
     let apply_icon = {
         let apply_id = id.clone();
         move |data: &mut AppData, icon: Icon| {
@@ -258,14 +236,6 @@ fn site_row(
                 .child(txt("首页", LABEL_SIZE, palette.muted))
                 .child(view.site_input_box(&home_input, Some(220.0)))
                 .child(delete_button),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(txt("站内搜索", LABEL_SIZE, palette.muted))
-                .child(view.site_input_box(&search_input, None)),
         )
         .child(
             div()
@@ -352,7 +322,6 @@ fn add_site_row(
     let palette = view.palette;
     let title_input = view.new_draft("site-title", window, cx);
     let home_input = view.new_draft("site-home", window, cx);
-    let search_input = view.new_draft("site-search", window, cx);
     let default_category = categories
         .first()
         .map(|c| c.id.clone())
@@ -392,25 +361,15 @@ fn add_site_row(
                 .child(view.site_input_box(&home_input, Some(260.0))),
         )
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(txt("站内搜索", LABEL_SIZE, palette.muted))
-                .child(view.site_input_box(&search_input, None)),
-        )
-        .child(
             view.small_button("web-favorite-add-site".into(), "添加", cx, move |this, _event, window, cx| {
                     let title = this.draft_text("site-title", cx);
                     let home = this.draft_text("site-home", cx);
-                    let search = this.draft_text("site-search", cx);
                     if title.is_empty() || home.is_empty() {
                         this.notice = Some("名称与首页地址都要填".into());
                         cx.notify();
                         return;
                     }
                     let category_id = default_category.clone();
-                    let search = if search.is_empty() { None } else { Some(search) };
                     let id = new_id("site");
                     // 暂存图标先转正；失败则中止添加（表单保留可重试）。
                     let icon = match this.commit_staged_icon("draft-site", &id) {
@@ -427,7 +386,6 @@ fn add_site_row(
                             id,
                             title,
                             home,
-                            search,
                             icon,
                             category_id: Some(category_id),
                             builtin: false,
@@ -435,7 +393,7 @@ fn add_site_row(
                         Ok(())
                     });
                     this.discard_staged_icon("draft-site");
-                    this.clear_drafts(&["site-title", "site-home", "site-search"], window, cx);
+                    this.clear_drafts(&["site-title", "site-home"], window, cx);
                 },
                 |button| button.outline(),
             ),

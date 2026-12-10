@@ -135,9 +135,11 @@ impl SearchProvider for SitesProvider {
         let searcher = &self.searcher;
         self.store.get().with(|data| {
             // 分类行：名称（字面或拼音）命中时给「打开该分类全部网站」的入口。
+            // 默认分类是兜底容器（用户没法给它归属站点），不作为结果返回。
             let mut rows: Vec<SearchResult> = data
                 .categories
                 .iter()
+                .filter(|category| category.id != super::model::DEFAULT_CATEGORY_ID)
                 .filter(|category| title_matches(searcher, &category.title, query))
                 .map(|category| category_row(data, category, icons_dir.as_deref()))
                 .collect();
@@ -253,15 +255,11 @@ fn category_row(data: &super::model::AppData, category: &Category, icons_dir: Op
     }
 }
 
-/// 网站行：`fields.site` 决定打开哪个站；`text` 非空且站点支持站内搜索时
-/// 直接带上查询词。
+/// 网站行：`fields.site` 决定打开哪个站，点击直接开首页。
 fn site_row(site: &Site, query: &str, icons_dir: Option<&std::path::Path>) -> SearchResult {
     let mut fields = BTreeMap::new();
     fields.insert(SITE_FIELD.to_string(), site.id.clone());
-    let subtitle = match (&site.search, query.is_empty()) {
-        (Some(_), false) => format!("在 {} 搜索「{query}」", site.title),
-        _ => site.home.clone(),
-    };
+    let subtitle = site.home.clone();
     let icon = super::config::site_icon(site, icons_dir);
     SearchResult {
         id: format!("web:site:{}", site.id),
@@ -354,7 +352,7 @@ mod tests {
 
     use super::*;
     use crate::web_favorite::model::builtin_engines;
-    use crate::web_favorite::store::StoreSlot;
+    use crate::web_favorite::store::{Store, StoreSlot};
 
     fn context(text: &str) -> InputContext {
         let snapshot = SearchInputSnapshot::text(text, InputSource::Manual);
@@ -433,16 +431,36 @@ mod tests {
     }
 
     #[test]
-    fn category_row_opens_all_sites_in_category() {
-        let provider = SitesProvider::new(StdArc::new(StoreSlot::new()));
+    fn category_rows_open_all_sites_in_category() {
+        let slot = StdArc::new(StoreSlot::new());
+        slot.set_memory_for_test(Store::in_memory());
+        let provider = SitesProvider::new(slot.clone());
+        // 默认分类是兜底容器，不应作为搜索结果出现。
         let rows = block_on(provider.search(&context("默认"), &empty_settings()));
-        assert_eq!(rows.len(), 1, "默认分类应命中");
-        assert_eq!(rows[0].id, "web:category:default");
+        assert!(
+            rows.iter().all(|row| row.id != "web:category:default"),
+            "默认分类不应出行：{rows:?}"
+        );
+        // 自定义分类命中时出行，行里带 category 字段。
+        slot.get()
+            .update(|data| {
+                data.categories.push(Category {
+                    id: "custom-test".into(),
+                    title: "工作".into(),
+                    icon: super::super::model::Icon::Template,
+                    builtin: false,
+                });
+                Ok(())
+            })
+            .expect("加分类");
+        let rows = block_on(provider.search(&context("工作"), &empty_settings()));
+        assert_eq!(rows.len(), 1, "自定义分类应命中");
+        assert_eq!(rows[0].id, "web:category:custom-test");
         let Entry::Invocation(inv) = &rows[0].entry else {
             panic!("分类行必须自带 Action 条目");
         };
         assert_eq!(inv.action_id.as_str(), WEB_SEARCH_CATEGORY_ACTION_ID);
-        assert_eq!(inv.input.field(CATEGORY_FIELD), Some("default"));
+        assert_eq!(inv.input.field(CATEGORY_FIELD), Some("custom-test"));
     }
 
     #[test]

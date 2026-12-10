@@ -86,19 +86,15 @@ pub fn plan_search(engine: Option<&Engine>, query: &str) -> SearchPlan {
 }
 
 /// 规划一次「打开网站」。
-pub fn plan_site(site: Option<&Site>, query: &str) -> SearchPlan {
+pub fn plan_site(site: Option<&Site>, _query: &str) -> SearchPlan {
     let Some(site) = site else {
         return SearchPlan::Ask {
             label: "网站".to_string(),
             placeholder: DEFAULT_PLACEHOLDER.to_string(),
         };
     };
-    let query = query.trim();
     SearchPlan::Open {
-        url: match site.search.as_deref() {
-            Some(template) if !query.is_empty() => config::render_template(template, query),
-            _ => site.home.clone(),
-        },
+        url: site.home.clone(),
     }
 }
 
@@ -410,32 +406,15 @@ mod tests {
     }
 
     #[test]
-    fn site_opens_home_without_text_and_search_url_with_text() {
+    fn site_opens_home() {
         let bilibili = builtin_sites()
             .into_iter()
             .find(|s| s.id == "bilibili")
             .expect("bilibili 内置");
         assert_eq!(
-            plan_site(Some(&bilibili), ""),
-            SearchPlan::Open {
-                url: "https://www.bilibili.com/".to_string()
-            }
-        );
-        assert_eq!(
             plan_site(Some(&bilibili), "rust"),
             SearchPlan::Open {
-                url: "https://search.bilibili.com/all?keyword=rust".to_string()
-            }
-        );
-        // 没有站内搜索模板的站点只打开首页。
-        let cnki = builtin_sites()
-            .into_iter()
-            .find(|s| s.id == "cnki")
-            .expect("cnki 内置");
-        assert_eq!(
-            plan_site(Some(&cnki), "论文"),
-            SearchPlan::Open {
-                url: "https://www.cnki.net/".to_string()
+                url: "https://www.bilibili.com/".to_string()
             }
         );
     }

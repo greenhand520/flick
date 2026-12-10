@@ -281,6 +281,13 @@ impl StoreSlot {
         self.icons_dir.get().cloned().flatten()
     }
 
+    /// 测试专用：直接塞一个内存存储（未激活态每次 `get` 都会新建存储，
+    /// 测试要跨调用共享状态就得先固定住）。
+    #[cfg(test)]
+    pub fn set_memory_for_test(&self, store: Arc<Store>) {
+        let _ = self.slot.set(store);
+    }
+
     /// 新增表单暂存图标的目录（运行目录下）；没有时暂存不可用。
     pub fn tmp_icons_dir(&self) -> Option<std::path::PathBuf> {
         self.tmp_icons_dir.get().cloned().flatten()

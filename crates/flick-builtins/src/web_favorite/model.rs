@@ -81,8 +81,6 @@ pub struct Site {
     pub title: String,
     /// 首页地址。
     pub home: String,
-    /// 站内搜索模板；`None` 表示只能打开首页。
-    pub search: Option<String>,
     /// 图标。
     #[serde(default)]
     pub icon: Icon,
@@ -234,7 +232,6 @@ pub fn builtin_sites() -> Vec<Site> {
             id: "zhihu".into(),
             title: "知乎".into(),
             home: "https://www.zhihu.com/".into(),
-            search: Some("https://www.zhihu.com/search?type=content&q={query}".into()),
             icon: Icon::Template,
             category_id: Some(DEFAULT_CATEGORY_ID.into()),
             builtin: true,
@@ -243,7 +240,6 @@ pub fn builtin_sites() -> Vec<Site> {
             id: "cnki".into(),
             title: "知网".into(),
             home: "https://www.cnki.net/".into(),
-            search: None,
             icon: Icon::Template,
             category_id: Some(DEFAULT_CATEGORY_ID.into()),
             builtin: true,
@@ -252,7 +248,6 @@ pub fn builtin_sites() -> Vec<Site> {
             id: "dxy".into(),
             title: "丁香园".into(),
             home: "https://www.dxy.cn/".into(),
-            search: None,
             icon: Icon::Template,
             category_id: Some(DEFAULT_CATEGORY_ID.into()),
             builtin: true,
@@ -261,7 +256,6 @@ pub fn builtin_sites() -> Vec<Site> {
             id: "bilibili".into(),
             title: "bilibili".into(),
             home: "https://www.bilibili.com/".into(),
-            search: Some("https://search.bilibili.com/all?keyword={query}".into()),
             icon: Icon::Template,
             category_id: Some(DEFAULT_CATEGORY_ID.into()),
             builtin: true,
@@ -270,7 +264,6 @@ pub fn builtin_sites() -> Vec<Site> {
             id: "processon".into(),
             title: "ProcessOn".into(),
             home: "https://www.processon.com/".into(),
-            search: None,
             icon: Icon::Template,
             category_id: Some(DEFAULT_CATEGORY_ID.into()),
             builtin: true,
