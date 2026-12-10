@@ -26,7 +26,7 @@ use crate::{Metrics, theme};
 use flick_domain::{HostToUi, InputSource, SearchInputSnapshot, UiInputKind, UiToHost};
 use flick_ui::SurfaceStyle;
 use flick_ui::col;
-use flick_ui::native::{NativeSurface, NativeSurfaceRegistry};
+use flick_ui::native::{NativeSurface, NativeSurfaceRegistry, SurfaceSearchEvent};
 use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::label::Label;
@@ -99,6 +99,8 @@ pub struct PanelView {
     native: Option<(flick_domain::SurfaceSessionId, NativeSurface)>,
     /// 上一次推送给原生 Surface 的搜索文本。
     native_search: String,
+    /// 当前原生 Surface 是否用 `with_search` 接管了宿主搜索框。
+    native_search_handler: bool,
     /// 上一次记录过的面板高度，用于排查「Surface 打开后高度不对」。
     last_panel_h: f32,
     /// 「正在执行…」占位是否已「解锁」显示。慢调用超过阈值才置真，避免每次
@@ -139,10 +141,21 @@ impl PanelView {
             |this, state, event, window, cx| match event {
                 InputEvent::Change => {
                     let text = state.read(cx).value().to_string();
+                    // 自定义搜索框的 Surface 先收事件：插件接管后这条输入不再
+                    // 参与动作搜索（否则文件搜索的词会被同时拿去查动作）。
+                    let taken_over = this
+                        .dispatch_native_search(SurfaceSearchEvent::Changed { text: &text }, cx);
+                    let cleared = text.is_empty() && !this.app_state.panel.query.is_empty();
+                    if cleared && this.native_search_handler {
+                        this.dispatch_native_search(SurfaceSearchEvent::Cleared, cx);
+                    }
                     if this.paste_text_pending.replace(false) {
                         // 粘贴进来的整段文字默认全选，用户可直接输入替换或按
                         // Backspace/Delete 一次清空。
                         state.update(cx, |state, cx| state.select_all(window, cx));
+                        if taken_over {
+                            return;
+                        }
                         this.dispatch(
                             UiEvent::InputCaptured(SearchInputSnapshot::text(
                                 text,
@@ -151,11 +164,22 @@ impl PanelView {
                             window,
                             cx,
                         );
-                    } else {
+                    } else if !taken_over {
                         this.dispatch(UiEvent::InputChanged(text), window, cx);
+                    } else {
+                        // 插件消费了这次输入：仍同步一份到 `app_state.panel.query`，
+                        // 供作用域身份区、Surface 重开时恢复文本等宿主侧逻辑使用，
+                        // 但不再触发搜索。
+                        this.app_state.panel.query = text;
                     }
                 }
                 InputEvent::PressEnter { .. } => {
+                    let text = state.read(cx).value().to_string();
+                    if this
+                        .dispatch_native_search(SurfaceSearchEvent::Submitted { text: &text }, cx)
+                    {
+                        return;
+                    }
                     this.dispatch(UiEvent::Submitted, window, cx);
                 }
                 _ => {}
@@ -183,6 +207,7 @@ impl PanelView {
             home_tx,
             _subscriptions: vec![input_sub],
             native_search: String::new(),
+            native_search_handler: false,
             last_panel_h: 0.0,
             running_row_armed: false,
             last_active_invocation: None,
@@ -534,6 +559,7 @@ impl PanelView {
         if self.native.is_some() {
             self.native = None;
             self.native_search.clear();
+            self.native_search_handler = false;
             crate::mem_trace("native_surface_released");
         }
     }
@@ -783,9 +809,14 @@ impl PanelView {
     ) -> gpui_kit::AnyElement {
         let search_disabled = search_disabled(&self.app_state);
         let surface_identity = surface_display(&self.app_state.panel);
+        // 原生 Surface 接管了搜索框：点搜索图标改为向插件提交，不再回主页。
+        let native_takes_search =
+            self.native_search_handler && self.app_state.panel.surface_search();
         // 搜索图标尺寸固定，按钮与输入框等高；搜索模式内兼作提交按钮
         // （点击 = 提交当前文本），其余情况打开主页。
         let search_icon_size = 32.0;
+        // 独立实体句柄要在闭包里读搜索框文本（插件接手后点击 = 提交）。
+        let input_for_click = self.input.clone();
         let search_icon_button = div()
             .id("flick-search-icon")
             .h(px(self.metrics.input_height))
@@ -800,7 +831,13 @@ impl PanelView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
-                    if this.app_state.panel.search_mode().is_some() {
+                    if native_takes_search {
+                        let text = input_for_click.read(cx).value().to_string();
+                        this.dispatch_native_search(
+                            SurfaceSearchEvent::Submitted { text: &text },
+                            cx,
+                        );
+                    } else if this.app_state.panel.search_mode().is_some() {
                         this.dispatch(UiEvent::Submitted, window, cx);
                     } else {
                         this.dispatch(UiEvent::OpenHome, window, cx);

@@ -679,7 +679,7 @@ async fn invoke(&self, request: ActionRequest, ctx: PluginContext)
 
 - **不要在插件里缓存主题**。主题热更新时宿主只会更新下发的 `PluginContext`，插件自己缓存的旧值不会有人来改。
 - 数据驱动的 `SurfaceNode` 不需要它——宿主渲染时自己套主题。它只用于插件**自己生成颜色/样式字符串**的场景（例如往 `SurfaceNode::Text` 里塞带色内容，或原生视图）。
-- 原生视图另有更细的入口：`NativeSurfaceInit.theme` 与 `NativeSurface::apply_theme`，见 6.12.2。
+- 原生视图另有更细的入口：`NativeSurfaceInit.theme_snapshot` 与 `NativeSurface::apply_theme` / `apply_theme_snapshot`，见 6.12.2。
 
 #### 6.6.2 `ctx.data_*`：插件私有键值存储
 
@@ -1172,9 +1172,12 @@ pub struct NativeSurfaceInit<'a> {
     pub plugin_id: &'a str,
     pub surface_id: &'a str,
     pub params: &'a BTreeMap<String, String>,
-    pub theme: ThemeMode,                 // 创建时的主题
-    pub style: &'a SurfaceStyle,          // 宿主配色/间距
-    pub host: NativeSurfaceHost,          // 导航/返回/关闭回调
+    pub theme_snapshot: &'a ThemeSnapshot, // 创建时的主题快照
+    pub style: &'a SurfaceStyle,           // 宿主配色/间距
+    pub host: NativeSurfaceHost,           // 导航/返回/关闭/搜索框回调
+    pub data: Option<Arc<dyn PluginDataStore>>, // 本插件的持久化存储（可空）
+    pub from_plugin_id: Option<&'a str>,   // 从哪个 Surface 跳转过来
+    pub from_surface_id: Option<&'a str>,
 }
 
 /// 宿主能力回调，插件视图用它驱动窗口级动作
@@ -1183,23 +1186,50 @@ pub struct NativeSurfaceHost {
     pub close: Rc<dyn Fn(&mut App)>,                                  // 关闭当前 Surface
     pub navigate: Rc<dyn Fn(&mut App, &str, &str, BTreeMap<String, String>)>, // (cx, plugin_id, surface_id, params)
     pub back: Rc<dyn Fn(&mut App)>,                                   // 返回上一帧
+    pub resize: Rc<dyn Fn(&mut App, Option<(f32, f32)>, Option<(f32, f32)>)>, // (位置, 尺寸)
+    pub notice: Rc<dyn Fn(&mut App, &str)>,                           // 让宿主弹一条通知
+    pub set_search_placeholder: Rc<dyn Fn(&mut App, &str)>,           // 改搜索框占位文字
+    pub set_search_text: Rc<dyn Fn(&mut App, &str)>,                  // 回填搜索框文本（不再回调插件）
 }
 
 pub struct NativeSurface {
     pub view: AnyView,
-    pub push_search: Option<Box<dyn Fn(&mut App, &str)>>,             // needs_search 的宿主搜索框
-    pub apply_theme: Option<Box<dyn Fn(&mut App, ThemeMode, &SurfaceStyle)>>,
+    /// 接管宿主搜索框；`None` 表示本 Surface 不处理搜索输入。
+    pub search: Option<SurfaceSearchHandler>,
+    pub apply_theme: Option<Box<dyn Fn(&mut App, &ThemeMode, &SurfaceStyle)>>,
+    pub apply_theme_snapshot: Option<Box<dyn Fn(&mut App, &ThemeSnapshot, &SurfaceStyle)>>,
 }
 impl NativeSurface {
-    pub fn new(view: AnyView, push_search: Option<Box<dyn Fn(&mut App, &str)>>) -> Self;
+    pub fn new(view: AnyView) -> Self;
+}
+
+pub type SurfaceSearchHandler = Box<dyn Fn(&mut App, SurfaceSearchEvent<'_>) + 'static>;
+
+pub enum SurfaceSearchEvent<'a> {
+    Changed { text: &'a str },   // 用户在宿主搜索框里改了文本
+    Cleared,                     // 文本被清空（清空按钮 / 全选删除）
+    Submitted { text: &'a str }, // 回车或点搜索图标
 }
 ```
 
+**宿主搜索框（`needs_search` + `with_search`）**：`NativeSurfaceMeta.needs_search = true` 让宿主在面板顶部（独立窗口里在窗口顶部）渲染统一搜索框，`search_placeholder` 设占位文字；工厂里用 `.with_search(...)` 注册回调后，搜索框的输入就交给插件：
+
+```rust
+let weak = entity.downgrade();
+NativeSurface::new(entity.into()).with_search(Box::new(move |cx, event| {
+    let _ = weak.update(cx, |this, cx| this.on_search_event(event, cx));
+}))
+```
+
+插件**接管**后（注册了 `search` 回调），面板不再把这段输入当成动作查询，回车也不会走宿主的提交逻辑——搜索框完全属于界面。推荐的处理方式：`Changed` 防抖后再查、`Cleared` 立即回空闲态、`Submitted` 跳过防抖立即查；需要把文本改写成规范形式（比如把自然语言解析成结构化查询）时用 `init.host.set_search_text(cx, "…")` 回填，这次写入不会再次触发 `Changed`。
+
+> 只有「以输入框为中心」的界面才该接管搜索框。列表/详情类界面把 `needs_search` 留成 `false` 即可。
+
 **注册方式**：插件 crate 导出 `pub fn native_factories() -> Vec<(String, String, Arc<dyn NativeSurfaceFactory>)>`（`(plugin_id, surface_id, factory)` 三元组），并在 `plugins/plugins.toml` 里给该插件设 `native = true`；`cargo xtask plugins sync` 生成的桥接 crate 会调用它，把工厂注册进 `NativeSurfaceRegistry`。手写的聚合入口不会被保留——**不要手改 `plugin-bridges/`**。
 
-> 内置插件的原生工厂不走 `plugins.toml`：它们放在 `crates/flick-builtins-gui/`，由 `flick-builtins-gui::register_native(&mut NativeSurfaceRegistry)` 在 daemon 启动时直接注册（当前有 `plugin_page`、`symbol` 两个）。数据驱动部分仍在 `crates/flick-builtins/`，两边共用同一份数据语义。
+> 内置插件的原生工厂不走 `plugins.toml`：它们放在 `crates/flick-builtins-gui/`，由 `flick-builtins-gui::register_native(&mut NativeSurfaceRegistry)` 在 daemon 启动时直接注册（当前有 `symbol`、`web_favorite`、`file_search`）。数据驱动部分仍在 `crates/flick-builtins/`，两边共用同一份数据语义。
 
-**主题热更新**：宿主切主题时会对已打开的原生视图调用 `apply_theme` 回调。插件应把颜色收敛到一个可变状态里，在回调中整体替换再 `cx.notify()`；创建时读 `init.theme` 作为初值，**不要**在别处另存一份主题快照。
+**主题热更新**：宿主切主题时会对已打开的原生视图调用 `apply_theme` / `apply_theme_snapshot` 回调。插件应把颜色收敛到一个可变状态里，在回调中整体替换再 `cx.notify()`；创建时读 `init.theme_snapshot` 作为初值，**不要**在别处另存一份主题快照。
 
 **独立窗口**：面板内的 Surface 可以被用户分离成独立窗口（面板快捷键）。分离后宿主用同一个工厂、同一份 `params` 重新 `create` 一次视图，插件不需要为「窗口模式」写分支；`host.close()` / `host.back()` 在独立窗口里同样有效（关闭窗口 = 关闭会话）。
 

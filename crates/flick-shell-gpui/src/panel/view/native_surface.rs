@@ -12,7 +12,7 @@
 
 use super::PanelView;
 use flick_ui::SurfaceStyle;
-use flick_ui::native::{NativeSurfaceHost, NativeSurfaceInit};
+use flick_ui::native::{NativeSurfaceHost, NativeSurfaceInit, SurfaceSearchEvent};
 use gpui_kit::{App, Context, IntoElement};
 use std::rc::Rc;
 
@@ -76,15 +76,18 @@ impl PanelView {
             self.native_search.clear();
         }
 
-        let query = self.app_state.panel.query.clone();
-        let (_, native) = self.native.as_ref()?;
-        // 搜索文本只在变化时推送（不去抖动，也不打断输入法）。
-        if self.native_search != query {
-            if let Some(push) = native.push_search.as_ref() {
-                push(cx, &query);
-            }
-            self.native_search = query;
+        let custom_requested = self.app_state.panel.surface_search();
+        if custom_requested {
+            // 先把搜索框挂到新视图上，再推初始文本：`with_search` 的接管状态
+            // 要在第一条 `Changed` 之前就位。
+            self.native_search_handler = self
+                .native
+                .as_ref()
+                .is_some_and(|(_, native)| native.search.is_some());
         }
+
+        self.sync_native_search(cx);
+        let (_, native) = self.native.as_ref()?;
         Some(native.view.clone().into_any_element())
     }
 
@@ -111,6 +114,7 @@ impl PanelView {
         // 占位文字落到输入控件（独立实体）上，捕获它的句柄；
         // defer 回调里经 `with_window(input.entity_id())` 找窗口。
         let input_entity = self.input.clone();
+        let input_entity_text = self.input.clone();
         NativeSurfaceHost {
             close: {
                 let tx = host_tx.clone();
@@ -168,6 +172,60 @@ impl PanelView {
                     });
                 });
             }),
+            set_search_text: {
+                let input = input_entity_text;
+                Rc::new(move |cx, text| {
+                    let input = input.clone();
+                    let text = text.to_string();
+                    // 置 `emit_events = false`，这条程序化写入不会再回调插件，
+                    // 否则插件与搜索框会互相驱动。
+                    cx.defer(move |cx| {
+                        cx.with_window(input.entity_id(), |window, cx| {
+                            input.update(cx, |state, cx| state.set_value(text, window, cx));
+                        });
+                    });
+                })
+            },
         }
+    }
+
+    /// 搜索框向当前原生 Surface 投递一条事件。
+    ///
+    /// 只在 Surface 注册了 `search` 回调时投递；返回 `true` 表示插件已接管
+    /// 这次输入，调用方应当据此跳过后面的动作搜索 / 提交。
+    pub(crate) fn dispatch_native_search(
+        &mut self,
+        event: SurfaceSearchEvent<'_>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((_, native)) = self.native.as_ref() else {
+            return false;
+        };
+        let Some(handler) = native.search.as_ref() else {
+            return false;
+        };
+        handler(cx, event);
+        if let SurfaceSearchEvent::Changed { text } | SurfaceSearchEvent::Submitted { text } = event
+        {
+            self.native_search = text.to_string();
+        }
+        self.native_search_handler = true;
+        true
+    }
+
+    /// 把面板当前查询同步给原生 Surface。
+    ///
+    /// 只在文本真正变化时补投一条 `Changed`；输入框自身的回调已经投递过的
+    /// 变化不会重复投递（`dispatch_native_search` 会记下已推送的文本）。
+    fn sync_native_search(&mut self, cx: &mut Context<Self>) {
+        let query = self.app_state.panel.query.clone();
+        if !self.app_state.panel.surface_search() {
+            self.native_search = query;
+            return;
+        }
+        if self.native_search == query {
+            return;
+        }
+        self.dispatch_native_search(SurfaceSearchEvent::Changed { text: &query }, cx);
     }
 }

@@ -17,7 +17,7 @@
 //! [`TypeStore`]，立即对 Provider 生效。
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use flick_builtins::file_search::backend::{self, BackendError, FileQuery};
@@ -27,12 +27,15 @@ use flick_builtins::file_search::types::{
 };
 use flick_builtins::file_search::{FILE_SEARCH_PLUGIN_ID, SURFACE_ID, shared_state};
 use flick_ui::col;
-use flick_ui::native::{NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, NativeSurfaceRegistry};
+use flick_ui::native::{
+    NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, NativeSurfaceRegistry,
+    SurfaceSearchEvent,
+};
+use gpui_kit::component::Sizable;
 use gpui_kit::component::Size;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::Sizable;
 use gpui_kit::*;
 
 /// 颜色元组（与宿主题快照解耦）。
@@ -43,7 +46,6 @@ const SIDEBAR_WIDTH: f32 = 150.0;
 /// 右侧预览宽度。
 const PREVIEW_WIDTH: f32 = 236.0;
 /// 搜索框高度。
-const SEARCH_HEIGHT: f32 = 34.0;
 /// 结果行图标尺寸。
 const ROW_ICON: f32 = 18.0;
 /// 预览图标尺寸。
@@ -239,8 +241,7 @@ enum SearchState {
     NoBackend(BackendError),
 }
 
-impl SearchState {
-}
+impl SearchState {}
 
 /// 左侧「管理」面板状态。
 #[derive(Debug, Clone)]
@@ -269,8 +270,11 @@ struct SearchReply {
 pub struct FileSearchView {
     /// 配色。
     palette: Palette,
-    /// 搜索输入。
-    search: Option<Entity<InputState>>,
+    /// 搜索框里的当前文本。
+    ///
+    /// 输入框本身由宿主提供（`needs_search` + `with_search`），这里只保存
+    /// 文本：宿主每次变化都推一条 `SurfaceSearchEvent`。
+    query: String,
     /// 左侧选中的类型（[`ALL_TYPE_ID`] 表示全部）。
     selected_type: String,
     /// 结果。
@@ -299,8 +303,6 @@ pub struct FileSearchView {
     notice: Option<String>,
     /// 类型管理面板。
     editor: Option<TypeEditor>,
-    /// 输入框订阅。
-    _search_subscription: Option<Subscription>,
     /// 编辑器输入框订阅。
     _editor_subscriptions: Vec<Subscription>,
 }
@@ -308,12 +310,11 @@ pub struct FileSearchView {
 impl FileSearchView {
     /// 构造视图。
     ///
-    /// 输入框不在这里建：`InputState` 需要 `&mut Window`，而工厂拿到的只有
-    /// `&mut App`。改为第一次渲染时懒建（见 [`Self::search_state`]）。
+    /// 搜索框归宿主所有，视图只持有文本（见 [`FileSearchView::query`]）。
     fn new(palette: Palette) -> Self {
         Self {
             palette,
-            search: None,
+            query: String::new(),
             selected_type: ALL_TYPE_ID.to_string(),
             hits: Vec::new(),
             checked: HashSet::new(),
@@ -328,37 +329,8 @@ impl FileSearchView {
             generation: 0,
             notice: None,
             editor: None,
-            _search_subscription: None,
             _editor_subscriptions: Vec::new(),
         }
-    }
-
-    /// 搜索输入框（第一次渲染时创建并订阅）。
-    fn search_state(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
-        if let Some(search) = self.search.clone() {
-            return search;
-        }
-        let search = cx.new(|cx| {
-            let mut state = InputState::new(window, cx);
-            state.set_placeholder(
-                gpui::SharedString::from("输入文件名或关键字，回车搜索…"),
-                window,
-                cx,
-            );
-            state
-        });
-        self._search_subscription =
-            Some(
-                cx.subscribe_in(&search, window, |this, state, event, window, cx| {
-                    if let InputEvent::Change = event {
-                        this.on_search_changed(state.read(cx).value().to_string(), window, cx);
-                    }
-                }),
-            );
-        // 打开界面时把搜索框焦点交过去，可以直接打字。
-        window.focus(&search.read(cx).focus_handle(cx), cx);
-        self.search = Some(search.clone());
-        search
     }
 
     /// 当前类型配置存储。
@@ -379,20 +351,49 @@ impl FileSearchView {
         self.store().get(&self.selected_type)
     }
 
-    /// 输入变化：防抖后发起搜索。
-    fn on_search_changed(&mut self, text: String, _window: &mut Window, cx: &mut Context<Self>) {
+    /// 宿主搜索框事件入口。
+    ///
+    /// - `Changed`：防抖后再搜索，避免每个字符都打一次后端；
+    /// - `Cleared`：清空结果立刻回到空闲态；
+    /// - `Submitted`：回车/点搜索图标，跳过防抖立即搜索。
+    pub fn on_search_event(&mut self, event: SurfaceSearchEvent<'_>, cx: &mut Context<Self>) {
+        match event {
+            SurfaceSearchEvent::Changed { text } => {
+                self.query = text.to_string();
+                self.schedule_search(false, cx);
+            }
+            SurfaceSearchEvent::Cleared => {
+                self.query.clear();
+                self.schedule_search(false, cx);
+            }
+            SurfaceSearchEvent::Submitted { text } => {
+                self.query = text.to_string();
+                self.schedule_search(true, cx);
+            }
+        }
+    }
+
+    /// 安排一次搜索：`immediate` 为真时跳过防抖，否则等待 `DEBOUNCE_MS`。
+    fn schedule_search(&mut self, immediate: bool, cx: &mut Context<Self>) {
         self.generation += 1;
         let generation = self.generation;
-        if text.trim().is_empty() {
+        let text = self.query.trim().to_string();
+        if text.is_empty() {
             self.hits.clear();
             self.checked.clear();
             self.focus = None;
             self.state = SearchState::Idle;
             self.total = None;
+            self.notice = None;
             cx.notify();
             return;
         }
         self.notice = None;
+        cx.notify();
+        if immediate {
+            self.run_search(true, cx);
+            return;
+        }
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(DEBOUNCE_MS))
@@ -404,26 +405,23 @@ impl FileSearchView {
             });
         })
         .detach();
-        cx.notify();
     }
 
     /// 发起一次搜索（后台线程），结果回灌到视图。
     fn run_search(&mut self, force: bool, cx: &mut Context<Self>) {
-        let text = match self.search.as_ref() {
-            Some(search) => search.read(cx).value().to_string(),
-            None => String::new(),
-        };
-        let text = text.trim().to_string();
+        let text = self.query.trim().to_string();
         if text.is_empty() {
             self.hits.clear();
             self.state = SearchState::Idle;
             cx.notify();
             return;
         }
-        if !force && text == self.last_query && self.selected_type == self.last_type {
-            if matches!(self.state, SearchState::Ready | SearchState::Loading) {
-                return;
-            }
+        if !force
+            && text == self.last_query
+            && self.selected_type == self.last_type
+            && matches!(self.state, SearchState::Ready | SearchState::Loading)
+        {
+            return;
         }
         self.last_query = text.clone();
         self.last_type = self.selected_type.clone();
@@ -537,12 +535,13 @@ impl FileSearchView {
                 });
             }
             SortMode::Name => self.hits.sort_by_key(type_name),
+            // 时间/大小倒序：大的、新的在前。
             SortMode::Modified => self
                 .hits
-                .sort_by(|a, b| b.modified.unwrap_or(0).cmp(&a.modified.unwrap_or(0))),
+                .sort_by_key(|hit| std::cmp::Reverse(hit.modified.unwrap_or(0))),
             SortMode::Size => self
                 .hits
-                .sort_by(|a, b| b.size.unwrap_or(0).cmp(&a.size.unwrap_or(0))),
+                .sort_by_key(|hit| std::cmp::Reverse(hit.size.unwrap_or(0))),
         }
     }
 
@@ -579,7 +578,7 @@ impl FileSearchView {
     }
 
     /// 用系统默认程序打开一个路径。
-    fn open_path(&mut self, path: &PathBuf, cx: &mut Context<Self>) {
+    fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
         let uri = path_uri(path);
         match flick_platform::open_url(&uri) {
             Ok(()) => self.notice = None,
@@ -589,13 +588,13 @@ impl FileSearchView {
     }
 
     /// 打开文件所在目录。
-    fn reveal_path(&mut self, path: &PathBuf, cx: &mut Context<Self>) {
+    fn reveal_path(&mut self, path: &Path, cx: &mut Context<Self>) {
         let target = if path.is_dir() {
-            path.clone()
+            path.to_path_buf()
         } else {
             path.parent()
-                .map(std::path::Path::to_path_buf)
-                .unwrap_or_else(|| path.clone())
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| path.to_path_buf())
         };
         self.open_path(&target, cx);
     }
@@ -647,25 +646,23 @@ impl FileSearchView {
     }
 
     /// 打开类型编辑面板。
-    fn edit_type(
-        &mut self,
-        target: Option<FileType>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn edit_type(&mut self, target: Option<FileType>, window: &mut Window, cx: &mut Context<Self>) {
         let (name_text, exts_text) = match &target {
             Some(ty) => (ty.name.clone(), ty.exts.join(", ")),
             None => (String::new(), String::new()),
         };
-        let (name, exts) = (cx.new(|cx| {
-            let mut state = InputState::new(window, cx);
-            state.set_value(name_text, window, cx);
-            state
-        }), cx.new(|cx| {
-            let mut state = InputState::new(window, cx);
-            state.set_value(exts_text, window, cx);
-            state
-        }));
+        let (name, exts) = (
+            cx.new(|cx| {
+                let mut state = InputState::new(window, cx);
+                state.set_value(name_text, window, cx);
+                state
+            }),
+            cx.new(|cx| {
+                let mut state = InputState::new(window, cx);
+                state.set_value(exts_text, window, cx);
+                state
+            }),
+        );
         self.editor = Some(TypeEditor {
             target: target.map(|ty| ty.id),
             name,
@@ -732,7 +729,13 @@ impl FileSearchView {
     }
 
     /// 左侧栏的一个条目。
-    fn type_row(&self, id: &str, label: &str, count: Option<usize>, cx: &mut Context<Self>) -> AnyElement {
+    fn type_row(
+        &self,
+        id: &str,
+        label: &str,
+        count: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let active = self.selected_type == id;
         let palette = self.palette;
         let target = id.to_string();
@@ -752,9 +755,12 @@ impl FileSearchView {
                 if active { palette.accent } else { palette.text },
             ))
             .child(div().flex_1())
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _window, cx| {
-                this.select_type(target.clone(), cx);
-            }));
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _window, cx| {
+                    this.select_type(target.clone(), cx);
+                }),
+            );
         if let Some(count) = count {
             row = row.child(txt(count.to_string(), 10.0, palette.muted));
         }
@@ -779,7 +785,8 @@ impl FileSearchView {
             .flex_1()
             .overflow_y_scroll()
             .scrollbar_width(px(6.0));
-        list = list.child(self.type_row(ALL_TYPE_ID, "全部", Some(self.count_for(ALL_TYPE_ID)), cx));
+        list =
+            list.child(self.type_row(ALL_TYPE_ID, "全部", Some(self.count_for(ALL_TYPE_ID)), cx));
         for ty in &types {
             let count = self.count_for(&ty.id);
             list = list.child(self.type_row(&ty.id, &ty.name, Some(count), cx));
@@ -795,9 +802,12 @@ impl FileSearchView {
             .cursor_pointer()
             .hover(|style| style.bg(col(palette.card)))
             .child(txt("＋ 管理文件类型", 11.0, palette.muted))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
-                this.edit_type(None, window, cx);
-            }));
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.edit_type(None, window, cx);
+                }),
+            );
         div()
             .w(px(SIDEBAR_WIDTH))
             .h_full()
@@ -814,20 +824,18 @@ impl FileSearchView {
             .into_any_element()
     }
 
-    /// 顶部行：搜索框 + 排序 + 预览开关。
-    fn render_search_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// 顶部行：搜索词提示 + 排序 + 预览开关。
+    ///
+    /// 输入框由宿主搜索栏提供（`needs_search`），这里不再自建，只回显当前
+    /// 查询，让排序/预览这类结果操作仍然贴着搜索词。
+    fn render_search_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let palette = self.palette;
-        let search = self.search_state(window, cx);
-        let input = Input::new(&search)
-            .appearance(false)
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(col(palette.border))
-            .bg(col(palette.bg))
-            .px(px(8.0))
-            .with_size(Size::Small)
-            .h(px(SEARCH_HEIGHT))
-            .flex_1();
+        let query = self.query.trim();
+        let hint = if query.is_empty() {
+            txt("在上方搜索框输入文件名或关键字", 11.0, palette.muted)
+        } else {
+            txt(format!("搜索：{query}"), 11.0, palette.muted)
+        };
 
         // 排序做成一行小标签：点一次切到下一种。下拉菜单需要 popover 状态，
         // 对四种取值来说太重，而「点一次轮换」在这个界面里也更好按。
@@ -872,19 +880,22 @@ impl FileSearchView {
             .items_center()
             .gap(px(4.0))
             .child(txt("预览", 11.0, palette.muted))
-            .child(Switch::new("file-search-preview").checked(preview_on).on_click(
-                cx.listener(|this, checked: &bool, _, cx| {
-                    this.preview = *checked;
-                    cx.notify();
-                }),
-            ));
+            .child(
+                Switch::new("file-search-preview")
+                    .checked(preview_on)
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.preview = *checked;
+                        cx.notify();
+                    })),
+            );
 
         div()
             .flex()
             .items_center()
             .gap(px(8.0))
             .w_full()
-            .child(input)
+            .child(hint)
+            .child(div().flex_1())
             .child(sort_badge)
             .child(preview_toggle)
             .into_any_element()
@@ -916,7 +927,11 @@ impl FileSearchView {
             meta.push(human_time(modified));
         }
         if meta.is_empty() {
-            meta.push(if hit.is_dir { "文件夹".into() } else { "文件".into() });
+            meta.push(if hit.is_dir {
+                "文件夹".into()
+            } else {
+                "文件".into()
+            });
         }
         let row = div()
             .id(("file-search-row", index))
@@ -927,24 +942,21 @@ impl FileSearchView {
             .py(px(6.0))
             .rounded(px(8.0))
             .border_1()
-            .border_color(col(if focused {
-                palette.accent
-            } else {
-                background
-            }))
+            .border_color(col(if focused { palette.accent } else { background }))
             .bg(col(background))
             .cursor_pointer()
             .hover(|style| style.bg(col(palette.card)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _window, cx| {
-                if event.click_count >= 2 {
-                    this.open_current(cx);
-                } else {
-                    this.focus = Some(index);
-                    cx.notify();
-                }
-            }))
+                    if event.click_count >= 2 {
+                        this.open_current(cx);
+                    } else {
+                        this.focus = Some(index);
+                        cx.notify();
+                    }
+                }),
+            )
             .child(checkbox)
             .child(kind_badge(hit, &palette))
             .child(
@@ -961,12 +973,9 @@ impl FileSearchView {
     }
 
     /// 中间栏：状态提示 / 结果列表。
-    fn render_results(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_results(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let palette = self.palette;
-        let typed = self
-            .search
-            .as_ref()
-            .is_some_and(|search| !search.read(cx).value().trim().is_empty());
+        let typed = !self.query.trim().is_empty();
         let body: AnyElement = match (&self.state, typed) {
             (SearchState::Idle, false) => div()
                 .flex()
@@ -975,9 +984,7 @@ impl FileSearchView {
                 .flex_1()
                 .child(txt("输入文件名开始搜索", 12.0, palette.muted))
                 .into_any_element(),
-            (SearchState::Idle, true) => div()
-                .flex_1()
-                .into_any_element(),
+            (SearchState::Idle, true) => div().flex_1().into_any_element(),
             (SearchState::Loading, _) => div()
                 .flex()
                 .items_center()
@@ -1031,7 +1038,7 @@ impl FileSearchView {
             .gap(px(6.0))
             .flex_1()
             .min_w(px(0.0))
-            .child(self.render_search_bar(window, cx))
+            .child(self.render_search_bar(cx))
             .child(div().flex_1().min_h(px(0.0)).child(body))
             .child(status)
             .into_any_element()
@@ -1042,7 +1049,10 @@ impl FileSearchView {
         &self,
         title: &str,
         error: &BackendError,
-        action: Option<(&'static str, impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static)>,
+        action: Option<(
+            &'static str,
+            impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+        )>,
     ) -> AnyElement {
         let palette = self.palette;
         let card = div()
@@ -1092,7 +1102,12 @@ impl FileSearchView {
         let backend = self
             .backend_label
             .clone()
-            .or_else(|| shared_state().backend.current().map(|b| b.label().to_string()))
+            .or_else(|| {
+                shared_state()
+                    .backend
+                    .current()
+                    .map(|b| b.label().to_string())
+            })
             .unwrap_or_else(|| "后端未就绪".into());
         text.push_str(&format!(" · {backend}"));
         if let Some(notice) = self.notice.clone() {
@@ -1104,10 +1119,18 @@ impl FileSearchView {
             .px(px(8.0))
             .py(px(4.0))
             .rounded(px(6.0))
-            .bg(col(if has_checked { palette.accent } else { palette.border }))
+            .bg(col(if has_checked {
+                palette.accent
+            } else {
+                palette.border
+            }))
             .cursor_pointer()
             .child(txt(
-                if has_checked { "打开勾选项" } else { "打开当前项" },
+                if has_checked {
+                    "打开勾选项"
+                } else {
+                    "打开当前项"
+                },
                 10.0,
                 if has_checked {
                     (255, 255, 255, 255)
@@ -1115,9 +1138,12 @@ impl FileSearchView {
                     palette.text
                 },
             ))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                this.open_current(cx);
-            }));
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.open_current(cx);
+                }),
+            );
         div()
             .flex()
             .items_center()
@@ -1158,23 +1184,30 @@ impl FileSearchView {
                 }
             });
         let mut details = div().flex().flex_col().gap(px(3.0)).w_full();
-        details = details.child(txt("路径", 10.0, palette.muted)).child(ellipsis(
-            hit.path
-                .as_ref()
-                .map(|path| path.display().to_string())
-                .unwrap_or_else(|| hit.parent_label()),
-            11.0,
-            palette.text,
-        ));
+        details = details
+            .child(txt("路径", 10.0, palette.muted))
+            .child(ellipsis(
+                hit.path
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|| hit.parent_label()),
+                11.0,
+                palette.text,
+            ));
         details = details.child(txt("类型", 10.0, palette.muted)).child(txt(
-            format!("{type_name} · {}", if hit.is_dir { "文件夹" } else { "文件" }),
+            format!(
+                "{type_name} · {}",
+                if hit.is_dir { "文件夹" } else { "文件" }
+            ),
             11.0,
             palette.text,
         ));
         if let Some(size) = hit.size.filter(|_| !hit.is_dir) {
-            details = details
-                .child(txt("大小", 10.0, palette.muted))
-                .child(txt(human_size(size), 11.0, palette.text));
+            details = details.child(txt("大小", 10.0, palette.muted)).child(txt(
+                human_size(size),
+                11.0,
+                palette.text,
+            ));
         }
         if let Some(modified) = hit.modified {
             details = details
@@ -1182,29 +1215,46 @@ impl FileSearchView {
                 .child(txt(human_time(modified), 11.0, palette.text));
         }
         if let Some(encoding) = hit.encoding.clone() {
-            details = details
-                .child(txt("编码", 10.0, palette.muted))
-                .child(txt(encoding, 11.0, palette.text));
+            details = details.child(txt("编码", 10.0, palette.muted)).child(txt(
+                encoding,
+                11.0,
+                palette.text,
+            ));
         }
 
         let path = hit.path.clone();
         let parent = path.clone();
         let mut actions = div().flex().gap(px(6.0));
         if let Some(path) = path.clone() {
-            actions = actions.child(self.action_button("打开", palette, move |this, cx| {
-                this.open_path(&path, cx);
-            }, cx));
+            actions = actions.child(self.action_button(
+                "打开",
+                palette,
+                move |this, cx| {
+                    this.open_path(&path, cx);
+                },
+                cx,
+            ));
         }
         if let Some(path) = parent {
-            actions = actions.child(self.action_button("所在文件夹", palette, move |this, cx| {
-                this.reveal_path(&path, cx);
-            }, cx));
+            actions = actions.child(self.action_button(
+                "所在文件夹",
+                palette,
+                move |this, cx| {
+                    this.reveal_path(&path, cx);
+                },
+                cx,
+            ));
         }
-        actions = actions.child(self.action_button("仅勾选此项", palette, |this, cx| {
-            if let Some(index) = this.focus {
-                this.check_only(index, cx);
-            }
-        }, cx));
+        actions = actions.child(self.action_button(
+            "仅勾选此项",
+            palette,
+            |this, cx| {
+                if let Some(index) = this.focus {
+                    this.check_only(index, cx);
+                }
+            },
+            cx,
+        ));
 
         div()
             .w(px(PREVIEW_WIDTH))
@@ -1308,7 +1358,11 @@ impl FileSearchView {
                 .child(txt(
                     if deletable { "删除" } else { "保留" },
                     10.0,
-                    if deletable { palette.muted } else { palette.border },
+                    if deletable {
+                        palette.muted
+                    } else {
+                        palette.border
+                    },
                 ));
             if deletable {
                 delete = delete.on_mouse_down(
@@ -1341,7 +1395,11 @@ impl FileSearchView {
             .border_1()
             .border_color(col(palette.border))
             .child(txt(
-                if is_new { "新增文件类型" } else { "修改文件类型" },
+                if is_new {
+                    "新增文件类型"
+                } else {
+                    "修改文件类型"
+                },
                 12.0,
                 palette.text,
             ))
@@ -1450,7 +1508,7 @@ impl FileSearchView {
 }
 
 /// 由路径生成 `file://` URI（percent-encode 非 ASCII 部分）。
-fn path_uri(path: &PathBuf) -> String {
+fn path_uri(path: &Path) -> String {
     let text = path.to_string_lossy();
     let mut out = String::with_capacity(text.len() + 7);
     out.push_str("file://");
@@ -1511,7 +1569,16 @@ impl NativeSurfaceFactory for FileSearchFactory {
         let palette = Palette::from_snapshot(init.theme_snapshot);
         let entity = cx.new(|_cx| FileSearchView::new(palette));
         let weak = entity.downgrade();
-        let mut surface = NativeSurface::new(entity.into(), None);
+        // 搜索框用宿主的：它已经有输入法、粘贴全选、清空按钮等行为，也保证
+        // 本界面与主页的输入手感一致。
+        let search_weak = entity.downgrade();
+        let mut surface =
+            NativeSurface::new(entity.into()).with_search(Box::new(move |cx, event| {
+                let _ = search_weak.update(cx, |this, cx| {
+                    this.on_search_event(event, cx);
+                    cx.notify();
+                });
+            }));
         surface.apply_theme_snapshot = Some(Box::new(move |cx, theme, _style| {
             let palette = Palette::from_snapshot(theme);
             let _ = weak.update(cx, |this, cx| {
@@ -1532,8 +1599,8 @@ pub fn register(registry: &mut NativeSurfaceRegistry) {
             title: "文件搜索".into(),
             kind: flick_domain::SurfaceKind::Panel,
             placement: flick_domain::SurfacePlacement::BelowSearchBox,
-            needs_search: false,
-            search_placeholder: None,
+            needs_search: true,
+            search_placeholder: Some("搜索本地文件，回车立即搜索".into()),
             geometry: None,
             settings_surface: false,
         },

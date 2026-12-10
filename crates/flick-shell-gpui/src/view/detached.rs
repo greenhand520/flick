@@ -11,7 +11,7 @@ use std::sync::Arc;
 use flick_domain::{SurfacePosition, SurfaceSessionId, UiToHost, WindowControlStyle};
 use flick_ui::col;
 use flick_ui::native::{
-    NativeSurface, NativeSurfaceHost, NativeSurfaceInit, NativeSurfaceRegistry,
+    NativeSurface, NativeSurfaceHost, NativeSurfaceInit, NativeSurfaceRegistry, SurfaceSearchEvent,
 };
 use flick_ui::style::SurfaceStyle;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -182,6 +182,8 @@ pub struct DetachedSurfaceView {
     focus: FocusHandle,
     /// 搜索框（仅 `needs_search` 时建立），其 Change/Enter 回调到原生视图。
     search_input: Option<Entity<InputState>>,
+    /// 搜索框当前文本；用于判定「清空」与避免重复投递。
+    search_text: String,
     /// 搜索框订阅句柄，随视图存活。
     _widget_subs: Vec<Subscription>,
     /// 回送控件/搜索/关闭事件到宿主运行时。
@@ -193,6 +195,19 @@ pub struct DetachedSurfaceView {
 }
 
 impl DetachedSurfaceView {
+    /// 把搜索框事件投递给当前原生 Surface；未注册回调的 Surface 忽略。
+    ///
+    /// 独立窗口里搜索框只服务插件（宿主不做动作搜索），所以这里无需返回值：
+    /// 没有插件接手的事件直接丢弃。
+    fn dispatch_search(&mut self, event: SurfaceSearchEvent<'_>, cx: &mut App) {
+        let Some(native) = self.native.as_ref() else {
+            return;
+        };
+        if let Some(handler) = native.search.as_ref() {
+            handler(cx, event);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         session_id: SurfaceSessionId,
@@ -224,25 +239,14 @@ impl DetachedSurfaceView {
                 let text = state.read(cx).value().to_string();
                 match event {
                     InputEvent::Change => {
-                        if let Some(native) = this.native.as_ref() {
-                            if let Some(push) = &native.push_search {
-                                push(cx, &text);
-                            }
+                        this.dispatch_search(SurfaceSearchEvent::Changed { text: &text }, cx);
+                        if text.is_empty() && !this.search_text.is_empty() {
+                            this.dispatch_search(SurfaceSearchEvent::Cleared, cx);
                         }
+                        this.search_text = text;
                     }
                     InputEvent::PressEnter { .. } => {
-                        let submit = this
-                            .native
-                            .as_ref()
-                            .and_then(|n| n.on_search_submit.as_ref())
-                            .map(|f| f as *const _ as usize);
-                        if let Some(_) = submit {
-                            if let Some(native) = this.native.as_ref() {
-                                if let Some(callback) = &native.on_search_submit {
-                                    callback(cx);
-                                }
-                            }
-                        }
+                        this.dispatch_search(SurfaceSearchEvent::Submitted { text: &text }, cx);
                     }
                     _ => {}
                 }
@@ -254,6 +258,11 @@ impl DetachedSurfaceView {
         };
 
         // 占位文字回调要更新上面的搜索输入框，独立窗口的句柄在这里一并捕获。
+        // 新视图创建后先补一条当前文本，插件无需自己保存初值。
+        let search_text = search_input
+            .as_ref()
+            .map(|input| input.read(cx).value().to_string())
+            .unwrap_or_default();
         let input_for_placeholder = search_input.clone();
         let window_handle = window.window_handle();
 
@@ -333,6 +342,24 @@ impl DetachedSurfaceView {
                                 let _ = tx.send(UiToHost::Notice { message });
                             });
                         }),
+                        set_search_text: {
+                            let input = input_for_placeholder.clone();
+                            Rc::new(move |cx, text| {
+                                let input = input.clone();
+                                let text = text.to_string();
+                                // `set_value` 不触发 `InputEvent::Change`，所以这次
+                                // 程序化回填不会再回调插件，不会互相驱动。
+                                cx.defer(move |cx| {
+                                    let _ = cx.update_window(window_handle, |_, window, cx| {
+                                        if let Some(input) = input.as_ref() {
+                                            input.update(cx, |state, cx| {
+                                                state.set_value(text, window, cx);
+                                            });
+                                        }
+                                    });
+                                });
+                            })
+                        },
                         set_search_placeholder: Rc::new(move |cx, placeholder| {
                             // 占位文字落到本窗口的搜索输入框；插件可能在
                             // `render` 内调用，推迟到本轮 effect 再写，避免
@@ -366,7 +393,7 @@ impl DetachedSurfaceView {
                 })
         });
 
-        let view = Self {
+        let mut view = Self {
             session_id,
             needs_search,
             search_placeholder,
@@ -377,11 +404,16 @@ impl DetachedSurfaceView {
             native,
             focus,
             search_input,
+            search_text: search_text.clone(),
             _widget_subs: widget_subs,
             surface_tx,
             close_tx,
             error: None,
         };
+        // 新视图接上搜索框后先补一条 `Changed`：插件不必自己保存初始文本。
+        if view.native.is_some() {
+            view.dispatch_search(SurfaceSearchEvent::Changed { text: &search_text }, cx);
+        }
         if let Some(input) = view.search_input.clone() {
             window.focus(&input.focus_handle(cx), cx);
         } else {
@@ -476,6 +508,8 @@ impl Render for DetachedSurfaceView {
             .icon(icon)
             .title(surface_title.unwrap_or_default())
             .search(search)
+            .pad_left(6.0)
+            .pad_right(6.0)
             .render(window, actions, icon_set, &ui, &metrics, cx);
 
         let mut panel = div()

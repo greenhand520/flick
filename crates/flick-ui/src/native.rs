@@ -97,38 +97,71 @@ pub struct NativeSurfaceHost {
     /// （创建期、事件回调、`render` 中由用户交互触发），宿主内部会推迟到本轮
     /// effect 再写入输入控件，避免在借用窗口/实体时重入。
     pub set_search_placeholder: Rc<dyn Fn(&mut App, &str)>,
+    /// 改写宿主搜索框的文本：`(cx, 新文本)`。
+    ///
+    /// 用于插件把自身状态回填到搜索框（例如切换了文件类型，仍想保留原关键词）。
+    /// 与 `set_search_placeholder` 同理推迟到本轮 effect 再写入，且这次写入
+    /// **不会**再回调插件（否则插件与搜索框会互相触发）。`needs_search=false`
+    /// 的 Surface 没有搜索框，调用被忽略。
+    pub set_search_text: Rc<dyn Fn(&mut App, &str)>,
 }
+
+/// 宿主搜索框向原生 Surface 投递的事件。
+///
+/// 只在 Surface 声明 `needs_search = true` 时产生；插件通过
+/// [`NativeSurface::with_search`] 一次性接上全部三类事件。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceSearchEvent<'a> {
+    /// 文本逐字变化（输入法上屏、粘贴、删除都会走到这里）。
+    ///
+    /// 焦点从无到有时（Surface 刚打开、搜索框首次获得文本）也会以当前文本
+    /// 触发一次，插件无需自己保存初始值。
+    Changed { text: &'a str },
+    /// 用户清空了搜索框：点了输入框右侧的清除按钮，或把文字删到空。
+    ///
+    /// 紧随一条 `Changed { text: "" }` 之后投递，插件可以只处理 `Cleared`
+    /// 而忽略那条空的 `Changed`。
+    Cleared,
+    /// 用户提交：在搜索框里按回车，或点了搜索按钮。
+    ///
+    /// 宿主**不会**再把这次回车当成自己的提交（不会去执行动作搜索），
+    /// 全部处理权交给插件。
+    Submitted { text: &'a str },
+}
+
+/// 搜索框事件回调：`(cx, event)`。
+pub type SurfaceSearchHandler = Box<dyn Fn(&mut App, SurfaceSearchEvent<'_>) + 'static>;
 
 /// 创建结果：视图实体与可选的搜索/主题回调。
 pub struct NativeSurface {
     /// 插件自己的 gpui 实体（实现了 `Render`）。
     pub view: AnyView,
-    /// 宿主搜索框文本变化时调用；`None` 表示该 Surface 不接受搜索。
-    pub push_search: Option<Box<dyn Fn(&mut App, &str)>>,
+    /// 宿主搜索框事件；`None` 表示该 Surface 不接受搜索。
+    pub search: Option<SurfaceSearchHandler>,
     /// 可选的主题切换回调；插件自行决定如何重绘。
     pub apply_theme: Option<Box<dyn Fn(&mut App, flick_domain::ThemeMode, &SurfaceStyle)>>,
     /// 新主题回调；存在时优先于 `apply_theme`。
     pub apply_theme_snapshot:
         Option<Box<dyn Fn(&mut App, &flick_domain::theme::ThemeSnapshot, &SurfaceStyle)>>,
-    /// 宿主搜索框按下 Enter 时调用；插件自行决定提交行为。
-    pub on_search_submit: Option<Box<dyn Fn(&mut App)>>,
 }
 
 impl NativeSurface {
-    /// 创建一个不带主题/提交回调的原生 Surface。
-    pub fn new(view: AnyView, push_search: Option<Box<dyn Fn(&mut App, &str)>>) -> Self {
+    /// 创建一个不带搜索/主题回调的原生 Surface。
+    pub fn new(view: AnyView) -> Self {
         Self {
             view,
-            push_search,
+            search: None,
             apply_theme: None,
             apply_theme_snapshot: None,
-            on_search_submit: None,
         }
     }
 
-    /// 设置搜索提交回调。
-    pub fn with_search_submit(mut self, callback: Box<dyn Fn(&mut App)>) -> Self {
-        self.on_search_submit = Some(callback);
+    /// 接上宿主搜索框事件（`Changed` / `Cleared` / `Submitted`）。
+    ///
+    /// 只有声明了 `needs_search = true` 的 Surface 会收到事件；没有声明时
+    /// 宿主不会调这个回调，插件不必自己判断。
+    pub fn with_search(mut self, handler: SurfaceSearchHandler) -> Self {
+        self.search = Some(handler);
         self
     }
 }
@@ -175,7 +208,11 @@ impl NativeSurfaceRegistry {
     }
 
     /// 按插件 id 与 Surface id 查找工厂。
-    pub fn lookup(&self, plugin_id: &str, surface_id: &str) -> Option<Arc<dyn NativeSurfaceFactory>> {
+    pub fn lookup(
+        &self,
+        plugin_id: &str,
+        surface_id: &str,
+    ) -> Option<Arc<dyn NativeSurfaceFactory>> {
         self.entries
             .get(&(plugin_id.to_string(), surface_id.to_string()))
             .map(|entry| Arc::clone(&entry.factory))
@@ -217,11 +254,7 @@ impl NativeSurfaceRegistry {
         self.entries
             .iter()
             .map(|((plugin_id, surface_id), entry)| {
-                (
-                    plugin_id.clone(),
-                    surface_id.clone(),
-                    entry.meta.clone(),
-                )
+                (plugin_id.clone(), surface_id.clone(), entry.meta.clone())
             })
             .collect()
     }
@@ -272,9 +305,7 @@ mod tests {
             Arc::new(PanicFactory),
         );
         assert!(!registry.is_empty());
-        assert!(registry
-            .lookup("demo.plugin", "demo.surface")
-            .is_some());
+        assert!(registry.lookup("demo.plugin", "demo.surface").is_some());
         assert!(registry.lookup("demo.plugin", "other").is_none());
         assert!(registry.lookup("other", "demo.surface").is_none());
     }
@@ -320,5 +351,47 @@ mod tests {
         assert_eq!(descriptor.id, "demo.panel");
         assert_eq!(descriptor.title, "Demo Panel");
         assert!(descriptor.searches);
+    }
+
+    /// 事件只描述宿主侧发生的事，不携带宿主状态：`Cleared` 没有文本，
+    /// `Changed`/`Submitted` 借用调用方传入的切片（零拷贝）。
+    #[test]
+    fn search_event_carries_caller_text() {
+        let text = String::from("报告");
+        let changed = SurfaceSearchEvent::Changed { text: &text };
+        assert_eq!(changed, SurfaceSearchEvent::Changed { text: "报告" });
+        assert_eq!(
+            SurfaceSearchEvent::Submitted { text: &text },
+            SurfaceSearchEvent::Submitted { text: "报告" }
+        );
+        assert_ne!(SurfaceSearchEvent::Cleared, changed);
+    }
+
+    #[test]
+    fn registry_exposes_search_requirement() {
+        let mut registry = NativeSurfaceRegistry::new();
+        registry.register(
+            "p",
+            "with_search",
+            meta("要搜索框", true),
+            Arc::new(PanicFactory),
+        );
+        registry.register(
+            "p",
+            "plain",
+            meta("不要搜索框", false),
+            Arc::new(PanicFactory),
+        );
+        let metas = registry.metas();
+        assert!(
+            metas
+                .iter()
+                .any(|(_, _, m)| m.title == "要搜索框" && m.needs_search)
+        );
+        assert!(
+            metas
+                .iter()
+                .any(|(_, _, m)| m.title == "不要搜索框" && !m.needs_search)
+        );
     }
 }
