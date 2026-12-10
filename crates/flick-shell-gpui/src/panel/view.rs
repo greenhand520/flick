@@ -1,21 +1,29 @@
+//! 面板视图：view 模型 + `Render` 入口。
+//!
+//! 本文件只保留「视图是什么、能做什么」：状态字段、构造、事件分发与 effect 执行。
+//! **渲染按模式拆到同目录的兄弟文件**，`render` 只负责分发：
+//!
+//! - `search_mode.rs`：全局搜索模式 —— 输入区 + 最近使用 + 搜索结果/结果回显；
+//! - `surface_mode.rs`：打开 Surface 模式 —— 输入区 + Surface 内容区（原生视图或不可用提示）；
+//! - `native_surface.rs`：Surface 模式的内核实现（会话/几何/主题/搜索同步）。
+//!
+//! 各模式共用的渲染原料（overlay 根、拖动与关闭手势、输入行与搜索框）留在本文件，
+//! 由两个模式文件和 `native_surface.rs` 直接复用。
+
 use crate::clipboard_watch::ClipboardWatch;
 use crate::panel::input_capture::{snapshot_from_clipboard_item, snapshot_from_paths};
-use crate::panel::search_layout::{SECTION_GAP, build_result_sections, search_max_height};
 use crate::panel::state::{AppState, search_disabled};
 use crate::panel::widgets::{
     SEARCH_ICON, desired_placeholder, render_attachment_chips, render_svg_image, render_svg_masked,
-    should_show_running_row,
 };
 use crate::panel::{
     Attachments, DEBOUNCE_MILLIS, DetachPayload, RUNNING_ROW_DELAY_MILLIS, ViewportLimit,
-    desired_size_within, recent_section_visible, surface_display,
+    desired_size_within, surface_display,
 };
 use crate::panel::{Effect, UiEvent};
 use crate::view::{DetachSurface, HidePanel, SelectNext, SelectPrev, ToggleThemeAction};
 use crate::{Metrics, theme};
-use flick_domain::{
-    ActionOutcome, HostToUi, InputSource, SearchInputSnapshot, UiInputKind, UiToHost,
-};
+use flick_domain::{HostToUi, InputSource, SearchInputSnapshot, UiInputKind, UiToHost};
 use flick_ui::SurfaceStyle;
 use flick_ui::col;
 use flick_ui::native::{NativeSurface, NativeSurfaceRegistry};
@@ -24,10 +32,10 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{Icon, IconName, Sizable};
 use gpui_kit::{
-    AnyElement, App, AppContext, ClipboardItem, Context, Entity, ExternalPaths, FocusHandle,
-    Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Render, StatefulInteractiveElement, Styled,
-    Subscription, Task, WeakEntity, Window, component, div, px,
+    AppContext, ClipboardItem, Context, Entity, ExternalPaths, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Render, Styled, Subscription, Task, WeakEntity, Window, component,
+    div, px,
 };
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -35,6 +43,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
+
+mod native_surface;
+mod search_mode;
+mod surface_mode;
+
+// 缓存过期判定只被原生内核与测试使用，这里为测试路径转出。
+#[cfg(test)]
+pub(crate) use native_surface::native_slot_is_stale;
 
 /// 搜索面板视图，持有纯状态 + 输入实体 + 焦点 + 通道。
 pub struct PanelView {
@@ -198,18 +214,6 @@ impl PanelView {
     /// 把焦点交给搜索输入框（被宿主事件泵在窗口显示后调用）。
     pub fn focus_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.input_focus, cx);
-    }
-
-    /// 释放缓存的原生 Surface 视图。
-    ///
-    /// Surface 会话结束、切换到其它 Surface 或面板隐藏时调用；否则插件自绘的实体树
-    /// 会一直挂在面板视图上，直到窗口销毁才释放。
-    fn release_native_surface(&mut self) {
-        if self.native.is_some() {
-            self.native = None;
-            self.native_search.clear();
-            crate::mem_trace("native_surface_released");
-        }
     }
 
     /// 主题广播入口：更新本地主题并重绘（由应用级泵调用）。
@@ -522,6 +526,18 @@ impl PanelView {
         }
     }
 
+    /// 释放缓存的原生 Surface 视图。
+    ///
+    /// Surface 会话结束、切换到其它 Surface 或面板隐藏时调用；否则插件自绘的实体树
+    /// 会一直挂在面板视图上，直到窗口销毁才释放。
+    fn release_native_surface(&mut self) {
+        if self.native.is_some() {
+            self.native = None;
+            self.native_search.clear();
+            crate::mem_trace("native_surface_released");
+        }
+    }
+
     /// 应用来自宿主的「结果条数上限」变更（设置热更新）。
     pub(crate) fn set_result_limit(&mut self, limit: usize, cx: &mut Context<Self>) {
         self.app_state.panel.set_result_limit(limit);
@@ -545,16 +561,76 @@ impl PanelView {
     }
 }
 
+/// 渲染上下文：`render` 一次算出的、各模式共用的布局与样式值。
+///
+/// 面板的高度/位置依赖视口与拖动偏移，输入行与卡片样式每条渲染路径都要用；
+/// 一次性算好再传给各模式，避免模式之间重复计算或各自采样视口。
+pub(crate) struct PanelLayout {
+    /// 视口宽度（面板绝对定位的基准）。
+    pub(crate) viewport_width: f32,
+    /// 面板内可滚动上限（搜索框 + 结果的可用高度）。
+    pub(crate) search_max: f32,
+    /// 面板卡片宽高。
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+}
+
+impl PanelLayout {
+    /// 无截面板：隐藏态渲染空根时使用。
+    const EMPTY: Self = Self {
+        viewport_width: 0.0,
+        search_max: 0.0,
+        width: 0.0,
+        height: 0.0,
+    };
+}
+
 impl Render for PanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 隐藏态：不渲染任何东西（此时窗口通常已被 remove_window 销毁）。
         // 同时释放缓存的原生 Surface，避免其视图实体树随视图常驻内存。
         if !self.app_state.panel.visible {
             self.release_native_surface();
-            return div().id("flick-root").size_full().into_any_element();
+            return self
+                .render_overlay_root(PanelLayout::EMPTY, window, cx)
+                .into_any_element();
         }
-        // 可见透明窗口根：无背景，桌面透出；面板按需挂载。
-        let mut root = div()
+        let (ui, metrics) = theme::resolve(&self.app_state.theme);
+        let viewport = window.viewport_size();
+        let layout = self.layout_for_viewport(viewport, &metrics);
+        let (mut panel, ui) = self.render_panel_frame(&layout, ui, cx);
+        // 统一搜索框（设计文档 §4.2）：输入行始终存在，按 Surface 是否可搜索禁用。
+        panel = panel.child(self.render_search_row(&ui, cx));
+
+        // 附件 chip 行：两种模式共用（粘贴/拖入的文件与图片）。
+        if let Some(chips) = render_attachment_chips(&self.attachments, &ui, &metrics) {
+            panel = panel.child(chips);
+        }
+
+        // 模式分发：打开 Surface 时渲染 Surface 内容区，否则渲染搜索结果（或空态）。
+        panel = if self.app_state.panel.opened_surface().is_some() {
+            self.render_surface_mode(&layout, &ui, panel, window, cx)
+        } else {
+            self.render_search_mode(&layout, &ui, panel, cx)
+        };
+
+        let mut root = self.render_overlay_root(layout, window, cx);
+        root = root.child(panel);
+        root.into_any_element()
+    }
+}
+
+impl PanelView {
+    /// 可见透明窗口根：无背景，桌面透出；面板按需挂载。
+    ///
+    /// 负责 overlay 级手势：点击面板外 = 关闭面板；拖动面板（记录偏移）；拖入外部文件。
+    fn render_overlay_root(
+        &mut self,
+        _layout: PanelLayout,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        div()
             .id("flick-root")
             .size_full()
             .flex()
@@ -581,26 +657,31 @@ impl Render for PanelView {
                         view.apply_dropped_paths(paths.paths(), window, view_cx);
                     });
                 }
-            });
+            })
+    }
 
-        let (ui, _metrics) = theme::resolve(&self.app_state.theme);
-        // 视口每帧重新采样：面板窗口「先按默认尺寸建窗、再由合成器 configure 成整屏」，
-        // 建窗瞬间的 `viewport_size` 可能还是默认值。只采样一次会让插件声明的高度
-        // 被错误夹取——同一个 `sized(800, 605)` 有时生效、有时底边被裁掉。
-        let viewport = window.viewport_size();
-        let search_max = search_max_height(f32::from(viewport.height));
+    /// 按当前视口采样面板目标尺寸，并记录到 `last_panel_h`（尺寸排查日志）。
+    ///
+    /// 视口每帧重新采样：面板窗口「先按默认尺寸建窗、再由合成器 configure 成整屏」，
+    /// 建窗瞬间的 `viewport_size` 可能还是默认值。只采样一次会让插件声明的高度
+    /// 被错误夹取——同一个 `sized(800, 605)` 有时生效、有时底边被裁掉。
+    fn layout_for_viewport(
+        &mut self,
+        viewport: gpui_kit::Size<gpui_kit::Pixels>,
+        metrics: &Metrics,
+    ) -> PanelLayout {
+        let search_max = crate::panel::search_layout::search_max_height(f32::from(viewport.height));
         // 插件可声明比搜索框更宽/更矮的内嵌面板；上限跟着真实屏幕走。
-        let (target_w, target_h) = desired_size_within(
+        let (width, height) = desired_size_within(
             &self.app_state,
-            &self.metrics,
+            metrics,
             Some(ViewportLimit {
                 width: f32::from(viewport.width),
                 height: search_max,
             }),
         );
         // 窗口与面板等大（不再留 1px 透明边），避免出现一圈「透明边框」。
-        let panel_h = target_h;
-        if (panel_h - self.last_panel_h).abs() > f32::EPSILON {
+        if (height - self.last_panel_h).abs() > f32::EPSILON {
             let surface = self
                 .app_state
                 .panel
@@ -615,29 +696,46 @@ impl Render for PanelView {
                 .and_then(|position| position.size())
                 .map(|size| size.height);
             tracing::debug!(
-                panel_width = target_w,
-                panel_height = panel_h,
+                panel_width = width,
+                panel_height = height,
                 search_max,
                 surface,
                 declared_height = ?declared,
                 "面板尺寸已更新"
             );
-            self.last_panel_h = panel_h;
+            self.last_panel_h = height;
         }
+        PanelLayout {
+            viewport_width: f32::from(viewport.width),
+            search_max,
+            width,
+            height,
+        }
+    }
+
+    /// 面板卡片本体：绝对定位（插件坐标 + 拖动偏移）、焦点上下文、快捷键与拖动手势。
+    ///
+    /// 两种模式共用同一张卡片——模式只决定卡片的**内容**，不决定卡片外观。
+    fn render_panel_frame(
+        &mut self,
+        layout: &PanelLayout,
+        ui: theme::UiTheme,
+        cx: &mut Context<Self>,
+    ) -> (gpui_kit::Stateful<gpui_kit::Div>, theme::UiTheme) {
         // 插件给的是窗口内绝对坐标（相对窗口左上角）；用户拖动偏移叠加其上。
         // 卡片用绝对定位：flex 居中与 `ml` 会互相影响，坐标会被放大/缩小。
         let drag = self.panel_offset;
         let position = self.app_state.current_surface_position();
-        let default_left = (f32::from(viewport.width) - target_w) / 2.0;
+        let default_left = (layout.viewport_width - layout.width) / 2.0;
         let left = position.map_or(default_left, |(x, _)| x) + drag.0;
         let top = position.map_or(crate::PANEL_TOP_MARGIN, |(_, y)| y) + drag.1;
 
-        let mut panel = div()
+        let panel = div()
             .id("flick-panel")
             .flex()
             .flex_col()
-            .w(px(target_w))
-            .h(px(panel_h))
+            .w(px(layout.width))
+            .h(px(layout.height))
             .absolute()
             .left(px(left))
             .top(px(top))
@@ -671,12 +769,18 @@ impl Render for PanelView {
             .p(px(self.metrics.padding_h))
             .border_1()
             .border_color(col(ui.search_box_border));
-        // 顶部与结果到下边框使用同一 token，避免输入区离上边缘过远。
-        // .pt(px(self.metrics.padding_bottom))
-        // .pb(px(self.metrics.padding_h));
+        (panel, ui)
+    }
 
-        // 统一搜索框（设计文档 §4.2）：按 `search_disabled` 分四态渲染。
-        // 主页已拆分为独立窗口，这里始终渲染搜索框。
+    /// 输入行：作用域身份区（可选）+ 关闭按钮（可选）+ 受控输入框 + 搜索/主页图标按钮。
+    ///
+    /// 两种模式共用：Surface 模式与搜索模式的区别只体现在「搜索框是否禁用」「左图标点击行为」
+    /// 与身份区的退出事件上，这些都从 `app_state` 推导，不用另写一套输入区。
+    fn render_search_row(
+        &mut self,
+        ui: &theme::UiTheme,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let search_disabled = search_disabled(&self.app_state);
         let surface_identity = surface_display(&self.app_state.panel);
         // 搜索图标尺寸固定，按钮与输入框等高；搜索模式内兼作提交按钮
@@ -836,36 +940,24 @@ impl Render for PanelView {
         // 输入框占满剩余宽度（不再为居中留出对称空白），首页入口图标跟在它后面。
         row = row.child(div().flex_1().min_w(px(0.0)).child(input));
         row = row.child(search_icon_button);
-        panel = panel.child(
-            div()
-                .w_full()
-                // 让输入区吞掉鼠标按下，避免点击输入框时触发窗口拖动。
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                )
-                .child(row),
-        );
+        div()
+            .w_full()
+            // 让输入区吞掉鼠标按下，避免点击输入框时触发窗口拖动。
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, _, cx| cx.stop_propagation()),
+            )
+            .child(row)
+            .into_any_element()
+    }
 
-        if let Some(chips) = render_attachment_chips(&self.attachments, &ui, &self.metrics) {
-            panel = panel.child(chips);
-        }
-
-        // 「最近使用」一节：无活动 Surface、且当前没有搜索结果时才渲染。
-        if recent_section_visible(
-            &self.app_state.panel,
-            self.app_state.show_recent,
-            &self.app_state.recent,
-        ) {
-            if let Some(row) = self.render_recent_row(&ui, cx) {
-                panel = panel.child(row);
-            }
-        }
-
-        // 仅覆盖主题颜色与行圆角；高度相关字段（pad/row_gap/line_height/
-        // section_gap）保持 `SurfaceStyle::default()`，与 `app.rs` 中
-        // `estimate_height(..., &SurfaceStyle::default())` 的估算口径一致。
-        let surface_style = SurfaceStyle {
+    /// 由主题构造传给原生 Surface 的样式。
+    ///
+    /// 仅覆盖主题颜色与行圆角；高度相关字段（pad/row_gap/line_height/section_gap）
+    /// 保持 `SurfaceStyle::default()`，与 `app.rs` 中
+    /// `estimate_height(..., &SurfaceStyle::default())` 的估算口径一致。
+    pub(crate) fn native_surface_style(&self, ui: &theme::UiTheme) -> SurfaceStyle {
+        SurfaceStyle {
             panel_bg: ui.panel_bg.into(),
             surface: ui.surface.into(),
             text: ui.text.into(),
@@ -875,326 +967,6 @@ impl Render for PanelView {
             primary_fg: ui.selected_fg.into(),
             radius_row: self.metrics.radius_row,
             ..SurfaceStyle::default()
-        };
-
-        // 若存在活动 Surface，则内联渲染该 Surface 取代结果列表：面板高度已由
-        // `desired_size` 按视口给足，Surface 区再 `flex_1` 占满剩余高度并自行滚动。
-        if self.app_state.panel.opened_surface().is_some() {
-            // 交互失败的错误提示（红色）显示在 Surface 顶部。
-            if let Some(err) = self.app_state.surface_error().map(str::to_owned) {
-                panel = panel.child(
-                    div()
-                        .w_full()
-                        .pt(px(self.metrics.content_gap))
-                        .text_color(col((220, 53, 69, 255)))
-                        .child(Label::new(err)),
-                );
-            }
-            // 优先使用原生工厂渲染；未注册则回退声明式。
-            let native_key = self
-                .app_state
-                .panel
-                .opened_surface()
-                .and_then(|open| Some((open.plugin_id.clone()?, open.surface_id.clone())));
-            // Surface 已关闭（回到搜索结果）或切换到别的 Surface 时，先释放旧的原生视图，
-            // 否则实体树会残留在面板视图上。
-            let cached_session = self.native.as_ref().map(|(session, _)| *session);
-            if native_slot_is_stale(cached_session, self.app_state.panel.surface_session()) {
-                self.release_native_surface();
-            }
-            let mut native_rendered: Option<AnyElement> = None;
-            if let Some((plugin_id, surface_id)) = native_key {
-                if let Some(factory) = self.native_surfaces.lookup(&plugin_id, &surface_id) {
-                    let session = self.app_state.panel.surface_session();
-                    let needs_create = match (&self.native, session) {
-                        (Some((existing, _)), Some(current)) => *existing != current,
-                        _ => true,
-                    };
-                    let mut params = std::collections::BTreeMap::new();
-                    if let Some(open) = self.app_state.panel.opened_surface() {
-                        params = open.params.clone();
-                    }
-                    let (from_plugin_id, from_surface_id) = self
-                        .app_state
-                        .panel
-                        .opened_surface()
-                        .map(|open| (open.from_plugin_id.clone(), open.from_surface_id.clone()))
-                        .unwrap_or_default();
-                    if needs_create {
-                        let host_session = session;
-                        let host_tx_close = self.host_tx.clone();
-                        let host_tx_nav = self.host_tx.clone();
-                        let host_tx_back = self.host_tx.clone();
-                        let host_tx_notice = self.host_tx.clone();
-                        // 内嵌形态的位置/尺寸都写进 `AppState`：位置把卡片放到
-                        // 插件要求的左上角（拖动偏移仍单独累加），尺寸由
-                        // `desired_size_within` 读取；任一变化都触发重排。
-                        // 插件可能在自身 `render`/`create` 内请求几何，此时面板实体
-                        // 正被借用，直接 `update` 会 panic，因此推迟到本轮 effect。
-                        let resize_weak = self.weak_self.clone();
-                        // 占位文字落到输入控件（独立实体）上，捕获它的句柄；
-                        // defer 回调里经 `with_window(input.entity_id())` 找窗口。
-                        let input_entity = self.input.clone();
-                        let resize: Rc<dyn Fn(&mut App, Option<(f32, f32)>, Option<(f32, f32)>)> =
-                            Rc::new(move |cx, position, size| {
-                                let weak = resize_weak.clone();
-                                cx.defer(move |cx| {
-                                    let _ = weak.update(cx, |this, cx| {
-                                        if this.app_state.set_surface_geometry(position, size) {
-                                            cx.notify();
-                                        }
-                                    });
-                                });
-                            });
-                        let host = flick_ui::native::NativeSurfaceHost {
-                            close: Rc::new(move |_cx| {
-                                if let Some(session_id) = host_session {
-                                    let _ =
-                                        host_tx_close.send(UiToHost::SurfaceClosed { session_id });
-                                }
-                            }),
-                            navigate: Rc::new(move |_cx, plugin_id, surface_id, params| {
-                                if let Some(from_session_id) = host_session {
-                                    let _ = host_tx_nav.send(UiToHost::SurfaceNavigate {
-                                        from_session_id,
-                                        plugin_id: plugin_id.to_string(),
-                                        surface_id: surface_id.to_string(),
-                                        params,
-                                    });
-                                }
-                            }),
-                            back: Rc::new(move |_cx| {
-                                if let Some(from_session_id) = host_session {
-                                    let _ = host_tx_back
-                                        .send(UiToHost::SurfaceBack { from_session_id });
-                                }
-                            }),
-                            resize,
-                            notice: Rc::new(move |cx, message| {
-                                // 插件可能在 `render` 内弹提示，此时面板实体与窗口都在
-                                // 借用中；推迟到本轮 effect 再投递，避免重入。
-                                let tx = host_tx_notice.clone();
-                                let message = message.to_string();
-                                cx.defer(move |_cx| {
-                                    let _ = tx.send(UiToHost::Notice { message });
-                                });
-                            }),
-                            set_search_placeholder: Rc::new(move |cx, placeholder| {
-                                // 与 notice 同理：插件可能在 `render` 内调用，
-                                // 推迟到本轮 effect 再写输入控件，避免在借用
-                                // 面板实体时重入。输入控件是独立实体，其
-                                // `EntityId` 唯一对应面板窗口，经
-                                // `with_window` 拿到 `&mut Window`。
-                                let input = input_entity.clone();
-                                let placeholder = placeholder.to_string();
-                                cx.defer(move |cx| {
-                                    cx.with_window(input.entity_id(), |window, cx| {
-                                        input.update(cx, |state, cx| {
-                                            state.set_placeholder(placeholder, window, cx);
-                                        });
-                                    });
-                                });
-                            }),
-                        };
-                        let theme_snapshot =
-                            flick_domain::theme::ThemeSnapshot::builtin(self.app_state.theme.mode);
-                        let init = flick_ui::native::NativeSurfaceInit {
-                            plugin_id: &plugin_id,
-                            surface_id: &surface_id,
-                            params: &params,
-                            from_plugin_id: from_plugin_id.as_deref(),
-                            from_surface_id: from_surface_id.as_deref(),
-                            theme_snapshot: &theme_snapshot,
-                            style: &surface_style,
-                            host,
-                            data: self.app_state.plugin_data.clone(),
-                        };
-                        let created = factory.create(init, cx);
-                        if let Some(session) = session {
-                            self.native = Some((session, created));
-                        }
-                        crate::mem_trace("native_surface_created");
-                        self.native_search.clear();
-                    }
-                    if let Some((_, native)) = &self.native {
-                        if self.native_search != self.app_state.panel.query {
-                            if let Some(push) = &native.push_search {
-                                push(cx, &self.app_state.panel.query);
-                            }
-                            self.native_search = self.app_state.panel.query.clone();
-                        }
-                        native_rendered = Some(native.view.clone().into_any_element());
-                    }
-                }
-            }
-            if let Some(native) = native_rendered {
-                panel = panel.child(
-                    div()
-                        .id("flick-native-surface")
-                        .w_full()
-                        // 占满搜索行以下剩余高度（面板高度已由 `desired_size` 给足），
-                        // 否则固定 `max_h` 会让内容被面板 `overflow_hidden` 裁掉。
-                        .flex_1()
-                        .min_h(px(0.0))
-                        // 插件自绘区域与搜索框共用圆角，并统一底色，
-                        // 避免插件内部不透明背景在圆角处露出直角。
-                        .rounded(px(self.metrics.radius_card))
-                        .overflow_hidden()
-                        .bg(col(ui.panel_bg))
-                        .child(
-                            div()
-                                .id("flick-native-surface-scroll")
-                                .w_full()
-                                .h_full()
-                                .overflow_y_scroll()
-                                .pt(px(self.metrics.content_gap))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                                )
-                                .child(native),
-                        ),
-                );
-            } else {
-                // 没有原生工厂时不再回退声明式渲染：统一显示不可用提示。
-                panel = panel.child(
-                    div()
-                        .id("flick-surface-unavailable")
-                        .w_full()
-                        .min_h(px(120.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(self.metrics.radius_card))
-                        .bg(col(ui.panel_bg))
-                        .child(Label::new("页面不可用")),
-                );
-            }
-        } else {
-            let has_results = !self.app_state.panel.routes.is_empty()
-                || self.app_state.panel.last_outcome.is_some();
-            if self.running_row_armed
-                && should_show_running_row(self.app_state.panel.active_invocation)
-            {
-                panel = panel.child(
-                    div()
-                        .w_full()
-                        .px_3()
-                        .py_2()
-                        .text_color(col(ui.text_muted))
-                        .child(Label::new("正在执行…")),
-                );
-            } else if has_results {
-                let results_max = (search_max - self.metrics.input_height).max(0.0);
-                let mut results = div()
-                    .id("flick-results")
-                    .flex()
-                    .flex_col()
-                    .gap(px(SECTION_GAP))
-                    .w_full()
-                    .max_h(px(results_max))
-                    .overflow_y_scroll()
-                    .pt(px(self.metrics.content_gap))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                    );
-
-                let sections = build_result_sections(&self.app_state.panel.routes);
-                for section in &sections {
-                    let block = match section.view {
-                        flick_domain::SearchResultView::Grid => {
-                            self.render_result_grid(section, &ui, cx)
-                        }
-                        flick_domain::SearchResultView::List => {
-                            self.render_result_list(section, &ui, cx)
-                        }
-                    };
-                    results = results.child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .gap(px(SECTION_GAP))
-                            .child(self.render_section_header(&section.title, &ui))
-                            .child(block),
-                    );
-                }
-
-                // 兜底：已打开但 body 为空（故未走 Surface 渲染）时，
-                // 不再输出 "Surface: {id}" 纯文本；按 spec §4.4 用
-                // Badge("Surface") + Text(title 或 surface_id) 组合渲染。
-                if let Some(open) = self.app_state.panel.opened_surface() {
-                    let row = div()
-                        .w_full()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(self.metrics.radius_row))
-                        .bg(col(ui.surface))
-                        .text_color(col(ui.text_muted));
-                    let label = open.surface_id.clone();
-                    results = results.child(
-                        row.flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .rounded_full()
-                                    .px_2()
-                                    .py_1()
-                                    .bg(col(ui.text_muted))
-                                    .text_color(col(ui.panel_bg))
-                                    .child(Label::new("Surface")),
-                            )
-                            .child(div().child(Label::new(label))),
-                    );
-                } else if let Some(text) =
-                    self.app_state
-                        .panel
-                        .last_outcome
-                        .as_ref()
-                        .and_then(|outcome| match outcome {
-                            ActionOutcome::Data(value) => Some(format!("Result: {value}")),
-                            // 通知由宿主发系统通知，面板里不再占一行。
-                            ActionOutcome::Notice { .. } => None,
-                            ActionOutcome::Error(error) => Some(format!("Error: {error}")),
-                            ActionOutcome::Text(text) => Some(text.clone()),
-                            ActionOutcome::Url(url) => Some(url.clone()),
-                            ActionOutcome::File(file) => Some(file.display_name.clone()),
-                            ActionOutcome::OpenSurface { .. } => {
-                                unreachable!("OpenSurface 已由 opened_surface 分支处理")
-                            }
-                            ActionOutcome::NeedsInput { placeholder, .. } => {
-                                Some(format!("需要输入：{placeholder}"))
-                            }
-                        })
-                {
-                    let row = div()
-                        .w_full()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(self.metrics.radius_row))
-                        .bg(col(ui.surface))
-                        .text_color(col(ui.text_muted));
-                    results = results.child(row.child(Label::new(text)));
-                }
-
-                panel = panel.child(results);
-            }
         }
-
-        root = root.child(panel);
-        root.into_any_element()
     }
-}
-
-/// 判断缓存的原生 Surface 视图是否已过期。
-///
-/// 过期条件：曾有缓存会话（`cached` 为 `Some`），但当前会话已关闭（`current` 为 `None`）
-/// 或切换到了别的 Surface 会话。过期即应释放缓存，避免插件实体树随面板常驻内存。
-pub(crate) fn native_slot_is_stale(
-    cached: Option<flick_domain::SurfaceSessionId>,
-    current: Option<flick_domain::SurfaceSessionId>,
-) -> bool {
-    matches!(cached, Some(cached) if Some(cached) != current)
 }

@@ -1,0 +1,99 @@
+//! Surface 模式：面板内打开插件 Surface 时的内容区渲染。
+//!
+//! 与 [`super::search_mode`] 互斥——`opened_surface()` 存在时走这里。共用部分
+//! （overlay 根、卡片、输入行、附件 chip）由 `view.rs` 渲染，本文件只负责
+//! 搜索行以下的区域：
+//!
+//! 1. 交互错误提示（红色，显示在内容区顶部）；
+//! 2. 原生 Surface 内容区（插件自绘、自行滚动），或在未注册原生工厂时显示不可用提示。
+
+use super::{PanelLayout, PanelView};
+use crate::theme;
+use crate::theme::Metrics;
+use flick_ui::col;
+use gpui_kit::component::label::Label;
+use gpui_kit::*;
+
+impl PanelView {
+    /// 在已搭好的卡片上追加 Surface 内容区，返回完整面板。
+    pub(crate) fn render_surface_mode(
+        &mut self,
+        _layout: &PanelLayout,
+        ui: &theme::UiTheme,
+        mut panel: gpui_kit::Stateful<gpui_kit::Div>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        // 原生 Surface 的样式：颜色跟主题走，行圆角跟 metrics 走。
+        let style = self.native_surface_style(ui);
+        let native = self.resolve_native_surface(&style, cx);
+        let metrics = self.metrics;
+        panel = panel.child(self.render_surface_body(ui, native, &metrics, cx));
+        panel
+    }
+
+    /// Surface 内容区：错误提示 + 原生视图（或不可用提示）。
+    fn render_surface_body(
+        &mut self,
+        ui: &theme::UiTheme,
+        native: Option<AnyElement>,
+        metrics: &Metrics,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut body = div().w_full().flex().flex_col().min_h(px(0.0));
+        // 交互失败的错误提示（红色）显示在 Surface 顶部。
+        if let Some(err) = self.app_state.surface_error().map(str::to_owned) {
+            body = body.child(
+                div()
+                    .w_full()
+                    .pt(px(metrics.content_gap))
+                    .text_color(col((220, 53, 69, 255)))
+                    .child(Label::new(err)),
+            );
+        }
+        match native {
+            // 面板高度已由 `desired_size` 按视口给足，Surface 区再 `flex_1` 占满
+            // 剩余高度并自行滚动；固定 `max_h` 会让内容被面板 `overflow_hidden` 裁掉。
+            Some(view) => body.child(
+                div()
+                    .id("flick-native-surface")
+                    .w_full()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    // 插件自绘区域与搜索框共用圆角，并统一底色，
+                    // 避免插件内部不透明背景在圆角处露出直角。
+                    .rounded(px(metrics.radius_card))
+                    .overflow_hidden()
+                    .bg(col(ui.panel_bg))
+                    .child(
+                        div()
+                            .id("flick-native-surface-scroll")
+                            .w_full()
+                            .h_full()
+                            .overflow_y_scroll()
+                            .pt(px(metrics.content_gap))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                            )
+                            .child(view),
+                    ),
+            ),
+            // 没有原生工厂时不再回退声明式渲染：统一显示不可用提示。
+            None => body.child(
+                div()
+                    .id("flick-surface-unavailable")
+                    .w_full()
+                    .min_h(px(120.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(metrics.radius_card))
+                    .bg(col(ui.panel_bg))
+                    .text_color(col(ui.text))
+                    .child(Label::new("页面不可用")),
+            ),
+        }
+        .into_any_element()
+    }
+}
