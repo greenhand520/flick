@@ -1,8 +1,10 @@
 //! 数据模型：引擎、网站、分类、图标与整体配置。
 //!
-//! 全部数据由插件自管（不再走 flick 的 settings 注册）：一份 [`AppData`]
-//! 序列化成 JSON 存进 [`PluginDataStore`](flick_domain::plugin_data::PluginDataStore)
-//! 的 `data` 键，由 [`super::store::Store`] 负责读写。
+//! 全部数据由插件自管（不再走 flick 的 settings 注册）：[`AppData`] 的四段
+//! （引擎 / 网站 / 分类 / 设置）各自序列化成 JSON，分别存进
+//! [`PluginDataStore`](flick_domain::plugin_data::PluginDataStore) 的
+//! `engines` / `sites` / `categories` / `settings` 键，由
+//! [`super::store::Store`] 负责读写。
 //!
 //! 图标优先级：`icon` 字段为 [`Icon::Template`] 时用 [`super::icons`] 的
 //! 模板 SVG 生成器按条目身份渲染；为 [`Icon::Custom`] 时指向用户挑选的
@@ -222,15 +224,6 @@ pub fn builtin_engines() -> Vec<Engine> {
             resident: false,
             builtin: true,
         },
-        Engine {
-            id: "zhihu".into(),
-            title: "知乎".into(),
-            keywords: vec!["知乎".into(), "zh".into()],
-            template: "https://www.zhihu.com/search?type=content&q={query}".into(),
-            icon: Icon::Template,
-            resident: false,
-            builtin: true,
-        },
     ]
 }
 
@@ -292,7 +285,7 @@ mod tests {
     #[test]
     fn default_data_seeds_builtins() {
         let data = AppData::default();
-        assert_eq!(data.engines.len(), 5);
+        assert_eq!(data.engines.len(), 4);
         assert_eq!(data.sites.len(), 5);
         assert_eq!(data.categories.len(), 1);
         assert_eq!(data.default_category_id(), DEFAULT_CATEGORY_ID);

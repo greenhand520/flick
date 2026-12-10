@@ -3,9 +3,11 @@
 //! 组成：
 //!
 //! - [`model`]：引擎 / 网站 / 分类 / 图标 / 打开方式的数据模型与内置种子。
-//! - [`store`]：插件自管数据存储（整份数据序列化成 JSON，经宿主
-//!   [`PluginDataStore`](flick_domain::plugin_data::PluginDataStore) 落到
-//!   flick 的插件数据库，键 `data`；进程内再套一层内存缓存），不再向 flick
+//! - [`store`]：插件自管数据存储（引擎 / 网站 / 分类 / 设置四段各自序列化
+//!   成 JSON，经宿主
+//!   [`PluginDataStore`](flick_domain::plugin_data::PluginDataStore) 分别落到
+//!   flick 的插件数据库的 `engines` / `sites` / `categories` / `settings` 键；
+//!   进程内再套一层内存缓存），不再向 flick
 //!   注册 settings——设置即数据，用户在管理界面里直接改。
 //! - [`icons`] + [`icon_store`]：模板 SVG 生成与自定义图标文件管理。
 //! - [`config`]：URL 模板渲染与图标解析（纯函数）。
@@ -145,8 +147,8 @@ impl Plugin for WebFavoritePlugin {
 
     fn search_providers(&self) -> Vec<Arc<dyn SearchProvider>> {
         vec![
-            Arc::new(provider::EnginesProvider::new(self.slot.clone())),
-            Arc::new(provider::SitesProvider::new(self.slot.clone())),
+            Arc::new(EnginesProvider::new(self.slot.clone())),
+            Arc::new(SitesProvider::new(self.slot.clone())),
         ]
     }
 }
