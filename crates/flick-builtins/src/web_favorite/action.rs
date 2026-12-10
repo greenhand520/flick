@@ -125,9 +125,10 @@ impl ActionHandler for WebSearchHandler {
             .field(ENGINE_FIELD)
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        let engine = self.store.get().with(|data| {
-            engine_id.and_then(|id| data.engine(id)).cloned()
-        });
+        let engine = self
+            .store
+            .get()
+            .with(|data| engine_id.and_then(|id| data.engine(id)).cloned());
         if let Some(id) = engine_id
             && engine.is_none()
         {
@@ -219,12 +220,7 @@ impl ActionHandler for WebCategoryHandler {
             let urls: Vec<String> = data
                 .sites
                 .iter()
-                .filter(|site| {
-                    site.category_id
-                        .as_deref()
-                        .unwrap_or(default_id)
-                        == category_id
-                })
+                .filter(|site| site.category_id.as_deref().unwrap_or(default_id) == category_id)
                 .map(|site| site.home.clone())
                 .collect();
             Some(urls)
@@ -244,9 +240,7 @@ impl ActionHandler for WebCategoryHandler {
                 message: "该分类下还没有网站".to_string(),
             });
         }
-        Ok(ActionOutcome::Url(
-            urls.first().expect("非空已判").clone(),
-        ))
+        Ok(ActionOutcome::Url(urls.first().expect("非空已判").clone()))
     }
 }
 
@@ -285,10 +279,7 @@ impl ActionHandler for OpenSettingsHandler {
 /// 把计划落地：缺参转成 `NeedsInput`，否则打开浏览器。
 fn finish(plan: SearchPlan, field: &str, text: &str) -> Result<ActionOutcome, ActionError> {
     match plan {
-        SearchPlan::Ask {
-            label,
-            placeholder,
-        } => Ok(ActionOutcome::NeedsInput {
+        SearchPlan::Ask { label, placeholder } => Ok(ActionOutcome::NeedsInput {
             field: field.to_string(),
             label,
             placeholder,
@@ -347,7 +338,12 @@ pub fn open_settings_descriptor() -> ActionDescriptor {
     ActionDescriptor::new(
         ActionId::from_static(OPEN_SETTINGS_ACTION_ID),
         "网页收藏",
-        vec!["favorite".into(), "bookmark".into(), "收藏".into(), "网页".into()],
+        vec![
+            "favorite".into(),
+            "bookmark".into(),
+            "收藏".into(),
+            "网页".into(),
+        ],
         ConcurrencyPolicy::Parallel,
     )
 }

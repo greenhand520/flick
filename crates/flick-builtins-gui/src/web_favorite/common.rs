@@ -146,8 +146,9 @@ pub(super) fn sync_component_theme(snapshot: &flick_domain::theme::ThemeSnapshot
     };
     Theme::change(mode, None, cx);
     Theme::update(cx, |theme| {
-        let color =
-            |value: flick_domain::theme::ThemeColor| rgba_to_hsla((value.r, value.g, value.b, value.a));
+        let color = |value: flick_domain::theme::ThemeColor| {
+            rgba_to_hsla((value.r, value.g, value.b, value.a))
+        };
         theme.colors.popover = color(palette.panel_bg);
         theme.colors.popover_foreground = color(palette.text);
         theme.colors.accent = color(palette.accent);
@@ -205,9 +206,11 @@ pub(super) fn icon_view(icon: &IconRef, size: f32) -> AnyElement {
 /// 按扩展名判断是否位图文件。
 pub(super) fn is_raster(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
-    ["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "tif", "tiff"]
-        .iter()
-        .any(|ext| lower.ends_with(&format!(".{ext}")))
+    [
+        "png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "tif", "tiff",
+    ]
+    .iter()
+    .any(|ext| lower.ends_with(&format!(".{ext}")))
 }
 
 /// 生成新条目的 id：`<kind>-<时间戳后缀>`，避免引入额外依赖。
@@ -234,7 +237,9 @@ pub(super) fn parse_keywords(text: &str) -> Result<Vec<String>, String> {
     }
     for word in &keywords {
         if !word.chars().all(|ch| ch.is_alphanumeric()) {
-            return Err(format!("关键词「{word}」不能包含符号或空格（仅限字母/数字）"));
+            return Err(format!(
+                "关键词「{word}」不能包含符号或空格（仅限字母/数字）"
+            ));
         }
     }
     Ok(keywords)

@@ -10,10 +10,10 @@ use flick_builtins::symbol::emoji_data::{EMOJI_GROUPS, EmojiDef, VarKind};
 use flick_builtins::symbol::symbol_data::SYMBOL_GROUPS;
 use flick_builtins::symbol::symbol_fonts;
 use flick_builtins::symbol::{EMOJI_SURFACE_ID, PLUGIN_ID, SYMBOL_SURFACE_ID};
+use flick_ui::col;
 use flick_ui::native::{
     NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, NativeSurfaceRegistry,
 };
-use flick_ui::col;
 use gpui_kit::component::label::Label;
 use gpui_kit::*;
 
@@ -454,9 +454,7 @@ impl Render for EmojiView {
                 );
             tabs = tabs.child(chip);
         }
-        let tab_card = card(&p)
-            .w_full()
-            .child(tabs);
+        let tab_card = card(&p).w_full().child(tabs);
 
         // 变体下拉：选中带变体条目时，在标签下方展开一行颜色/肤色选项。
         let mut variant_bar = div().flex().flex_row().items_center().gap(px(8.0)).w_full();
@@ -566,11 +564,7 @@ impl Render for EmojiView {
                         cx.listener(move |this, _ev, _window, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copy_ch.clone()));
                             this.copied = Some(copy_ch.clone());
-                            push_recent(
-                                &mut this.recent,
-                                copy_ch.clone(),
-                                EMOJI_RECENT_LIMIT,
-                            );
+                            push_recent(&mut this.recent, copy_ch.clone(), EMOJI_RECENT_LIMIT);
                             save_recent(
                                 this.data.as_ref(),
                                 PLUGIN_ID,
@@ -939,11 +933,7 @@ impl Render for SymbolView {
                         cx.listener(move |this, _ev, _window, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copy_sym.clone()));
                             this.copied = Some(copy_sym.clone());
-                            push_recent(
-                                &mut this.recent,
-                                copy_sym.clone(),
-                                SYMBOL_RECENT_LIMIT,
-                            );
+                            push_recent(&mut this.recent, copy_sym.clone(), SYMBOL_RECENT_LIMIT);
                             save_recent(
                                 this.data.as_ref(),
                                 PLUGIN_ID,

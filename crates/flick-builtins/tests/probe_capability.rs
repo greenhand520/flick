@@ -8,16 +8,16 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use flick_domain::{
-    ActionDescriptor, ActionId, ActionInput, ActionOutcome, CapabilityDescriptor, CapabilityId,
-    CapabilityRequest, CapabilityResponse, CapabilityVersion, ConcurrencyPolicy, InputSchema,
-    InvocationId, ActionRequest, ActionSource, Deadline, PluginContext, PluginKind, PluginManifest,
-    PluginProfile,
-};
-use flick_runtime::{ActionRuntime, CapabilityHandler, CapabilitySpec, Plugin};
 use flick_builtins::probe::{
     HOST_REPORT_CAPABILITY, PROBE_HOST_REPORT_ACTION_ID, PROBE_PLUGIN_ID, ProbePlugin,
 };
+use flick_domain::{
+    ActionDescriptor, ActionId, ActionInput, ActionOutcome, ActionRequest, ActionSource,
+    CapabilityDescriptor, CapabilityId, CapabilityRequest, CapabilityResponse, CapabilityVersion,
+    ConcurrencyPolicy, Deadline, InputSchema, InvocationId, PluginContext, PluginKind,
+    PluginManifest, PluginProfile,
+};
+use flick_runtime::{ActionRuntime, CapabilityHandler, CapabilitySpec, Plugin};
 
 /// 提供方替身：返回带 `os_name` 的固定数据，模拟 host_info 能力。
 struct FakeHostReport;
@@ -116,7 +116,10 @@ fn probe_request() -> ActionRequest {
 #[tokio::test]
 async fn probe_calls_host_report_capability() {
     let runtime = ActionRuntime::default();
-    runtime.register_plugin(&FakeHostReportPlugin).await.unwrap();
+    runtime
+        .register_plugin(&FakeHostReportPlugin)
+        .await
+        .unwrap();
     runtime.register_plugin(&ProbePlugin).await.unwrap();
 
     match runtime.invoke(probe_request()).await {
@@ -139,10 +142,7 @@ async fn probe_reports_missing_provider() {
         flick_domain::InvokeOutcome::Completed(ActionOutcome::Error(
             flick_domain::ActionError::Unavailable { reason },
         )) => {
-            assert!(
-                reason.contains(HOST_REPORT_CAPABILITY),
-                "reason: {reason}"
-            );
+            assert!(reason.contains(HOST_REPORT_CAPABILITY), "reason: {reason}");
         }
         other => panic!("expected Unavailable, got {other:?}"),
     }

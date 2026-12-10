@@ -93,7 +93,11 @@ mod tests {
                 .is_some())
         }
 
-        fn list(&self, plugin_id: &str, prefix: &str) -> Result<Vec<(String, Value)>, PluginDataError> {
+        fn list(
+            &self,
+            plugin_id: &str,
+            prefix: &str,
+        ) -> Result<Vec<(String, Value)>, PluginDataError> {
             Ok(self
                 .values
                 .lock()
@@ -157,9 +161,6 @@ mod tests {
         let store_ref: Option<&Arc<dyn PluginDataStore>> = Some(&store);
         let items = vec!["😀".to_string(), "❤️".to_string()];
         save_recent(store_ref, "demo", "recent.emoji", &items);
-        assert_eq!(
-            load_recent(store_ref, "demo", "recent.emoji"),
-            items
-        );
+        assert_eq!(load_recent(store_ref, "demo", "recent.emoji"), items);
     }
 }

@@ -1,13 +1,12 @@
 //! 分类管理分页：列表（重命名/图标/删除）+ 新增表单。
 
 use flick_builtins::web_favorite::config;
-use flick_builtins::web_favorite::model::{AppData, Category, Icon, DEFAULT_CATEGORY_ID};
+use flick_builtins::web_favorite::model::{AppData, Category, DEFAULT_CATEGORY_ID, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::web_favorite::common::{ICON_SIZE, icon_view, new_id, txt, card};
+use crate::web_favorite::common::{ICON_SIZE, card, icon_view, new_id, txt};
 use crate::web_favorite::view::ManagerView;
-
 
 /// 渲染分类分页。
 pub(in crate::web_favorite) fn render_categories(
@@ -33,8 +32,7 @@ pub(in crate::web_favorite) fn render_categories(
                 format!("category:{id}:title"),
                 &category.title,
                 move |data, text| {
-                    let Some(category) =
-                        data.categories.iter_mut().find(|c| c.id == apply_id)
+                    let Some(category) = data.categories.iter_mut().find(|c| c.id == apply_id)
                     else {
                         return Err("该分类已不存在".into());
                     };
@@ -51,15 +49,15 @@ pub(in crate::web_favorite) fn render_categories(
         let apply_icon = {
             let apply_id = id.clone();
             move |data: &mut AppData, icon: Icon| {
-                let Some(category) = data.categories.iter_mut().find(|c| c.id == apply_id)
-                else {
+                let Some(category) = data.categories.iter_mut().find(|c| c.id == apply_id) else {
                     return Err("该分类已不存在".into());
                 };
                 category.icon = icon;
                 Ok(())
             }
         };
-        let icon_controls = view.icon_controls(format!("category-{id}"), &category.icon, apply_icon, cx);
+        let icon_controls =
+            view.icon_controls(format!("category-{id}"), &category.icon, apply_icon, cx);
 
         let delete_button = if category.builtin || id == DEFAULT_CATEGORY_ID {
             div()
@@ -146,12 +144,14 @@ pub(in crate::web_favorite) fn render_categories(
                             .flex()
                             .items_center()
                             .gap(px(8.0))
-                            .child(staged_icon
-                                .as_ref()
-                                .map(|icon| icon_view(icon, ICON_SIZE))
-                                .unwrap_or_else(|| {
-                                    div().w(px(ICON_SIZE)).h(px(ICON_SIZE)).into_any_element()
-                                }))
+                            .child(
+                                staged_icon
+                                    .as_ref()
+                                    .map(|icon| icon_view(icon, ICON_SIZE))
+                                    .unwrap_or_else(|| {
+                                        div().w(px(ICON_SIZE)).h(px(ICON_SIZE)).into_any_element()
+                                    }),
+                            )
                             .child(pick_button)
                             .child(view.engine_input_box(&draft, Some(160.0)))
                             .child(view.small_button(
@@ -159,46 +159,41 @@ pub(in crate::web_favorite) fn render_categories(
                                 "添加",
                                 cx,
                                 move |this, _event, window, cx| {
-                                            let title =
-                                                this.draft_text("category-title", cx);
-                                            if title.trim().is_empty() {
-                                                this.notice = Some("分类名称不能为空".into());
-                                                cx.notify();
-                                                return;
-                                            }
-                                            let title = title.trim().to_string();
-                                            let id = new_id("category");
-                                            let icon = match this.commit_staged_icon("draft-category", &id) {
-                                                Ok(Some(file)) => Icon::Custom { file },
-                                                Ok(None) => Icon::Template,
-                                                Err(reason) => {
-                                                    this.notice = Some(reason);
-                                                    cx.notify();
-                                                    return;
-                                                }
-                                            };
-                                            this.commit(cx, move |data| {
-                                                data.categories.push(Category {
-                                                    id,
-                                                    title,
-                                                    icon,
-                                                    builtin: false,
-                                                });
-                                                Ok(())
-                                            });
-                                            this.discard_staged_icon("draft-category");
-                                            this.clear_drafts(
-                                                &["category-title"],
-                                                window,
-                                                cx,
-                                            );
-                                        },
-                                        |button| button.outline(),
-                                    )),
+                                    let title = this.draft_text("category-title", cx);
+                                    if title.trim().is_empty() {
+                                        this.notice = Some("分类名称不能为空".into());
+                                        cx.notify();
+                                        return;
+                                    }
+                                    let title = title.trim().to_string();
+                                    let id = new_id("category");
+                                    let icon = match this.commit_staged_icon("draft-category", &id)
+                                    {
+                                        Ok(Some(file)) => Icon::Custom { file },
+                                        Ok(None) => Icon::Template,
+                                        Err(reason) => {
+                                            this.notice = Some(reason);
+                                            cx.notify();
+                                            return;
+                                        }
+                                    };
+                                    this.commit(cx, move |data| {
+                                        data.categories.push(Category {
+                                            id,
+                                            title,
+                                            icon,
+                                            builtin: false,
+                                        });
+                                        Ok(())
+                                    });
+                                    this.discard_staged_icon("draft-category");
+                                    this.clear_drafts(&["category-title"], window, cx);
+                                },
+                                |button| button.outline(),
+                            )),
                     ),
             )
         })
         .child(list)
         .into_any_element()
 }
-

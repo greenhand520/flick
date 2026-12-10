@@ -182,7 +182,13 @@ mod tests {
         let manifest = plugin.manifest();
         assert!(manifest.settings.is_empty(), "设置自管，不注册声明");
         assert_eq!(manifest.id, PLUGIN_ID);
-        assert!(manifest.icon.as_deref().unwrap_or_default().starts_with("<svg"));
+        assert!(
+            manifest
+                .icon
+                .as_deref()
+                .unwrap_or_default()
+                .starts_with("<svg")
+        );
     }
 
     #[test]

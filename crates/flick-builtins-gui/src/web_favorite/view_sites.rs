@@ -3,15 +3,16 @@
 use flick_builtins::web_favorite::config;
 use flick_builtins::web_favorite::model::{AppData, Category, Icon, Site};
 use flick_ui::col;
+use gpui_kit::component::Sizable;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_kit::component::Sizable;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::web_favorite::common::{ICON_SIZE, LABEL_SIZE, MenuEntry, MenuHandler, icon_view, new_id, txt, card};
+use crate::web_favorite::common::{
+    ICON_SIZE, LABEL_SIZE, MenuEntry, MenuHandler, card, icon_view, new_id, txt,
+};
 use crate::web_favorite::view::{COLLAPSE_THRESHOLD, ManagerView};
-
 
 /// 渲染网站分页（按分类分组）。
 pub(in crate::web_favorite) fn render_sites(
@@ -47,12 +48,7 @@ pub(in crate::web_favorite) fn render_sites(
     for category in &categories {
         let in_category: Vec<Site> = sites
             .iter()
-            .filter(|site| {
-                site.category_id
-                    .as_deref()
-                    .unwrap_or(&default_id)
-                    == category.id
-            })
+            .filter(|site| site.category_id.as_deref().unwrap_or(&default_id) == category.id)
             .cloned()
             .collect();
         // 收起状态：站点数达到 `COLLAPSE_THRESHOLD` 默认收起；点击卡片
@@ -85,27 +81,22 @@ pub(in crate::web_favorite) fn render_sites(
                 ))
                 .when(count > 0, |row| {
                     // 右上角展开/收起指示（整行头部可点）。
-                    row.child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .justify_end()
-                            .child(txt(
-                                if collapsed { "展开 ▸" } else { "收起 ▾" },
-                                11.0,
-                                palette.muted,
-                            )),
-                    )
+                    row.child(div().flex().flex_1().justify_end().child(txt(
+                        if collapsed {
+                            "展开 ▸"
+                        } else {
+                            "收起 ▾"
+                        },
+                        11.0,
+                        palette.muted,
+                    )))
                 })
                 .on_mouse_down(
                     gpui_kit::MouseButton::Left,
                     cx.listener(move |this, _event, _window, cx| {
                         // 以当前展示状态为基准翻转；缺省时用阈值默认值补齐。
                         let category_id = category_id.clone();
-                        let current = this
-                            .collapsed_categories
-                            .entry(category_id)
-                            .or_insert(big);
+                        let current = this.collapsed_categories.entry(category_id).or_insert(big);
                         *current = !*current;
                         cx.notify();
                     }),
@@ -282,8 +273,7 @@ fn category_picker(
                     let site_id = site_id.clone();
                     let target = target.clone();
                     this.commit(cx, move |data| {
-                        let Some(site) = data.sites.iter_mut().find(|s| s.id == site_id)
-                        else {
+                        let Some(site) = data.sites.iter_mut().find(|s| s.id == site_id) else {
                             return Err("该网站已不存在".into());
                         };
                         site.category_id = Some(target);
@@ -325,9 +315,7 @@ fn add_site_row(
     let default_category = categories
         .first()
         .map(|c| c.id.clone())
-        .unwrap_or_else(|| {
-            flick_builtins::web_favorite::model::DEFAULT_CATEGORY_ID.to_string()
-        });
+        .unwrap_or_else(|| flick_builtins::web_favorite::model::DEFAULT_CATEGORY_ID.to_string());
     // 暂存图标预览 + 选择按钮（先存运行目录，添加时转正）。
     let staged_icon = view
         .staged_icons
@@ -350,54 +338,57 @@ fn add_site_row(
                 .flex_wrap()
                 .items_center()
                 .gap(px(8.0))
-                .child(staged_icon
-                    .as_ref()
-                    .map(|icon| icon_view(icon, ICON_SIZE))
-                    .unwrap_or_else(|| {
-                        div().w(px(ICON_SIZE)).h(px(ICON_SIZE)).into_any_element()
-                    }))
+                .child(
+                    staged_icon
+                        .as_ref()
+                        .map(|icon| icon_view(icon, ICON_SIZE))
+                        .unwrap_or_else(|| {
+                            div().w(px(ICON_SIZE)).h(px(ICON_SIZE)).into_any_element()
+                        }),
+                )
                 .child(pick_button)
                 .child(view.site_input_box(&title_input, Some(140.0)))
                 .child(view.site_input_box(&home_input, Some(260.0))),
         )
-        .child(
-            view.small_button("web-favorite-add-site".into(), "添加", cx, move |this, _event, window, cx| {
-                    let title = this.draft_text("site-title", cx);
-                    let home = this.draft_text("site-home", cx);
-                    if title.is_empty() || home.is_empty() {
-                        this.notice = Some("名称与首页地址都要填".into());
+        .child(view.small_button(
+            "web-favorite-add-site".into(),
+            "添加",
+            cx,
+            move |this, _event, window, cx| {
+                let title = this.draft_text("site-title", cx);
+                let home = this.draft_text("site-home", cx);
+                if title.is_empty() || home.is_empty() {
+                    this.notice = Some("名称与首页地址都要填".into());
+                    cx.notify();
+                    return;
+                }
+                let category_id = default_category.clone();
+                let id = new_id("site");
+                // 暂存图标先转正；失败则中止添加（表单保留可重试）。
+                let icon = match this.commit_staged_icon("draft-site", &id) {
+                    Ok(Some(file)) => Icon::Custom { file },
+                    Ok(None) => Icon::Template,
+                    Err(reason) => {
+                        this.notice = Some(reason);
                         cx.notify();
                         return;
                     }
-                    let category_id = default_category.clone();
-                    let id = new_id("site");
-                    // 暂存图标先转正；失败则中止添加（表单保留可重试）。
-                    let icon = match this.commit_staged_icon("draft-site", &id) {
-                        Ok(Some(file)) => Icon::Custom { file },
-                        Ok(None) => Icon::Template,
-                        Err(reason) => {
-                            this.notice = Some(reason);
-                            cx.notify();
-                            return;
-                        }
-                    };
-                    this.commit(cx, move |data| {
-                        data.sites.push(Site {
-                            id,
-                            title,
-                            home,
-                            icon,
-                            category_id: Some(category_id),
-                            builtin: false,
-                        });
-                        Ok(())
+                };
+                this.commit(cx, move |data| {
+                    data.sites.push(Site {
+                        id,
+                        title,
+                        home,
+                        icon,
+                        category_id: Some(category_id),
+                        builtin: false,
                     });
-                    this.discard_staged_icon("draft-site");
-                    this.clear_drafts(&["site-title", "site-home"], window, cx);
-                },
-                |button| button.outline(),
-            ),
-        )
+                    Ok(())
+                });
+                this.discard_staged_icon("draft-site");
+                this.clear_drafts(&["site-title", "site-home"], window, cx);
+            },
+            |button| button.outline(),
+        ))
         .into_any_element()
 }
-

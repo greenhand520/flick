@@ -369,8 +369,8 @@ fn matching_apps<'a>(
         .iter()
         .enumerate()
         .filter_map(|(index, app)| {
-            let fields = std::iter::once(app.name.as_str())
-                .chain(app.keywords.iter().map(String::as_str));
+            let fields =
+                std::iter::once(app.name.as_str()).chain(app.keywords.iter().map(String::as_str));
             searcher
                 .score_fields(fields, query)
                 .map(|tier| (tier, index, app))
@@ -642,21 +642,22 @@ impl ActionHandler for AppLaunchHandler {
 
         // 搜索阶段：返回结果行数据（无副作用）。
         let apps = self.state.read().unwrap();
-        let results: Vec<serde_json::Value> = matching_apps(&self.searcher, &apps, &request.input.text)
-            .into_iter()
-            .map(|app| {
-                serde_json::json!({
-                    "id": app.id,
-                    "title": app.name,
-                    "subtitle": app.exec,
-                    "icon": app
-                        .icon_path
-                        .as_ref()
-                        .map(|path| path.to_string_lossy().into_owned())
-                        .or_else(|| app.icon.clone()),
+        let results: Vec<serde_json::Value> =
+            matching_apps(&self.searcher, &apps, &request.input.text)
+                .into_iter()
+                .map(|app| {
+                    serde_json::json!({
+                        "id": app.id,
+                        "title": app.name,
+                        "subtitle": app.exec,
+                        "icon": app
+                            .icon_path
+                            .as_ref()
+                            .map(|path| path.to_string_lossy().into_owned())
+                            .or_else(|| app.icon.clone()),
+                    })
                 })
-            })
-            .collect();
+                .collect();
         Ok(ActionOutcome::Data(serde_json::Value::Array(results)))
     }
 }

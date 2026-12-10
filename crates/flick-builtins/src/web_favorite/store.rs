@@ -318,12 +318,14 @@ mod tests {
             .expect("修改成功");
         assert_eq!(store.with(|data| data.resident_count()), 2);
         // 出错时整次修改作废，连已经写进缓存的字段也要还原。
-        assert!(store
-            .update(|data| {
-                data.engines[1].title = "不该留下".into();
-                Err("不行".into())
-            })
-            .is_err());
+        assert!(
+            store
+                .update(|data| {
+                    data.engines[1].title = "不该留下".into();
+                    Err("不行".into())
+                })
+                .is_err()
+        );
         assert_eq!(store.with(|data| data.resident_count()), 2);
         assert_ne!(store.with(|data| data.engines[1].title.clone()), "不该留下");
     }
@@ -416,7 +418,11 @@ mod tests {
         let memory = Arc::new(MemoryStore::default());
         // 引擎段落坏掉，网站段正常：只回退引擎，站点保留。
         memory
-            .set(super::super::PLUGIN_ID, ENGINES_KEY, &serde_json::json!("坏了"))
+            .set(
+                super::super::PLUGIN_ID,
+                ENGINES_KEY,
+                &serde_json::json!("坏了"),
+            )
             .expect("写入坏数据");
         memory
             .set(

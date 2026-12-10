@@ -23,9 +23,9 @@
 
 mod common;
 mod view;
-mod view_sites;
-mod view_engines;
 mod view_categories;
+mod view_engines;
+mod view_sites;
 
 use view::ManagerView;
 

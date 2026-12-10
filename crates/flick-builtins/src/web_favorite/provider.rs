@@ -25,15 +25,14 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use flick_domain::{
-    ActionId, ActionInput, ConfigSnapshot, Entry, EntryDisplay, EntryInvocation,
-    InputContext, ResultGroupKind, SearchProvider, SearchProviderDescriptor, SearchResult,
-    SearchResultView,
+    ActionId, ActionInput, ConfigSnapshot, Entry, EntryDisplay, EntryInvocation, InputContext,
+    ResultGroupKind, SearchProvider, SearchProviderDescriptor, SearchResult, SearchResultView,
 };
 use flick_search::Searcher;
 
 use super::action::{
-    CATEGORY_FIELD, ENGINE_FIELD, SITE_FIELD, WEB_SEARCH_ACTION_ID, WEB_SEARCH_SITE_ACTION_ID,
-    WEB_SEARCH_CATEGORY_ACTION_ID,
+    CATEGORY_FIELD, ENGINE_FIELD, SITE_FIELD, WEB_SEARCH_ACTION_ID, WEB_SEARCH_CATEGORY_ACTION_ID,
+    WEB_SEARCH_SITE_ACTION_ID,
 };
 use super::model::{Category, Engine, Site};
 use super::store::StoreSlot;
@@ -81,7 +80,11 @@ impl SearchProvider for EnginesProvider {
         &self.descriptor
     }
 
-    async fn search(&self, context: &InputContext, _settings: &ConfigSnapshot) -> Vec<SearchResult> {
+    async fn search(
+        &self,
+        context: &InputContext,
+        _settings: &ConfigSnapshot,
+    ) -> Vec<SearchResult> {
         let query = context.raw_text.trim();
         let icons_dir = self.store.icons_dir();
         let searcher = &self.searcher;
@@ -126,7 +129,11 @@ impl SearchProvider for SitesProvider {
         &self.descriptor
     }
 
-    async fn search(&self, context: &InputContext, _settings: &ConfigSnapshot) -> Vec<SearchResult> {
+    async fn search(
+        &self,
+        context: &InputContext,
+        _settings: &ConfigSnapshot,
+    ) -> Vec<SearchResult> {
         let query = context.raw_text.trim();
         if query.is_empty() {
             return Vec::new();
@@ -218,13 +225,22 @@ fn engine_row(
 
 /// 分类行：`fields.category` 决定打开哪个分类，点击经「打开分类」动作在
 /// 浏览器打开该分类下全部网站。
-fn category_row(data: &super::model::AppData, category: &Category, icons_dir: Option<&std::path::Path>) -> SearchResult {
+fn category_row(
+    data: &super::model::AppData,
+    category: &Category,
+    icons_dir: Option<&std::path::Path>,
+) -> SearchResult {
     let mut fields = BTreeMap::new();
     fields.insert(CATEGORY_FIELD.to_string(), category.id.clone());
     let count = data
         .sites
         .iter()
-        .filter(|site| site.category_id.as_deref().unwrap_or(super::model::DEFAULT_CATEGORY_ID) == category.id)
+        .filter(|site| {
+            site.category_id
+                .as_deref()
+                .unwrap_or(super::model::DEFAULT_CATEGORY_ID)
+                == category.id
+        })
         .count();
     let subtitle = format!("打开分类下全部 {count} 个网站");
     let icon = super::config::category_icon(category, icons_dir);
@@ -377,8 +393,10 @@ mod tests {
 
     #[test]
     fn engine_rows_are_pinned_by_default() {
-        let engines = block_on(EnginesProvider::new(StdArc::new(StoreSlot::new()))
-            .search(&context("rust"), &empty_settings()));
+        let engines = block_on(
+            EnginesProvider::new(StdArc::new(StoreSlot::new()))
+                .search(&context("rust"), &empty_settings()),
+        );
         // 默认只有 Google 常驻；`rust` 不命中任何关键词 → 只有常驻行。
         assert_eq!(engines.len(), 1);
         assert_eq!(engines[0].title, "Google");
@@ -418,16 +436,15 @@ mod tests {
     #[test]
     fn query_narrows_sites_by_title_and_pinyin() {
         let provider = SitesProvider::new(StdArc::new(StoreSlot::new()));
-        let by_literal =
-            block_on(provider.search(&context("知乎"), &empty_settings()));
+        let by_literal = block_on(provider.search(&context("知乎"), &empty_settings()));
         assert_eq!(by_literal.len(), 1);
         assert_eq!(by_literal[0].title, "知乎");
         // 拼音首字母同样命中。
-        let by_initials =
-            block_on(provider.search(&context("zh"), &empty_settings()));
-        assert!(by_initials
-            .iter()
-            .any(|row| row.title == "知乎"), "拼音首字母 zh 应命中知乎");
+        let by_initials = block_on(provider.search(&context("zh"), &empty_settings()));
+        assert!(
+            by_initials.iter().any(|row| row.title == "知乎"),
+            "拼音首字母 zh 应命中知乎"
+        );
     }
 
     #[test]
@@ -469,7 +486,10 @@ mod tests {
         // 非常驻引擎靠关键词出行。
         let by_name = block_on(provider.search(&context("ddg"), &empty_settings()));
         assert!(by_name.iter().any(|row| row.title == "DuckDuckGo"));
-        assert!(by_name.iter().any(|row| row.title == "Google"), "常驻引擎始终出行");
+        assert!(
+            by_name.iter().any(|row| row.title == "Google"),
+            "常驻引擎始终出行"
+        );
     }
 
     #[test]
@@ -528,13 +548,19 @@ mod keyword_tests {
     fn keyword_plus_term_strips_to_remaining_term() {
         let g = google();
         assert_eq!(strip_keyword(&Searcher::shared(), &g, "goo rust"), "rust");
-        assert_eq!(strip_keyword(&Searcher::shared(), &g, "谷歌 rust 语言"), "rust 语言");
+        assert_eq!(
+            strip_keyword(&Searcher::shared(), &g, "谷歌 rust 语言"),
+            "rust 语言"
+        );
     }
 
     #[test]
     fn non_keyword_keeps_whole_query_as_search_term() {
         let g = google();
         assert_eq!(strip_keyword(&Searcher::shared(), &g, "rust"), "rust");
-        assert_eq!(strip_keyword(&Searcher::shared(), &g, "rust 语言"), "rust 语言");
+        assert_eq!(
+            strip_keyword(&Searcher::shared(), &g, "rust 语言"),
+            "rust 语言"
+        );
     }
 }

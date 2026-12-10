@@ -21,7 +21,10 @@ pub const OCR_CAPABILITY_ID: &str = "com.flick.ocr.recognize_image";
 fn recognize(image: &flick_domain::ImageData) -> Result<String, String> {
     use std::io::Write;
     let dir = std::env::temp_dir();
-    let path = dir.join(format!("flick-ocr-{}.png", flick_domain::InvocationId::new()));
+    let path = dir.join(format!(
+        "flick-ocr-{}.png",
+        flick_domain::InvocationId::new()
+    ));
     let mut file = std::fs::File::create(&path).map_err(|e| format!("创建临时文件失败: {e}"))?;
     file.write_all(&image.bytes)
         .map_err(|e| format!("写入临时文件失败: {e}"))?;
@@ -90,9 +93,9 @@ impl CapabilityHandler for OcrCapability {
             .map(|text| CapabilityResponse {
                 output: ActionOutcome::Text(text),
             })
-            .map_err(|message| flick_domain::CapabilityError::ProviderUnavailable {
-                plugin_id: message,
-            })
+            .map_err(
+                |message| flick_domain::CapabilityError::ProviderUnavailable { plugin_id: message },
+            )
     }
 }
 

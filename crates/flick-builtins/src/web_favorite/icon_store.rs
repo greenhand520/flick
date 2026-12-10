@@ -35,16 +35,12 @@ pub fn is_allowed_extension(path: &Path) -> bool {
 ///
 /// 目标名 `<条目 id>.<原扩展名>`，覆盖旧文件（同一 id 只有一份图标）。
 /// 源文件过大或扩展名不支持时返回错误文案（供界面提示）。
-pub fn copy_icon(
-    icons_dir: &Path,
-    entry_id: &str,
-    source: &Path,
-) -> Result<String, String> {
+pub fn copy_icon(icons_dir: &Path, entry_id: &str, source: &Path) -> Result<String, String> {
     if !is_allowed_extension(source) {
         return Err("只支持 png/jpg/gif/webp/bmp/ico/svg 图标文件".to_string());
     }
-    let metadata = std::fs::metadata(source)
-        .map_err(|error| format!("读取图标文件失败：{error}"))?;
+    let metadata =
+        std::fs::metadata(source).map_err(|error| format!("读取图标文件失败：{error}"))?;
     if metadata.len() > MAX_FILE_SIZE {
         return Err("图标文件超过 8 MiB 上限".to_string());
     }
@@ -54,8 +50,7 @@ pub fn copy_icon(
         .map(|ext| ext.to_ascii_lowercase())
         .unwrap_or_else(|| "png".to_string());
     let file_name = format!("{entry_id}.{extension}");
-    std::fs::create_dir_all(icons_dir)
-        .map_err(|error| format!("创建图标目录失败：{error}"))?;
+    std::fs::create_dir_all(icons_dir).map_err(|error| format!("创建图标目录失败：{error}"))?;
     std::fs::copy(source, icons_dir.join(&file_name))
         .map_err(|error| format!("拷贝图标失败：{error}"))?;
     Ok(file_name)
@@ -66,11 +61,7 @@ pub fn copy_icon(
 /// 新条目还没生成 id、也没确认要保存，直接写数据目录会留下孤儿文件；先
 /// 存运行目录（`<tmp>/icons/`），等用户点「添加」时再由 [`commit_staged`]
 /// 转正。`staging_id` 是调用方的暂存键（如 `draft-engine`），同名覆盖。
-pub fn stage_icon(
-    tmp_dir: &Path,
-    staging_id: &str,
-    source: &Path,
-) -> Result<String, String> {
+pub fn stage_icon(tmp_dir: &Path, staging_id: &str, source: &Path) -> Result<String, String> {
     let staged_dir = tmp_dir.join(ICONS_DIR);
     let staged = copy_icon(&staged_dir, staging_id, source)?;
     Ok(staged_dir.join(&staged).display().to_string())
@@ -80,11 +71,7 @@ pub fn stage_icon(
 ///
 /// `staged` 是 [`stage_icon`] 返回的路径。转正后顺带删掉暂存文件；失败时
 /// 暂存文件保留，下次可重试。
-pub fn commit_staged(
-    icons_dir: &Path,
-    entry_id: &str,
-    staged: &Path,
-) -> Result<String, String> {
+pub fn commit_staged(icons_dir: &Path, entry_id: &str, staged: &Path) -> Result<String, String> {
     let file = copy_icon(icons_dir, entry_id, staged)?;
     let _ = std::fs::remove_file(staged);
     Ok(file)
@@ -98,7 +85,9 @@ pub fn discard_staged(staged: &Path) {
 /// 删除条目的自定义图标文件（存在即删，不存在忽略）。
 pub fn remove_icon(icons_dir: &Path, file: &str) {
     // file 来自内部数据，仍防御一下路径逃逸。
-    let name = Path::new(file).file_name().map(std::borrow::ToOwned::to_owned);
+    let name = Path::new(file)
+        .file_name()
+        .map(std::borrow::ToOwned::to_owned);
     if let Some(name) = name {
         let _ = std::fs::remove_file(icons_dir.join(name));
     }

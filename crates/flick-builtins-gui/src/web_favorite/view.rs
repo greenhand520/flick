@@ -295,8 +295,11 @@ impl ManagerView {
         let pick_apply = apply.clone();
         let reset_apply = apply;
         let pick_slot = slot_id.clone();
-        let mut row = div().flex().items_center().gap(px(6.0)).child(
-            self.small_button(
+        let mut row = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(self.small_button(
                 SharedString::from(format!("web-favorite-pick-{slot_id}")),
                 "选择图标",
                 cx,
@@ -307,8 +310,7 @@ impl ManagerView {
                     }
                 },
                 |button| button.outline(),
-            ),
-        );
+            ));
         if has_custom {
             row = row.child(self.small_button(
                 SharedString::from(format!("web-favorite-reset-{slot_id}")),
@@ -383,11 +385,7 @@ impl ManagerView {
     /// 新条目还没有 id、也没确认要保存，直接写数据目录会留孤儿文件；先存
     /// 运行目录，点「添加」时由 [`Self::commit_staged_icon`] 转正。暂存键
     /// 固定（如 `draft-engine`），重复选择覆盖。
-    pub(super) fn stage_picked_icon(
-        &mut self,
-        staging_id: &'static str,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn stage_picked_icon(&mut self, staging_id: &'static str, cx: &mut Context<Self>) {
         let Some(tmp_dir) = self.tmp_icons_dir() else {
             self.notice = Some("宿主未提供运行目录，无法暂存图标".into());
             cx.notify();
@@ -546,7 +544,10 @@ impl ManagerView {
                 let delete = delete_for_confirm.clone();
                 let kind = kind.clone();
                 let id = id.clone();
-                move |this: &mut Self, _event: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>| {
+                move |this: &mut Self,
+                      _event: &ClickEvent,
+                      _window: &mut Window,
+                      cx: &mut Context<Self>| {
                     this.confirming_delete = None;
                     let delete = delete.clone();
                     this.forget_inputs(&kind, &id);
