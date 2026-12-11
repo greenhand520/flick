@@ -1243,7 +1243,7 @@ init.host.set_hint(cx, Some(FooterSlot::info("回车 打开 · esc 关闭")));
 未在注册时声明 `footer` 的 Surface 调用这三个回调不会生效（宿主直接丢弃）。
 
 > 尺寸约定：`SurfacePosition` 里声明的宽高、`Cursor` 对齐的位置都描述**内容区**；独立窗口的顶栏、下内边距与底栏由宿主另算。
-> 两种形态**不保证内容区等高**：内嵌形态受「屏高 - 顶部留白 - 底部安全区」约束（要给下方搜索面板让位），独立窗口是顶层窗口、上限更大。想要两种形态看起来一致，请声明不超过内嵌可用高度的尺寸。
+> 两种形态**不保证内容区等高**：内嵌形态受「屏高 - 顶部留白 - 底部安全区」约束（要给下方搜索面板让位）；独立窗口是顶层窗口、上限取整屏高度，再压到内嵌的默认内容预算（默认主题下 520）。想要两种形态看起来一致，请声明不超过内嵌可用高度的尺寸。
 
 **注册方式**：插件 crate 导出 `pub fn native_factories() -> Vec<(String, String, Arc<dyn NativeSurfaceFactory>)>`（`(plugin_id, surface_id, factory)` 三元组），并在 `plugins/plugins.toml` 里给该插件设 `native = true`；`cargo xtask plugins sync` 生成的桥接 crate 会调用它，把工厂注册进 `NativeSurfaceRegistry`。手写的聚合入口不会被保留——**不要手改 `plugin-bridges/`**。
 

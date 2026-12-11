@@ -67,9 +67,9 @@ pub const DETACHED_MIN_SIDE: f32 = flick_domain::SURFACE_MIN_SIDE;
 
 /// 内嵌面板里 Surface 内容区的默认高度：窗口上限扣掉搜索行、间距与上下留白。
 ///
-/// 独立窗口的**默认**高度也以它为准，所以没声明尺寸的 Surface 换壳后看起来一样
-/// 高（只多一条顶栏）。声明了尺寸时两边不保证等高：内嵌受「屏高 - 顶部留白 -
-/// 安全区」约束，独立窗口是顶层窗口、上限更大。
+/// 独立窗口的**默认**高度也以它为准，所以屏幕够高时没声明尺寸的 Surface 换壳后
+/// 看起来一样高（只多一条顶栏）。两边一律不保证等高：内嵌受「屏高 - 顶部留白 -
+/// 安全区」约束，独立窗口是顶层窗口、上限取整屏高度再压到这份预算。
 fn embedded_content_budget(m: &theme::Metrics) -> f32 {
     (m.panel_max_height - m.input_height - m.content_gap - m.padding_bottom - m.padding_h).max(0.0)
 }
@@ -103,9 +103,9 @@ pub fn detached_chrome_height(needs_search: bool, footer: bool) -> f32 {
 /// [`DETACHED_MIN_SIDE`]——插件给出负数或极小值也不会退化成不可用窗口。
 ///
 /// 插件声明的尺寸与内嵌形态一样**只描述内容区**：独立窗口在它之外再加顶栏、
-/// 上下内边距和底栏。两种形态共用同一套高度来源，同一个 Surface 换个壳不会变矮。
-/// 声明值已包含这些开销时，选一个比之更大的声明值即可（多出的部分由内容区
-/// 的 `flex_1` 吸收）。
+/// 下内边距和底栏。两种形态**不保证等高**——内嵌受「屏高 - 顶部留白 - 安全区」
+/// 约束，独立窗口是顶层窗口、不必给搜索面板让位；这里再把上限压到内嵌的默认
+/// 内容预算，避免独立窗口比内嵌默认形态还高一大截。
 pub fn detached_size(
     needs_search: bool,
     geometry: Option<SurfacePosition>,
@@ -359,6 +359,12 @@ impl DetachedSurfaceView {
                     // （顶栏、内边距、底栏）由 `detached_chrome_height` 补上。
                     let resize_handle = window.window_handle();
                     let resize_chrome = detached_chrome_height(needs_search, footer);
+                    let resize_footer = if footer {
+                        theme::Metrics::default().footer_height
+                    } else {
+                        0.0
+                    };
+                    let resize_budget = embedded_content_budget(&theme::Metrics::default());
                     let host = NativeSurfaceHost {
                         close: Rc::new(move |_cx| {
                             if let Some(session_id) = host_session {
@@ -402,11 +408,14 @@ impl DetachedSurfaceView {
                                 ),
                                 flick_domain::SurfaceSize::new(max_w, max_h),
                             );
-                            // 与 `detached_size` 同一口径：请求值描述内容区，先夹
-                            // 内容区再加窗口开销，否则窗口顶住屏高时内容区会被扣掉
-                            // 一整个顶栏与内边距。
-                            let window_h = (clamped.height.min((max_h - resize_chrome).max(0.0))
-                                + resize_chrome)
+                            // 与 `detached_size` 同一口径：请求值描述内容区，先按内嵌
+                            // 默认内容预算与屏幕可用高度夹取，再加窗口开销，否则窗口
+                            // 顶住屏高时内容区会被扣掉一整个顶栏与内边距。不夹预算的话
+                            // 运行时请求会比注册时声明更高，插件无从推断。
+                            let resize_cap = (max_h - (resize_chrome - resize_footer))
+                                .max(0.0)
+                                .min(resize_budget);
+                            let window_h = (clamped.height.min(resize_cap) + resize_chrome)
                                 .clamp(DETACHED_MIN_SIDE, max_h);
                             // 插件可能在自身 `render` 内请求尺寸，此时窗口正被借用；
                             // 推迟到本轮 effect 再调 `resize`，否则 `update_window`
@@ -864,12 +873,17 @@ mod tests {
                     detached_content, expected,
                     "declared_h={declared_h} footer={footer}"
                 );
-                // 内嵌那边屏够大时不夹声明值，两边不会出现「换壳变矮」。
-                let embedded_expected = declared_h.min(embedded_content);
-                let _ = embedded_expected;
+                // 屏够大时内嵌不夹声明值，两边取值相同；屏矮时内嵌被压得更低，
+                // 独立窗口更高——正是「不保证等高、只保证不越界」的预期表现。
+                if declared_h <= viewport_h {
+                    assert_eq!(
+                        embedded_content, declared_h,
+                        "内嵌在够大的屏上应原样采用声明值"
+                    );
+                }
                 assert!(
-                    detached_content >= embedded_content.min(budget),
-                    "独立窗口不该比内嵌还矮：{detached_content} < {embedded_content}"
+                    detached_content <= budget,
+                    "独立窗口内容区不超过内嵌默认预算：{detached_content} > {budget}"
                 );
             }
         }
@@ -917,10 +931,10 @@ mod tests {
             Some(at_cursor),
             false,
         );
-        // 声明的 300 是内容区，窗口另外加上顶栏与上下内边距。
+        // 声明的 300 是内容区，窗口另外加上顶栏与下内边距。
         let declared_h = DETACHED_TITLEBAR_HEIGHT + 300.0 + DETACHED_PAD_V;
         assert_eq!((w, h), (520.0, declared_h));
-        // 对齐光标的是内容区（块首）左上角：窗口顶边还要上移顶栏 + 上内边距。
+        // 对齐光标的是内容区（块首）左上角：窗口顶边还要上移顶栏。
         let chrome = detached_chrome_height(false, false);
         // 屏内放得下：内容区原点正好落在光标 + 声明偏移上。
         assert_eq!((x, y), (112.0, 208.0 - chrome + DETACHED_PAD_V));
