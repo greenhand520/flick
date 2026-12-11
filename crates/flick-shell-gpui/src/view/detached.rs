@@ -44,7 +44,7 @@ pub(crate) fn max_surface_side() -> (f32, f32) {
 
 /// 独立窗口逻辑宽度（与搜索面板一致，统一取 `theme::PANEL_WIDTH`）。
 pub const DETACHED_WIDTH: f32 = theme::PANEL_WIDTH;
-/// 卡片上下内边距。
+/// 卡片下内边距。上边距为 0：顶栏自带上下留白，见 `Render` 里的说明。
 pub const DETACHED_PAD_V: f32 = 16.0;
 /// 级联错开步长。
 pub const DETACHED_CASCADE_STEP: f32 = 24.0;
@@ -65,22 +65,27 @@ pub(crate) fn surface_style(theme: &flick_domain::theme::ThemeSnapshot) -> Surfa
 /// 独立窗口最小边长；宽高都不得小于它（与内嵌面板共用同一常量）。
 pub const DETACHED_MIN_SIDE: f32 = flick_domain::SURFACE_MIN_SIDE;
 
-/// 独立窗口里「内容区之外」的高度：顶栏 + 上下内边距 + 底栏。
+/// 独立窗口顶栏高度：有搜索框时就是搜索行，否则是标题栏。
+pub fn title_bar_height(needs_search: bool) -> f32 {
+    if needs_search {
+        crate::PANEL_INPUT_HEIGHT
+    } else {
+        DETACHED_TITLEBAR_HEIGHT
+    }
+}
+
+/// 独立窗口里「内容区之外」的高度：顶栏 + 下内边距 + 底栏。
 ///
 /// `detached_size` 把内容区高度加上它才是整窗高度；`detached_bounds` 与
 /// 插件的 `resize` 请求反过来用它把「内容区坐标」换算成「窗口坐标」。
 pub fn detached_chrome_height(needs_search: bool, footer: bool) -> f32 {
-    let title_h = if needs_search {
-        crate::PANEL_INPUT_HEIGHT
-    } else {
-        DETACHED_TITLEBAR_HEIGHT
-    };
+    let title_h = title_bar_height(needs_search);
     let footer_h = if footer {
         theme::Metrics::default().footer_height
     } else {
         0.0
     };
-    title_h + DETACHED_PAD_V * 2.0 + footer_h
+    title_h + DETACHED_PAD_V + footer_h
 }
 
 /// 由是否有搜索框与插件声明的几何计算独立窗口尺寸 `(宽, 高)`。
@@ -99,35 +104,32 @@ pub fn detached_size(
     screen_w: f32,
     screen_h: f32,
 ) -> (f32, f32) {
-    let title_h = if needs_search {
-        crate::PANEL_INPUT_HEIGHT
-    } else {
-        DETACHED_TITLEBAR_HEIGHT
-    };
-    // 内嵌面板的内容区高度：面板总高减去搜索行、间距与上下内边距。
+    let chrome = detached_chrome_height(needs_search, footer);
     let metrics = theme::Metrics::default();
+    // 内嵌内容区 = 整窗上限减掉搜索行、间距与上下留白（与面板自身口径一致）：
+    // 600 - 48 - 8 - 12 - 12 = 520。
     let embedded_content_h = (metrics.panel_max_height
         - metrics.input_height
         - metrics.content_gap
         - metrics.padding_bottom
         - metrics.padding_h)
         .max(0.0);
-    // 声明了底栏的 Surface 在内嵌形态里会多出底栏那一条，独立窗口同样补上，
-    // 否则同一个 Surface 在两种形态下高度不一致。
-    let footer_h = if footer { metrics.footer_height } else { 0.0 };
-    let default_h = title_h + embedded_content_h + DETACHED_PAD_V * 2.0 + footer_h;
+    // 独立窗口的标题栏不占内容预算，整窗 = 内容区 + 顶栏 + 下留白 + 底栏：
+    // 580 = 520 + 44 + 16。
+    let default_h = chrome + embedded_content_h;
 
-    let (w, h) = match geometry.and_then(SurfacePosition::size) {
-        // 内容区 + 窗口自身开销，与内嵌形态逐项对齐。
-        Some(size) => (
-            size.width,
-            title_h + size.height + DETACHED_PAD_V * 2.0 + footer_h,
-        ),
-        None => (DETACHED_WIDTH, default_h),
-    };
     // 上界不能低于下界，否则 `clamp` 会 panic。
     let max_w = screen_w.max(DETACHED_MIN_SIDE);
     let max_h = screen_h.max(DETACHED_MIN_SIDE);
+    // 声明尺寸描述内容区，所以先夹内容区再加窗口开销——直接夹整窗会把
+    // 顶栏与内边距从插件要的内容区里扣掉（与内嵌形态的夹取口径也一致）。
+    let (w, h) = match geometry.and_then(SurfacePosition::size) {
+        Some(size) => (
+            size.width,
+            chrome + size.height.max(0.0).min((max_h - chrome).max(0.0)),
+        ),
+        None => (DETACHED_WIDTH, default_h),
+    };
     (
         w.clamp(DETACHED_MIN_SIDE, max_w),
         h.clamp(DETACHED_MIN_SIDE, max_h),
@@ -165,11 +167,11 @@ pub fn detached_bounds(
     // 默认（未声明几何）与 `SurfacePosition::CursorMonitor` 同为「屏内居中」，
     // 只有显式写 `Cursor` 才贴光标；拿不到光标时同样退回居中。
     let at_cursor = matches!(geometry, Some(SurfacePosition::Cursor(..)));
-    // 光标定位对齐的是内容区（块首的左上角），窗口顶边在它上方还有顶栏与
-    // 上内边距，所以整体上移这么多，否则内容区会整体下移一整个顶栏高度。
-    let chrome_above = detached_chrome_height(needs_search, footer) - DETACHED_PAD_V;
+    // 光标定位对齐的是内容区（块首的左上角），窗口顶边在它上方只有顶栏
+    // （上内边距为 0）——底栏挂在内容区下面，不参与上移。
+    let above = title_bar_height(needs_search);
     let (base_x, base_y) = match (at_cursor, cursor) {
-        (true, Some((cx, cy))) => (cx + dx, cy + dy - chrome_above),
+        (true, Some((cx, cy))) => (cx + dx, cy + dy - above),
         _ => {
             let (cx, cy) = cascade_offset(index);
             (
@@ -395,7 +397,11 @@ impl DetachedSurfaceView {
                                 ),
                                 flick_domain::SurfaceSize::new(max_w, max_h),
                             );
-                            let window_h = (clamped.height + resize_chrome).min(max_h);
+                            // 与 `detached_size` 同一口径：请求值描述内容区，先夹
+                            // 内容区再加窗口开销，否则窗口顶住屏高时内容区会被扣掉
+                            // 一整个顶栏与内边距。
+                            let window_h =
+                                clamped.height.min((max_h - resize_chrome).max(0.0)) + resize_chrome;
                             // 插件可能在自身 `render` 内请求尺寸，此时窗口正被借用；
                             // 推迟到本轮 effect 再调 `resize`，否则 `update_window`
                             // 只会拿到 "window not found" 而静默失败。
@@ -710,7 +716,7 @@ mod tests {
         assert_eq!(with_footer - plain, footer_h);
         assert_eq!(
             plain,
-            DETACHED_TITLEBAR_HEIGHT + 300.0 + DETACHED_PAD_V * 2.0,
+            DETACHED_TITLEBAR_HEIGHT + 300.0 + DETACHED_PAD_V,
             "声明尺寸是内容区，窗口还要加顶栏与内边距"
         );
     }
@@ -735,7 +741,7 @@ mod tests {
             4096.0,
             2160.0,
         );
-        let content = h - DETACHED_TITLEBAR_HEIGHT - DETACHED_PAD_V * 2.0 - m.footer_height;
+        let content = h - DETACHED_TITLEBAR_HEIGHT - DETACHED_PAD_V - m.footer_height;
         assert_eq!(content, 300.0);
     }
 
@@ -750,6 +756,32 @@ mod tests {
             with_search,
             without_search + crate::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT
         );
+    }
+
+    /// 声明尺寸超过屏幕时，被夹的是内容区，顶栏与内边距不能从内容区里扣。
+    /// 768 屏：内容区上限 = 768 - (44 + 32 + footer)。
+    #[test]
+    fn detached_declared_size_clamps_content_not_window() {
+        let huge = SurfacePosition::sized(5000.0, 5000.0);
+        let (w, h) = detached_size(false, Some(huge), false, 1366.0, 768.0);
+        // 窗口顶到屏高，内容区 = 768 - 76 = 692，而不是 768 - 76 - 76。
+        assert_eq!((w, h), (1366.0, 768.0));
+        assert_eq!(h - detached_chrome_height(false, false), 708.0);
+
+        let (_, h) = detached_size(false, Some(huge), true, 1366.0, 768.0);
+        assert_eq!(h, 768.0);
+        assert_eq!(h - detached_chrome_height(false, true), 680.0);
+    }
+
+    /// 声明尺寸在屏内放得下时，整窗 = 内容区 + 窗口开销。
+    #[test]
+    fn detached_declared_size_adds_chrome_exactly() {
+        let geometry = SurfacePosition::sized(520.0, 300.0);
+        let (_, h) = detached_size(false, Some(geometry), false, 1366.0, 768.0);
+        assert_eq!(h, 44.0 + 300.0 + 16.0);
+        // 有搜索框时顶栏用 `PANEL_INPUT_HEIGHT`(48)，底栏再加 28。
+        let (_, h) = detached_size(true, Some(geometry), true, 1366.0, 768.0);
+        assert_eq!(h, crate::PANEL_INPUT_HEIGHT + 300.0 + 16.0 + 28.0);
     }
 
     /// 未声明几何时，独立窗口与内嵌面板的内容区必须等高：
@@ -767,9 +799,10 @@ mod tests {
         for footer in [false, true] {
             // 屏幕足够大，窗口不会被夹取，比较才是纯几何。
             let (_, detached) = detached_size(false, None, footer, 4096.0, 4096.0);
-            // `detached_chrome_height` 已含底栏，窗口高度减它就是内容区高度。
+                // 两种形态的内容区都固定 520，与底栏无关。
             let detached_content = detached - detached_chrome_height(false, footer);
             assert_eq!(detached_content, embedded_content, "footer={footer}");
+            assert_eq!(detached_content, 520.0, "footer={footer}");
         }
     }
 
@@ -814,7 +847,7 @@ mod tests {
             false,
         );
         // 声明的 300 是内容区，窗口另外加上顶栏与上下内边距。
-        let declared_h = DETACHED_TITLEBAR_HEIGHT + 300.0 + DETACHED_PAD_V * 2.0;
+        let declared_h = DETACHED_TITLEBAR_HEIGHT + 300.0 + DETACHED_PAD_V;
         assert_eq!((w, h), (520.0, declared_h));
         // 对齐光标的是内容区（块首）左上角：窗口顶边还要上移顶栏 + 上内边距。
         let chrome = detached_chrome_height(false, false);
@@ -846,30 +879,27 @@ mod tests {
             detached_bounds(DISPLAY_1366X768, cursor, 0, false, Some(at_cursor), false);
         let (_, y_footer, _, h_footer) =
             detached_bounds(DISPLAY_1366X768, cursor, 0, false, Some(at_cursor), true);
-        // 内容区扎根光标：顶栏 + 上内边距这一段始终在光标上方。
-        assert_eq!(y_plain + detached_chrome_height(false, false) - DETACHED_PAD_V, 150.0);
-        assert_eq!(y_footer + detached_chrome_height(false, true) - DETACHED_PAD_V, 150.0);
-        // 底栏只在内容区下面加一条，窗口顶边随之上移同样的高度。
-        assert_eq!(
-            (y_plain - y_footer, h_footer - h_plain),
-            (
-                theme::Metrics::default().footer_height,
-                theme::Metrics::default().footer_height
-            )
-        );
+        // 内容区扎根光标：窗口顶边 = 光标 - 顶栏 44（上内边距为 0）。
+        assert_eq!(y_plain, 150.0 - 44.0);
+        assert_eq!(y_footer, 150.0 - 44.0);
+        // 底栏挂在内容区下面：窗口顶边不动，底边往下多出底栏那一条。
+        assert_eq!(y_plain, y_footer);
+        assert_eq!(h_footer - h_plain, 28.0);
+        assert_eq!(y_footer + h_footer - (y_plain + h_plain), 28.0);
     }
 
-    /// `detached_chrome_height` 与 `detached_size` 的默认高度逐项对齐。
+    /// 默认尺寸与 chrome 逐项对齐：内容区 520，顶栏 44（搜索行 64），下内边距 16，底栏 28。
     #[test]
     fn detached_chrome_height_matches_default_size() {
         let (_, h) = detached_size(false, None, false, 1366.0, 768.0);
-        let metrics = theme::Metrics::default();
-        let content_h = metrics.panel_max_height
-            - metrics.input_height
-            - metrics.content_gap
-            - metrics.padding_bottom
-            - metrics.padding_h;
-        assert_eq!(h, content_h + detached_chrome_height(false, false));
+        // 内容区 520 + 顶栏 44 + 下内边距 16（上边距为 0，见 `Render`）。
+        assert_eq!(h, 520.0 + 44.0 + 16.0);
+        let (_, h) = detached_size(false, None, true, 1366.0, 768.0);
+        // 声明底栏：底栏挂在下面，且带底栏时整窗多一条 28。
+        assert_eq!(h, 520.0 + 44.0 + 16.0 + 28.0);
+        let (_, h) = detached_size(true, None, false, 1366.0, 768.0);
+        // 有搜索框时顶栏就是搜索行（`PANEL_INPUT_HEIGHT` = 64）。
+        assert_eq!(h, 520.0 + 64.0 + 16.0);
     }
 
     /// 声明 `Cursor` 但拿不到光标：退回居中，而不是掉到 (0, 0)。
@@ -905,7 +935,7 @@ mod tests {
         let (w, h) = detached_size(false, Some(geometry), false, 1366.0, 768.0);
         assert_eq!(
             (w, h),
-            (520.0, DETACHED_TITLEBAR_HEIGHT + 300.0 + DETACHED_PAD_V * 2.0)
+            (520.0, DETACHED_TITLEBAR_HEIGHT + 300.0 + DETACHED_PAD_V)
         );
 
         let tiny = SurfacePosition::sized(10.0, 10.0);

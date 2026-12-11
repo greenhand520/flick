@@ -164,7 +164,8 @@ pub const SURFACE_MIN_SIDE: f32 = 200.0;
 /// 之间对齐：每个变体的第一个参数是参考点，第二个是 `(宽, 高)`。两者都可
 /// 省略，省略时取该模式的默认值（默认显示器 / 宿主默认尺寸）。
 ///
-/// - `Cursor(偏移, 宽高)`：左上角贴住光标再加偏移；参考点是光标。
+/// - `Cursor(偏移, 宽高)`：**内容区**左上角贴住光标再加偏移（独立窗口的顶栏、
+///   内边距与底栏不算在内）；参考点是光标。
 /// - `CursorMonitor(显示器原点, 宽高)`：居中于光标所在屏；原点只在探测不到光标时
 ///   作为回退参考。
 /// - `PrimaryMonitor(显示器原点, 宽高)`：语义同 `CursorMonitor` —— 客户端无法要求
@@ -180,7 +181,7 @@ pub const SURFACE_MIN_SIDE: f32 = 200.0;
 /// GNOME 下不可用（不提供 `zwlr_layer_shell_v1`）。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum SurfacePosition {
-    /// 左上角对齐光标位置，叠加偏移。
+    /// 内容区左上角对齐光标位置，叠加偏移。
     Cursor(Option<(f32, f32)>, Option<(f32, f32)>),
     /// 居中于光标所在的那块显示器（默认）。
     CursorMonitor(Option<(f32, f32)>, Option<(f32, f32)>),
@@ -194,7 +195,10 @@ impl SurfacePosition {
         Self::CursorMonitor(None, Some((width, height)))
     }
 
-    /// 请求的尺寸；`None` 表示沿用宿主默认大小。
+    /// 请求的**内容区**尺寸；`None` 表示沿用宿主默认大小。
+    ///
+    /// 独立窗口形态会在内容区之外再加顶栏、上下内边距与底栏，内嵌形态的搜索行
+    /// 同样不占这份预算——同一个 Surface 换壳不会变矮。
     pub fn size(self) -> Option<SurfaceSize> {
         let (_, size) = match self {
             Self::Cursor(offset, size)

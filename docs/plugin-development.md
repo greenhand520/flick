@@ -1240,6 +1240,9 @@ init.host.set_hint(cx, Some(FooterSlot::info("回车 打开 · esc 关闭")));
 ```
 
 回调可以在 `render` 期间调用，宿主内部会把状态变更推迟到本轮 effect；三格全空时整条底栏不占高度。
+未在注册时声明 `footer` 的 Surface 调用这三个回调不会生效（宿主直接丢弃）。
+
+> 尺寸约定：`SurfacePosition` 里声明的宽高、`Cursor` 对齐的位置都描述**内容区**；独立窗口的顶栏、上下内边距与底栏由宿主另算，同一个 Surface 在内嵌与独立形态下内容区等高。
 
 **注册方式**：插件 crate 导出 `pub fn native_factories() -> Vec<(String, String, Arc<dyn NativeSurfaceFactory>)>`（`(plugin_id, surface_id, factory)` 三元组），并在 `plugins/plugins.toml` 里给该插件设 `native = true`；`cargo xtask plugins sync` 生成的桥接 crate 会调用它，把工厂注册进 `NativeSurfaceRegistry`。手写的聚合入口不会被保留——**不要手改 `plugin-bridges/`**。
 
