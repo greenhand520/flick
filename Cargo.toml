@@ -21,6 +21,7 @@ members = [
     "crates/flick-ui",
     "crates/flick-plugin-protocol",
     "crates/flick-plugin-surface",
+    "crates/flick-surface-gpui",
     "xtask",
 ]
 
