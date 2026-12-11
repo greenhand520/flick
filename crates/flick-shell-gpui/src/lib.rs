@@ -42,17 +42,11 @@ pub(crate) fn plugin_data() -> Option<std::sync::Arc<dyn flick_domain::plugin_da
     PLUGIN_DATA.get().cloned().flatten()
 }
 
-/// daemon 注入的显示器几何能力；独立 demo 使用 no-op 实现。
-static SCREEN: std::sync::OnceLock<std::sync::Arc<dyn flick_platform::ScreenGeometry>> =
-    std::sync::OnceLock::new();
-
 /// 读取当前进程注入的显示器几何能力。
-pub(crate) fn screen() -> std::sync::Arc<dyn flick_platform::ScreenGeometry> {
-    SCREEN
-        .get()
-        .cloned()
-        .unwrap_or_else(|| std::sync::Arc::new(platform::NoopScreenGeometry))
-}
+///
+/// 唯一一份状态在 `flick_plugin_ui_gpui::detached`：独立窗口要算尺寸，宿主
+/// 也要排面板，两边必须看见同一个答案。
+pub(crate) use flick_plugin_ui_gpui::detached::screen;
 
 /// 诊断：设置 `FLICK_MEM_TRACE=1` 时打印进程当前 RSS（单位 MB），
 /// 便于定位内存增长发生在窗口创建、Surface 渲染还是窗口销毁等哪个阶段。
@@ -796,7 +790,7 @@ pub fn run_with_config(
 ) {
     // daemon 只注入一次；重复调用时保留首次注入的存储。
     let _ = PLUGIN_DATA.set(plugin_data);
-    let _ = SCREEN.set(screen);
+    flick_plugin_ui_gpui::detached::install_screen(screen);
     // 当前生效配置：窗口重建时用最新值。
     let mut current_config = config;
     application()
