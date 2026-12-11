@@ -11,9 +11,9 @@
 //! 本期主题切换不走这里：`PanelView::set_theme` 会把新主题推给已缓存的视图。
 
 use super::PanelView;
+use flick_ui::SurfaceStyle;
 use flick_ui::footer::FooterSlot;
 use flick_ui::native::FooterSlotFn;
-use flick_ui::SurfaceStyle;
 use flick_ui::native::{NativeSurfaceHost, NativeSurfaceInit, SurfaceSearchEvent};
 use gpui_kit::{App, Context, IntoElement};
 use std::rc::Rc;
@@ -128,8 +128,9 @@ impl PanelView {
         let slot = |pick: fn(&mut flick_ui::footer::SurfaceFooter) -> &mut Option<FooterSlot>| {
             let weak = self.weak_self.clone();
             let host: FooterSlotFn = Rc::new(move |cx, value| {
-                // 未声明 `footer` 的 Surface 不该推送，静默丢弃即可；日志留给
-                // 独立窗口那边统一输出，避免面板每帧重绘刷屏。
+                // 未声明 `footer` 的 Surface 不该推送，静默丢弃——与 `flick-ui`
+                // 的契约一致（两侧都不打日志：插件在 `render` 内推送，任何日志
+                // 都会随重绘刷屏）。
                 if !footer_enabled {
                     return;
                 }

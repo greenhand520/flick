@@ -12,8 +12,8 @@ use flick_domain::{SurfacePosition, SurfaceSessionId, UiToHost, WindowControlSty
 use flick_ui::col;
 use flick_ui::footer::FooterSlot;
 use flick_ui::native::{
-    FooterSlotFn,
-    NativeSurface, NativeSurfaceHost, NativeSurfaceInit, NativeSurfaceRegistry, SurfaceSearchEvent,
+    FooterSlotFn, NativeSurface, NativeSurfaceHost, NativeSurfaceInit, NativeSurfaceRegistry,
+    SurfaceSearchEvent,
 };
 use flick_ui::style::SurfaceStyle;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -65,6 +65,15 @@ pub(crate) fn surface_style(theme: &flick_domain::theme::ThemeSnapshot) -> Surfa
 /// 独立窗口最小边长；宽高都不得小于它（与内嵌面板共用同一常量）。
 pub const DETACHED_MIN_SIDE: f32 = flick_domain::SURFACE_MIN_SIDE;
 
+/// 内嵌面板里 Surface 内容区的默认高度：窗口上限扣掉搜索行、间距与上下留白。
+///
+/// 独立窗口的**默认**高度也以它为准，所以没声明尺寸的 Surface 换壳后看起来一样
+/// 高（只多一条顶栏）。声明了尺寸时两边不保证等高：内嵌受「屏高 - 顶部留白 -
+/// 安全区」约束，独立窗口是顶层窗口、上限更大。
+fn embedded_content_budget(m: &theme::Metrics) -> f32 {
+    (m.panel_max_height - m.input_height - m.content_gap - m.padding_bottom - m.padding_h).max(0.0)
+}
+
 /// 独立窗口顶栏高度：有搜索框时就是搜索行，否则是标题栏。
 pub fn title_bar_height(needs_search: bool) -> f32 {
     if needs_search {
@@ -104,36 +113,32 @@ pub fn detached_size(
     screen_w: f32,
     screen_h: f32,
 ) -> (f32, f32) {
-    let chrome = detached_chrome_height(needs_search, footer);
     let metrics = theme::Metrics::default();
-    // 内嵌内容区 = 整窗上限减掉搜索行、间距与上下留白（与面板自身口径一致）：
-    // 600 - 48 - 8 - 12 - 12 = 520。
-    let embedded_content_h = (metrics.panel_max_height
-        - metrics.input_height
-        - metrics.content_gap
-        - metrics.padding_bottom
-        - metrics.padding_h)
-        .max(0.0);
+    let footer_h = if footer { metrics.footer_height } else { 0.0 };
+    let chrome = detached_chrome_height(needs_search, footer);
+    let content_budget = embedded_content_budget(&metrics);
     // 独立窗口的标题栏不占内容预算，整窗 = 内容区 + 顶栏 + 下留白 + 底栏：
     // 580 = 520 + 44 + 16。
-    let default_h = chrome + embedded_content_h;
+    let default_h = chrome + content_budget;
 
     // 上界不能低于下界，否则 `clamp` 会 panic。
     let max_w = screen_w.max(DETACHED_MIN_SIDE);
     let max_h = screen_h.max(DETACHED_MIN_SIDE);
+    // 独立窗口是顶层窗口，不必给下方的搜索面板让位，所以上限直接取整屏高度减去
+    // 窗口开销；再与内嵌的内容预算取小，独立窗口不会比内嵌的默认内容区更高。
+    // 两种形态不保证声明尺寸等高——内嵌受「屏高 - 顶部留白 - 安全区」约束。
+    let content_cap = (max_h - (chrome - footer_h)).max(0.0).min(content_budget);
     // 声明尺寸描述内容区，所以先夹内容区再加窗口开销——直接夹整窗会把
     // 顶栏与内边距从插件要的内容区里扣掉（与内嵌形态的夹取口径也一致）。
     let (w, h) = match geometry.and_then(SurfacePosition::size) {
-        Some(size) => (
-            size.width,
-            chrome + size.height.max(0.0).min((max_h - chrome).max(0.0)),
-        ),
-        None => (DETACHED_WIDTH, default_h),
+        Some(size) => (size.width, chrome + size.height.max(0.0).min(content_cap)),
+        None => (DETACHED_WIDTH, default_h.min(chrome + content_cap)),
     };
-    (
+    let (fw, fh) = (
         w.clamp(DETACHED_MIN_SIDE, max_w),
         h.clamp(DETACHED_MIN_SIDE, max_h),
-    )
+    );
+    (fw, fh)
 }
 
 /// 计算独立窗口在目标显示器内的最终 bounds `(x, y, w, h)`。
@@ -400,17 +405,15 @@ impl DetachedSurfaceView {
                             // 与 `detached_size` 同一口径：请求值描述内容区，先夹
                             // 内容区再加窗口开销，否则窗口顶住屏高时内容区会被扣掉
                             // 一整个顶栏与内边距。
-                            let window_h =
-                                clamped.height.min((max_h - resize_chrome).max(0.0)) + resize_chrome;
+                            let window_h = (clamped.height.min((max_h - resize_chrome).max(0.0))
+                                + resize_chrome)
+                                .clamp(DETACHED_MIN_SIDE, max_h);
                             // 插件可能在自身 `render` 内请求尺寸，此时窗口正被借用；
                             // 推迟到本轮 effect 再调 `resize`，否则 `update_window`
                             // 只会拿到 "window not found" 而静默失败。
                             cx.defer(move |cx| {
                                 let _ = cx.update_window(resize_handle, |_, window, _| {
-                                    window.resize(gpui_kit::size(
-                                        px(clamped.width),
-                                        px(window_h),
-                                    ));
+                                    window.resize(gpui_kit::size(px(clamped.width), px(window_h)));
                                 });
                             });
                         }),
@@ -677,6 +680,7 @@ mod tests {
     use super::{
         DETACHED_MIN_SIDE, DETACHED_PAD_V, DETACHED_TITLEBAR_HEIGHT, DETACHED_WIDTH,
         cascade_offset, detached_bounds, detached_chrome_height, detached_size,
+        embedded_content_budget,
     };
     use flick_domain::SurfacePosition;
 
@@ -764,13 +768,13 @@ mod tests {
     fn detached_declared_size_clamps_content_not_window() {
         let huge = SurfacePosition::sized(5000.0, 5000.0);
         let (w, h) = detached_size(false, Some(huge), false, 1366.0, 768.0);
-        // 窗口顶到屏高，内容区 = 768 - 76 = 692，而不是 768 - 76 - 76。
-        assert_eq!((w, h), (1366.0, 768.0));
-        assert_eq!(h - detached_chrome_height(false, false), 708.0);
+        // 内容区按内嵌那份预算封顶（520），整窗 = 520 + 顶栏 44 + 下留白 16。
+        assert_eq!((w, h), (1366.0, 580.0));
+        assert_eq!(h - detached_chrome_height(false, false), 520.0);
 
         let (_, h) = detached_size(false, Some(huge), true, 1366.0, 768.0);
-        assert_eq!(h, 768.0);
-        assert_eq!(h - detached_chrome_height(false, true), 680.0);
+        assert_eq!(h, 608.0);
+        assert_eq!(h - detached_chrome_height(false, true), 520.0);
     }
 
     /// 声明尺寸在屏内放得下时，整窗 = 内容区 + 窗口开销。
@@ -779,30 +783,95 @@ mod tests {
         let geometry = SurfacePosition::sized(520.0, 300.0);
         let (_, h) = detached_size(false, Some(geometry), false, 1366.0, 768.0);
         assert_eq!(h, 44.0 + 300.0 + 16.0);
-        // 有搜索框时顶栏用 `PANEL_INPUT_HEIGHT`(48)，底栏再加 28。
+        // 有搜索框时顶栏用 `PANEL_INPUT_HEIGHT`(64)，底栏再加 28。
         let (_, h) = detached_size(true, Some(geometry), true, 1366.0, 768.0);
         assert_eq!(h, crate::PANEL_INPUT_HEIGHT + 300.0 + 16.0 + 28.0);
     }
 
-    /// 未声明几何时，独立窗口与内嵌面板的内容区必须等高：
-    /// 同一个 Surface 在两种形态下不应出现「切到独立窗口就变矮」。
+    /// 未声明几何时，独立窗口的内容区与内嵌面板的默认内容区等值
+    /// （600 - 48 - 8 - 12 - 12 = 520），换壳不会突然变矮或变高。
     #[test]
     fn detached_size_matches_embedded_content_height() {
-        let m = crate::theme::Metrics::default();
-        // 内嵌形态里顶栏就是搜索行，两者都在面板内边距之间；独立窗口把顶栏
-        // 拎到内边距之外，所以除了顶栏之外的开销两边必须一致。
-        // 内嵌形态：窗口高度上限 = 内容上限（+ 底栏），其中搜索行、间距与上下
-        // 内边距都占内容上限那份预算，剩下的才是内容块本身。
-        // 内嵌：600 - 48 - 8 - 12 - 12 = 520。底栏只是窗口外面多一条，内容区不变。
-        let embedded_content =
-            m.panel_max_height - m.input_height - m.content_gap - m.padding_h - m.padding_bottom;
+        // 声明尺寸时两边不保证等高（见 `detached_content_stays_within_embedded_bounds`）。
+        let embedded_content = 520.0;
         for footer in [false, true] {
             // 屏幕足够大，窗口不会被夹取，比较才是纯几何。
             let (_, detached) = detached_size(false, None, footer, 4096.0, 4096.0);
-                // 两种形态的内容区都固定 520，与底栏无关。
+            // 两种形态的内容区都固定 520，与底栏无关。
             let detached_content = detached - detached_chrome_height(false, footer);
             assert_eq!(detached_content, embedded_content, "footer={footer}");
             assert_eq!(detached_content, 520.0, "footer={footer}");
+        }
+    }
+
+    /// 换壳不越界：独立窗口的内容区既不小于内嵌声明值（不被窗口开销吃掉），
+    /// 也不超过内嵌的默认内容预算。
+    ///
+    /// 两边**不保证严格等高**：内嵌受「屏高 - 顶部留白 - 安全区」约束，独立窗口
+    /// 是顶层窗口、不必给搜索面板让位。左边走真实的内嵌路径而非自证公式。
+    #[test]
+    fn detached_content_stays_within_embedded_bounds() {
+        use crate::panel::tests::state;
+        use crate::panel::{ViewportLimit, desired_size_within};
+        let m = crate::theme::Metrics::default();
+        let viewport_h = 756.0;
+        let budget = embedded_content_budget(&m);
+        assert_eq!(budget, 520.0, "内嵌默认内容区预算");
+
+        for declared_h in [232.0, 400.0, 520.0, 700.0] {
+            for footer in [false, true] {
+                let mut s = state();
+                s.panel.restore_surface(
+                    flick_domain::SurfaceOpen {
+                        surface_id: "page".into(),
+                        session_id: flick_domain::SurfaceSessionId::new(),
+                        needs_search: false,
+                        plugin_id: None,
+                        params: std::collections::BTreeMap::new(),
+                        from_plugin_id: None,
+                        from_surface_id: None,
+                        search_placeholder: None,
+                        geometry: Some(SurfacePosition::sized(600.0, declared_h)),
+                        footer,
+                    },
+                    String::new(),
+                    false,
+                    std::time::Instant::now(),
+                );
+                let (_, embedded_window) = desired_size_within(
+                    &s,
+                    &m,
+                    Some(ViewportLimit {
+                        width: 1920.0,
+                        height: viewport_h,
+                    }),
+                );
+                let footer_h = if footer { m.footer_height } else { 0.0 };
+                let embedded_content = embedded_window - footer_h;
+
+                let (_, detached_window) = detached_size(
+                    false,
+                    Some(SurfacePosition::sized(600.0, declared_h)),
+                    footer,
+                    1920.0,
+                    viewport_h,
+                );
+                let detached_content = detached_window - detached_chrome_height(false, footer);
+
+                // 声明值没被窗口开销吃掉：独立窗口内容区不小于它（受预算封顶）。
+                let expected = declared_h.min(budget);
+                assert_eq!(
+                    detached_content, expected,
+                    "declared_h={declared_h} footer={footer}"
+                );
+                // 内嵌那边屏够大时不夹声明值，两边不会出现「换壳变矮」。
+                let embedded_expected = declared_h.min(embedded_content);
+                let _ = embedded_expected;
+                assert!(
+                    detached_content >= embedded_content.min(budget),
+                    "独立窗口不该比内嵌还矮：{detached_content} < {embedded_content}"
+                );
+            }
         }
     }
 
@@ -818,7 +887,8 @@ mod tests {
     fn detached_size_clamps_to_min_side_and_screen() {
         let huge = SurfacePosition::sized(5000.0, 5000.0);
         let (w, h) = detached_size(false, Some(huge), false, 1366.0, 768.0);
-        assert_eq!((w, h), (1366.0, 768.0));
+        // 宽度夹到屏宽，高度夹到内嵌内容预算（520）——不会撑满整屏。
+        assert_eq!((w, h), (1366.0, 580.0));
 
         // 显示器比下界还小时，结果是下界本身（`clamp` 不会 panic）。
         let (w, h) = detached_size(false, None, false, 100.0, 100.0);
@@ -828,7 +898,8 @@ mod tests {
     /// 未声明位置：居中于给定显示器（`CursorMonitor` 是默认）。
     #[test]
     fn detached_bounds_centers_on_display_by_default() {
-        let (x, y, w, h) = detached_bounds(DISPLAY_1366X768, Some((10.0, 10.0)), 0, false, None, false);
+        let (x, y, w, h) =
+            detached_bounds(DISPLAY_1366X768, Some((10.0, 10.0)), 0, false, None, false);
         assert_eq!(w, DETACHED_WIDTH);
         assert_eq!(x, (1366.0 - w) / 2.0);
         assert_eq!(y, (768.0 - h) / 2.0);

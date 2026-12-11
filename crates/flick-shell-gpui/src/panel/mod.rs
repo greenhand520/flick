@@ -34,7 +34,7 @@ mod input_capture;
 mod search_layout;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use events::{
     DEBOUNCE_MILLIS, DetachPayload, Effect, RUNNING_ROW_DELAY_MILLIS, SurfaceFrameInfo, UiEvent,
