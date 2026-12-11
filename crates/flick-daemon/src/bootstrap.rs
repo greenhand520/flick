@@ -2587,3 +2587,65 @@ mod ipc_mapping_tests {
         ));
     }
 }
+
+
+/// 进程外插件的 socket 目录。
+///
+/// 放在 daemon 的 runtime 目录下：那是会话级的临时位置，daemon 退出后由
+/// 系统或清理逻辑收回，不会在 `$XDG_RUNTIME_DIR` 根上越堆越多。
+pub fn plugin_runtime_dir(dirs: &flick_data::DataDirectories) -> std::path::PathBuf {
+    let base = dirs.runtime_root().to_path_buf();
+    let _ = std::fs::create_dir_all(&base);
+    base
+}
+
+/// 需要立刻拉起的插件 id（清单里写了 `startup = Eager`）。
+pub fn eager_plugins(manifests: &[flick_domain::PluginManifest]) -> Vec<String> {
+    manifests
+        .iter()
+        .filter(|manifest| manifest.startup == flick_domain::PluginStartup::Eager)
+        .map(|manifest| manifest.id.clone())
+        .collect()
+}
+
+#[cfg(test)]
+mod eager_startup_tests {
+    use super::eager_plugins;
+
+    fn manifest(id: &str, startup: flick_domain::PluginStartup) -> flick_domain::PluginManifest {
+        let mut manifest = flick_domain::PluginManifest {
+            id: id.into(),
+            name: id.into(),
+            author: "test".into(),
+            version: "0.1.0".into(),
+            kind: flick_domain::PluginKind::BuiltInRust,
+            icon: None,
+            keywords: Vec::new(),
+            profile: flick_domain::PluginProfile::default(),
+            permissions: Vec::new(),
+            plugin_dependencies: Vec::new(),
+            settings: Vec::new(),
+            supported_os: Vec::new(),
+            supported_architectures: Vec::new(),
+            capabilities: Vec::new(),
+            capability_dependencies: Vec::new(),
+            startup: flick_domain::PluginStartup::default(),
+        };
+        manifest.startup = startup;
+        manifest
+    }
+
+    #[test]
+    fn only_eager_plugins_are_started() {
+        let manifests = vec![
+            manifest("lazy.one", flick_domain::PluginStartup::Lazy),
+            manifest("eager.one", flick_domain::PluginStartup::Eager),
+        ];
+        assert_eq!(eager_plugins(&manifests), vec!["eager.one".to_string()]);
+    }
+
+    #[test]
+    fn empty_list_yields_nothing() {
+        assert!(eager_plugins(&[]).is_empty());
+    }
+}

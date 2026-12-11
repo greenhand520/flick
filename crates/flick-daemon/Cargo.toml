@@ -15,6 +15,7 @@ flick-runtime = { path = "../flick-runtime" }
 flick-search = { path = "../flick-search" }
 flick-builtins = { path = "../flick-builtins" }
 flick-plugin-register = { path = "../../plugin-bridges/flick-plugin-register", features = ["native"] }
+flick-plugin-ipc = { path = "../flick-plugin-ipc" }
 flick-builtins-gui = { path = "../flick-builtins-gui" }
 flick-settings = { path = "../flick-settings" }
 flick-data = { path = "../flick-data" }

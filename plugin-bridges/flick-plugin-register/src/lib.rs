@@ -6,15 +6,17 @@
 
 use flick_runtime::ActionRuntime;
 
-/// 注册全部外部插件，返回成功注册的数量。
+/// 注册全部外部插件，返回成功注册的清单。
+///
+/// 返回清单而不只是数量：daemon 要按 `startup` 决定立刻拉起哪些插件进程。
 #[allow(unused_mut)]
-pub async fn register_all(runtime: &ActionRuntime) -> usize {
-    let mut registered = 0usize;
+pub async fn register_all(runtime: &ActionRuntime) -> Vec<flick_domain::PluginManifest> {
+    let mut registered: Vec<flick_domain::PluginManifest> = Vec::new();
     // BEGIN GENERATED
     for plugin in flick_plugin_bridge_flick_plugin_host_info::plugins() {
         let plugin_id = plugin.manifest().id;
         match runtime.register_external_plugin(plugin.as_ref()).await {
-            Ok(()) => registered += 1,
+            Ok(()) => registered.push(plugin.manifest()),
             Err(error) => tracing::warn!(%plugin_id, ?error, "failed to register external plugin"),
         }
     }

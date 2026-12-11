@@ -231,8 +231,38 @@ fn run_graphical(
                 flick_builtins::register_builtin(&runtime).await;
                 // 外部插件（cargo xtask plugins sync 生成的桥接 crate）。
                 let external = flick_plugin_register::register_all(&runtime).await;
-                if external > 0 {
-                    tracing::info!(count = external, "registered external plugins");
+                if !external.is_empty() {
+                    tracing::info!(count = external.len(), "registered external plugins");
+                }
+                // 进程外插件：按清单的 startup 决定是否立刻拉起。启动失败只记录，
+                // 动作照旧留在运行时里——真去调用时还能再试一次。
+                let plugin_runtime_dir = bootstrap::plugin_runtime_dir(&dirs);
+                let mut supervisors: Vec<flick_plugin_ipc::PluginSupervisor> = Vec::new();
+                for plugin_id in bootstrap::eager_plugins(&external) {
+                    let binary = match dirs.plugin_dir(&plugin_id) {
+                        Ok(dir) => dir.join("bin").join(&plugin_id),
+                        Err(error) => {
+                            tracing::warn!(%plugin_id, %error, "插件目录无效，跳过启动");
+                            continue;
+                        }
+                    };
+                    if !binary.is_file() {
+                        tracing::warn!(%plugin_id, path = %binary.display(), "插件可执行文件不存在，跳过启动");
+                        continue;
+                    }
+                    let spec = flick_plugin_ipc::SpawnSpec {
+                        plugin_id: plugin_id.clone(),
+                        command: binary,
+                        args: Vec::new(),
+                        env: Vec::new(),
+                    };
+                    match flick_plugin_ipc::PluginSupervisor::spawn(spec, &plugin_runtime_dir).await {
+                        Ok(supervisor) => supervisors.push(supervisor),
+                        Err(error) => tracing::warn!(%plugin_id, %error, "插件进程启动失败"),
+                    }
+                }
+                if !supervisors.is_empty() {
+                    tracing::info!(count = supervisors.len(), "started plugin processes");
                 }
                 // 原生 Surface 元数据只用于插件目录；在后台线程同步到运行时，
                 // UI 线程的注册表继续负责创建视图。
@@ -770,6 +800,11 @@ fn run_graphical(
                     }
                 }
 
+                // 先收插件进程：它们的窗口还挂在界面上，宿主窗口先关的话，
+                // 插件那边会看到「宿主没了」而走异常路径。
+                for supervisor in supervisors {
+                    supervisor.shutdown().await;
+                }
                 let _ = host_event_tx.send(HostToUi::Shutdown);
                 portal.shutdown().await;
                 if let Some(handle) = handle {
