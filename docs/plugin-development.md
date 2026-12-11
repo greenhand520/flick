@@ -471,7 +471,7 @@ socket 放在 daemon 的 runtime 目录下，随会话结束收回。
 5. **（可选）实现 `SearchProvider`**：`descriptor()` 返回静态描述，`search()` 按 `InputContext` 返回 `SearchResult`（每行自带 `InvocationTarget`）。
 6. **（可选）实现 `SurfaceHandler`**：在 manifest 声明 `UiSurfaceDecl`，`surface_handler()` 返回处理器；动作返回 `ActionOutcome::open_surface("surface.id")`（纯跳转请求），首帧由处理器的 `render` 生成。若要自绘，另在候选插件/`flick-builtins-gui` 提供原生工厂。
 7. **（可选）实现能力**：manifest.capabilities 声明 `CapabilityDescriptor`，`capabilities()` 返回 `CapabilitySpec`。
-8. **注册**：内置 → `register_builtin`；外部 → `plugins.toml` + `cargo xtask plugins sync`。
+8. **注册**：内置 → `register_builtin`；外部 → `plugins.toml` + `cargo xtask plugins sync`；进程外 → 另加 `src/main.rs` 与清单 `startup = "Eager"`（见第 4 节）。
 9. **测试**：`cargo test -p <crate>`；外部 `cargo xtask plugins test`；整体 `cargo check --workspace --all-targets`。
 10. **自查约束**：命名空间前缀、author 非空、至少 1 个 Action、无自依赖/重复依赖、无 C3 违规、无慢初始化。
 
