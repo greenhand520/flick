@@ -341,6 +341,23 @@ mod tests {
     }
 
     #[test]
+    fn slot_picker_orders_status_message_hint() {
+        let mut picker = super::SlotPicker::default();
+        picker.push(FooterSlotKind::Hint, Some(FooterSlot::info("esc 关闭")));
+        picker.push(FooterSlotKind::Status, Some(FooterSlot::info("2 个结果")));
+        picker.push(FooterSlotKind::Message, Some(FooterSlot::warning("同名文件已存在")));
+        let order: Vec<_> = picker.finish().iter().map(|(slot, _)| *slot).collect();
+        assert_eq!(
+            order,
+            vec![
+                FooterSlotKind::Status,
+                FooterSlotKind::Message,
+                FooterSlotKind::Hint
+            ]
+        );
+    }
+
+    #[test]
     fn navigate_without_plugin_id_is_marked_empty() {
         let host = host();
         host.navigate("other.page", Default::default());
