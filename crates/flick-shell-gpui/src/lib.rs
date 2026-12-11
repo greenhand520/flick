@@ -1,8 +1,8 @@
 //! `flick-shell-gpui` — 基于 gpui-kit 的 Flick 搜索面板外壳。
 
 pub mod detached {
-    //! 兼容路径：`DetachedSurfaceView` 已移至 `view::detached`。
-    pub use crate::view::detached::*;
+    //! 兼容路径：`DetachedSurfaceView` 已移至共享层 `flick_plugin_ui_gpui::detached`。
+    pub use flick_plugin_ui_gpui::detached::*;
 }
 pub mod home;
 pub mod panel;
@@ -18,14 +18,11 @@ pub use flick_application::presenter::{PanelAction, PanelEvent, PanelState, Sele
 pub use panel::PanelView;
 pub use panel::{AppState, Effect, UiEvent, desired_size};
 pub use theme::{Metrics, ThemeMode, UiTheme};
-pub use view::detached::DetachedSurfaceView;
+pub use flick_plugin_ui_gpui::detached::DetachedSurfaceView;
 
 use crate::panel::{DetachPayload, clipboard_watch};
 use flick_domain::{
     HomeTab, HostToUi, InvocationId, SurfaceSessionId, UiToHost, WindowControlStyle,
-};
-use gpui_kit::layer_shell::{
-    Anchor, KeyboardInteractivity, Layer, LayerShellNotSupportedError, LayerShellOptions,
 };
 use gpui_kit::*;
 use std::time::Duration;
@@ -74,12 +71,6 @@ fn close_window(cx: &mut AsyncApp, handle: AnyWindowHandle) {
     mem_trace("window_close_end");
 }
 
-/// 是否已就「当前合成器不支持 wlr-layer-shell」打印过警告。
-///
-/// 每次打开面板都会尝试 layer-shell 并回退，若每次都 `warn!` 会刷屏；
-/// 用原子标志保证每个进程只打印一次。
-static LAYER_SHELL_WARNED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 
 /// 向面板视图投递一条宿主事件（面板已关闭或视图类型不符时静默忽略）。
 fn dispatch_panel_event(cx: &mut AsyncApp, handle: AnyWindowHandle, ev: HostToUi) {
@@ -418,29 +409,6 @@ fn open_panel_window(
         "打开搜索面板窗口"
     );
 
-    let layer_options = LayerShellOptions {
-        namespace: "flick:launcher".into(),
-        layer: Layer::Overlay,
-        anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
-        exclusive_zone: Some(px(0.0)),
-        exclusive_edge: None,
-        margin: None,
-        keyboard_interactivity: KeyboardInteractivity::Exclusive,
-    };
-    let options = WindowOptions {
-        titlebar: None,
-        is_resizable: false,
-        is_movable: false,
-        kind: WindowKind::LayerShell(layer_options),
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        // 整窗透明：只有面板卡片绘制底色；无窗口装饰/边框/阴影。
-        window_background: WindowBackgroundAppearance::Transparent,
-        window_decorations: Some(WindowDecorations::Client),
-        focus: true,
-        app_id: Some(flick_domain::APP_ID.into()),
-        ..Default::default()
-    };
-
     let host_tx1 = host_tx.clone();
     let hide_tx1 = hide_tx.clone();
     let detach_tx1 = detach_tx.clone();
@@ -448,9 +416,11 @@ fn open_panel_window(
     let home_tx1 = home_tx.clone();
     let clipboard_watch1 = clipboard_watch.clone();
     let native_surfaces1 = native_surfaces.clone();
-    let native_surfaces2 = native_surfaces.clone();
     let config1 = config.clone();
-    let result = app.open_window(options, move |window, cx| {
+    // 窗口怎么开、置顶怎么回退，全在共享层 `flick_plugin_ui_gpui::window`：
+    // 插件进程开自己的窗口时走的是同一份代码，不会出现两套置顶逻辑。
+    let spec = flick_plugin_ui_gpui::window::SurfaceWindowSpec::panel(bounds);
+    let result = flick_plugin_ui_gpui::window::open_surface_window(app, spec, move |window, cx| {
         cx.new(|cx| {
             PanelView::new(
                 host_tx1,
@@ -467,89 +437,12 @@ fn open_panel_window(
             )
         })
     });
-
-    // GNOME/Mutter 等无 `wlr-layer-shell` 的合成器：回退到普通全屏透明窗口。
-    let result = match result {
-        Ok(handle) => return Ok(handle.into()),
-        Err(err) if err.downcast_ref::<LayerShellNotSupportedError>().is_some() => {
-            // 只在首次回退时 warn，后续静默（否则每次开窗都会重复打印）。
-            if !LAYER_SHELL_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                tracing::warn!(
-                    error = %err,
-                    "wlr-layer-shell is not supported by the compositor; falling back to a normal maximized transparent window"
-                );
-            }
-            let fallback = WindowOptions {
-                titlebar: None,
-                is_resizable: false,
-                is_movable: false,
-                kind: WindowKind::Normal,
-                // 直接以「最大化」状态建窗：
-                // - `Display::bounds()` 在分数缩放下会算小（2880×1800@1.6667 得到
-                //   1440×900），只有合成器下发的 configure 尺寸才准确，最大化/全屏
-                //   才会触发这种 configure。
-                // - 不能请求全屏：Mutter 会把全屏 toplevel 直接扫描输出、跳过 alpha
-                //   混合，透明区域变黑并盖住壁纸。
-                // - 最大化窗口仍由合成器混合 alpha，且最大化/平铺窗口不绘制窗口
-                //   阴影，正好避免「阴影边框」。
-                window_bounds: Some(fallback_panel_window_bounds(bounds)),
-                window_background: WindowBackgroundAppearance::Transparent,
-                window_decorations: Some(WindowDecorations::Client),
-                focus: true,
-                app_id: Some(flick_domain::APP_ID.into()),
-                ..Default::default()
-            };
-            app.open_window(fallback, move |window, cx| {
-                cx.new(|cx| {
-                    PanelView::new(
-                        host_tx,
-                        hide_tx,
-                        detach_tx,
-                        theme_tx,
-                        home_tx,
-                        clipboard_watch,
-                        config,
-                        native_surfaces2,
-                        crate::plugin_data(),
-                        window,
-                        cx,
-                    )
-                })
-            })
-        }
-        Err(err) => Err(err),
-    };
     match result {
         Ok(handle) => Ok(handle.into()),
         Err(err) => Err(err.to_string()),
     }
 }
 
-/// 无 layer-shell 回退窗口的尺寸：优先「鼠标所在屏」的精确逻辑矩形，
-/// 探测失败时退化为最大化（落在工作区）。探测要读 Mutter `DisplayConfig`
-/// 与合成器侧光标位置，失败一律回退，不影响开窗。
-fn fallback_panel_window_bounds(bounds: Bounds<Pixels>) -> WindowBounds {
-    match crate::screen().pointer_monitor() {
-        Some(monitor) => {
-            tracing::debug!(
-                name = %monitor.name,
-                x = monitor.x,
-                y = monitor.y,
-                width = monitor.width,
-                height = monitor.height,
-                "面板窗口按鼠标所在屏建窗"
-            );
-            WindowBounds::Windowed(Bounds::new(
-                point(px(monitor.x as f32), px(monitor.y as f32)),
-                size(px(monitor.width as f32), px(monitor.height as f32)),
-            ))
-        }
-        None => {
-            tracing::debug!("display probe unavailable; falling back to maximized window");
-            WindowBounds::Maximized(bounds)
-        }
-    }
-}
 
 /// 独立 Surface 窗口的尺寸上限与屏内定位参考。
 ///

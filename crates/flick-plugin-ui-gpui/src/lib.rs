@@ -16,6 +16,7 @@ pub mod host;
 pub mod registry;
 pub mod theme;
 pub mod title_bar;
+pub mod window;
 pub mod window_controls;
 
 pub use flick_plugin_protocol::SurfaceCommand;
