@@ -256,6 +256,7 @@ fn surface_opened_without_footer_defaults_to_false() {
         surface_id: "detail".into(),
         open: flick_domain::SurfaceOpen {
             footer: true,
+            rendered_by_plugin: false,
             needs_search: true,
             ..open
         },
@@ -302,6 +303,7 @@ fn host_to_ui_round_trips() {
                 from_plugin_id: None,
                 from_surface_id: None,
                 search_placeholder: Some("搜索文件…".into()),
+                rendered_by_plugin: false,
                 geometry: None,
                 footer: false,
             },

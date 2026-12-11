@@ -217,6 +217,16 @@ pub enum UiToHost {
         /// 目标 Surface 参数。
         params: std::collections::BTreeMap<String, String>,
     },
+    /// 当前 Surface 请求改变自身窗口尺寸（逻辑像素，描述**内容区**）。
+    ///
+    /// 进程内插件直接调 gpui 改窗口，不走这里；只有**进程外插件**的尺寸请求
+    /// 需要回到宿主这一侧，由外壳去改它那扇窗。
+    SurfaceResized {
+        /// 发起请求的 Surface 会话。
+        session_id: SurfaceSessionId,
+        /// 请求的宽高；`None` 表示沿用当前值。
+        size: Option<(f32, f32)>,
+    },
     /// 从当前 Surface 返回上一级。
     SurfaceBack {
         /// 发起返回的当前 Surface 会话。
@@ -353,6 +363,15 @@ pub enum HostToUi {
     SurfaceBackRequested {
         /// 发起返回的当前 Surface 会话。
         from_session_id: SurfaceSessionId,
+    },
+    /// 进程外插件请求改变自己的窗口尺寸；UI 去改对应那扇窗。
+    ///
+    /// 进程内插件的视图片就活在外壳里，改窗口是它自己的事，不会经过这条消息。
+    SurfaceResized {
+        /// 发起请求的 Surface 会话。
+        session_id: SurfaceSessionId,
+        /// 请求的宽高（内容区）；`None` 表示沿用当前值。
+        size: Option<(f32, f32)>,
     },
     /// 主题设置发生变化（来自设置系统的变更通知），UI 应立即切换。
     ThemeChanged {

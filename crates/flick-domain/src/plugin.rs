@@ -13,6 +13,21 @@ pub enum PluginKind {
     ExtProcess
 }
 
+impl PluginKind {
+    /// 这个插件的 Surface 是否在**插件自己的进程**里渲染。
+    ///
+    /// 进程内插件（`BuiltInRust` / `ExtRust`）把视图直接注册进宿主的
+    /// `NativeSurfaceRegistry`，宿主自己画；进程外插件（`SubProcess` /
+    /// `ExtProcess`）只把 Surface 的元数据交给宿主，真正的窗口由插件进程
+    /// 用 IPC 的 `OpenWindow` 打开。
+    ///
+    /// 这个判定必须在**创建 Surface 之前**就有答案：宿主根据它决定这次是
+    /// 自己建视图，还是把窗口交给插件进程。
+    pub fn renders_in_plugin_process(self) -> bool {
+        matches!(self, Self::SubProcess | Self::ExtProcess)
+    }
+}
+
 /// 插件可运行的操作系统。
 ///
 /// 固定为四个值：Linux / Windows / macOS / Other（其他系统统一归入 `Other`）。
@@ -294,6 +309,15 @@ impl PluginManifest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_process_kinds_render_in_the_plugin_process() {
+        // 进程内插件由宿主自己建视图；进程外插件的窗口归它自己的进程。
+        assert!(!PluginKind::BuiltInRust.renders_in_plugin_process());
+        assert!(!PluginKind::ExtRust.renders_in_plugin_process());
+        assert!(PluginKind::SubProcess.renders_in_plugin_process());
+        assert!(PluginKind::ExtProcess.renders_in_plugin_process());
+    }
 
     fn sample() -> PluginManifest {
         PluginManifest {

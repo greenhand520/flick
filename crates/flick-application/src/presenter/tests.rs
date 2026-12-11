@@ -15,6 +15,7 @@ fn open_surface(session: SurfaceSessionId, needs_search: bool) -> SurfaceOpen {
         from_plugin_id: None,
         from_surface_id: None,
         search_placeholder: None,
+        rendered_by_plugin: false,
         geometry: None,
         footer: false,
     }
@@ -459,6 +460,7 @@ fn enter_surface_records_session_and_restore_restores_previous_outcome() {
         from_plugin_id: None,
         from_surface_id: None,
         search_placeholder: None,
+        rendered_by_plugin: false,
         geometry: None,
         footer: false,
     };

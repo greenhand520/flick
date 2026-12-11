@@ -660,6 +660,33 @@ impl ActionRuntime {
         result
     }
 
+    /// 按指定 `kind` 注册插件。
+    ///
+    /// 进程外插件（`SubProcess` / `ExtProcess`）的 Surface 由插件自己的进程
+    /// 渲染，宿主靠 `kind` 区分，所以它们的注册不能走「内置一律
+    /// `BuiltInRust`」那条路。其它 `kind` 用 [`Self::register_plugin`] 或
+    /// [`Self::register_external_plugin`] 即可，不必走这里。
+    pub async fn register_plugin_with_kind(
+        &self,
+        plugin: &dyn Plugin,
+        kind: flick_domain::PluginKind,
+    ) -> Result<(), PluginRegistrationError> {
+        let manifest = plugin.manifest();
+        let result = {
+            let mut registry = self.registry.write().await;
+            let result = registry.register_plugin_with_kind(plugin, kind);
+            self.refresh_catalog(&registry);
+            result
+        };
+        match &result {
+            Ok(()) => self.clear_registration_failures(&manifest.id),
+            Err(error) => {
+                self.record_registration_failure(&manifest.id, &manifest.name, error);
+            }
+        }
+        result
+    }
+
     /// 返回当前 catalog 快照的共享句柄。
     ///
     /// catalog 在注册与依赖解析后由 [`ActionRuntime::refresh_catalog`] 重建，
@@ -1139,6 +1166,7 @@ impl ActionRuntime {
             footer,
             surface_title,
             plugin_icon,
+            rendered_by_plugin,
         ) = {
             let reg = self.registry.read().await;
             let plugin_id = plugin_id.to_string();
@@ -1157,6 +1185,9 @@ impl ActionRuntime {
             let footer = meta.as_ref().is_some_and(|m| m.footer);
             let surface_title = meta.and_then(|m| Option::from(m.title.clone()));
             let plugin_icon = manifest.and_then(|m| m.icon.clone());
+            // 谁画这扇窗：进程内插件由宿主建视图，进程外插件在自己的进程里开窗。
+            let rendered_by_plugin = manifest
+                .is_some_and(|m| m.kind.renders_in_plugin_process());
             (
                 plugin_id,
                 needs_search,
@@ -1165,6 +1196,7 @@ impl ActionRuntime {
                 footer,
                 surface_title,
                 plugin_icon,
+                rendered_by_plugin,
             )
         };
         let session_id = SurfaceSessionId::new();
@@ -1198,6 +1230,7 @@ impl ActionRuntime {
             search_placeholder,
             geometry,
             footer,
+            rendered_by_plugin,
         })
     }
 

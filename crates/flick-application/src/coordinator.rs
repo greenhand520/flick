@@ -325,6 +325,10 @@ impl ApplicationCoordinator {
             UiToHost::SurfaceBack { from_session_id } => {
                 self.sink.send(HostToUi::SurfaceBackRequested { from_session_id });
             }
+            // 进程外插件的尺寸请求：改窗口是外壳的事，协调器只转发。
+            UiToHost::SurfaceResized { session_id, size } => {
+                self.sink.send(HostToUi::SurfaceResized { session_id, size });
+            }
             // 顶层打开一个 Surface（如设置页「打开设置界面」）：无来源会话。
             UiToHost::OpenSurface {
                 plugin_id,

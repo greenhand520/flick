@@ -178,6 +178,14 @@ pub struct SurfaceOpen {
     /// 创建 Surface 前确定，运行期不可切换。
     #[serde(default)]
     pub footer: bool,
+    /// 这个 Surface 的窗口是不是由**插件进程**自己开、自己画。
+    ///
+    /// 由所属插件的 [`crate::PluginKind`] 决定（见
+    /// [`crate::PluginKind::renders_in_plugin_process`]），在创建 Surface
+    /// 之前就确定：宿主据此决定「自己建视图」还是「把 `OpenWindow` 投给
+    /// 插件进程」。
+    #[serde(default)]
+    pub rendered_by_plugin: bool,
 }
 
 /// 一次动作调用的结果：普通完成，或打开了一个 Surface。
@@ -234,6 +242,7 @@ mod tests {
             from_plugin_id: Some("demo.plugin".to_string()),
             from_surface_id: Some("info".to_string()),
             search_placeholder: None,
+            rendered_by_plugin: false,
             geometry: None,
             footer: false,
         };
