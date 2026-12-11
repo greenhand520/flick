@@ -70,7 +70,11 @@ pub struct Metrics {
     pub row_height: f32,
     /// 相邻两条结果行之间的垂直间距。
     pub row_gap: f32,
-    /// 整个面板卡片的最大高度（输入行 + 间距 + 结果区，再受此值钳制）。
+    /// 面板**内容区**的最大高度（输入行 + 间距 + 结果区/Surface 区）。
+    ///
+    /// 底栏不计在内：搜索模式恒带底栏、Surface 按插件声明，两者都会在内容上限
+    /// 之外再加 [`Metrics::footer_height`]，因此窗口总高最大为
+    /// [`Metrics::panel_max_height_with_footer`]。
     pub panel_max_height: f32,
     /// 面板卡片圆角；视觉上取窗口圆角（26）的一半，故为 13。
     pub radius_panel: f32,
@@ -126,7 +130,7 @@ impl Default for Metrics {
 }
 
 impl Metrics {
-    /// 面板卡片的内容上限：底栏在时把底栏高度加回来。
+    /// 面板内容上限 + 底栏：整个窗口卡片的最大高度。
     ///
     /// `panel_max_height` 本身描述的是「输入行 + 间距 + 结果区」的上限；底栏
     /// 占的是卡片底部的额外一条，不能挤占结果区，所以两者相加。需要这个值时

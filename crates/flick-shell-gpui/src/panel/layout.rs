@@ -65,11 +65,12 @@ pub fn desired_size(state: &AppState, m: &Metrics) -> (f32, f32) {
         // Surface 高度不受 `panel_max_height`（搜索结果的内容上限）约束：
         // 插件声明多高就给多高，屏幕夹取交给调用方与内层滚动容器。
         // 底栏占的是内容之外的额外一条，声明的尺寸描述的是内容区。
-        let height = declared.map_or(m.panel_max_height, |(_, height)| height);
-        let height = height.max(m.input_height + attachments_h + search_vpad);
+        let footer_h = footer_height(open.footer, m);
+        let height = declared.map_or(m.panel_max_height + footer_h, |(_, h)| h + footer_h);
+        let content_floor = m.input_height + attachments_h + search_vpad;
         return (
             width.max(flick_domain::SURFACE_MIN_SIDE),
-            height + footer_height(open.footer, m),
+            height.max(content_floor + footer_h),
         );
     }
     content_size(state, m, None)
@@ -87,13 +88,10 @@ pub fn desired_size_within(
     let panel = &state.panel;
     let attachments_h = attachment_height(panel);
     let search_vpad = m.padding_h * 2.0;
-    let is_surface = panel.opened_surface().is_some();
+    // 视口上限描述的是**整个窗口**的高度。Surface 分支要在它之内给底栏
+    // 留位置，所以底栏高度先从上限里扣掉，剩下的才是内容可以占的高度——
+    // 否则夹取后再加 28px 会顶出屏幕底部（越过 `SEARCH_BOTTOM_SAFE`）。
     let viewport_h = limit.map_or(f32::INFINITY, |limit| limit.height);
-    let max_h = if is_surface {
-        viewport_h
-    } else {
-        viewport_h.min(m.panel_max_height)
-    };
     // Surface 优先：原生视图占据结果区。插件声明的尺寸按视口夹取；**未声明**
     // 尺寸时回退到面板内容上限（`panel_max_height`），不撑满视口——否则没声明
     // 尺寸的插件（如 IP 信息）会比搜索面板高出几百像素，看起来像尺寸失效。
@@ -105,13 +103,17 @@ pub fn desired_size_within(
         let width = declared
             .map_or(m.width, |(width, _)| width)
             .clamp(flick_domain::SURFACE_MIN_SIDE.min(max_w), max_w);
-        let height = declared.map_or(m.panel_max_height.min(max_h), |(_, height)| height.min(max_h));
-        let height = height.max(m.input_height + attachments_h + search_vpad);
+        let footer_h = footer_height(open.footer, m);
+        let content_cap = viewport_h - footer_h;
+        let height =
+            declared.map_or(m.panel_max_height.min(content_cap), |(_, h)| h.min(content_cap));
+        let content_floor = m.input_height + attachments_h + search_vpad;
         return (
             width.max(flick_domain::SURFACE_MIN_SIDE),
-            height + footer_height(open.footer, m),
+            height.max(content_floor) + footer_h,
         );
     }
+    let max_h = viewport_h.min(m.panel_max_height);
     content_size(state, m, Some(max_h))
 }
 
@@ -139,9 +141,10 @@ fn content_size(state: &AppState, m: &Metrics, max_h: Option<f32>) -> (f32, f32)
         0.0
     };
     let gap = if results_h > 0.0 { m.content_gap } else { 0.0 };
-    // 搜索模式恒带底栏；底栏高度从内容上限里让出来，而不是把窗口撑高。
+    // 搜索模式恒带底栏。`max_h` 是整个窗口的上限，底栏要从里面让出位置，
+    // 而不是把窗口撑过上限。
     let footer_h = m.footer_height;
-    let max_h = max_h.map_or(m.panel_max_height, |h| h.min(m.panel_max_height)) - footer_h;
+    let max_h = max_h.unwrap_or(m.panel_max_height) - footer_h;
     let height =
         (m.input_height + recent_h + gap + results_h + attachments_h + search_vpad).min(max_h);
     let minimum = (m.input_height + recent_h + attachments_h + search_vpad).min(max_h);
@@ -349,6 +352,7 @@ mod tests {
         let (_, h) = desired_size_with_limit(&s, &m, Some(444.0));
         assert_eq!(h, 444.0, "viewport shorter than the cap wins");
         let (_, h) = desired_size_with_limit(&s, &m, Some(900.0));
+        // 未声明尺寸且未声明底栏：回退到内容上限，不加底栏。
         assert_eq!(h, m.panel_max_height, "taller viewport keeps the cap");
         let (_, h) = desired_size(&s, &m);
         assert_eq!(h, m.panel_max_height);
@@ -382,7 +386,11 @@ mod tests {
     fn embedded_surface_size_is_clamped_to_floor_and_screen() {
         let m = Metrics::default();
         let mut s = state();
-        open_surface_with(&mut s, true, Some(flick_domain::SurfacePosition::sized(10.0, 10.0)));
+        open_surface_with(
+            &mut s,
+            true,
+            Some(flick_domain::SurfacePosition::sized(10.0, 10.0)),
+        );
         let (w, _) = desired_size_within(
             &s,
             &m,
@@ -518,11 +526,42 @@ mod tests {
         let (w_plain, h_plain) = desired_size(&plain, &m);
         let (w_footer, h_footer) = desired_size(&with_footer, &m);
         assert_eq!(w_plain, w_footer);
-        assert_eq!(h_footer - h_plain, m.footer_height);
+        // 未声明尺寸：回退到 内容上限 / 内容上限 + 底栏。
+        assert_eq!(h_plain, m.panel_max_height);
+        assert_eq!(h_footer, m.panel_max_height_with_footer());
 
         let (_, h_plain) = desired_size_with_limit(&plain, &m, None);
         let (_, h_footer) = desired_size_with_limit(&with_footer, &m, None);
-        assert_eq!(h_footer - h_plain, m.footer_height);
+        assert_eq!(
+            (h_plain, h_footer),
+            (m.panel_max_height, m.panel_max_height_with_footer())
+        );
+    }
+
+    /// 视口上限描述整个窗口：带底栏的 Surface 也必须整体留在视口内。
+    #[test]
+    fn footer_never_pushes_surface_past_viewport() {
+        let m = Metrics::default();
+        let mut s = state();
+        open_surface_footer(
+            &mut s,
+            false,
+            Some(flick_domain::SurfacePosition::sized(800.0, 900.0)),
+            true,
+        );
+        let limit = 756.0;
+        let (_, h) = desired_size_with_limit(&s, &m, Some(limit));
+        assert!(h <= limit, "height {h} exceeds viewport {limit}");
+
+        // 声明尺寸小于视口时应完整保留，并在其之外再加底栏。
+        open_surface_footer(
+            &mut s,
+            false,
+            Some(flick_domain::SurfacePosition::sized(800.0, 300.0)),
+            true,
+        );
+        let (_, h) = desired_size_with_limit(&s, &m, Some(limit));
+        assert_eq!(h, 300.0 + m.footer_height);
     }
 
     /// 搜索模式（含普通搜索）不受底栏影响：带结果时仍是内容上限内的紧凑高度。
@@ -540,6 +579,9 @@ mod tests {
             })
             .collect();
         let (_, h) = desired_size(&s, &m);
-        assert!(h <= m.panel_max_height, "搜索视图不应超出内容上限，实际 {h}");
+        assert!(
+            h <= m.panel_max_height,
+            "搜索视图不应超出内容上限，实际 {h}"
+        );
     }
 }
