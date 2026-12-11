@@ -74,9 +74,9 @@ impl Connection {
         }
         let len = u32::from_be_bytes(len_buf);
         if len > flick_ipc::codec::MAX_FRAME_SIZE {
-            return Err(WireError::Codec(flick_ipc::codec::CodecError::FrameTooLarge {
-                size: len,
-            }));
+            return Err(WireError::Codec(
+                flick_ipc::codec::CodecError::FrameTooLarge { size: len },
+            ));
         }
         let mut payload = vec![0u8; len as usize];
         if let Err(error) = self.stream.read_exact(&mut payload).await {
@@ -152,15 +152,19 @@ mod tests {
         let mut plugin = Connection::from_stream(b);
 
         let text = "很长的查询文本".repeat(2_000);
+        let expected = flick_domain::SurfaceSessionId::new();
         host.write_host(&HostMessage::Query {
-            session_id: 1,
+            session_id: expected,
             text: text.clone(),
         })
         .await
         .expect("宿主写");
         match plugin.read_host().await.expect("插件读") {
-            HostMessage::Query { session_id, text: read } => {
-                assert_eq!(session_id, 1);
+            HostMessage::Query {
+                session_id,
+                text: read,
+            } => {
+                assert_eq!(session_id, expected);
                 assert_eq!(read, text);
             }
             other => panic!("意外的消息：{other:?}"),

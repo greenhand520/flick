@@ -11,4 +11,4 @@ pub mod connection;
 pub mod message;
 
 pub use connection::Connection;
-pub use message::{FooterSlotKind, HostMessage, PluginMessage, WireError};
+pub use message::{FooterSlotKind, HostMessage, PluginMessage, PluginRequest, WireError};

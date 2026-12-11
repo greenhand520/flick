@@ -8,7 +8,9 @@
 
 use std::collections::BTreeMap;
 
-use flick_domain::{ActionOutcome, NativeSurfaceMeta, ThemeSnapshot, WindowControlStyle};
+use flick_domain::{
+    ActionOutcome, NativeSurfaceMeta, SurfaceSessionId, ThemeSnapshot, WindowControlStyle,
+};
 use flick_plugin_protocol::{FooterSlot, HostCall, SurfaceStyle};
 use serde::{Deserialize, Serialize};
 
@@ -42,10 +44,17 @@ pub enum PluginMessage {
         /// 成功为空；失败带人类可读的原因。
         result: Result<(), String>,
     },
+    /// 插件请求宿主为该窗口做点什么。
+    Request {
+        /// 窗口会话 id。
+        session_id: SurfaceSessionId,
+        /// 要做的事。
+        request: PluginRequest,
+    },
     /// 推底栏某一格；`None` 清空该格。
     Footer {
         /// 窗口会话 id，由宿主在打开窗口时分配。
-        session_id: u64,
+        session_id: SurfaceSessionId,
         /// 左 / 中 / 右。
         slot: FooterSlotKind,
         /// 内容。
@@ -57,6 +66,44 @@ pub enum PluginMessage {
     /// 纯单元变体编成裸字符串，与带数据的变体（单键 map）在解码器里走了两条
     /// 不同的分支，混在同一个枚举里会解不出来。
     Invalidate(()),
+}
+
+/// 插件请求宿主为该窗口做的事。
+///
+/// 与 [`HostCall`] 分开：那一组是「插件要宿主代劳一件**有权限含义**的事」，
+/// 宿主可以拒绝、要结果；这里全是窗口层面的控制（关掉、跳转、改大小、报
+/// 提示），一次投递即完成，不分成功失败。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginRequest {
+    /// 关闭当前窗口。
+    CloseWindow,
+    /// 跳到本插件内的另一个 Surface。
+    Navigate {
+        /// 目标 Surface id。
+        surface_id: String,
+        /// 目标 Surface 的参数。
+        params: BTreeMap<String, String>,
+    },
+    /// 回到上一页。
+    Back,
+    /// 调整窗口尺寸；`None` 表示该方向不约束。
+    Resize {
+        /// 最小尺寸。
+        min: Option<(f32, f32)>,
+        /// 最大尺寸。
+        max: Option<(f32, f32)>,
+    },
+    /// 窗口内的提示条；`None` 收起。
+    Notice {
+        /// 提示文字。
+        text: Option<String>,
+    },
+    /// 请宿主代劳一次有权限含义的调用，结果走 [`HostMessage::Outcome`]。
+    Call {
+        /// 要宿主做的事。
+        call: HostCall,
+    },
 }
 
 /// 宿主 → 插件。
@@ -78,7 +125,7 @@ pub enum HostMessage {
     /// 打开（或复用）一个窗口；`session_id` 由宿主分配。
     OpenWindow {
         /// 窗口会话 id。
-        session_id: u64,
+        session_id: SurfaceSessionId,
         /// 该 Surface 是否需要搜索框。
         needs_search: bool,
         /// 要渲染的 Surface id（插件自己的）。
@@ -97,19 +144,19 @@ pub enum HostMessage {
     /// 关闭窗口。
     CloseWindow {
         /// 窗口会话 id。
-        session_id: u64,
+        session_id: SurfaceSessionId,
     },
     /// 搜索框文本变化。
     Query {
         /// 窗口会话 id。
-        session_id: u64,
+        session_id: SurfaceSessionId,
         /// 新文本（可能是空串）。
         text: String,
     },
     /// action 结果回填。
     Outcome {
         /// 窗口会话 id。
-        session_id: u64,
+        session_id: SurfaceSessionId,
         /// 结果。装箱，免得「结果比普通消息大得多」把整个枚举撑大。
         outcome: Box<ActionOutcome>,
     },
@@ -142,7 +189,8 @@ pub enum WireError {
 
 #[cfg(test)]
 mod tests {
-    use super::{FooterSlotKind, HostMessage, PluginMessage};
+    use super::{FooterSlotKind, HostMessage, PluginMessage, PluginRequest};
+    use flick_domain::SurfaceSessionId;
     use flick_plugin_protocol::{FooterSlot, HostCall};
 
     /// 走一条与 [`crate::Connection`] 相同的路径：`encode` 给出**带长度前缀**的
@@ -184,7 +232,7 @@ mod tests {
     #[test]
     fn plugin_message_round_trips_through_the_codec() {
         let message = PluginMessage::Footer {
-            session_id: 3,
+            session_id: SurfaceSessionId::new(),
             slot: FooterSlotKind::Message,
             value: Some(FooterSlot::error("打不开")),
         };
@@ -198,6 +246,36 @@ mod tests {
         let message = PluginMessage::CallResult {
             seq: 9,
             result: Err("未知 action".into()),
+        };
+        let decoded = round_trip::<PluginMessage>(&message);
+        assert_eq!(decoded, message);
+    }
+
+    /// 插件反向请求宿主（`SurfaceHost::call` 的进程外形态）要能过线：
+    /// 这是插件唯一能主动触发宿主能力的通道。
+    #[test]
+    fn plugin_request_round_trips() {
+        let message = PluginMessage::Request {
+            session_id: SurfaceSessionId::new(),
+            request: PluginRequest::Call {
+                call: HostCall::OpenUrl {
+                    url: "https://example.com".into(),
+                },
+            },
+        };
+        let decoded = round_trip::<PluginMessage>(&message);
+        assert_eq!(decoded, message);
+    }
+
+    /// 窗口级命令（不带权限语义的那一半）也要过线。
+    #[test]
+    fn plugin_window_request_round_trips() {
+        let message = PluginMessage::Request {
+            session_id: SurfaceSessionId::new(),
+            request: PluginRequest::Navigate {
+                surface_id: "detail".into(),
+                params: [("id".to_string(), "7".to_string())].into(),
+            },
         };
         let decoded = round_trip::<PluginMessage>(&message);
         assert_eq!(decoded, message);
