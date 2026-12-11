@@ -19,6 +19,7 @@ fn spec(args: &[&str]) -> SpawnSpec {
         plugin_id: "demo".into(),
         command: fake_plugin(),
         args: args.iter().map(|arg| arg.to_string()).collect(),
+        env: Vec::new(),
     }
 }
 

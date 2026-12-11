@@ -6,6 +6,10 @@
 
 pub mod ipc_host;
 pub mod runner;
+pub mod window;
 
 pub use ipc_host::IpcSurfaceHost;
 pub use runner::{PluginRunner, PluginSession};
+pub use window::{
+    PluginWindowContext, UiBridge, command_to_message, serve, socket_from_args, spawn_transport,
+};

@@ -34,6 +34,12 @@ pub struct SpawnSpec {
     pub command: PathBuf,
     /// 额外参数；宿主会再追加 `--socket <path>`。
     pub args: Vec<String>,
+    /// 要交给插件的环境变量 `(键, 值)`。
+    ///
+    /// `Command` 会继承宿主的环境，但插件不该依赖这一事实：它要用的路径由
+    /// 宿主显式指定（比如插件目录），否则同一个插件在「从终端启动」和「从
+    /// 桌面启动」两种情况下会看到不同的环境。
+    pub env: Vec<(String, String)>,
 }
 
 /// 插件的 socket 路径：`<runtime_dir>/plugins/<plugin_id>.sock`。
@@ -71,17 +77,18 @@ impl PluginSupervisor {
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path)?;
 
-        let mut child = match Command::new(&spec.command)
+        let mut command = Command::new(&spec.command);
+        command
             .args(&spec.args)
+            .envs(spec.env.iter().map(|(key, value)| (key, value)))
             .arg("--socket")
             .arg(&path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             // stderr 交给 daemon 的日志：插件崩溃时的 panic 只有这里看得到。
             .stderr(Stdio::inherit())
-            .kill_on_drop(true)
-            .spawn()
-        {
+            .kill_on_drop(true);
+        let mut child = match command.spawn() {
             Ok(child) => child,
             Err(error) => {
                 let _ = std::fs::remove_file(&path);
@@ -228,6 +235,7 @@ mod tests {
             plugin_id: "flick.builtin.symbol".into(),
             command: PathBuf::from("/usr/bin/true"),
             args: Vec::new(),
+            env: Vec::new(),
         };
         assert_eq!(spec.plugin_id, "flick.builtin.symbol");
     }
@@ -241,6 +249,7 @@ mod tests {
             plugin_id: "silent".into(),
             command: PathBuf::from("/bin/true"),
             args: Vec::new(),
+            env: Vec::new(),
         };
         let started = std::time::Instant::now();
         let error = match PluginSupervisor::spawn(spec, dir.path()).await {
@@ -264,6 +273,7 @@ mod tests {
             plugin_id: "ghost".into(),
             command: dir.path().join("nope"),
             args: Vec::new(),
+            env: Vec::new(),
         };
         let error = match PluginSupervisor::spawn(spec, dir.path()).await {
             Ok(supervisor) => panic!("不该启动成功，却拿到 {}", supervisor.plugin_id()),
