@@ -20,6 +20,7 @@ members = [
     "crates/flick-shell-gpui",
     "crates/flick-ui",
     "crates/flick-plugin-protocol",
+    "crates/flick-plugin-surface",
     "xtask",
 ]
 

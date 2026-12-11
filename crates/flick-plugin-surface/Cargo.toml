@@ -1,0 +1,7 @@
+[package]
+name = "flick-plugin-surface"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+flick-domain = { path = "../flick-domain" }
