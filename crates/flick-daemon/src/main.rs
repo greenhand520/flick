@@ -230,7 +230,14 @@ fn run_graphical(
                 // 内置插件注册失败只记录并跳过，不阻断宿主启动。
                 flick_builtins::register_builtin(&runtime).await;
                 // 外部插件（cargo xtask plugins sync 生成的桥接 crate）。
-                let external = flick_plugin_register::register_all(&runtime).await;
+                let mut external = flick_plugin_register::register_all(&runtime).await;
+                // 进程外插件：用户放进配置目录的那些，靠扫描发现。顺序放在桥接
+                // crate 之后——同一份清单两处都声明时，以编译进来的那份为准。
+                let scanned = bootstrap::register_sub_process_plugins(&runtime, &dirs).await;
+                if !scanned.is_empty() {
+                    tracing::info!(count = scanned.len(), "registered sub-process plugins");
+                }
+                external.extend(scanned);
                 if !external.is_empty() {
                     tracing::info!(count = external.len(), "registered external plugins");
                 }
@@ -239,13 +246,8 @@ fn run_graphical(
                 let plugin_runtime_dir = bootstrap::plugin_runtime_dir(&dirs);
                 let mut supervisors: Vec<flick_plugin_ipc::PluginSupervisor> = Vec::new();
                 for plugin_id in bootstrap::eager_plugins(&external) {
-                    let binary = match dirs.plugin_dir(&plugin_id) {
-                        Ok(dir) => dir.join("bin").join(&plugin_id),
-                        Err(error) => {
-                            tracing::warn!(%plugin_id, %error, "插件目录无效，跳过启动");
-                            continue;
-                        }
-                    };
+                    // 安装位置由目录名决定：`plugins/sub_process/<plugin_id>/<plugin_id>`。
+                    let binary = bootstrap::sub_process_binary(&dirs, &plugin_id);
                     if !binary.is_file() {
                         tracing::warn!(%plugin_id, path = %binary.display(), "插件可执行文件不存在，跳过启动");
                         continue;

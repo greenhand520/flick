@@ -1,7 +1,6 @@
 //! 插件进程的主循环：连宿主、收帧、维护打开的会话。
 
 use std::sync::Arc;
-
 use flick_domain::SurfaceSessionId;
 use flick_plugin_ipc::{Connection, HostMessage, PluginMessage, WireError};
 use flick_plugin_protocol::SurfaceHost;
@@ -11,9 +10,9 @@ use crate::IpcSurfaceHost;
 
 /// 一个已打开的会话窗口。
 ///
-/// `host` 是插件 UI 用它回话的句柄：底栏写入与窗口命令都经它变成帧。
-/// 插件进程内没有窗口框架（窗口由宿主创建），所以这里只记会话与句柄，
-/// 真正的视图由宿主那侧的 UI 线程渲染。
+/// `host` 是插件视图用它回话的句柄：底栏写入与窗口命令都经它变成帧。
+/// 窗口本身由插件进程自己的 gpui 事件循环创建（见 [`crate::ui_loop`]），
+/// 这里只记会话与句柄。
 pub struct PluginSession {
     /// 宿主分配的会话 id。
     pub session_id: SurfaceSessionId,
@@ -37,8 +36,9 @@ impl std::fmt::Debug for PluginSession {
 
 /// 插件进程运行时。
 ///
-/// 只做「收帧 → 分派」，不做渲染：窗口由宿主创建，插件进程只维持会话表与
-/// 回话通道。这样插件进程不必链接 gpui，也就能在没有显示设备的场景里跑。
+/// 只做「收帧 → 分派」：网络读写在本运行时里，视图与窗口在 gpui 线程上
+/// （[`crate::ui_loop::UiLoop`]）。两者之间只有 channel，所以测试不需要
+/// 显示设备也能跑这一段。
 pub struct PluginRunner {
     connection: Connection,
     plugin_id: String,
@@ -52,6 +52,10 @@ pub struct PluginRunner {
         tokio::sync::mpsc::UnboundedSender<PluginMessage>,
         tokio::sync::mpsc::UnboundedReceiver<PluginMessage>,
     ),
+    /// 开窗指令送进 gpui 线程的入口。
+    ///
+    /// `None` 表示这个进程只跑协议循环、不开窗口（测试与 `--no-ui` 场景）。
+    windows: Option<tokio::sync::mpsc::UnboundedSender<crate::ui_loop::WindowRequest>>,
 }
 
 impl PluginRunner {
@@ -67,7 +71,22 @@ impl PluginRunner {
             surfaces,
             sessions: Vec::new(),
             outbound: tokio::sync::mpsc::unbounded_channel(),
+            windows: None,
         }
+    }
+
+    /// 接上 gpui 线程：此后宿主发来的 `OpenWindow` 会真的开出一扇窗。
+    pub fn with_windows(
+        mut self,
+        windows: tokio::sync::mpsc::UnboundedSender<crate::ui_loop::WindowRequest>,
+    ) -> Self {
+        self.windows = Some(windows);
+        self
+    }
+
+    /// 向宿主回话的出口（`IpcSurfaceHost` 与 UI 线程共用同一条通道）。
+    pub fn outgoing(&self) -> tokio::sync::mpsc::UnboundedSender<PluginMessage> {
+        self.outbound.0.clone()
     }
 
     /// 连上宿主并完成自我介绍。
@@ -115,7 +134,7 @@ impl PluginRunner {
             HostMessage::OpenWindow {
                 session_id,
                 needs_search,
-                surface,
+                ref surface,
                 ..
             } => {
                 tracing::debug!(%session_id, %surface, "宿主请求打开窗口");
@@ -124,9 +143,19 @@ impl PluginRunner {
                 self.sessions.push(PluginSession {
                     session_id,
                     needs_search,
-                    surface,
+                    surface: surface.clone(),
                     host,
                 });
+                // 会话先记上：窗口建不出来时插件仍要能回一句「关了吧」，
+                // 而不是让宿主对着一扇永远不开的窗等下去。
+                if let Some(windows) = &self.windows
+                    && let Some(request) = crate::ui_loop::OpenRequest::from_message(&message)
+                    && windows
+                        .send(crate::ui_loop::WindowRequest::Open(request))
+                        .is_err()
+                {
+                    tracing::warn!(%session_id, "gpui 线程已退出，开不了窗");
+                }
             }
             HostMessage::CloseWindow { session_id } => {
                 let before = self.sessions.len();
@@ -136,6 +165,10 @@ impl PluginRunner {
                     // 宿主关一个插件不认识的会话：会话表两侧不同步了，
                     // 记一笔比静默丢弃更有用。
                     tracing::warn!(%session_id, "关闭了不存在的会话");
+                }
+                if let Some(windows) = &self.windows {
+                    let _ =
+                        windows.send(crate::ui_loop::WindowRequest::Close(session_id));
                 }
             }
             HostMessage::Call { seq, call } => {
@@ -313,5 +346,56 @@ mod tests {
             }
             other => panic!("意外的消息：{other:?}"),
         }
+    }
+
+    /// 接了 gpui 线程之后，开窗消息要变成一条开窗指令送到那边。
+    #[tokio::test]
+    async fn open_window_reaches_the_ui_thread() {
+        let (_host_stream, plugin_stream) = UnixStream::pair().expect("建 socket 对");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut plugin = runner(plugin_stream).with_windows(tx);
+        let session = SurfaceSessionId::new();
+        plugin.handle(open_window(session)).await.expect("打开窗口");
+
+        match rx.try_recv().expect("应收到开窗指令") {
+            crate::ui_loop::WindowRequest::Open(open) => {
+                assert_eq!(open.session_id, session);
+                assert_eq!(open.surface, "page");
+                assert!(!open.footer);
+            }
+            crate::ui_loop::WindowRequest::Close(_) => panic!("期待开窗，却收到关窗"),
+        }
+    }
+
+    /// 关窗消息同样要传到 UI 线程，否则插件进程里的窗口会一直开着。
+    #[tokio::test]
+    async fn close_window_reaches_the_ui_thread() {
+        let (_host_stream, plugin_stream) = UnixStream::pair().expect("建 socket 对");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut plugin = runner(plugin_stream).with_windows(tx);
+        let session = SurfaceSessionId::new();
+        plugin.handle(open_window(session)).await.expect("打开窗口");
+        let _ = rx.try_recv().expect("先收掉开窗");
+        plugin
+            .handle(HostMessage::CloseWindow { session_id: session })
+            .await
+            .expect("关闭窗口");
+
+        match rx.try_recv().expect("应收到关窗指令") {
+            crate::ui_loop::WindowRequest::Close(closed) => assert_eq!(closed, session),
+            crate::ui_loop::WindowRequest::Open(_) => panic!("期待关窗，却收到开窗"),
+        }
+    }
+
+    /// 没接 UI 线程时（纯协议进程）开窗只登记会话，不 panic。
+    #[tokio::test]
+    async fn open_window_without_ui_thread_only_registers_the_session() {
+        let (_host_stream, plugin_stream) = UnixStream::pair().expect("建 socket 对");
+        let mut plugin = runner(plugin_stream);
+        plugin
+            .handle(open_window(SurfaceSessionId::new()))
+            .await
+            .expect("打开窗口");
+        assert_eq!(plugin.sessions().len(), 1);
     }
 }

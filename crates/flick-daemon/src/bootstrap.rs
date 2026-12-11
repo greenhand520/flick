@@ -1332,6 +1332,9 @@ pub fn spawn_headless_event_worker(
                     Some(HostToUi::SurfaceBackRequested { from_session_id }) => {
                         info!("UI: Surface back requested from {from_session_id}")
                     }
+                    Some(HostToUi::SurfaceResized { session_id, size }) => {
+                        info!("UI: Surface {session_id} wants {size:?}")
+                    }
                     Some(HostToUi::ThemeChanged { theme }) => {
                         info!("UI: theme changed to {:?}", theme.mode)
                     }
@@ -2608,6 +2611,145 @@ pub fn eager_plugins(manifests: &[flick_domain::PluginManifest]) -> Vec<String> 
         .collect()
 }
 
+/// 进程外插件的安装根：`<配置根>/plugins/sub_process`。
+///
+/// 一个子目录一个插件，**目录名就是插件 id**；宿主启动时扫这里注册。放在配置
+/// 根而不是数据根：它是用户手放的东西（复制进来、删掉即卸载），不是程序自己
+/// 生成的运行数据。
+pub fn sub_process_root(dirs: &flick_data::DataDirectories) -> std::path::PathBuf {
+    dirs.config_root().join("plugins").join("sub_process")
+}
+
+/// 某个进程外插件的安装目录：`<配置根>/plugins/sub_process/<plugin_id>`。
+pub fn sub_process_dir(
+    dirs: &flick_data::DataDirectories,
+    plugin_id: &str,
+) -> std::path::PathBuf {
+    sub_process_root(dirs).join(plugin_id)
+}
+
+/// 某个进程外插件的清单路径。
+pub fn sub_process_manifest(
+    dirs: &flick_data::DataDirectories,
+    plugin_id: &str,
+) -> std::path::PathBuf {
+    sub_process_dir(dirs, plugin_id).join("manifest.toml")
+}
+
+/// 某个进程外插件的可执行文件路径：目录里与插件 id 同名的那个文件。
+pub fn sub_process_binary(
+    dirs: &flick_data::DataDirectories,
+    plugin_id: &str,
+) -> std::path::PathBuf {
+    sub_process_dir(dirs, plugin_id).join(plugin_id)
+}
+
+/// 只带清单、不带动作的进程外插件。
+///
+/// 它的动作、搜索来源、Surface 内容都在**另一个进程**里，宿主这一侧需要的
+/// 只有清单：目录、权限展示、启动策略。渲染与行为交给那条 socket。
+struct SubProcessPlugin {
+    manifest: flick_domain::PluginManifest,
+}
+
+impl flick_plugin::Plugin for SubProcessPlugin {
+    fn manifest(&self) -> flick_domain::PluginManifest {
+        self.manifest.clone()
+    }
+
+    fn actions(&self) -> Vec<flick_plugin::ActionSpec> {
+        Vec::new()
+    }
+
+    fn lifecycle(&self) -> Option<Arc<dyn flick_plugin::PluginLifecycle>> {
+        None
+    }
+}
+
+/// 扫安装根，把每个目录里的清单注册进运行时。
+///
+/// 返回注册成功的清单，交给后面「按 `startup` 拉起进程」那一步用。读不出来
+/// 的目录逐个记日志跳过：装坏一个插件不该拖垮启动。
+pub async fn register_sub_process_plugins(
+    runtime: &flick_runtime::ActionRuntime,
+    dirs: &flick_data::DataDirectories,
+) -> Vec<flick_domain::PluginManifest> {
+    use flick_plugin::Plugin as _;
+
+    let mut registered = Vec::new();
+    for plugin_id in installed_sub_process_plugins(dirs) {
+        let path = sub_process_manifest(dirs, &plugin_id);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) => {
+                tracing::warn!(%plugin_id, path = %path.display(), %error, "读不到插件清单，跳过");
+                continue;
+            }
+        };
+        let mut manifest: flick_domain::PluginManifest = match toml::from_str(&text) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                tracing::warn!(%plugin_id, path = %path.display(), %error, "插件清单解析失败，跳过");
+                continue;
+            }
+        };
+        // 目录名就是插件 id：清单里写的 id 只是副本，以目录为准，免得一次手改
+        // 让「装在哪」和「登记成谁」对不上。
+        if manifest.id != plugin_id {
+            tracing::warn!(
+                %plugin_id,
+                manifest_id = %manifest.id,
+                "清单里的 id 与目录名不一致，以目录名为准"
+            );
+            manifest.id = plugin_id.clone();
+        }
+        let kind = manifest.kind;
+        if !kind.renders_in_plugin_process() {
+            tracing::warn!(%plugin_id, ?kind, "sub_process 目录里的插件清单不是进程外类型，跳过");
+            continue;
+        }
+        let plugin = SubProcessPlugin { manifest };
+        match runtime
+            .register_plugin_with_kind(&plugin, kind)
+            .await
+        {
+            Ok(()) => registered.push(plugin.manifest()),
+            Err(error) => tracing::warn!(%plugin_id, ?error, "进程外插件注册失败"),
+        }
+    }
+    registered
+}
+
+/// 扫安装根，返回按目录名排好序的插件 id。
+///
+/// 只看子目录，不递归；`plugin_id` 必须是合法标识符，免得一个怪名字把路径
+/// 拼到安装根外面去。安装根本身不存在时返回空表——这是全新安装的常态，
+/// 不该报错。
+pub fn installed_sub_process_plugins(dirs: &flick_data::DataDirectories) -> Vec<String> {
+    let root = sub_process_root(dirs);
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return Vec::new();
+    };
+    let mut plugins = Vec::new();
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(id) = name.to_str() else {
+            tracing::warn!(path = %entry.path().display(), "插件目录名不是合法 UTF-8，跳过");
+            continue;
+        };
+        if !flick_domain::settings::is_valid_plugin_id(id) {
+            tracing::warn!(%id, "插件目录名不是合法插件 id，跳过");
+            continue;
+        }
+        plugins.push(id.to_string());
+    }
+    plugins.sort();
+    plugins
+}
+
 #[cfg(test)]
 mod eager_startup_tests {
     use super::eager_plugins;
@@ -2647,5 +2789,97 @@ mod eager_startup_tests {
     #[test]
     fn empty_list_yields_nothing() {
         assert!(eager_plugins(&[]).is_empty());
+    }
+
+    // ---- 进程外插件的安装目录扫描 ----
+
+    use super::{
+        installed_sub_process_plugins, sub_process_binary, sub_process_dir, sub_process_root,
+    };
+    use flick_data::DataDirectories;
+    use std::path::Path;
+
+    /// 一个临时配置根：目录名带进程号与计数，避免并发测试互相踩。
+    fn temp_dirs(tag: &str) -> DataDirectories {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let serial = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "flick-subprocess-{tag}-{}-{serial}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("建临时根");
+        DataDirectories::with_roots(root.join("config"), root.join("data"), root.join("cache"), root)
+    }
+
+    #[test]
+    fn sub_process_root_lives_under_the_config_root() {
+        let dirs = temp_dirs("root");
+        assert_eq!(
+            sub_process_root(&dirs),
+            dirs.config_root().join("plugins").join("sub_process")
+        );
+        assert_eq!(
+            sub_process_dir(&dirs, "demo"),
+            sub_process_root(&dirs).join("demo")
+        );
+        assert_eq!(
+            sub_process_binary(&dirs, "demo"),
+            sub_process_dir(&dirs, "demo").join("demo")
+        );
+    }
+
+    #[test]
+    fn a_missing_root_scans_as_empty() {
+        let dirs = temp_dirs("missing");
+        assert!(installed_sub_process_plugins(&dirs).is_empty());
+    }
+
+    #[test]
+    fn only_directories_with_valid_ids_are_listed() {
+        let dirs = temp_dirs("scan");
+        let root = sub_process_root(&dirs);
+        std::fs::create_dir_all(root.join("b.plugin")).expect("建插件目录");
+        std::fs::create_dir_all(root.join("a-plugin")).expect("建插件目录");
+        // 非法 id：以点开头、以连字符开头。
+        std::fs::create_dir_all(root.join(".hidden")).expect("建目录");
+        std::fs::create_dir_all(root.join("-dash")).expect("建目录");
+        // 普通文件不算插件。
+        std::fs::write(root.join("stray.txt"), "x").expect("写文件");
+
+        assert_eq!(
+            installed_sub_process_plugins(&dirs),
+            vec!["a-plugin".to_string(), "b.plugin".to_string()]
+        );
+    }
+
+    /// 清单坏了、类型不对、目录里只有可执行文件，三种都在扫的时候跳过。
+    #[test]
+    fn broken_installs_are_skipped_without_panicking() {
+        let dirs = temp_dirs("broken");
+        let root = sub_process_root(&dirs);
+        std::fs::create_dir_all(root.join("no-manifest")).expect("建目录");
+        std::fs::create_dir_all(root.join("garbage")).expect("建目录");
+        std::fs::write(root.join("garbage").join("manifest.toml"), "这不是 toml")
+            .expect("写坏清单");
+        assert_eq!(
+            installed_sub_process_plugins(&dirs),
+            vec!["garbage".to_string(), "no-manifest".to_string()]
+        );
+    }
+
+    #[test]
+    fn binary_path_points_inside_the_plugin_directory() {
+        let dirs = temp_dirs("binary");
+        let binary = sub_process_binary(&dirs, "flick.plugin.emoji");
+        assert_eq!(
+            binary,
+            Path::new(dirs.config_root())
+                .join("plugins")
+                .join("sub_process")
+                .join("flick.plugin.emoji")
+                .join("flick.plugin.emoji")
+        );
     }
 }

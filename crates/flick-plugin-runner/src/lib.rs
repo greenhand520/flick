@@ -5,11 +5,14 @@
 //! 怎么处理、窗口级的宿主能力走哪条通道。
 
 pub mod ipc_host;
+pub mod ipc_ui_host;
 pub mod runner;
+pub mod ui_loop;
 pub mod window;
 
 pub use ipc_host::IpcSurfaceHost;
 pub use runner::{PluginRunner, PluginSession};
+pub use ui_loop::{OpenRequest, UiLoop, WindowRequest};
 pub use window::{
     PluginWindowContext, UiBridge, command_to_message, serve, socket_from_args, spawn_transport,
 };

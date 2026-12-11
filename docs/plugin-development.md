@@ -202,10 +202,18 @@ plugins/
 进程外插件还要一个可执行文件。装载目录形如：
 
 ```
-<data>/plugins/<plugin-id>/
-├── bin/<plugin-id>                      # 插件进程可执行文件
+<config>/plugins/sub_process/<plugin-id>/
+├── <plugin-id>                          # 插件进程可执行文件（与目录同名）
 └── manifest.toml                        # 插件清单（含 startup）
 ```
+
+**目录名就是插件 id**：宿主启动时扫 `<config>/plugins/sub_process/`，每个子目录
+当做一个已安装插件，读目录里的 `manifest.toml` 注册，目录名与清单里的 `id`
+不一致时以目录名为准。装好之后不必改任何配置文件——把目录复制进去，重启宿主
+即可；删掉目录就是卸载。清单里的 `kind` 必须是 `SubProcess` 或 `ExtProcess`，
+`startup = "Eager"` 的会在启动时立刻拉起。
+
+`<config>` 在 Linux 上是 `~/.config/flick`（遵守 `XDG_CONFIG_HOME`）。
 
 生成的桥接 crate 位于 `plugin-bridges/`（**不要手改**）：
 
@@ -216,7 +224,7 @@ plugin-bridges/
 │   └── src/lib.rs                       # pub fn plugins() -> Vec<Arc<dyn Plugin>>
 └── flick-plugin-register/               # 聚合入口（被 daemon 依赖）
     ├── Cargo.toml
-    └── src/lib.rs                       # pub async fn register_all(&ActionRuntime) -> usize
+    └── src/lib.rs                       # pub async fn register_all(&ActionRuntime) -> Vec<PluginManifest>
 ```
 
 ### 3.2 `plugins/plugins.toml` 字段
