@@ -61,16 +61,60 @@ impl SurfaceWindowSpec {
     }
 }
 
+/// 在给定屏幕几何上算出 [`SurfaceWindowSpec`]。
+///
+/// 宿主与插件进程都用这一份：宿主有自己的显示器探针，插件进程只能问
+/// [`flick_platform::ScreenGeometry`]，但「独立窗口落在哪、多大」的算法必须
+/// 是同一个，否则同一扇窗在两个进程里会出现在不同位置。
+///
+/// `index` 是这扇窗在同类窗口中的序号，用于级联错开。
+pub fn surface_window_spec(
+    screen: &dyn flick_platform::ScreenGeometry,
+    index: usize,
+    needs_search: bool,
+    geometry: Option<flick_domain::SurfacePosition>,
+    footer: bool,
+) -> SurfaceWindowSpec {
+    let display = screen
+        .pointer_monitor()
+        .or_else(|| screen.primary_monitor())
+        .or_else(|| screen.monitors().into_iter().next());
+    let cursor = screen.cursor_position().map(|(x, y)| (x as f32, y as f32));
+    let (x, y, width, height) = match display {
+        Some(monitor) => {
+            let display = (
+                monitor.x as f32,
+                monitor.y as f32,
+                monitor.width as f32,
+                monitor.height as f32,
+            );
+            crate::detached::detached_bounds(display, cursor, index, needs_search, geometry, footer)
+        }
+        // 没有显示器信息（无头环境、探针未注入）：退化为居中偏上的常见尺寸。
+        None => {
+            let (width, height) =
+                crate::detached::detached_size(needs_search, geometry, footer, 1920.0, 1080.0);
+            (0.0, 120.0, width, height)
+        }
+    };
+    SurfaceWindowSpec::window(
+        Bounds::new(point(px(x), px(y)), size(px(width), px(height))),
+        true,
+    )
+}
+
 /// 打开一扇 Surface 窗口，返回窗口句柄。
 ///
-/// `build` 在窗口创建时被调用一次，产出的实体成为这扇窗的根视图。
+/// `build` 产出的实体成为这扇窗的根视图。它被声明为 `Fn` 而不是 `FnOnce`：
+/// gpui 的 `open_window` 无论成功失败都会先调用它，layer-shell 失败后的回退
+/// 需要**再调一次**，所以闭包里不能有「只能移动一次」的状态。
 ///
 /// `Panel` 形态会先试 layer-shell，合成器不支持时**同一次调用内**回退到普通
 /// 最大化窗口——调用方不需要自己处理两种情况。
 pub fn open_surface_window<V: 'static>(
     cx: &mut App,
     spec: SurfaceWindowSpec,
-    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+    build: impl Fn(&mut Window, &mut App) -> Entity<V> + 'static,
 ) -> anyhow::Result<AnyWindowHandle>
 where
     V: Render,
@@ -88,7 +132,7 @@ where
 fn open_panel<V: 'static>(
     cx: &mut App,
     bounds: Bounds<Pixels>,
-    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+    build: impl Fn(&mut Window, &mut App) -> Entity<V> + 'static,
 ) -> anyhow::Result<AnyWindowHandle>
 where
     V: Render,
@@ -116,36 +160,26 @@ where
         ..Default::default()
     };
 
-    // layer-shell 失败后要拿同一个构造闭包再试一次，所以包一层 `Option`：
-    // `FnOnce` 只能移动一次，取出来才用。
-    let mut build = Some(build);
-    let result = match cx.open_window(options, take(&mut build)) {
-        Ok(handle) => return Ok(handle.into()),
-        Err(err) => err,
-    };
-    if result.downcast_ref::<LayerShellNotSupportedError>().is_some() {
-        {
+    // `build` 是 `Fn`：`open_window` 会拿走它，回退时还要再用一次。
+    // 用 `&build` 传（gpui 接受 `impl FnOnce`，而 `&F where F: Fn` 也是 `FnOnce`）。
+    match cx.open_window(options, &build) {
+        Ok(handle) => Ok(handle.into()),
+        Err(err) if err.downcast_ref::<LayerShellNotSupportedError>().is_some() => {
             if !LAYER_SHELL_WARNED.swap(true, Ordering::Relaxed) {
                 tracing::warn!(
-                    error = %result,
+                    error = %err,
                     "合成器不支持 wlr-layer-shell，回退为普通最大化透明窗口"
                 );
             }
-            return Ok(cx.open_window(fallback_panel_options(bounds), take(&mut build))?.into());
+            // 注意：`open_window` **总是**先调用构造闭包再建窗（gpui 先
+            // `Window::new` 再 `build_root_view`），所以到这里闭包已经被消费。
+            // 回退必须用「重新构造」而不是「复用」，这正是本函数收一个
+            // `Fn`（可多次调用）而不是 `FnOnce` 的原因。
+            Ok(cx
+                .open_window(fallback_panel_options(bounds), &build)?
+                .into())
         }
-    }
-    Err(result)
-}
-
-/// 取出只能移动一次的闭包。
-///
-/// 走到这里时它一定还在：唯一的取用点是 open 失败之后，而失败返回前不会再取。
-fn take<V>(
-    slot: &mut Option<impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static>,
-) -> impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static {
-    match slot.take() {
-        Some(build) => build,
-        None => unreachable!("窗口构造闭包被取用了两次"),
+        Err(err) => Err(err),
     }
 }
 

@@ -279,6 +279,7 @@ mod tests {
                 from_plugin_id: None,
                 from_surface_id: None,
                 search_placeholder: None,
+                rendered_by_plugin: false,
                 geometry,
                 footer,
             },

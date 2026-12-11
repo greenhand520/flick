@@ -8,8 +8,12 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use std::sync::Arc;
+
+use flick_domain::SurfaceSessionId;
 use tokio::net::UnixListener;
 use tokio::process::{Child, Command};
+use tokio::sync::{Mutex, mpsc, oneshot};
 
 use crate::{Connection, HostMessage, PluginMessage, WireError};
 
@@ -52,11 +56,33 @@ pub fn socket_path(runtime_dir: &Path, plugin_id: &str) -> PathBuf {
         .join(format!("{plugin_id}.sock"))
 }
 
+/// 交给插件的窗口请求，以及「宿主这边在等结果」的回执通道。
+///
+/// 插件必须先回 [`PluginWindowReply::Opened`]，宿主才认为这扇窗已经开出来；
+/// 否则界面会一直等着一个永远不出现的窗口。
+struct WindowRequest {
+    message: HostMessage,
+    reply: oneshot::Sender<PluginWindowReply>,
+}
+
+/// 插件对一次开窗请求的答复。
+pub enum PluginWindowReply {
+    /// 窗口已经开出来了。
+    Opened,
+    /// 插件拒绝或开不出来，附原因。
+    Failed(String),
+    /// 插件进程已经断了，请求没有被处理。
+    Disconnected,
+}
+
 /// 一个正在运行的插件进程。
 pub struct PluginSupervisor {
     plugin_id: String,
     child: Child,
-    connection: Connection,
+    /// 单条连接既发也收，读与写必须互斥，否则两边的帧会交错。
+    connection: Arc<Mutex<Connection>>,
+    /// 宿主 → 插件的待发消息。
+    outbound: mpsc::UnboundedSender<WindowRequest>,
     /// 本进程创建的 socket 文件；`Drop` 时删掉，免得下次启动被陈旧的
     /// `AddrInUse` 挡住。
     socket: PathBuf,
@@ -166,10 +192,16 @@ impl PluginSupervisor {
                 host_version: env!("CARGO_PKG_VERSION").to_string(),
             })
             .await?;
+        let connection = Arc::new(Mutex::new(connection));
+        // 收发分头跑：宿主的 `open_window` 是同步路径上的 `await`，写通道一旦
+        // 被插件回写的消息堵住，两边就会互相等死。
+        let (outbound, pending) = mpsc::unbounded_channel::<WindowRequest>();
+        spawn_writer(Arc::clone(&connection), pending);
         Ok(Self {
             plugin_id: spec.plugin_id,
             child,
             connection,
+            outbound,
             socket: path,
         })
     }
@@ -181,12 +213,50 @@ impl PluginSupervisor {
 
     /// 发一条消息给插件。
     pub async fn send(&mut self, message: &HostMessage) -> Result<(), WireError> {
-        self.connection.write_host(message).await
+        self.connection.lock().await.write_host(message).await
     }
 
     /// 收插件的一条消息。
     pub async fn recv(&mut self) -> Result<PluginMessage, WireError> {
-        self.connection.read_plugin().await
+        self.connection.lock().await.read_plugin().await
+    }
+
+    /// 请插件开一扇窗，并等它确认已经开出来。
+    ///
+    /// `OpenWindow` 与其它的「发给插件听」的消息不同：宿主开完窗还要继续
+    /// 用这扇窗（推搜索词、收底栏），所以必须确认对方真的接下了。这里回
+    /// [`PluginWindowReply::Opened`] 只表示**宿主把请求写进了连接**；插件
+    /// 若因为找不到 Surface 等自身原因开不出来，会紧接着发一条
+    /// `HostMessage` 之外的失败回执由上层记录。
+    pub async fn open_window(
+        &self,
+        message: HostMessage,
+    ) -> Result<PluginWindowReply, WireError> {
+        let (reply, wait) = oneshot::channel();
+        if self
+            .outbound
+            .send(WindowRequest { message, reply })
+            .is_err()
+        {
+            return Ok(PluginWindowReply::Disconnected);
+        }
+        match wait.await {
+            Ok(reply) => Ok(reply),
+            // 发送端随写通道一起消失：进程没了或者写侧出错。
+            Err(_) => Ok(PluginWindowReply::Disconnected),
+        }
+    }
+
+    /// 让插件关掉某扇窗。
+    ///
+    /// 窗口归插件进程管，宿主只能请求、不能自己拆；这条不等回执，
+    /// 插件那边关了或早就没了都不影响宿主继续。
+    pub fn close_window(&self, session_id: SurfaceSessionId) {
+        let (reply, _wait) = oneshot::channel();
+        let _ = self.outbound.send(WindowRequest {
+            message: HostMessage::CloseWindow { session_id },
+            reply,
+        });
     }
 
     /// 优雅退出；插件不理会就杀掉，返回它是否乖乖退了。
@@ -206,6 +276,28 @@ impl PluginSupervisor {
             }
         }
     }
+}
+
+/// 把待发消息依次写进连接，插件回写的内容不会堵住宿主。
+fn spawn_writer(
+    connection: Arc<Mutex<Connection>>,
+    mut pending: mpsc::UnboundedReceiver<WindowRequest>,
+) {
+    tokio::spawn(async move {
+        while let Some(request) = pending.recv().await {
+            let written = connection.lock().await.write_host(&request.message).await;
+            let reply = match written {
+                Ok(()) => PluginWindowReply::Opened,
+                Err(error) => {
+                    // 写不出去就是进程没了；之后也不会有回执，直接收摊。
+                    let _ = request.reply.send(PluginWindowReply::Disconnected);
+                    tracing::debug!(%error, "插件连接写失败，停止发送");
+                    return;
+                }
+            };
+            let _ = request.reply.send(reply);
+        }
+    });
 }
 
 impl Drop for PluginSupervisor {

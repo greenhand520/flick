@@ -195,6 +195,100 @@ impl DetachedSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::build(
+            session_id,
+            needs_search,
+            search_placeholder,
+            window_controls,
+            theme,
+            native_surfaces,
+            plugin_id,
+            surface_id,
+            params,
+            from_plugin_id,
+            from_surface_id,
+            close_tx,
+            surface_tx,
+            plugin_data,
+            footer,
+            None,
+            window,
+            cx,
+        )
+    }
+
+    /// 带外部宿主出口的构造：进程外插件用它把自己的 IPC 出口接管掉。
+    ///
+    /// `host` 为 `None` 时与 [`Self::new`] 完全一致。传了它，`close` / `navigate`
+    /// / `back` / `notice` / `search` / 底栏三格全部改由它经手——视图只管排进
+    /// 队列，何时真正送达由调用方那一侧决定。
+    ///
+    /// 独立的构造入口而不是给 [`Self::new`] 加第 19 个参数：窗口那几处调用点
+    /// 全都不需要它，多一个 `None` 只是噪音。
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_host(
+        session_id: SurfaceSessionId,
+        needs_search: bool,
+        search_placeholder: Option<String>,
+        window_controls: WindowControlStyle,
+        theme: flick_domain::theme::ThemeSnapshot,
+        native_surfaces: Arc<NativeSurfaceRegistry>,
+        plugin_id: Option<String>,
+        surface_id: String,
+        params: BTreeMap<String, String>,
+        from_plugin_id: Option<String>,
+        from_surface_id: Option<String>,
+        close_tx: mpsc::UnboundedSender<AnyWindowHandle>,
+        surface_tx: mpsc::UnboundedSender<UiToHost>,
+        plugin_data: Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
+        footer: bool,
+        host: Rc<dyn flick_plugin_protocol::SurfaceHost>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(
+            session_id,
+            needs_search,
+            search_placeholder,
+            window_controls,
+            theme,
+            native_surfaces,
+            plugin_id,
+            surface_id,
+            params,
+            from_plugin_id,
+            from_surface_id,
+            close_tx,
+            surface_tx,
+            plugin_data,
+            footer,
+            Some(host),
+            window,
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        session_id: SurfaceSessionId,
+        needs_search: bool,
+        search_placeholder: Option<String>,
+        window_controls: WindowControlStyle,
+        theme: flick_domain::theme::ThemeSnapshot,
+        native_surfaces: Arc<NativeSurfaceRegistry>,
+        plugin_id: Option<String>,
+        surface_id: String,
+        params: BTreeMap<String, String>,
+        from_plugin_id: Option<String>,
+        from_surface_id: Option<String>,
+        close_tx: mpsc::UnboundedSender<AnyWindowHandle>,
+        surface_tx: mpsc::UnboundedSender<UiToHost>,
+        plugin_data: Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
+        footer: bool,
+        external_host: Option<Rc<dyn flick_plugin_protocol::SurfaceHost>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         let surface_theme = theme.mode;
         let mut widget_subs: Vec<Subscription> = Vec::new();
@@ -253,8 +347,34 @@ impl DetachedSurfaceView {
             .into_fns()
         };
 
-        let (native, native_host) = plugin_id.as_deref().and_then(|plugin_id| {
-            crate::lookup_factory(&native_surfaces, plugin_id, &surface_id)
+        // 外部出口存在时，下面这整段「造回调」都不该发生：回调本身就是出口。
+        // 视图仍要建一个 `DeferredHost` 来收集插件排队的调用，由调用方每帧取走。
+        let (native, native_host) = if let Some(host) = external_host {
+            let native = plugin_id.as_deref().and_then(|plugin_id| {
+                let factory = crate::lookup_factory(&native_surfaces, plugin_id, &surface_id)?;
+                let style = surface_style(&theme);
+                let init = NativeSurfaceInit {
+                    plugin_id,
+                    surface_id: &surface_id,
+                    params: &params,
+                    from_plugin_id: from_plugin_id.as_deref(),
+                    from_surface_id: from_surface_id.as_deref(),
+                    theme_snapshot: &theme,
+                    style: &style,
+                    host: host.clone(),
+                    data: plugin_data.clone(),
+                };
+                Some(factory.create(init, cx))
+            });
+            (
+                native,
+                Some(Rc::new(crate::deferred_host::DeferredHost::with_host(
+                    host,
+                ))),
+            )
+        } else {
+            let built = plugin_id.as_deref().and_then(|plugin_id| {
+                crate::lookup_factory(&native_surfaces, plugin_id, &surface_id)
                 .map(|factory| {
                     let host_session = Some(session_id);
                     let surface_tx_close = surface_tx.clone();
@@ -384,8 +504,9 @@ impl DetachedSurfaceView {
                     };
                     (factory.create(init, cx), Some(dispatch))
                 })
-        })
-        .map_or((None, None), |(native, dispatch)| (Some(native), dispatch));
+            });
+            built.map_or((None, None), |(native, dispatch)| (Some(native), dispatch))
+        };
 
         let mut view = Self {
             session_id,

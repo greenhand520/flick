@@ -112,6 +112,8 @@ async fn fake_host(
             }
             // demo 不维护 Surface 返回栈。
             UiToHost::SurfaceNavigate { .. } | UiToHost::SurfaceBack { .. } => {}
+            // demo 不替插件改窗口尺寸。
+            UiToHost::SurfaceResized { .. } => {}
             // demo 顶层打开 Surface：直接调 runtime.open_surface 并回送事件。
             UiToHost::OpenSurface {
                 plugin_id,

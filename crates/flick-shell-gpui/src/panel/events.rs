@@ -185,6 +185,7 @@ mod tests {
                 session_id,
                 needs_search: true,
                 search_placeholder: Some("搜索插件…".into()),
+                rendered_by_plugin: false,
                 plugin_id: None,
                 params: std::collections::BTreeMap::new(),
                 from_plugin_id: None,

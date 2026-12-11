@@ -223,6 +223,8 @@ impl AppState {
                         }
                         return Vec::new();
                     }
+                    // 进程外插件的尺寸请求：窗口不归面板管，由应用泵去改。
+                    HostToUi::SurfaceResized { .. } => return Vec::new(),
                     HostToUi::RuntimeStatus(status) => PanelEvent::RuntimeStatus(status),
                     // 主题/上限变更由 lib.rs 的窗口泵统一应用；这里仅同步本地状态，
                     // 保证单独驱动 `AppState::update` 时行为一致。
@@ -378,6 +380,7 @@ mod tests {
             from_plugin_id: None,
             from_surface_id: None,
             search_placeholder: None,
+            rendered_by_plugin: false,
             geometry: None,
             footer: false,
         }
@@ -443,6 +446,7 @@ mod tests {
                 from_plugin_id: None,
                 from_surface_id: None,
                 search_placeholder: None,
+                rendered_by_plugin: false,
                 geometry: None,
                 footer: false,
             },
@@ -461,6 +465,7 @@ mod tests {
                 from_plugin_id: None,
                 from_surface_id: None,
                 search_placeholder: None,
+                rendered_by_plugin: false,
                 geometry: None,
                 footer: false,
             },

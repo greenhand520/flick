@@ -339,6 +339,7 @@ mod tests {
             from_plugin_id: None,
             from_surface_id: None,
             search_placeholder: Some("找文件…".into()),
+            rendered_by_plugin: false,
             geometry: None,
             footer: false,
         };

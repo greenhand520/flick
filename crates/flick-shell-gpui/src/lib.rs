@@ -421,16 +421,18 @@ fn open_panel_window(
     // 插件进程开自己的窗口时走的是同一份代码，不会出现两套置顶逻辑。
     let spec = flick_plugin_ui_gpui::window::SurfaceWindowSpec::panel(bounds);
     let result = flick_plugin_ui_gpui::window::open_surface_window(app, spec, move |window, cx| {
+        // 这个闭包是 `Fn`：layer-shell 失败回退时会被再调一次，
+        // 所以捕获的资源只能 clone，不能 move 出去。
         cx.new(|cx| {
             PanelView::new(
-                host_tx1,
-                hide_tx1,
-                detach_tx1,
-                theme_tx1,
-                home_tx1,
-                clipboard_watch1,
-                config1,
-                native_surfaces1,
+                host_tx1.clone(),
+                hide_tx1.clone(),
+                detach_tx1.clone(),
+                theme_tx1.clone(),
+                home_tx1.clone(),
+                clipboard_watch1.clone(),
+                config1.clone(),
+                native_surfaces1.clone(),
                 crate::plugin_data(),
                 window,
                 cx,
@@ -1187,6 +1189,7 @@ mod tests {
             from_plugin_id: None,
             from_surface_id: None,
             search_placeholder: None,
+            rendered_by_plugin: false,
             geometry: None,
             footer: false,
         }

@@ -9,6 +9,7 @@
 //! 执行这些调用」。
 
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -114,7 +115,10 @@ impl SlotPicker {
 /// `run` 是「谁来执行」：视图每帧把它给出的队列取空即可。这里只负责记账，
 /// 不碰窗口——所以它在 `render` 期间被调用是安全的。
 pub struct DeferredHost {
+    /// 回调版出口；从外部注入出口时它是空的。
     callbacks: NativeSurfaceHost,
+    /// 外部出口：进程外插件就是它。
+    host: Option<Rc<dyn SurfaceHost>>,
     queue: RefCell<Vec<DeferredCall>>,
 }
 
@@ -131,8 +135,30 @@ impl DeferredHost {
     pub fn new(callbacks: NativeSurfaceHost) -> Self {
         Self {
             callbacks,
+            host: None,
             queue: RefCell::new(Vec::new()),
         }
+    }
+
+    /// 用一份现成的出口构造（进程外插件走这条）。
+    ///
+    /// 此时没有回调可执行：调用照样排队，取走后由调用方交给自己的出口。
+    pub fn with_host(host: Rc<dyn SurfaceHost>) -> Self {
+        Self {
+            callbacks: NativeSurfaceHost::noop(),
+            host: Some(host),
+            queue: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// 外部出口；回调版视图拿到的是 `None`。
+    pub fn host(&self) -> Option<Rc<dyn SurfaceHost>> {
+        self.host.clone()
+    }
+
+    /// 是否挂着外部出口。
+    pub fn is_forwarding(&self) -> bool {
+        self.host.is_some()
     }
 
     /// 取走全部排队调用；视图在渲染结束后逐条执行。
