@@ -188,6 +188,7 @@ mod tests {
                 from_plugin_id: None,
                 from_surface_id: None,
                 geometry: None,
+                footer: false,
             },
             String::new(),
             true,

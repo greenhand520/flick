@@ -77,6 +77,7 @@ pub fn register(registry: &mut NativeSurfaceRegistry) {
             needs_search: false,
             search_placeholder: None,
             geometry: None,
+            footer: false,
             settings_surface: true,
         },
         Arc::new(ManagerFactory),

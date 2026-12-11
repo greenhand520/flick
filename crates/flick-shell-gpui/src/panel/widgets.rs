@@ -340,6 +340,7 @@ mod tests {
             from_surface_id: None,
             search_placeholder: Some("找文件…".into()),
             geometry: None,
+            footer: false,
         };
         assert_eq!(desired_placeholder(Some(&open)), "找文件…");
     }

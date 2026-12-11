@@ -225,6 +225,7 @@ mod tests {
             from_surface_id: None,
             search_placeholder: None,
             geometry: None,
+            footer: false,
         };
         let expected_session = open.session_id;
         let runtime = Arc::new(FakeRuntime::with_surface(Ok(open)));
@@ -272,6 +273,7 @@ mod tests {
             from_surface_id: None,
             search_placeholder: None,
             geometry: None,
+            footer: false,
         })));
         let service = InvocationService::new(runtime);
         let request = InvocationRequest {

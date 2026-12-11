@@ -172,6 +172,12 @@ pub struct SurfaceOpen {
     /// 插件请求的窗口尺寸与位置；`None` 时宿主使用默认布局。
     #[serde(default)]
     pub geometry: Option<SurfacePosition>,
+    /// 该 Surface 是否在面板底部显示三格底栏。
+    ///
+    /// 由插件在注册原生 Surface 时声明（`NativeSurfaceMeta::footer`），
+    /// 创建 Surface 前确定，运行期不可切换。
+    #[serde(default)]
+    pub footer: bool,
 }
 
 /// 一次动作调用的结果：普通完成，或打开了一个 Surface。
@@ -229,11 +235,28 @@ mod tests {
             from_surface_id: Some("info".to_string()),
             search_placeholder: None,
             geometry: None,
+            footer: false,
         };
         let json = serde_json::to_string(&open).expect("serialize");
         let back: SurfaceOpen = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(back.from_plugin_id.as_deref(), Some("demo.plugin"));
         assert_eq!(back.from_surface_id.as_deref(), Some("info"));
+    }
+
+    /// `footer` 是后加字段：旧 daemon / 旧插件不带它时必须解析为 `false`。
+    #[test]
+    fn surface_open_footer_defaults_to_false() {
+        let json = r#"{
+            "surface_id": "page",
+            "session_id": "00000000-0000-0000-0000-000000000001",
+            "needs_search": true,
+            "plugin_id": null,
+            "params": {}
+        }"#;
+        let open: SurfaceOpen = serde_json::from_str(json).unwrap();
+        assert!(!open.footer);
+        let round = serde_json::to_string(&open).unwrap();
+        assert!(round.contains("\"footer\":false"), "{round}");
     }
 
     #[test]

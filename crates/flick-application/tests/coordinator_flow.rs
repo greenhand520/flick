@@ -64,6 +64,7 @@ impl FakeRuntime {
                 from_surface_id: None,
                 search_placeholder: None,
                 geometry: None,
+                footer: false,
             })),
             surface_closed: Arc::new(Mutex::new(Vec::new())),
             open_surface_origins: Arc::new(Mutex::new(Vec::new())),
@@ -523,6 +524,7 @@ async fn invoke_action_opening_surface_emits_surface_opened() {
         from_surface_id: None,
         search_placeholder: None,
         geometry: None,
+        footer: false,
     });
     let (sink, events) = FakeSink::new();
     let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
@@ -1406,6 +1408,7 @@ async fn invoke_after_surface_roundtrip_is_accepted() {
         from_surface_id: None,
         search_placeholder: None,
         geometry: None,
+        footer: false,
     });
     let (sink, events) = FakeSink::new();
     let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
@@ -1487,6 +1490,7 @@ async fn presenter_after_surface_roundtrip_can_invoke_other_result() {
         from_surface_id: None,
         search_placeholder: None,
         geometry: None,
+        footer: false,
     });
     let (sink, events) = FakeSink::new();
     let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));

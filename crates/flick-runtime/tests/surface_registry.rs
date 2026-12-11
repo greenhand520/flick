@@ -68,6 +68,7 @@ fn meta(title: &str, needs_search: bool) -> NativeSurfaceMeta {
         needs_search,
         search_placeholder: None,
         geometry: None,
+        footer: false,
         settings_surface: false,
     }
 }

@@ -378,6 +378,7 @@ mod tests {
             from_surface_id: None,
             search_placeholder: None,
             geometry: None,
+            footer: false,
         }
     }
 
@@ -442,6 +443,7 @@ mod tests {
                 from_surface_id: None,
                 search_placeholder: None,
                 geometry: None,
+                footer: false,
             },
             String::new(),
             false,
@@ -459,6 +461,7 @@ mod tests {
                 from_surface_id: None,
                 search_placeholder: None,
                 geometry: None,
+                footer: false,
             },
         );
         assert_eq!(state.surface_stack.len(), 1);

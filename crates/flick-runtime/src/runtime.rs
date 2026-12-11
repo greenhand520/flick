@@ -1113,7 +1113,15 @@ impl ActionRuntime {
             }
             None => (None, None),
         };
-        let (plugin_id, needs_search, search_placeholder, geometry, surface_title, plugin_icon) = {
+        let (
+            plugin_id,
+            needs_search,
+            search_placeholder,
+            geometry,
+            footer,
+            surface_title,
+            plugin_icon,
+        ) = {
             let reg = self.registry.read().await;
             let plugin_id = plugin_id.to_string();
             // Surface 的展示信息（名称、图标）取自所属插件。
@@ -1127,6 +1135,8 @@ impl ActionRuntime {
                 .and_then(|m| m.search_placeholder.clone());
             // 窗口几何由插件在注册原生 Surface 时声明，随元数据一路带到外壳。
             let geometry = meta.as_ref().and_then(|m| m.geometry);
+            // 是否带底栏同样在注册时声明，运行期不可切换。
+            let footer = meta.as_ref().is_some_and(|m| m.footer);
             let surface_title = meta.and_then(|m| Option::from(m.title.clone()));
             let plugin_icon = manifest.and_then(|m| m.icon.clone());
             (
@@ -1134,6 +1144,7 @@ impl ActionRuntime {
                 needs_search,
                 search_placeholder,
                 geometry,
+                footer,
                 surface_title,
                 plugin_icon,
             )
@@ -1168,6 +1179,7 @@ impl ActionRuntime {
             from_surface_id,
             search_placeholder,
             geometry,
+            footer,
         })
     }
 
@@ -2285,6 +2297,7 @@ mod native_surface_meta_tests {
                 needs_search: true,
                 search_placeholder: Some("输入关键词".into()),
                 geometry: None,
+                footer: false,
                 settings_surface: false,
             },
         )]);
@@ -2368,6 +2381,7 @@ mod native_surface_meta_tests {
                 needs_search: false,
                 search_placeholder: None,
                 geometry: None,
+                footer: false,
                 settings_surface: true,
             },
         )]);

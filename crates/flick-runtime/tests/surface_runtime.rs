@@ -59,7 +59,11 @@ fn manifest() -> PluginManifest {
     }
 }
 
-fn meta(needs_search: bool, placeholder: Option<&str>) -> NativeSurfaceMeta {
+fn meta_with_footer(
+    needs_search: bool,
+    placeholder: Option<&str>,
+    footer: bool,
+) -> NativeSurfaceMeta {
     NativeSurfaceMeta {
         title: "Info".into(),
         kind: SurfaceKind::Panel,
@@ -67,8 +71,13 @@ fn meta(needs_search: bool, placeholder: Option<&str>) -> NativeSurfaceMeta {
         needs_search,
         search_placeholder: placeholder.map(str::to_string),
         geometry: None,
+        footer,
         settings_surface: false,
     }
+}
+
+fn meta(needs_search: bool, placeholder: Option<&str>) -> NativeSurfaceMeta {
+    meta_with_footer(needs_search, placeholder, false)
 }
 
 async fn setup(needs_search: bool, placeholder: Option<&str>) -> ActionRuntime {
@@ -208,4 +217,26 @@ async fn open_surface_from_records_origin() {
         .unwrap();
     assert_eq!(second.from_plugin_id.as_deref(), Some("demo.surface"));
     assert_eq!(second.from_surface_id.as_deref(), Some("info"));
+}
+
+/// 注册时声明的 `footer` 必须随 `SurfaceOpen` 带到外壳。
+#[tokio::test]
+async fn open_surface_carries_footer_flag() {
+    let rt = ActionRuntime::default();
+    rt.register_plugin(&SurfacePlugin { m: manifest() })
+        .await
+        .unwrap();
+    rt.set_native_surface_metadata(vec![(
+        "demo.surface".into(),
+        "info".into(),
+        meta_with_footer(false, None, true),
+    )]);
+    let open = invoke_open(&rt).await;
+    assert!(open.footer);
+    let plain = setup(false, None)
+        .await
+        .open_surface("demo.surface", "info", &Default::default())
+        .await
+        .unwrap();
+    assert!(!plain.footer);
 }

@@ -205,6 +205,7 @@ mod tests {
                 from_surface_id: None,
                 search_placeholder: None,
                 geometry,
+                footer: false,
             },
             String::new(),
             needs_search,

@@ -105,11 +105,30 @@ pub struct NativeSurfaceMeta {
     /// 表达不了的复杂设置界面。默认 `false`。
     #[serde(default)]
     pub settings_surface: bool,
+    /// 是否在面板底部显示三格底栏（左状态 / 中信息 / 右帮助）。
+    ///
+    /// 创建 Surface 之前声明，运行期不可切换。为 `true` 时插件可在自己的
+    /// 视图里通过 `NativeSurfaceHost::set_status/set_message/set_hint` 写入内容。
+    #[serde(default)]
+    pub footer: bool,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_surface_meta_footer_defaults_to_false() {
+        let json = r#"{
+            "title": "Page",
+            "kind": "Panel",
+            "placement": "BelowSearchBox",
+            "needs_search": false,
+            "search_placeholder": null
+        }"#;
+        let meta: NativeSurfaceMeta = serde_json::from_str(json).unwrap();
+        assert!(!meta.footer);
+    }
 
     #[test]
     fn action_metadata_roundtrips_and_matches_alias() {

@@ -16,6 +16,7 @@ fn open_surface(session: SurfaceSessionId, needs_search: bool) -> SurfaceOpen {
         from_surface_id: None,
         search_placeholder: None,
         geometry: None,
+        footer: false,
     }
 }
 
@@ -459,6 +460,7 @@ fn enter_surface_records_session_and_restore_restores_previous_outcome() {
         from_surface_id: None,
         search_placeholder: None,
         geometry: None,
+        footer: false,
     };
     st.restore_surface(open.clone(), "query".into(), true, Instant::now());
     assert_eq!(st.surface_session(), Some(first));

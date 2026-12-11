@@ -1352,6 +1352,7 @@ mod tests {
             from_surface_id: None,
             search_placeholder: None,
             geometry: None,
+            footer: false,
         }
     }
 

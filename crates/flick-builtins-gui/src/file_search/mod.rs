@@ -1779,6 +1779,7 @@ pub fn register(registry: &mut NativeSurfaceRegistry) {
             needs_search: true,
             search_placeholder: Some("搜索本地文件，回车立即搜索".into()),
             geometry: None,
+            footer: false,
             settings_surface: false,
         },
         Arc::new(FileSearchFactory),
