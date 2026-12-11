@@ -441,11 +441,9 @@ impl FileSearchView {
 
     /// 把当前状态推到宿主底栏。
     ///
-    /// 视图回调只拿得到 `Context`，而宿主回调要 `&mut App`：先记下这一轮的
-    /// 内容，再 `defer` 到 effect 末尾交给宿主，避免在视图借用期间重入。
+    /// 协议层的宿主调用不需要 `App`，所以这里直接写：宿主自己负责把写入推迟到
+    /// 安全的时机（见 shell 的 `DeferredHost`），不存在视图借用期间重入的问题。
     fn push_footer(&self, _cx: &mut Context<Self>) {
-        // 协议层的宿主调用不需要 `App`：宿主自己负责把写入推迟到安全的时机
-        // （见 shell 的 `DeferredHost`），这里直接写即可。
         self.host.set_status(self.status_text().map(FooterSlot::info));
         self.host.set_hint(Some(Self::footer_hint()));
     }

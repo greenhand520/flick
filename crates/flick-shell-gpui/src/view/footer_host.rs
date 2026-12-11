@@ -64,22 +64,15 @@ impl FooterSlots {
     }
 }
 
-/// 进程内的底栏宿主：三格直接写 `SurfaceFooter`，再唤醒视图重绘。
+/// 「只服务底栏」的宿主：三格直接写共享的 `SurfaceFooter`，再唤醒视图重绘。
 ///
-/// 为什么不是 `Rc<RefCell<_>>` + `cx`：协议层 [`SurfaceHost`] 要求 `Send + Sync`
-/// （进程外插件在 runner 线程里持有它），所以底栏是 `Arc<Mutex<SurfaceFooter>>`，
-/// 唤醒也只是一个「通知视图重绘」的回调。实际不会争用——写入都发生在 UI 线程；
-/// 写入时视图可能正被插件 `render` 借用，因此单靠「改完重绘」也不够，视图侧
-/// 仍会把改写推迟到本轮 effect（见两个视图里的 `cx.defer`）。
+/// 进程内的 Surface 拿的是 `DeferredHost`（见 `view::deferred_host`），本结构是它
+/// 之外的一条独立实现，目前只被单元测试用来锁定「写回 + 唤醒」的语义：底栏是
+/// `Arc<Mutex<SurfaceFooter>>` 而不是 `RefCell`，这样将来进程外插件（runner 线程
+/// 持有宿主）也能复用同一份写回路径。写入都发生在 UI 线程，锁不会真被争用。
 ///
 /// 其余能力在本结构里是空实现：它们不属于「底栏」这件事。面板与独立窗口各自的
-/// `NativeSurfaceHost` 已经覆盖了动作类回调，进程外插件的完整宿主交给
-/// `flick-plugin-runner`（见计划 Task 9/10）。
-///
-/// 眼下只有单元测试在用它：真正的接入点是「插件拿到的那份宿主」，而进程内
-/// Surface 现在拿到的是 gpui 侧 `NativeSurfaceHost` 的 `Rc<dyn Fn>`，两者还没并轨
-/// （进程外插件要先有 `flick-plugin-runner`）。先留住实现与测试，等 Task 9/10
-/// 接上再把 `allow` 去掉。
+/// `NativeSurfaceHost` 已经覆盖了动作类回调。
 #[allow(dead_code)]
 pub(crate) struct SharedFooterHost {
     /// 渲染侧要读的那份底栏。
