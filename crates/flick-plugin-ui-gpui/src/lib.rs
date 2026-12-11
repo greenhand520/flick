@@ -9,5 +9,6 @@
 pub mod adapter;
 pub mod plugin_ui;
 
-pub use adapter::{CommandFn, LocalHost, PluginSurfaceView, SurfaceCommand};
+pub use adapter::{CommandFn, LocalHost, PluginSurfaceView};
+pub use flick_plugin_protocol::SurfaceCommand;
 pub use plugin_ui::{PluginUi, PluginUiContext};

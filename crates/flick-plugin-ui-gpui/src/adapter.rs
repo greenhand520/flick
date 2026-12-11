@@ -15,39 +15,10 @@ use std::sync::{Arc, Mutex};
 
 use flick_domain::plugin_data::PluginDataStore;
 use flick_domain::{ActionError, ActionOutcome};
-use flick_plugin_protocol::{FooterSlot, HostCall, SurfaceFooter, SurfaceHost};
+use flick_plugin_protocol::{FooterSlot, HostCall, SurfaceCommand, SurfaceFooter, SurfaceHost};
 use gpui_kit::*;
 
 use crate::{PluginUi, PluginUiContext};
-
-/// 插件 → 宿主的命令类动作。
-///
-/// 覆盖「宿主必须立刻动手」的几项；写底栏、回填结果、数据存储在 [`LocalHost`]
-/// 里就地完成，不绕宿主一圈。
-#[derive(Debug, Clone, PartialEq)]
-pub enum SurfaceCommand {
-    /// 关闭当前 Surface。
-    Close,
-    /// 导航到另一个 Surface；`plugin_id` 为空表示「当前插件的另一个 Surface」。
-    Navigate {
-        plugin_id: String,
-        surface_id: String,
-        params: BTreeMap<String, String>,
-    },
-    /// 返回上一级（来源 Surface）。
-    Back,
-    /// 按内容请求窗口尺寸，`None` 表示该项沿用默认。
-    Resize {
-        min: Option<(f32, f32)>,
-        max: Option<(f32, f32)>,
-    },
-    /// 在宿主面板里显示一条提示。
-    Notice(Option<String>),
-    /// 用系统默认程序打开链接（`call(HostCall::OpenUrl)`）。
-    OpenUrl(String),
-    /// 发桌面通知（`call(HostCall::Notify)`）。
-    DesktopNotify { title: String, body: String },
-}
 
 /// 宿主注入的命令回调：`(cx, 命令)`。
 ///

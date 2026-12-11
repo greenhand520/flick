@@ -12,7 +12,7 @@ use std::sync::Arc;
 use flick_domain::SurfaceSessionId;
 use flick_plugin_ipc::{HostMessage, PluginMessage, PluginRequest, WireError};
 use flick_plugin_protocol::{HostCall, SurfaceHost};
-use flick_plugin_ui_gpui::SurfaceCommand;
+use flick_plugin_protocol::SurfaceCommand;
 
 use crate::{IpcSurfaceHost, PluginRunner};
 
