@@ -82,6 +82,8 @@ fn render_cell(
     color: impl Fn(FooterTone) -> flick_domain::theme::ThemeColor,
 ) -> Option<AnyElement> {
     let slot = slot?;
+    // `h_full` + `items_center`：文字在格内**上下居中**。底栏高度含顶部的
+    // 1px 分隔线，格高相应少 1px，居中后文字上下留白相等。
     let mut cell = div()
         .h_full()
         .flex()
@@ -96,7 +98,11 @@ fn render_cell(
     }
     Some(
         cell.child(
+            // 文字容器自身也按内容高度收紧并居中，避免 `truncate` 撑满格高后
+            // 文字被顶到上沿。
             div()
+                .flex()
+                .items_center()
                 .truncate()
                 .child(Label::new(slot.text.clone()).text_size(px(FOOTER_FONT_SIZE)))
                 .text_color(col(color(slot.tone))),
@@ -176,8 +182,8 @@ mod tests {
     }
 
     #[test]
-    fn footer_height_is_twenty_four() {
-        assert_eq!(Metrics::default().footer_height, 24.0);
+    fn footer_height_is_twenty() {
+        assert_eq!(Metrics::default().footer_height, 20.0);
     }
 
     #[test]
