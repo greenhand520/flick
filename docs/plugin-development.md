@@ -195,7 +195,16 @@ plugins/
     └── crates/
         └── flick-plugin-clipboard/
             ├── Cargo.toml               # 插件 crate
-            └── src/lib.rs               # 实现 Plugin 的类型
+            ├── src/lib.rs               # 实现 Plugin 的类型
+            └── src/main.rs              # （可选）进程外插件的入口
+```
+
+进程外插件还要一个可执行文件。装载目录形如：
+
+```
+<data>/plugins/<plugin-id>/
+├── bin/<plugin-id>                      # 插件进程可执行文件
+└── manifest.toml                        # 插件清单（含 startup）
 ```
 
 生成的桥接 crate 位于 `plugin-bridges/`（**不要手改**）：
@@ -347,7 +356,108 @@ let external = flick_plugin_register::register_all(&runtime).await; // 注册全
 
 ---
 
-## 4. 开发步骤清单（Checklist）
+## 4. 插件形态三：进程外插件（独立进程）
+
+插件可以是**独立进程**：自己跑 gpui、开自己的窗口、自己画界面。与本仓库内
+`BuiltInRust` 插件的唯一差别是通信方式——那条链路上跑的是 IPC 帧而不是进程内
+事件，**共享的是同一份视图代码**。
+
+### 4.1 什么时候选进程外
+
+| 情况 | 建议 |
+|---|---|
+| 界面固定、不需要跨插件调度 | 进程内（形态一 / 二），启动快、调试简单 |
+| 界面复杂、依赖较多、容易 panic | 进程外：崩了只崩自己，宿主照常可用 |
+| 需要独立更新节奏 / 独立签名 | 进程外 |
+
+### 4.2 依赖与入口
+
+插件 crate 需要 `flick-plugin-runner`（进程侧装配）与 `flick-plugin-surface`：
+
+```toml
+[[bin]]
+name = "flick-plugin-emoji"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+flick-plugin-runner = { path = ".../crates/flick-plugin-runner" }
+flick-plugin-surface = { path = ".../crates/flick-plugin-surface" }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }
+```
+
+入口只有十几行——连上宿主给的 socket、报出 id、进事件循环：
+
+```rust
+use clap::Parser;
+use flick_plugin_runner::PluginRunner;
+use flick_plugin_surface::NativeSurfaceRegistry;
+
+#[derive(Parser)]
+struct Args {
+    /// 宿主提供的 socket 路径。
+    #[arg(long)]
+    socket: std::path::PathBuf,
+}
+
+fn main() {
+    let args = Args::parse();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("建 tokio 运行时");
+    runtime.block_on(async move {
+        let mut runner = PluginRunner::start(
+            &args.socket,
+            flick_plugin_emoji::PLUGIN_ID.to_string(),
+            NativeSurfaceRegistry::new(),
+        )
+        .await
+        .expect("连宿主");
+        runner.run().await.expect("事件循环");
+    });
+}
+```
+
+### 4.3 启动策略与握手
+
+清单里的 `startup` 决定宿主何时拉起进程：
+
+| 值 | 含义 |
+|---|---|
+| `"Lazy"` | **默认**。第一次被调用时才拉起 |
+| `"Eager"` | 宿主启动时一并拉起 |
+
+宿主拉起时命令行固定带 `--socket <path>`，随后：
+
+1. 宿主先 `bind` 好 socket，再 `spawn` 子进程，所以插件连上来时监听已就绪；
+2. 插件连上后**首帧必须是 `Hello`**，且自报的 `plugin_id` 与目录名一致；
+   不一致、超时未连、或插件进程提前退出，宿主都会杀掉进程并记录原因；
+3. 宿主回 `Welcome`，此后双向收发。
+
+socket 放在 daemon 的 runtime 目录下，随会话结束收回。
+
+### 4.4 界面里必须遵守的两条
+
+- **`render` 不得阻塞**：它是 gpui 的绘制帧，任何同步等待都会让整个窗口卡住。
+  需要等待的事情（网络、磁盘、IPC 回包）要么在后台线程做好再通知，
+  要么先画占位再更新。
+- **`render` 不得做 IO**：字面意义上的文件读写、socket 收发、进程启动都不要
+  放在里面。读一次配置也在启动时读完缓存起来。
+
+这两条对进程内插件同样适用——只是进程外插件卡住自己之后，宿主不会跟着卡。
+
+### 4.5 与进程内插件的关系
+
+两者共用同一份 `Plugin` 契约（`flick-plugin`）、同一份 `SurfaceHost` 契约
+（`flick-plugin-protocol`）、同一份视图实现（`flick-plugin-ui-gpui`）。
+换句话说：**「谁画」是同一个答案，「跟谁说话」才分岔**。
+
+所以把一个插件从进程内改成进程外，改的是装配方式，不是界面代码。
+
+---
+
+## 5. 开发步骤清单（Checklist）
 
 无论内置还是外部，按此顺序推进：
 
@@ -367,7 +477,7 @@ let external = flick_plugin_register::register_all(&runtime).await; // 注册全
 
 ---
 
-## 5. 测试与本地验证
+## 6. 测试与本地验证
 
 `ActionRuntime` 提供完整测试入口（`crates/flick-runtime`）：
 
@@ -408,7 +518,7 @@ let ctx = PluginContext::new(
 
 ---
 
-## 6. API 参考（全量）
+## 7. API 参考（全量）
 
 > 权威来源：`crates/flick-plugin/src/contract.rs`、`crates/flick-domain/src/*.rs`。下面列出插件作者会接触到的全部公共 API。
 
@@ -1412,11 +1522,12 @@ pub enum PluginRuntimeError {
 
 ---
 
-## 7. 参考实现索引
+## 8. 参考实现索引
 
 | 插件 | 文件 | 演示要点 |
 | --- | --- | --- |
-| Symbol | `crates/flick-builtins/src/symbol/mod.rs` | 纯文本动作 + 数据驱动 Surface（Emoji/特殊符号），`search_invocable` + `execution_event` |
+| Symbol | `crates/flick-builtins/src/symbol/mod.rs` | 纯文本动作 + 原生自绘 Surface（特殊符号），`search_invocable` |
+| Emoji | `plugins/flick-plugin-emoji/` | **进程外插件**：独立 crate + `main.rs` + `startup = "Eager"`，界面与内置形态共用 `flick-plugin-ui-gpui` |
 | Apps | `crates/flick-builtins/src/apps.rs` | `search_invocable` 搜索动作 + `execution_event` 启动进程 + 附件传参 + 激活期建索引 |
 | Web Search | `crates/flick-builtins/src/web_search.rs` | `SearchProvider` + `NeedsInput` 缺参进入搜索模式 |
 | OCR | `crates/flick-builtins/src/ocr.rs` | `Capability` 声明与实现 + `ClipboardImage` 输入 + `Exclusive` 并发 |
@@ -1426,7 +1537,7 @@ pub enum PluginRuntimeError {
 
 ---
 
-## 8. 常见陷阱
+## 9. 常见陷阱
 
 - **动作 id 忘了加插件前缀** → `NamespaceViolation`。
 - **`PluginContext` 里做阻塞 I/O** → 拖慢查询；预取放 `activate`。
