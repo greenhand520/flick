@@ -9,28 +9,49 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use flick_domain::{SurfaceSessionId, UiToHost, WindowControlStyle};
-use flick_plugin_ui_gpui::col;
+use crate::col;
 use flick_plugin_surface::NativeSurfaceRegistry;
-use flick_plugin_ui_gpui::{NativeSurface, NativeSurfaceInit, SurfaceSearchEvent};
-use flick_plugin_ui_gpui::NativeSurfaceHost;
+use crate::{NativeSurface, NativeSurfaceInit, SurfaceSearchEvent};
+use crate::NativeSurfaceHost;
 use flick_plugin_protocol::SurfaceStyle;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::label::Label;
 
-use super::CloseDetached;
-use crate::panel::plugin_icon_bytes;
+// Esc 关闭独立窗口：动作在共享层定义（窗口在这里），宿主只负责把它绑到
+// `FlickDetached` 的 Esc 上。
+actions!(flick_plugin_window, [CloseDetached]);
+
+use crate::icon::plugin_icon_bytes;
 use crate::theme;
-use crate::view::title_bar::{SearchSlot, TitleBar, TitleBarActions, TitleIcon};
+use crate::title_bar::{SearchSlot, TitleBar, TitleBarActions, TitleIcon};
 use crate::window_controls;
 use gpui_kit::*;
 use tokio::sync::mpsc;
+
+/// 当前进程注入的显示器几何能力。
+///
+/// 由外壳在启动时注入；未注入时退回 no-op（探不到屏幕就按默认尺寸放窗口）。
+pub fn screen() -> std::sync::Arc<dyn flick_platform::ScreenGeometry> {
+    SCREEN
+        .get()
+        .cloned()
+        .unwrap_or_else(|| std::sync::Arc::new(flick_platform::NoopScreenGeometry))
+}
+
+static SCREEN: std::sync::OnceLock<std::sync::Arc<dyn flick_platform::ScreenGeometry>> =
+    std::sync::OnceLock::new();
+
+/// 安装显示器几何能力（宿主启动时调一次，重复调用以第一次为准）。
+pub fn install_screen(screen: std::sync::Arc<dyn flick_platform::ScreenGeometry>) {
+    let _ = SCREEN.set(screen);
+}
 
 /// 独立窗口可请求的最大边长：取**光标所在显示器**的逻辑尺寸。
 ///
 /// 探屏要碰 gpui 的 `Screen`，所以这里只负责问屏幕，算术在
 /// `flick_plugin_surface::placement::detached_max_side`（探测失败退回 1920×1080）。
 pub(crate) fn max_surface_side() -> (f32, f32) {
-    let screen = crate::screen();
+    let screen = screen();
     let monitor = screen
         .pointer_monitor()
         .or_else(|| screen.primary_monitor());
@@ -71,7 +92,7 @@ pub(crate) fn surface_window_size(
 ///
 /// 独立窗口的**尺寸估算**与**渲染**共用这一个构造入口，使两者的布局字段
 /// （pad/row_gap/line_height/section_gap 等）不可能漂移。
-pub(crate) fn surface_style(theme: &flick_domain::theme::ThemeSnapshot) -> SurfaceStyle {
+pub fn surface_style(theme: &flick_domain::theme::ThemeSnapshot) -> SurfaceStyle {
     SurfaceStyle {
         font_family: crate::ui_font_family().to_string(),
         mono_font_family: crate::ui_mono_font_family().to_string(),
@@ -112,7 +133,7 @@ pub struct DetachedSurfaceView {
     ///
     /// 插件可能在自身 `render` 里调用；那时本视图正被借用，调用先排队，`Render`
     /// 末尾再执行。
-    native_host: Option<Rc<crate::view::deferred_host::DeferredHost>>,
+    native_host: Option<Rc<crate::deferred_host::DeferredHost>>,
     focus: FocusHandle,
     /// 搜索框（仅 `needs_search` 时建立），其 Change/Enter 回调到原生视图。
     search_input: Option<Entity<InputState>>,
@@ -220,7 +241,7 @@ impl DetachedSurfaceView {
         // `footer` 就丢弃」的短路都在那里，面板与独立窗口共用同一份实现。
         let (set_status, set_message, set_hint) = {
             let weak = weak_self.clone();
-            crate::view::footer_host::FooterSlots::new(footer, move |cx, pick, value| {
+            crate::footer_host::FooterSlots::new(footer, move |cx, pick, value| {
                 let weak = weak.clone();
                 cx.defer(move |cx| {
                     let _ = weak.update(cx, |this, cx| {
@@ -233,7 +254,7 @@ impl DetachedSurfaceView {
         };
 
         let (native, native_host) = plugin_id.as_deref().and_then(|plugin_id| {
-            flick_plugin_ui_gpui::lookup_factory(&native_surfaces, plugin_id, &surface_id)
+            crate::lookup_factory(&native_surfaces, plugin_id, &surface_id)
                 .map(|factory| {
                     let host_session = Some(session_id);
                     let surface_tx_close = surface_tx.clone();
@@ -349,7 +370,7 @@ impl DetachedSurfaceView {
                     let style = surface_style(&theme);
                     // 派发器与工厂调用绑定：插件在这一帧 `create` 里排下的调用，
                     // 要等视图建好、窗口可用之后才有地方执行。
-                    let dispatch = Rc::new(crate::view::deferred_host::DeferredHost::new(host));
+                    let dispatch = Rc::new(crate::deferred_host::DeferredHost::new(host));
                     let init = NativeSurfaceInit {
                         plugin_id,
                         surface_id: &surface_id,
@@ -442,9 +463,9 @@ impl DetachedSurfaceView {
             return;
         }
         let callbacks = dispatch.callbacks().clone();
-        let mut picker = crate::view::deferred_host::SlotPicker::default();
+        let mut picker = crate::deferred_host::SlotPicker::default();
         for call in calls {
-            use crate::view::deferred_host::DeferredCall;
+            use crate::deferred_host::DeferredCall;
             match call {
                 DeferredCall::Close => {
                     // 先让宿主知道会话结束，再请泵在更新帧之外销毁窗口。
@@ -497,11 +518,11 @@ impl DetachedSurfaceView {
                 break;
             }
             let target = match slot {
-                crate::view::deferred_host::FooterSlotKind::Status => &mut self.footer_content.status,
-                crate::view::deferred_host::FooterSlotKind::Message => {
+                crate::deferred_host::FooterSlotKind::Status => &mut self.footer_content.status,
+                crate::deferred_host::FooterSlotKind::Message => {
                     &mut self.footer_content.message
                 }
-                crate::view::deferred_host::FooterSlotKind::Hint => &mut self.footer_content.hint,
+                crate::deferred_host::FooterSlotKind::Hint => &mut self.footer_content.hint,
             };
             if *target != value {
                 *target = value;
@@ -542,7 +563,7 @@ impl Render for DetachedSurfaceView {
 
         // 常驻顶栏：图标（插件 SVG / 插件名）+ 可选搜索框 + 窗口控制。
         let title_bar_h = if self.needs_search {
-            crate::PANEL_INPUT_HEIGHT
+            flick_plugin_surface::geometry::PANEL_INPUT_HEIGHT
         } else {
             DETACHED_TITLEBAR_HEIGHT
         };
@@ -627,7 +648,7 @@ impl Render for DetachedSurfaceView {
         // 底栏会白占一条高度，不如先不画，等插件写入状态再一起出现。
         if self.footer
             && let Some(footer) =
-                crate::view::footer::render_footer(&self.footer_content, &ui, &metrics)
+                crate::footer::render_footer(&self.footer_content, &ui, &metrics)
         {
             // 插件绘制区与底栏之间留出 `padding_bottom`，与内嵌面板一致。
             panel = panel
@@ -665,7 +686,6 @@ mod tests {
     };
     use flick_domain::SurfacePosition;
 
-    use crate::panel::DetachPayload;
     use crate::theme;
 
     #[test]
@@ -703,23 +723,6 @@ mod tests {
         assert_eq!(clamped.width, flick_domain::SURFACE_MIN_SIDE);
         assert_eq!(clamped.height, flick_domain::SURFACE_MIN_SIDE);
         assert!(window_h >= DETACHED_MIN_SIDE);
-    }
-
-    #[test]
-    fn detached_payload_round_trip_keeps_surface_id() {
-        let payload = DetachPayload {
-            session_id: None,
-            needs_search: false,
-            search_placeholder: None,
-            plugin_id: Some("demo".into()),
-            surface_id: "page".into(),
-            params: Default::default(),
-            from_plugin_id: None,
-            from_surface_id: None,
-            geometry: None,
-            footer: false,
-        };
-        assert_eq!(payload.surface_id, "page");
     }
 
     /// 声明底栏的 Surface：独立窗口与内嵌形态一样多出底栏那一条。
@@ -781,7 +784,7 @@ mod tests {
         let (_, without_search) = detached_size(false, None, false, 1366.0, 768.0);
         assert_eq!(
             with_search,
-            without_search + crate::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT
+            without_search + flick_plugin_surface::geometry::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT
         );
     }
 
@@ -811,7 +814,7 @@ mod tests {
         let (_, h) = detached_size(true, Some(geometry), true, 1366.0, 768.0);
         assert_eq!(
             h,
-            crate::PANEL_INPUT_HEIGHT + 300.0 + 16.0 + footer_reserve_height(true)
+            flick_plugin_surface::geometry::PANEL_INPUT_HEIGHT + 300.0 + 16.0 + footer_reserve_height(true)
         );
     }
 
@@ -836,77 +839,6 @@ mod tests {
     ///
     /// 两边**不保证严格等高**：内嵌受「屏高 - 顶部留白 - 安全区」约束，独立窗口
     /// 是顶层窗口、不必给搜索面板让位。左边走真实的内嵌路径而非自证公式。
-    #[test]
-    fn detached_content_stays_within_embedded_bounds() {
-        use crate::panel::tests::state;
-        use crate::panel::{ViewportLimit, desired_size_within};
-        let m = crate::theme::Metrics::default();
-        let viewport_h = 756.0;
-        let budget = embedded_content_budget(&m);
-        assert_eq!(budget, 520.0, "内嵌默认内容区预算");
-
-        for declared_h in [232.0, 400.0, 520.0, 700.0] {
-            for footer in [false, true] {
-                let mut s = state();
-                s.panel.restore_surface(
-                    flick_domain::SurfaceOpen {
-                        surface_id: "page".into(),
-                        session_id: flick_domain::SurfaceSessionId::new(),
-                        needs_search: false,
-                        plugin_id: None,
-                        params: std::collections::BTreeMap::new(),
-                        from_plugin_id: None,
-                        from_surface_id: None,
-                        search_placeholder: None,
-                        geometry: Some(SurfacePosition::sized(600.0, declared_h)),
-                        footer,
-                    },
-                    String::new(),
-                    false,
-                    std::time::Instant::now(),
-                );
-                let (_, embedded_window) = desired_size_within(
-                    &s,
-                    &m,
-                    Some(ViewportLimit {
-                        width: 1920.0,
-                        height: viewport_h,
-                    }),
-                );
-                let footer_h = footer_reserve_height(footer);
-                let embedded_content = embedded_window - footer_h;
-
-                let (_, detached_window) = detached_size(
-                    false,
-                    Some(SurfacePosition::sized(600.0, declared_h)),
-                    footer,
-                    1920.0,
-                    viewport_h,
-                );
-                let detached_content = detached_window - detached_chrome_height(&theme::Metrics::default(), false, footer);
-
-                // 声明值没被窗口开销吃掉：独立窗口内容区不小于它（受预算封顶）。
-                let expected = declared_h.min(budget);
-                assert_eq!(
-                    detached_content, expected,
-                    "declared_h={declared_h} footer={footer}"
-                );
-                // 屏够大时内嵌不夹声明值，两边取值相同；屏矮时内嵌被压得更低，
-                // 独立窗口更高——正是「不保证等高、只保证不越界」的预期表现。
-                if declared_h <= viewport_h {
-                    assert_eq!(
-                        embedded_content, declared_h,
-                        "内嵌在够大的屏上应原样采用声明值"
-                    );
-                }
-                assert!(
-                    detached_content <= budget,
-                    "独立窗口内容区不超过内嵌默认预算：{detached_content} > {budget}"
-                );
-            }
-        }
-    }
-
     #[test]
     fn detached_size_uses_defaults_without_geometry() {
         let (w, h) = detached_size(false, None, false, 1366.0, 768.0);
@@ -1055,7 +987,7 @@ mod tests {
         let with = detached_bounds(DISPLAY_1366X768, None, 0, true, None, false);
         assert_eq!(
             with.3,
-            without.3 + crate::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT
+            without.3 + flick_plugin_surface::geometry::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT
         );
         assert_eq!(with.2, DETACHED_WIDTH);
     }
