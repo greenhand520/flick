@@ -185,6 +185,9 @@ pub enum WireError {
     /// 帧编解码失败（超长、格式不符等）。对端协议不兼容或已损坏。
     #[error("编解码错误：{0}")]
     Codec(#[from] flick_ipc::codec::CodecError),
+    /// 连上来的进程没有通过自报家门校验。多半是本地有别的进程冒充插件。
+    #[error("插件未通过连接校验：{0}")]
+    Rejected(String),
 }
 
 #[cfg(test)]
