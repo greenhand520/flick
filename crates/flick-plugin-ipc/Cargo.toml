@@ -1,0 +1,12 @@
+[package]
+name = "flick-plugin-ipc"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+flick-domain = { path = "../flick-domain" }
+flick-ipc = { path = "../flick-ipc" }
+flick-plugin-protocol = { path = "../flick-plugin-protocol" }
+serde = { workspace = true, features = ["derive"] }
+thiserror = { workspace = true }
+tokio = { workspace = true }
