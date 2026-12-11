@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 use flick_domain::{SurfacePosition, SurfaceSessionId, UiToHost, WindowControlStyle};
 use flick_ui::col;
+use flick_ui::footer::FooterSlot;
 use flick_ui::native::{
+    FooterSlotFn,
     NativeSurface, NativeSurfaceHost, NativeSurfaceInit, NativeSurfaceRegistry, SurfaceSearchEvent,
 };
 use flick_ui::style::SurfaceStyle;
@@ -73,6 +75,7 @@ pub const DETACHED_MIN_SIDE: f32 = flick_domain::SURFACE_MIN_SIDE;
 pub fn detached_size(
     needs_search: bool,
     geometry: Option<SurfacePosition>,
+    footer: bool,
     screen_w: f32,
     screen_h: f32,
 ) -> (f32, f32) {
@@ -89,7 +92,10 @@ pub fn detached_size(
         - metrics.padding_bottom
         - metrics.padding_h)
         .max(0.0);
-    let default_h = title_h + embedded_content_h + DETACHED_PAD_V * 2.0;
+    // 声明了底栏的 Surface 在内嵌形态里会多出底栏那一条，独立窗口同样补上，
+    // 否则同一个 Surface 在两种形态下高度不一致。
+    let footer_h = if footer { metrics.footer_height } else { 0.0 };
+    let default_h = title_h + embedded_content_h + DETACHED_PAD_V * 2.0 + footer_h;
 
     let (w, h) = match geometry.and_then(SurfacePosition::size) {
         Some(size) => (size.width, size.height),
@@ -123,9 +129,10 @@ pub fn detached_bounds(
     index: usize,
     needs_search: bool,
     geometry: Option<SurfacePosition>,
+    footer: bool,
 ) -> (f32, f32, f32, f32) {
     let (ox, oy, screen_w, screen_h) = display;
-    let (w, h) = detached_size(needs_search, geometry, screen_w, screen_h);
+    let (w, h) = detached_size(needs_search, geometry, footer, screen_w, screen_h);
 
     let (dx, dy) = geometry
         .and_then(SurfacePosition::cursor_offset)
@@ -192,6 +199,14 @@ pub struct DetachedSurfaceView {
     close_tx: mpsc::UnboundedSender<AnyWindowHandle>,
     /// 交互失败的错误提示（红色文本）。
     error: Option<String>,
+    /// Surface 声明的底栏开关；`false` 时整个底栏不渲染。
+    footer: bool,
+    /// 底栏三格内容；插件经 `NativeSurfaceHost` 推送。
+    footer_content: flick_ui::footer::SurfaceFooter,
+    /// 视图弱引用，供插件回调（可能在 `render` 内）推迟改写底栏状态。
+    /// 回调闭包持有它的克隆，字段本身无需再读。
+    #[allow(dead_code)]
+    weak_self: WeakEntity<Self>,
 }
 
 impl DetachedSurfaceView {
@@ -224,6 +239,7 @@ impl DetachedSurfaceView {
         close_tx: mpsc::UnboundedSender<AnyWindowHandle>,
         surface_tx: mpsc::UnboundedSender<UiToHost>,
         plugin_data: Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
+        footer: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -265,6 +281,22 @@ impl DetachedSurfaceView {
             .unwrap_or_default();
         let input_for_placeholder = search_input.clone();
         let window_handle = window.window_handle();
+        // 底栏三格写回本视图：插件可能在 `render` 内调用，同样推迟到本轮
+        // effect 再改状态并重绘。
+        let weak_self = cx.entity().downgrade();
+        let slot = |pick: fn(&mut flick_ui::footer::SurfaceFooter) -> &mut Option<FooterSlot>| {
+            let weak = weak_self.clone();
+            let host: FooterSlotFn = Rc::new(move |cx, value| {
+                let weak = weak.clone();
+                cx.defer(move |cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        *pick(&mut this.footer_content) = value;
+                        cx.notify();
+                    });
+                });
+            });
+            host
+        };
 
         let native = plugin_id.as_deref().and_then(|plugin_id| {
             native_surfaces
@@ -376,11 +408,9 @@ impl DetachedSurfaceView {
                                 });
                             });
                         }),
-                        // 底栏三格：Task 9 之前先丢弃，接入
-                        // `DetachedSurfaceView.footer` 时替换。
-                        set_status: Rc::new(|_, _| {}),
-                        set_message: Rc::new(|_, _| {}),
-                        set_hint: Rc::new(|_, _| {}),
+                        set_status: slot(|footer| &mut footer.status),
+                        set_message: slot(|footer| &mut footer.message),
+                        set_hint: slot(|footer| &mut footer.hint),
                     };
                     let style = surface_style(&theme);
                     let init = NativeSurfaceInit {
@@ -414,6 +444,9 @@ impl DetachedSurfaceView {
             surface_tx,
             close_tx,
             error: None,
+            footer,
+            footer_content: flick_ui::footer::SurfaceFooter::default(),
+            weak_self,
         };
         // 新视图接上搜索框后先补一条 `Changed`：插件不必自己保存初始文本。
         if view.native.is_some() {
@@ -565,6 +598,13 @@ impl Render for DetachedSurfaceView {
                         .child(body),
                 ),
         );
+        // 底栏：只在 Surface 声明 `footer` 时出现，三格全空也不渲染。
+        if self.footer
+            && let Some(footer) =
+                crate::view::footer::render_footer(&self.footer_content, &ui, &metrics)
+        {
+            panel = panel.child(footer);
+        }
 
         div()
             .id("flick-detached-root")
@@ -592,6 +632,7 @@ mod tests {
     use flick_domain::SurfacePosition;
 
     use crate::panel::DetachPayload;
+    use crate::theme;
 
     #[test]
     fn detached_payload_round_trip_keeps_surface_id() {
@@ -605,8 +646,17 @@ mod tests {
             from_plugin_id: None,
             from_surface_id: None,
             geometry: None,
+            footer: false,
         };
         assert_eq!(payload.surface_id, "page");
+    }
+
+    /// 声明底栏的 Surface：独立窗口与内嵌形态一样多出底栏那一条。
+    #[test]
+    fn detached_size_adds_footer_height() {
+        let (_, plain) = detached_size(false, None, false, 4096.0, 2160.0);
+        let (_, with_footer) = detached_size(false, None, true, 4096.0, 2160.0);
+        assert_eq!(with_footer - plain, theme::Metrics::default().footer_height);
     }
 
     /// 1366x768 显示器：`(x, y, w, h)`。
@@ -614,8 +664,8 @@ mod tests {
 
     #[test]
     fn detached_size_always_includes_titlebar() {
-        let (_, with_search) = detached_size(true, None, 1366.0, 768.0);
-        let (_, without_search) = detached_size(false, None, 1366.0, 768.0);
+        let (_, with_search) = detached_size(true, None, false, 1366.0, 768.0);
+        let (_, without_search) = detached_size(false, None, false, 1366.0, 768.0);
         assert_eq!(
             with_search,
             without_search + crate::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT
@@ -629,14 +679,14 @@ mod tests {
         let m = crate::theme::Metrics::default();
         let embedded =
             m.panel_max_height - m.input_height - m.content_gap - m.padding_bottom - m.padding_h;
-        let (_, detached) = detached_size(false, None, 4096.0, 2160.0);
+        let (_, detached) = detached_size(false, None, false, 4096.0, 2160.0);
         let detached_content = detached - DETACHED_TITLEBAR_HEIGHT - DETACHED_PAD_V * 2.0;
         assert_eq!(detached_content, embedded);
     }
 
     #[test]
     fn detached_size_uses_defaults_without_geometry() {
-        let (w, h) = detached_size(false, None, 1366.0, 768.0);
+        let (w, h) = detached_size(false, None, false, 1366.0, 768.0);
         assert_eq!(w, DETACHED_WIDTH);
         assert!(h >= DETACHED_MIN_SIDE && h <= 768.0);
     }
@@ -645,18 +695,18 @@ mod tests {
     #[test]
     fn detached_size_clamps_to_min_side_and_screen() {
         let huge = SurfacePosition::sized(5000.0, 5000.0);
-        let (w, h) = detached_size(false, Some(huge), 1366.0, 768.0);
+        let (w, h) = detached_size(false, Some(huge), false, 1366.0, 768.0);
         assert_eq!((w, h), (1366.0, 768.0));
 
         // 显示器比下界还小时，结果是下界本身（`clamp` 不会 panic）。
-        let (w, h) = detached_size(false, None, 100.0, 100.0);
+        let (w, h) = detached_size(false, None, false, 100.0, 100.0);
         assert_eq!((w, h), (DETACHED_MIN_SIDE, DETACHED_MIN_SIDE));
     }
 
     /// 未声明位置：居中于给定显示器（`CursorMonitor` 是默认）。
     #[test]
     fn detached_bounds_centers_on_display_by_default() {
-        let (x, y, w, h) = detached_bounds(DISPLAY_1366X768, Some((10.0, 10.0)), 0, false, None);
+        let (x, y, w, h) = detached_bounds(DISPLAY_1366X768, Some((10.0, 10.0)), 0, false, None, false);
         assert_eq!(w, DETACHED_WIDTH);
         assert_eq!(x, (1366.0 - w) / 2.0);
         assert_eq!(y, (768.0 - h) / 2.0);
@@ -672,6 +722,7 @@ mod tests {
             0,
             false,
             Some(at_cursor),
+            false,
         );
         assert_eq!((w, h), (520.0, 300.0));
         assert_eq!((x, y), (112.0, 208.0));
@@ -683,6 +734,7 @@ mod tests {
             0,
             false,
             Some(at_cursor),
+            false,
         );
         assert!(x + w <= 1366.0 && y + h <= 768.0);
     }
@@ -691,7 +743,7 @@ mod tests {
     #[test]
     fn detached_bounds_falls_back_to_center_without_cursor() {
         let at_cursor = SurfacePosition::Cursor(None, None);
-        let (x, y, ..) = detached_bounds(DISPLAY_1366X768, None, 0, false, Some(at_cursor));
+        let (x, y, ..) = detached_bounds(DISPLAY_1366X768, None, 0, false, Some(at_cursor), false);
         assert!(x > 0.0 && y > 0.0);
     }
 
@@ -699,7 +751,7 @@ mod tests {
     fn detached_bounds_cascade_near_right_edge_clamps_x() {
         // 800 宽：居中基准 x=(800-666)/2=67，index 7 级联 +168 => 越右缘。
         let display = (0.0f32, 0.0f32, 800.0f32, 600.0f32);
-        let (x, y, w, h) = detached_bounds(display, None, 7, false, None);
+        let (x, y, w, h) = detached_bounds(display, None, 7, false, None, false);
         assert_eq!(w, DETACHED_WIDTH);
         assert!(x >= 0.0, "x {x} < left edge");
         assert!(x + w <= 800.0, "window right {} exceeds 800", x + w);
@@ -717,18 +769,18 @@ mod tests {
     #[test]
     fn detached_size_honours_declared_geometry() {
         let geometry = SurfacePosition::sized(520.0, 300.0);
-        let (w, h) = detached_size(false, Some(geometry), 1366.0, 768.0);
+        let (w, h) = detached_size(false, Some(geometry), false, 1366.0, 768.0);
         assert_eq!((w, h), (520.0, 300.0));
 
         let tiny = SurfacePosition::sized(10.0, 10.0);
-        let (w, h) = detached_size(false, Some(tiny), 1366.0, 768.0);
+        let (w, h) = detached_size(false, Some(tiny), false, 1366.0, 768.0);
         assert_eq!((w, h), (DETACHED_MIN_SIDE, DETACHED_MIN_SIDE));
     }
 
     #[test]
     fn detached_bounds_search_row_replaces_titlebar_height() {
-        let without = detached_bounds(DISPLAY_1366X768, None, 0, false, None);
-        let with = detached_bounds(DISPLAY_1366X768, None, 0, true, None);
+        let without = detached_bounds(DISPLAY_1366X768, None, 0, false, None, false);
+        let with = detached_bounds(DISPLAY_1366X768, None, 0, true, None, false);
         assert_eq!(
             with.3,
             without.3 + crate::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT

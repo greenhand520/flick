@@ -168,6 +168,7 @@ pub(crate) fn detach_payload_from_surface(open: flick_domain::SurfaceOpen) -> De
         from_plugin_id: open.from_plugin_id,
         from_surface_id: open.from_surface_id,
         geometry: open.geometry,
+        footer: open.footer,
     }
 }
 
@@ -716,6 +717,7 @@ fn open_detached_window(
         from_surface_id,
         search_placeholder,
         geometry,
+        footer,
     } = payload;
     let Some(session_id) = session_id else {
         return Err("detached surface requires a session".to_string());
@@ -729,11 +731,18 @@ fn open_detached_window(
     let target = resolve_surface_display(app, geometry);
     let (x, y, w, h) = match target.bounds {
         Some(display) => {
-            detached::detached_bounds(display, target.cursor, index, needs_search, geometry)
+            detached::detached_bounds(
+                display,
+                target.cursor,
+                index,
+                needs_search,
+                geometry,
+                footer,
+            )
         }
         None => {
             // 无显示器信息：退化为默认位置 + 默认尺寸（按常见分辨率夹取）。
-            let (w, h) = detached::detached_size(needs_search, geometry, 1920.0, 1080.0);
+            let (w, h) = detached::detached_size(needs_search, geometry, footer, 1920.0, 1080.0);
             (0.0, PANEL_TOP_MARGIN + PANEL_INPUT_HEIGHT + 24.0, w, h)
         }
     };
@@ -770,6 +779,7 @@ fn open_detached_window(
                     close_tx,
                     host_tx,
                     crate::plugin_data(),
+                    footer,
                     window,
                     cx,
                 )

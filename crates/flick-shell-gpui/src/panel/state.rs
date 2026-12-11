@@ -326,6 +326,7 @@ impl AppState {
                             from_plugin_id: open.from_plugin_id.clone(),
                             from_surface_id: open.from_surface_id.clone(),
                             geometry: open.geometry,
+                            footer: open.footer,
                         })];
                     }
                 }
