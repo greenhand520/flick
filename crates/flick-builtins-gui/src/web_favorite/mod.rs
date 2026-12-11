@@ -32,9 +32,7 @@ use view::ManagerView;
 use std::sync::Arc;
 
 use flick_builtins::web_favorite::{PLUGIN_ID, SETTINGS_SURFACE_ID, shared_slot};
-use flick_ui::native::{
-    NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, NativeSurfaceRegistry,
-};
+use flick_surface_gpui::{NativeSurface, NativeSurfaceFactory, NativeSurfaceInit};
 use gpui_kit::{App, AppContext};
 
 use self::common::{Palette, sync_component_theme};
@@ -66,7 +64,7 @@ impl NativeSurfaceFactory for ManagerFactory {
 }
 
 /// 注册管理界面（`settings_surface: true`，设置页会出现「打开设置界面」）。
-pub fn register(registry: &mut NativeSurfaceRegistry) {
+pub fn register(registry: &mut flick_plugin_surface::NativeSurfaceRegistry) {
     registry.register(
         PLUGIN_ID,
         SETTINGS_SURFACE_ID,

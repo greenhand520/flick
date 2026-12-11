@@ -28,13 +28,13 @@ pub async fn register_all(runtime: &ActionRuntime) -> usize {
 /// 返回 `(plugin_id, surface_id, meta)` 供宿主同步到运行时目录快照。
 #[cfg(feature = "native")]
 pub fn register_native(
-    registry: &mut flick_ui::native::NativeSurfaceRegistry,
+    registry: &mut flick_plugin_surface::NativeSurfaceRegistry,
 ) -> Vec<(String, String, flick_domain::NativeSurfaceMeta)> {
     let mut metadata = Vec::new();
     // BEGIN GENERATED NATIVE
     for (plugin_id, surface_id, meta, factory) in flick_plugin_bridge_flick_plugin_host_info::native_factories() {
         metadata.push((plugin_id.clone(), surface_id.clone(), meta.clone()));
-        registry.register(&plugin_id, &surface_id, meta, factory);
+        flick_surface_gpui::register_factory(registry, &plugin_id, &surface_id, meta, factory);
     }
 // END GENERATED NATIVE
     metadata

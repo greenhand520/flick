@@ -405,7 +405,7 @@ fn show_search_panel(
     home_tx_open: &mpsc::UnboundedSender<HomeOpenRequest>,
     clipboard_watch: &clipboard_watch::ClipboardWatch,
     current_config: &ShellConfig,
-    native_surfaces: &std::sync::Arc<flick_ui::native::NativeSurfaceRegistry>,
+    native_surfaces: &std::sync::Arc<flick_plugin_surface::NativeSurfaceRegistry>,
 ) {
     let alive = cx.update(|app| handle.map_or(false, |h| h.update(app, |_, _, _| {}).is_ok()));
     if !alive {
@@ -466,7 +466,7 @@ fn open_panel_window(
     home_tx: mpsc::UnboundedSender<HomeOpenRequest>,
     clipboard_watch: clipboard_watch::ClipboardWatch,
     config: ShellConfig,
-    native_surfaces: std::sync::Arc<flick_ui::native::NativeSurfaceRegistry>,
+    native_surfaces: std::sync::Arc<flick_plugin_surface::NativeSurfaceRegistry>,
 ) -> Result<AnyWindowHandle, String> {
     // `primary_display()` 在 Wayland 后端恒为 `None`，只能取 `displays()` 的第一块
     // 显示器，否则窗口会退化成 1280×800，四周露出一大片透明区域（用户看到的
@@ -705,7 +705,7 @@ fn open_detached_window(
     close_tx: mpsc::UnboundedSender<AnyWindowHandle>,
     host_tx: mpsc::UnboundedSender<UiToHost>,
     index: usize,
-    native_surfaces: std::sync::Arc<flick_ui::native::NativeSurfaceRegistry>,
+    native_surfaces: std::sync::Arc<flick_plugin_surface::NativeSurfaceRegistry>,
 ) -> Result<AnyWindowHandle, String> {
     let DetachPayload {
         session_id,
@@ -808,7 +808,7 @@ pub fn run_with_theme(
             theme: flick_domain::theme::ThemeSnapshot::builtin(initial.into()),
             ..ShellConfig::default()
         },
-        std::sync::Arc::new(flick_ui::native::NativeSurfaceRegistry::new()),
+        std::sync::Arc::new(flick_plugin_surface::NativeSurfaceRegistry::new()),
         None,
         screen,
     );
@@ -851,7 +851,7 @@ pub fn run_with_config(
     host_tx: mpsc::UnboundedSender<UiToHost>,
     host_rx: mpsc::UnboundedReceiver<HostToUi>,
     config: ShellConfig,
-    native_surfaces: std::sync::Arc<flick_ui::native::NativeSurfaceRegistry>,
+    native_surfaces: std::sync::Arc<flick_plugin_surface::NativeSurfaceRegistry>,
     plugin_data: Option<std::sync::Arc<dyn flick_domain::plugin_data::PluginDataStore>>,
     screen: std::sync::Arc<dyn flick_platform::ScreenGeometry>,
 ) {

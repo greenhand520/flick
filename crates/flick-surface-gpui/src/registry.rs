@@ -122,14 +122,16 @@ struct FactoryHandle {
 }
 
 /// 把工厂装进注册表。
-pub fn register_factory<T: NativeSurfaceFactory>(
+pub fn register_factory(
     registry: &mut NativeSurfaceRegistry,
     plugin_id: &str,
     surface_id: &str,
     meta: NativeSurfaceMeta,
-    factory: Arc<T>,
+    factory: Arc<dyn NativeSurfaceFactory>,
 ) {
-    let factory: Arc<dyn NativeSurfaceFactory> = factory;
+    // 入参已是 trait 对象：不透明句柄包一层 `FactoryHandle` 就能进注册表，
+    // 取用时再按同一个具体类型还原。
+    let factory = factory;
     let handle: Arc<dyn SurfaceViewFactory> = Arc::new(FactoryHandle { factory });
     registry.register(plugin_id, surface_id, meta, handle);
 }

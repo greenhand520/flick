@@ -27,11 +27,12 @@ use flick_builtins::file_search::types::{
     ALL_TYPE_ID, FILE_MANAGER_TYPE_ID, FileType, OTHER_TYPE_ID, TypeStore,
 };
 use flick_builtins::file_search::{FILE_SEARCH_PLUGIN_ID, SURFACE_ID, shared_state};
-use flick_ui::col;
-use flick_ui::footer::FooterSlot;
-use flick_ui::native::{
-    NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, NativeSurfaceHost, NativeSurfaceRegistry,
-    SurfaceSearchEvent,
+use std::rc::Rc;
+
+use flick_plugin_protocol::{FooterSlot, SurfaceHost};
+use flick_surface_gpui::col;
+use flick_surface_gpui::{
+    NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, SurfaceSearchEvent,
 };
 use gpui_kit::component::Sizable;
 use gpui_kit::component::Size;
@@ -386,14 +387,14 @@ pub struct FileSearchView {
     /// 编辑器输入框订阅。
     _editor_subscriptions: Vec<Subscription>,
     /// 宿主出口（底栏三格走这里）。
-    host: NativeSurfaceHost,
+    host: Rc<dyn SurfaceHost>,
 }
 
 impl FileSearchView {
     /// 构造视图。
     ///
     /// 搜索框归宿主所有，视图只持有文本（见 [`FileSearchView::query`]）。
-    fn new(palette: Palette, host: NativeSurfaceHost) -> Self {
+    fn new(palette: Palette, host: Rc<dyn SurfaceHost>) -> Self {
         Self {
             palette,
             query: String::new(),
@@ -442,14 +443,11 @@ impl FileSearchView {
     ///
     /// 视图回调只拿得到 `Context`，而宿主回调要 `&mut App`：先记下这一轮的
     /// 内容，再 `defer` 到 effect 末尾交给宿主，避免在视图借用期间重入。
-    fn push_footer(&self, cx: &mut Context<Self>) {
-        let status = self.status_text().map(FooterSlot::info);
-        let hint = Some(Self::footer_hint());
-        let host = self.host.clone();
-        cx.defer(move |cx| {
-            (host.set_status)(cx, status);
-            (host.set_hint)(cx, hint);
-        });
+    fn push_footer(&self, _cx: &mut Context<Self>) {
+        // 协议层的宿主调用不需要 `App`：宿主自己负责把写入推迟到安全的时机
+        // （见 shell 的 `DeferredHost`），这里直接写即可。
+        self.host.set_status(self.status_text().map(FooterSlot::info));
+        self.host.set_hint(Some(Self::footer_hint()));
     }
 
     /// 当前类型配置存储。
@@ -1811,7 +1809,7 @@ impl NativeSurfaceFactory for FileSearchFactory {
 }
 
 /// 注册「文件搜索」界面。
-pub fn register(registry: &mut NativeSurfaceRegistry) {
+pub fn register(registry: &mut flick_plugin_surface::NativeSurfaceRegistry) {
     registry.register(
         FILE_SEARCH_PLUGIN_ID,
         SURFACE_ID,
@@ -1835,7 +1833,9 @@ mod tests {
 
     use super::{FileSearchView, SearchState};
     use flick_builtins::file_search::model::FileHit;
+    use flick_plugin_protocol::{NoopSurfaceHost, SurfaceHost};
     use std::collections::VecDeque;
+    use std::rc::Rc;
 
     fn entry(key: &str, query: &str) -> CachedResults {
         CachedResults {
@@ -1853,7 +1853,7 @@ mod tests {
             super::Palette::from_snapshot(&flick_domain::theme::ThemeSnapshot::builtin(
                 flick_domain::ThemeMode::Dark,
             )),
-            flick_ui::native::NativeSurfaceHost::noop(),
+            Rc::new(NoopSurfaceHost) as Rc<dyn SurfaceHost>,
         );
         assert_eq!(view.status_text(), None, "空查询时左格留白");
 

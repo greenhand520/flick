@@ -115,7 +115,7 @@ pub fn bridge_manifest(
     dependency_name: &str,
     dependency_dir: &Path,
     flick_plugin_dir: &Path,
-    flick_ui_dir: &Path,
+    flick_surface_gpui_dir: &Path,
     native: bool,
 ) -> String {
     let native_dep = if native {
@@ -123,10 +123,12 @@ pub fn bridge_manifest(
             .parent()
             .unwrap_or(flick_plugin_dir)
             .join("flick-domain");
+        // 原生工厂的 trait 现在住在 `flick-surface-gpui`：插件界面层不再依赖
+        // gpui 宿主（`flick-ui`），桥接 crate 也就不该再引它。
         format!(
-            "flick-domain = {{ path = {:?} }}\nflick-ui = {{ path = {:?}, features = [\"gpui\"] }}\n",
+            "flick-domain = {{ path = {:?} }}\nflick-surface-gpui = {{ path = {:?} }}\n",
             flick_domain_dir.display().to_string(),
-            flick_ui_dir.display().to_string()
+            flick_surface_gpui_dir.display().to_string()
         )
     } else {
         String::new()
@@ -155,7 +157,7 @@ pub fn bridge_lib(plugin_name: &str, dependency_name: &str, types: &[String], na
     let ident = dependency_name.replace('-', "_");
     let native_fn = if native {
         format!(
-            "\n/// 插件声明的原生 Surface 工厂与元数据（由插件 crate 的 `native_factories` 提供）。\npub fn native_factories() -> Vec<(String, String, flick_domain::NativeSurfaceMeta, std::sync::Arc<dyn flick_ui::native::NativeSurfaceFactory>)> {{\n    {ident}::native_factories()\n}}\n"
+            "\n/// 插件声明的原生 Surface 工厂与元数据（由插件 crate 的 `native_factories` 提供）。\npub fn native_factories() -> Vec<(String, String, flick_domain::NativeSurfaceMeta, std::sync::Arc<dyn flick_surface_gpui::NativeSurfaceFactory>)> {{\n    {ident}::native_factories()\n}}\n"
         )
     } else {
         String::new()
@@ -251,7 +253,7 @@ fn sync_entry(entry: &PluginEntry, workspace: &Path, update: bool) -> Result<Opt
             &dependency_name,
             &crate_dir,
             &workspace.join("crates").join("flick-plugin"),
-            &workspace.join("crates").join("flick-ui"),
+            &workspace.join("crates").join("flick-surface-gpui"),
             entry.native,
         ),
     )
@@ -683,7 +685,7 @@ mod tests {
             "demo-plugin",
             Path::new("/tmp/plugins/demo"),
             Path::new("/tmp/flick/crates/flick-plugin"),
-            Path::new("/tmp/flick/crates/flick-ui"),
+            Path::new("/tmp/flick/crates/flick-surface-gpui"),
             false,
         );
         assert!(manifest.contains("name = \"flick-plugin-bridge-demo\""));
@@ -691,25 +693,27 @@ mod tests {
     }
 
     #[test]
-    fn bridge_manifest_adds_flick_ui_when_native() {
+    fn bridge_manifest_adds_surface_gpui_when_native() {
         let manifest = bridge_manifest(
             "demo",
             "demo-plugin",
             Path::new("/tmp/plugins/demo"),
             Path::new("/tmp/flick/crates/flick-plugin"),
-            Path::new("/tmp/flick/crates/flick-ui"),
+            Path::new("/tmp/flick/crates/flick-surface-gpui"),
             true,
         );
-        assert!(manifest.contains("flick-ui = { path = \"/tmp/flick/crates/flick-ui\", features = [\"gpui\"] }"));
+        assert!(manifest.contains(
+            "flick-surface-gpui = { path = \"/tmp/flick/crates/flick-surface-gpui\" }"
+        ));
         let without = bridge_manifest(
             "demo",
             "demo-plugin",
             Path::new("/tmp/plugins/demo"),
             Path::new("/tmp/flick/crates/flick-plugin"),
-            Path::new("/tmp/flick/crates/flick-ui"),
+            Path::new("/tmp/flick/crates/flick-surface-gpui"),
             false,
         );
-        assert!(!without.contains("flick-ui"));
+        assert!(!without.contains("flick-surface-gpui"));
     }
 
     #[test]

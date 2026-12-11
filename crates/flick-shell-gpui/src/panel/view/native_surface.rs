@@ -11,8 +11,9 @@
 //! 本期主题切换不走这里：`PanelView::set_theme` 会把新主题推给已缓存的视图。
 
 use super::PanelView;
-use flick_ui::SurfaceStyle;
-use flick_ui::native::{NativeSurfaceHost, NativeSurfaceInit, SurfaceSearchEvent};
+use flick_plugin_protocol::SurfaceStyle;
+use flick_surface_gpui::{NativeSurfaceInit, SurfaceSearchEvent};
+use flick_ui::native::NativeSurfaceHost;
 use gpui_kit::{App, Context, IntoElement};
 use std::rc::Rc;
 
@@ -42,7 +43,11 @@ impl PanelView {
         let open = self.app_state.panel.opened_surface()?.clone();
         let session = self.app_state.panel.surface_session();
         let plugin_id = open.plugin_id.clone()?;
-        let factory = self.native_surfaces.lookup(&plugin_id, &open.surface_id)?;
+        let factory = flick_surface_gpui::lookup_factory(
+            &self.native_surfaces,
+            &plugin_id,
+            &open.surface_id,
+        )?;
 
         // 缓存过期（Surface 已关闭或切换到别的 Surface）→ 先丢弃旧实体树。
         if native_slot_is_stale(self.native.as_ref().map(|(id, _)| *id), session) {
@@ -54,7 +59,9 @@ impl PanelView {
             _ => true,
         };
         if needs_create {
-            let host = self.native_host(session);
+            let host = Rc::new(crate::view::deferred_host::DeferredHost::new(
+                self.native_host(session),
+            )) as Rc<dyn flick_plugin_protocol::SurfaceHost>;
             let theme_snapshot =
                 flick_domain::theme::ThemeSnapshot::builtin(self.app_state.theme.mode);
             let init = NativeSurfaceInit {

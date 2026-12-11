@@ -21,7 +21,7 @@ pub async fn register_all(runtime: &ActionRuntime) -> usize {
 /// 返回 `(plugin_id, surface_id, meta)` 供宿主同步到运行时目录快照。
 #[cfg(feature = "native")]
 pub fn register_native(
-    registry: &mut flick_ui::native::NativeSurfaceRegistry,
+    registry: &mut flick_plugin_surface::NativeSurfaceRegistry,
 ) -> Vec<(String, String, flick_domain::NativeSurfaceMeta)> {
     let _ = registry;
     let mut metadata = Vec::new();

@@ -2,7 +2,7 @@
 
 use flick_builtins::web_favorite::config;
 use flick_builtins::web_favorite::model::{AppData, Category, Icon, Site};
-use flick_ui::col;
+use flick_surface_gpui::col;
 use gpui_kit::component::Sizable;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};

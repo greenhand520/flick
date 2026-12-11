@@ -10,10 +10,8 @@ use flick_builtins::symbol::emoji_data::{EMOJI_GROUPS, EmojiDef, VarKind};
 use flick_builtins::symbol::symbol_data::SYMBOL_GROUPS;
 use flick_builtins::symbol::symbol_fonts;
 use flick_builtins::symbol::{EMOJI_SURFACE_ID, PLUGIN_ID, SYMBOL_SURFACE_ID};
-use flick_ui::col;
-use flick_ui::native::{
-    NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, NativeSurfaceRegistry,
-};
+use flick_surface_gpui::col;
+use flick_surface_gpui::{NativeSurface, NativeSurfaceFactory, NativeSurfaceInit};
 use gpui_kit::component::label::Label;
 use gpui_kit::*;
 
@@ -1163,7 +1161,7 @@ impl NativeSurfaceFactory for SymbolFactory {
 }
 
 /// 向宿主注册本插件的原生视图工厂。
-pub fn register(registry: &mut NativeSurfaceRegistry) {
+pub fn register(registry: &mut flick_plugin_surface::NativeSurfaceRegistry) {
     registry.register(
         PLUGIN_ID,
         EMOJI_SURFACE_ID,

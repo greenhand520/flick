@@ -7,7 +7,7 @@
 //! - 独立窗口：`DetachedSurfaceView::footer_content`。
 //!
 //! 其余动作（关窗、导航、搜索框、通知、尺寸）仍走
-//! [`flick_ui::native::NativeSurfaceHost`]，因为它们要碰窗口与实体。
+//! 宿主自己的 `Rc<dyn Fn>` 回调，因为它们要碰窗口与实体。
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -18,7 +18,7 @@ use flick_domain::{ActionError, ActionOutcome};
 use flick_plugin_protocol::{FooterSlot, HostCall, SurfaceFooter, SurfaceHost};
 use gpui_kit::App;
 
-use flick_ui::native::FooterSlotFn;
+use flick_surface_gpui::FooterSlotFn;
 
 /// 要改的那一格。
 ///
