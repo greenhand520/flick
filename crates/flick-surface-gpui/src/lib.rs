@@ -5,14 +5,20 @@
 //! `flick-plugin-surface`——三者拼起来才是一个能用的 Surface。
 
 pub mod footer;
+pub mod registry;
 
 pub use footer::render_footer;
+pub use registry::{
+    BackFn, CloseFn, FooterSlotFn, InputTextFn, NativeSurface, NativeSurfaceFactory,
+    NativeSurfaceInit, NavigateFn, NoticeFn, ResizeFn, SurfaceSearchEvent, SurfaceSearchHandler,
+    lookup_factory, register_factory,
+};
 
 use gpui_kit::Rgba;
 
-/// 把 `(r,g,b,a)` 四元组转换为 gpui `Rgba`（与 `flick_ui::native::col` 同实现）。
+/// 把 `(r,g,b,a)` 四元组转换为 gpui `Rgba`。
 ///
-/// 纯算术，不依赖 `flick-ui`：这个 crate 只该看见协议与 gpui。
+/// 纯算术：这个 crate 只该看见协议、尺寸口径与 gpui。
 pub fn col(color: impl Into<(u8, u8, u8, u8)>) -> Rgba {
     let (r, g, b, a) = color.into();
     Rgba {

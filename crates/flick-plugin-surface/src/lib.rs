@@ -16,5 +16,5 @@ pub use placement::{
     embedded_content_budget, footer_reserve_height, title_bar_height,
 };
 pub use registry::{
-    NativeSurfaceMetaEntry, NativeSurfaceRegistry, SurfaceViewFactory,
+    NativeSurfaceMetaEntry, NativeSurfaceRegistry, SurfaceViewFactory, downcast_factory,
 };

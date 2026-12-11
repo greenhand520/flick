@@ -1,9 +1,10 @@
 //! Surface 注册表：宿主知道「有哪些 Surface」。
 //!
-//! 创建视图需要 `&mut App`（gpui 类型），所以工厂在这里只是一个不透明句柄：
+//! 创建视图需要宿主的 `App`，所以工厂在这里只是一个不透明句柄：
 //! 纯逻辑层只负责「按 `(plugin_id, surface_id)` 存取」，真正能创建视图的工厂由
 //! `flick-surface-gpui` 的同名类型提供。
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -13,9 +14,22 @@ use flick_domain::{NativeSurfaceMeta, SurfaceDescriptor};
 ///
 /// 本层不定义 `create`（它需要 gpui 的 `App`）；实现者将 `Self` 向上转型为
 /// `dyn Any`，由 gpui 侧向下转型回它自己的工厂 trait。
-pub trait SurfaceViewFactory: Send + Sync + 'static {
+pub trait SurfaceViewFactory: Any + Send + Sync {
     /// 供 gpui 侧识别工厂的具体类型。
-    fn as_any(&self) -> &dyn std::any::Any;
+    fn as_any(&self) -> &dyn Any;
+}
+
+impl<T: Any + Send + Sync> SurfaceViewFactory for T {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// 把工厂句柄还原成 gpui 侧工厂类型；类型对不上时 `None`。
+pub fn downcast_factory<T: Any + Send + Sync>(
+    factory: &Arc<dyn SurfaceViewFactory>,
+) -> Option<&Arc<T>> {
+    factory.as_any().downcast_ref::<Arc<T>>()
 }
 
 /// 一条注册项。
@@ -58,6 +72,17 @@ impl NativeSurfaceRegistry {
         self.entries
             .get(&(plugin_id.to_string(), surface_id.to_string()))
             .map(|entry| Arc::clone(&entry.factory))
+    }
+
+    /// 按插件 id 与 Surface id 借用工厂句柄。
+    ///
+    /// 与 [`Self::lookup`] 的区别只在返回值的形状：这里返回的是注册表内部那个
+    /// `Arc` 的引用，`as_any()` 因此指向被包住的工厂而非外层 `Arc`，gpui 侧
+    /// 靠它把句柄还原成具体类型。
+    pub fn factory_ref(&self, plugin_id: &str, surface_id: &str) -> Option<&Arc<dyn SurfaceViewFactory>> {
+        self.entries
+            .get(&(plugin_id.to_string(), surface_id.to_string()))
+            .map(|entry| &entry.factory)
     }
 
     /// 按插件 id 与 Surface id 查找完整注册项。
@@ -125,12 +150,6 @@ mod tests {
     use flick_domain::{SurfaceKind, SurfacePlacement};
 
     struct DummyFactory;
-
-    impl SurfaceViewFactory for DummyFactory {
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-    }
 
     fn meta(title: &str, needs_search: bool) -> NativeSurfaceMeta {
         NativeSurfaceMeta {
