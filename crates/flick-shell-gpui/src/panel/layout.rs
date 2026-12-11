@@ -62,9 +62,9 @@ pub fn desired_size(state: &AppState, m: &Metrics) -> (f32, f32) {
             .current_surface_size()
             .or_else(|| open.geometry.and_then(|position| position.size()).map(|s| (s.width, s.height)));
         let width = declared.map_or(m.width, |(width, _)| width);
-        // Surface 高度不受 `panel_max_height`（搜索结果的内容上限）约束：
-        // 插件声明多高就给多高，屏幕夹取交给调用方与内层滚动容器。
-        // 底栏占的是内容之外的额外一条，声明的尺寸描述的是内容区。
+        // 本函数不带视口约束（只给纯函数单测用）：插件声明多高就给多高，
+        // 屏幕夹取由 `desired_size_within` 负责。底栏占内容之外的额外一条，
+        // 声明的尺寸描述的是内容区。
         let footer_h = footer_height(open.footer, m);
         let height = declared.map_or(m.panel_max_height + footer_h, |(_, h)| h + footer_h);
         let content_floor = m.input_height + attachments_h + search_vpad;
@@ -95,6 +95,9 @@ pub fn desired_size_within(
     // Surface 优先：原生视图占据结果区。插件声明的尺寸按视口夹取；**未声明**
     // 尺寸时回退到面板内容上限（`panel_max_height`），不撑满视口——否则没声明
     // 尺寸的插件（如 IP 信息）会比搜索面板高出几百像素，看起来像尺寸失效。
+    // 底栏那一条在这里单独扣减（`footer_height`），不走
+    // `Metrics::panel_max_height_with_footer`：后者是「搜索面板的整窗上限」，
+    // 而 Surface 的上限由插件声明与视口共同决定。
     if let Some(open) = panel.opened_surface() {
         let declared = state
             .current_surface_size()
@@ -110,11 +113,19 @@ pub fn desired_size_within(
         let content_floor = m.input_height + attachments_h + search_vpad;
         return (
             width.max(flick_domain::SURFACE_MIN_SIDE),
-            height.max(content_floor) + footer_h,
+            clamp_window_height(height.max(content_floor) + footer_h, viewport_h),
         );
     }
     let max_h = viewport_h.min(m.panel_max_height);
     content_size(state, m, Some(max_h))
+}
+
+/// 收尾：高度下限也不能把窗口顶出视口。
+///
+/// 内容下限（输入框 + 附件 + 内边距）在小视口里可能比视口还高，夹取顺序
+/// 必须是「先保下限、再压到视口」，否则底栏一加就又冒出去一截。
+fn clamp_window_height(height: f32, viewport_h: f32) -> f32 {
+    height.min(viewport_h)
 }
 
 /// 搜索结果视图的尺寸（宽度恒为 `m.width`）。
@@ -142,13 +153,15 @@ fn content_size(state: &AppState, m: &Metrics, max_h: Option<f32>) -> (f32, f32)
     };
     let gap = if results_h > 0.0 { m.content_gap } else { 0.0 };
     // 搜索模式恒带底栏。`max_h` 是整个窗口的上限，底栏要从里面让出位置，
-    // 而不是把窗口撑过上限。
+    // 而不是把窗口撑过上限；内容上限（`panel_max_height`）也在这里统一生效，
+    // 调用方传进来的上限再大也不会把面板拉高。
     let footer_h = m.footer_height;
-    let max_h = max_h.unwrap_or(m.panel_max_height) - footer_h;
+    let window_h = max_h.unwrap_or(m.panel_max_height_with_footer());
+    let content_h = (window_h - footer_h).min(m.panel_max_height);
     let height =
-        (m.input_height + recent_h + gap + results_h + attachments_h + search_vpad).min(max_h);
-    let minimum = (m.input_height + recent_h + attachments_h + search_vpad).min(max_h);
-    (m.width, height.max(minimum) + footer_h)
+        (m.input_height + recent_h + gap + results_h + attachments_h + search_vpad).min(content_h);
+    let minimum = (m.input_height + recent_h + attachments_h + search_vpad).min(content_h);
+    (m.width, clamp_window_height(height.max(minimum) + footer_h, window_h))
 }
 
 /// Surface 模式下底栏占用的额外高度：未声明底栏时为 0。
@@ -323,7 +336,14 @@ mod tests {
             .collect();
         let m = Metrics::default();
         let (_w, h) = desired_size(&s, &m);
-        // 底栏从内容上限里让出高度，而不是把窗口撑过上限。
+        // 底栏从内容上限里让出高度，窗口总高 = 内容上限 + 底栏，而不是把
+        // 窗口撑过上限。
+        assert_eq!(h, m.panel_max_height_with_footer());
+        // 600 的视口放不下「内容上限 + 底栏」，内容区只能让位给底栏。
+        let (_w, h) = desired_size_with_limit(&s, &m, Some(m.panel_max_height));
+        assert_eq!(h, m.panel_max_height);
+        // 更大的视口也只到内容上限：底栏不是「结果变多了」的理由。
+        let (_w, h) = desired_size_with_limit(&s, &m, Some(900.0));
         assert_eq!(h, m.panel_max_height);
     }
 
@@ -526,9 +546,9 @@ mod tests {
         let (w_plain, h_plain) = desired_size(&plain, &m);
         let (w_footer, h_footer) = desired_size(&with_footer, &m);
         assert_eq!(w_plain, w_footer);
-        // 未声明尺寸：回退到 内容上限 / 内容上限 + 底栏。
+        // 未声明尺寸：回退到 内容上限 / 内容上限 + 底栏；差额只能是一条底栏。
         assert_eq!(h_plain, m.panel_max_height);
-        assert_eq!(h_footer, m.panel_max_height_with_footer());
+        assert_eq!(h_footer - h_plain, m.footer_height);
 
         let (_, h_plain) = desired_size_with_limit(&plain, &m, None);
         let (_, h_footer) = desired_size_with_limit(&with_footer, &m, None);
@@ -552,6 +572,15 @@ mod tests {
         let limit = 756.0;
         let (_, h) = desired_size_with_limit(&s, &m, Some(limit));
         assert!(h <= limit, "height {h} exceeds viewport {limit}");
+        // 对照：同尺寸但不带底栏，底栏高度不该被多扣一次。
+        open_surface_footer(
+            &mut s,
+            false,
+            Some(flick_domain::SurfacePosition::sized(800.0, 900.0)),
+            false,
+        );
+        let (_, h) = desired_size_with_limit(&s, &m, Some(limit));
+        assert_eq!(h, limit, "不带底栏时应正好顶满视口");
 
         // 声明尺寸小于视口时应完整保留，并在其之外再加底栏。
         open_surface_footer(
@@ -562,6 +591,59 @@ mod tests {
         );
         let (_, h) = desired_size_with_limit(&s, &m, Some(limit));
         assert_eq!(h, 300.0 + m.footer_height);
+    }
+
+    /// 视口极矮（小于内容下限：输入框 + 图片附件 + 内边距 + 底栏）时，
+    /// 窗口也绝不能顶出视口——这是底栏引入前就存在、且最容易再犯的一类越界。
+    #[test]
+    fn tiny_viewport_still_caps_window_height() {
+        let m = Metrics::default();
+        let mut s = state();
+        s.panel.input.image = Some(flick_domain::ImageData {
+            mime: "image/png".into(),
+            bytes: vec![0, 1, 2],
+        });
+        let floor = m.input_height + ATTACHMENT_IMAGE_HEIGHT + m.padding_h * 2.0 + m.footer_height;
+        for limit in [120.0, 100.0, 60.0, 20.0] {
+            let (_, h) = desired_size_within(
+                &s,
+                &m,
+                Some(ViewportLimit {
+                    width: 1280.0,
+                    height: limit,
+                }),
+            );
+            assert!(h <= limit, "搜索模式 {h} 超出视口 {limit}");
+        }
+        // 视口宽裕时内容下限仍然有效，不会把附件挤没。
+        let (_, h) = desired_size_within(
+            &s,
+            &m,
+            Some(ViewportLimit {
+                width: 1280.0,
+                height: 400.0,
+            }),
+        );
+        assert!(h >= floor, "视口够高时应保留下限 {floor}，实际 {h}");
+
+        // Surface 分支同一约束。
+        let mut s = state();
+        open_surface_footer(&mut s, false, Some(flick_domain::SurfacePosition::sized(800.0, 900.0)), true);
+        s.panel.input.image = Some(flick_domain::ImageData {
+            mime: "image/png".into(),
+            bytes: vec![0, 1, 2],
+        });
+        for limit in [120.0, 60.0] {
+            let (_, h) = desired_size_within(
+                &s,
+                &m,
+                Some(ViewportLimit {
+                    width: 1280.0,
+                    height: limit,
+                }),
+            );
+            assert!(h <= limit, "Surface 模式 {h} 超出视口 {limit}");
+        }
     }
 
     /// 搜索模式（含普通搜索）不受底栏影响：带结果时仍是内容上限内的紧凑高度。

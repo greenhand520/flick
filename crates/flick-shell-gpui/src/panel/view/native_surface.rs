@@ -118,10 +118,19 @@ impl PanelView {
         let input_entity = self.input.clone();
         let input_entity_text = self.input.clone();
         // 底栏三格写回面板视图自己的 `footer`：插件可能在 `render` 内调用，
-        // 同样推迟到本轮 effect 再改状态并重绘。
+        // 同样推迟到本轮 effect 再改状态并重绘。未声明 `footer` 的 Surface
+        // 收不到任何一格（写入直接丢弃，和 `flick-ui` 的契约一致）。
+        let footer_enabled = self
+            .app_state
+            .panel
+            .opened_surface()
+            .is_some_and(|open| open.footer);
         let slot = |pick: fn(&mut flick_ui::footer::SurfaceFooter) -> &mut Option<FooterSlot>| {
             let weak = self.weak_self.clone();
             let host: FooterSlotFn = Rc::new(move |cx, value| {
+                if !footer_enabled {
+                    return;
+                }
                     let weak = weak.clone();
                     cx.defer(move |cx| {
                         let _ = weak.update(cx, |this, cx| {

@@ -70,8 +70,10 @@ pub const DETACHED_MIN_SIDE: f32 = flick_domain::SURFACE_MIN_SIDE;
 /// 上界由目标显示器尺寸决定（`screen_w` / `screen_h`），下界统一为
 /// [`DETACHED_MIN_SIDE`]——插件给出负数或极小值也不会退化成不可用窗口。
 ///
-/// 未声明尺寸时**与内嵌面板共用同一套高度来源**：内嵌面板内容区
-/// 高度 + 顶栏 + 上下内边距，避免同一个 Surface 在两种形态下高度不同。
+/// 插件声明的尺寸与内嵌形态一样**只描述内容区**：独立窗口在它之外再加顶栏、
+/// 上下内边距和底栏。两种形态共用同一套高度来源，同一个 Surface 换个壳不会变矮。
+/// 声明值已包含这些开销时，选一个比之更大的声明值即可（多出的部分由内容区
+/// 的 `flex_1` 吸收）。
 pub fn detached_size(
     needs_search: bool,
     geometry: Option<SurfacePosition>,
@@ -98,7 +100,11 @@ pub fn detached_size(
     let default_h = title_h + embedded_content_h + DETACHED_PAD_V * 2.0 + footer_h;
 
     let (w, h) = match geometry.and_then(SurfacePosition::size) {
-        Some(size) => (size.width, size.height),
+        // 内容区 + 窗口自身开销，与内嵌形态逐项对齐。
+        Some(size) => (
+            size.width,
+            title_h + size.height + DETACHED_PAD_V * 2.0 + footer_h,
+        ),
         None => (DETACHED_WIDTH, default_h),
     };
     // 上界不能低于下界，否则 `clamp` 会 panic。
@@ -204,7 +210,11 @@ pub struct DetachedSurfaceView {
     /// 底栏三格内容；插件经 `NativeSurfaceHost` 推送。
     footer_content: flick_ui::footer::SurfaceFooter,
     /// 视图弱引用，供插件回调（可能在 `render` 内）推迟改写底栏状态。
-    /// 回调闭包持有它的克隆，字段本身无需再读。
+    ///
+    /// 底栏回调闭包与 `native` 同寿命：两者都在视图构造时建立，`native`
+    /// 之后不再替换，所以闭包自己持有的克隆已经够用，字段只是保留这份
+    /// 引用关系（与 `PanelView::weak_self` 对齐）。**不要在别处读它**——
+    /// 加了 `#[allow(dead_code)]` 就是在提醒这一点。
     #[allow(dead_code)]
     weak_self: WeakEntity<Self>,
 }
@@ -281,12 +291,18 @@ impl DetachedSurfaceView {
             .unwrap_or_default();
         let input_for_placeholder = search_input.clone();
         let window_handle = window.window_handle();
-        // 底栏三格写回本视图：插件可能在 `render` 内调用，同样推迟到本轮
-        // effect 再改状态并重绘。
+        // 三格写回本视图：插件可能在 `render` 内调用，同样推迟到本轮 effect
+        // 再改状态并重绘。未声明 `footer` 的 Surface 收不到任何一格——写入
+        // 直接丢弃，和 `flick-ui` 里 `NativeSurfaceHost` 的契约一致。
         let weak_self = cx.entity().downgrade();
         let slot = |pick: fn(&mut flick_ui::footer::SurfaceFooter) -> &mut Option<FooterSlot>| {
             let weak = weak_self.clone();
             let host: FooterSlotFn = Rc::new(move |cx, value| {
+                // 闭包是 `Fn`：标志按值捕获，只在创建视图时确定。
+                let enabled = footer;
+                if !enabled {
+                    return;
+                }
                 let weak = weak.clone();
                 cx.defer(move |cx| {
                     let _ = weak.update(cx, |this, cx| {
@@ -654,9 +670,46 @@ mod tests {
     /// 声明底栏的 Surface：独立窗口与内嵌形态一样多出底栏那一条。
     #[test]
     fn detached_size_adds_footer_height() {
+        let footer_h = theme::Metrics::default().footer_height;
+        // 未声明尺寸：直接补一条底栏。
         let (_, plain) = detached_size(false, None, false, 4096.0, 2160.0);
         let (_, with_footer) = detached_size(false, None, true, 4096.0, 2160.0);
-        assert_eq!(with_footer - plain, theme::Metrics::default().footer_height);
+        assert_eq!(with_footer - plain, footer_h);
+
+        // 声明尺寸描述的是内容区，底栏同样要补，且两种形态给的底栏一致。
+        let declared = SurfacePosition::sized(520.0, 300.0);
+        let (_, plain) = detached_size(false, Some(declared), false, 4096.0, 2160.0);
+        let (_, with_footer) = detached_size(false, Some(declared), true, 4096.0, 2160.0);
+        assert_eq!(with_footer - plain, footer_h);
+        assert_eq!(
+            plain,
+            DETACHED_TITLEBAR_HEIGHT + 300.0 + DETACHED_PAD_V * 2.0,
+            "声明尺寸是内容区，窗口还要加顶栏与内边距"
+        );
+    }
+
+    /// 未声明底栏的 Surface 在极小屏上也只被夹到屏高，不会因为底栏多占一条。
+    #[test]
+    fn detached_size_without_footer_fits_short_screen() {
+        let (_, h) = detached_size(false, None, false, 4096.0, 500.0);
+        assert_eq!(h, 500.0);
+        let (_, h) = detached_size(false, None, true, 4096.0, 500.0);
+        assert_eq!(h, 500.0, "屏幕装不下时整体夹进屏内，底栏不例外");
+    }
+
+    /// 与内嵌形态对齐：同一份声明尺寸，独立窗口的内容区不多不少。
+    #[test]
+    fn detached_declared_size_keeps_content_height() {
+        let m = theme::Metrics::default();
+        let (_, h) = detached_size(
+            false,
+            Some(SurfacePosition::sized(520.0, 300.0)),
+            true,
+            4096.0,
+            2160.0,
+        );
+        let content = h - DETACHED_TITLEBAR_HEIGHT - DETACHED_PAD_V * 2.0 - m.footer_height;
+        assert_eq!(content, 300.0);
     }
 
     /// 1366x768 显示器：`(x, y, w, h)`。
@@ -688,7 +741,7 @@ mod tests {
     fn detached_size_uses_defaults_without_geometry() {
         let (w, h) = detached_size(false, None, false, 1366.0, 768.0);
         assert_eq!(w, DETACHED_WIDTH);
-        assert!(h >= DETACHED_MIN_SIDE && h <= 768.0);
+        assert!((DETACHED_MIN_SIDE..=768.0).contains(&h));
     }
 
     /// 尺寸上下界都跟着显示器走：小屏夹进屏内，超大声明值也不超过屏。
@@ -724,7 +777,9 @@ mod tests {
             Some(at_cursor),
             false,
         );
-        assert_eq!((w, h), (520.0, 300.0));
+        // 声明的 300 是内容区，窗口另外加上顶栏与上下内边距。
+        let declared_h = DETACHED_TITLEBAR_HEIGHT + 300.0 + DETACHED_PAD_V * 2.0;
+        assert_eq!((w, h), (520.0, declared_h));
         assert_eq!((x, y), (112.0, 208.0));
 
         // 靠近右下角：窗口被夹回屏内，不会越界。
@@ -765,12 +820,15 @@ mod tests {
         assert_eq!(cascade_offset(8), (0.0, 0.0));
     }
 
-    /// 插件声明尺寸：宽度/高度按声明值，低于 200 的声明值夹到 200。
+    /// 插件声明尺寸：宽按声明值，高按「内容区 + 窗口开销」，低于 200 的夹到 200。
     #[test]
     fn detached_size_honours_declared_geometry() {
         let geometry = SurfacePosition::sized(520.0, 300.0);
         let (w, h) = detached_size(false, Some(geometry), false, 1366.0, 768.0);
-        assert_eq!((w, h), (520.0, 300.0));
+        assert_eq!(
+            (w, h),
+            (520.0, DETACHED_TITLEBAR_HEIGHT + 300.0 + DETACHED_PAD_V * 2.0)
+        );
 
         let tiny = SurfacePosition::sized(10.0, 10.0);
         let (w, h) = detached_size(false, Some(tiny), false, 1366.0, 768.0);
