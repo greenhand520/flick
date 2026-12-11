@@ -7,7 +7,10 @@ pub enum PluginKind {
     #[default]
     BuiltInRust,
     ExtRust,
-    Wasm,
+    /// 实现了 ipc 协议的子进程插件，生命周期完全受 flick 控制
+    SubProcess,
+    /// 额外的进程，可能是一个已经在运行的程序，只不过实现了 ipc 协议罢了
+    ExtProcess
 }
 
 /// 插件可运行的操作系统。
