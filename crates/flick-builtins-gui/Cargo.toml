@@ -7,7 +7,6 @@ edition.workspace = true
 flick-builtins = { path = "../flick-builtins" }
 flick-domain = { path = "../flick-domain" }
 flick-platform = { path = "../flick-platform" }
-flick-ui = { path = "../flick-ui", features = ["gpui"] }
 flick-plugin-protocol = { path = "../flick-plugin-protocol" }
 flick-plugin-surface = { path = "../flick-plugin-surface" }
 flick-surface-gpui = { path = "../flick-surface-gpui" }

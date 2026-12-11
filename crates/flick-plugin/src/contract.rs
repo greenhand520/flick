@@ -138,7 +138,7 @@ pub trait PluginLifecycle: Send + Sync {
 /// # Surface 的原生注册模型
 ///
 /// 插件契约层不再声明 Surface 内容树，也不再提供声明式渲染处理器。
-/// 原生自绘 Surface 的工厂由桥接 crate / 宿主在 `flick-ui` 的
+/// 原生自绘 Surface 的工厂由桥接 crate / 宿主在 `flick-surface-gpui` 的
 /// `NativeSurfaceRegistry` 中按 `(plugin_id, surface_id)` 注册；宿主只保存
 /// 原生工厂与元数据，运行时通过 `open_surface_from` 创建会话。
 /// 这样 UI 依赖只落在桥接层，契约层保持干净。

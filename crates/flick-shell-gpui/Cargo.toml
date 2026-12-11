@@ -18,7 +18,6 @@ flick-application = { path = "../flick-application" }
 flick-runtime = { path = "../flick-runtime" }
 flick-builtins = { path = "../flick-builtins" }
 flick-platform = { path = "../flick-platform" }
-flick-ui = { path = "../flick-ui", features = ["gpui"] }
 flick-plugin-protocol = { path = "../flick-plugin-protocol" }
 flick-plugin-surface = { path = "../flick-plugin-surface" }
 flick-surface-gpui = { path = "../flick-surface-gpui" }

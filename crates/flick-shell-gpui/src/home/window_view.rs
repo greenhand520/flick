@@ -3,7 +3,7 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::Sizable;
 use gpui_kit::*;
-use flick_ui::col;
+use flick_surface_gpui::col;
 use super::HomeEvent;
 use super::view::HomeWindowView;
 use crate::theme::{self, BUTTON_RADIUS};

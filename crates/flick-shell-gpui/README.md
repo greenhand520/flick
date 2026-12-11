@@ -6,7 +6,7 @@ Flick 的 GPUI 桌面外壳：用全屏透明 overlay 绘制一个可拖动的�
 
 ## 为什么设计这个 crate
 
-- **所有 GPUI 代码集中在一处**：`flick-ui` 的 `gpui` feature 默认关闭，本 crate 是唯一启用它的消费者，也是唯一把 `SurfaceNode` 树变成 GPUI 元素的地方。这样 `flick-builtins` 等无需渲染的 crate 不会把 gpui 拉进依赖图。
+- **所有 GPUI 代码集中在一处**：只有本 crate 与 `flick-surface-gpui`（插件 Surface 的工厂与视觉骨架）依赖 gpui，`flick-builtins` 等无需渲染的 crate 不会把 gpui 拉进依赖图。
 - **UI 与宿主进程解耦**：库只面对 `HostToUi` / `UiToHost` 两条无界通道与 `UiEvent` / `Effect` 状态机，不访问 `ActionRuntime`、Portal 或设置存储。daemon 持有宿主能力，本 crate 只做呈现与意图上报，二者可独立演化。
 - **面板与独立窗口共用一套状态机**：两者都由同一个应用级事件泵管理窗口生命周期（`Show` → 建窗，`Hide` / Esc / 外部点击 → 销毁窗口），避免每个窗口各写一份键盘捕获和关闭逻辑。
 - **可独立调试**：`flick-gpui-demo` 用 `fake_host` + `DemoClipboardPlugin` 在进程内提供最小宿主，UI 开发不必先启动 daemon 或 Portal。
@@ -14,14 +14,14 @@ Flick 的 GPUI 桌面外壳：用全屏透明 overlay 绘制一个可拖动的�
 ## 在 workspace 中的位置
 
 ```
-flick-daemon ──run_with_theme(screen)──► flick-shell-gpui ──► flick-ui (gpui feature) ──► Surface 渲染/样式
+flick-daemon ──run_with_theme(screen)──► flick-shell-gpui ──► flick-surface-gpui ──► Surface 渲染/样式
                                         │                     ▲
                                         ├─► flick-application::presenter（PanelState / UiEvent / Effect）
                                         ├─► flick-runtime（仅 demo 的 fake_host 用）
                                         └─► gpui-kit 0.11（窗口 / Input / 组件）
 ```
 
-依赖（见 [Cargo.toml](Cargo.toml)）：`flick-domain`、`flick-application`、`flick-runtime`、`flick-builtins`、`flick-platform-linux`、`flick-ui`（启用 `gpui` feature）、`gpui-kit 0.11`、`async-trait`、`tokio`。本 crate 通过 `HostToUi` / `UiToHost` 通道与 daemon 通信，没有 Cargo 层反向依赖。
+依赖（见 [Cargo.toml](Cargo.toml)）：`flick-domain`、`flick-application`、`flick-runtime`、`flick-builtins`、`flick-platform-linux`、`flick-plugin-protocol`、`flick-plugin-surface`、`flick-surface-gpui`、`gpui-kit 0.11`、`async-trait`、`tokio`。本 crate 通过 `HostToUi` / `UiToHost` 通道与 daemon 通信，没有 Cargo 层反向依赖。
 
 ## 如何运行
 
@@ -42,7 +42,7 @@ flick-daemon ──run_with_theme(screen)──► flick-shell-gpui ──► fl
 
 - **视图树与事件捕获**：[view.rs:518](src/view.rs#L518) 的 `Render for AppView` 在隐藏时只画空 `div().id("flick-root")`；可见时根节点是全屏透明层，外层捕 `on_mouse_left`（点外部 → `WindowClosed`）、鼠标移动 / 抬起（拖动面板）、`on_drop::<ExternalPaths>`（文件拖放）；内层卡片 `.id("flick-panel")` 只按 `desired_size` 改**卡片高度**，不调用 `window.resize`，这是 overlay 不抢焦点抖动的关键。键盘通过 `key_context` + `capture_key_down` / `capture_action` 捕获，面板与独立窗口各有自己的 context。
 - **状态机与防抖**：`UiEvent`（[app.rs:17](src/app.rs#L17)）→ `AppState::update`（[app.rs:74](src/app.rs#L74)）→ `Effect`（[app.rs:44](src/app.rs#L44)，`Send` / `StartDebounce` / `Quit` / `Detach`）；`DEBOUNCE_MILLIS = 150`（[app.rs:13](src/app.rs#L13)）。`apply` 用 `cx.spawn_in` + revision 计时，旧任务被 drop 即取消，避免旧查询乱序回包。
-- **Surface 内可编辑控件**：`collect_inputs`（[view.rs:1049](src/view.rs#L1049)）递归 `Section` / `Row` / `Column` 收集 `InputSpec`（[view.rs:1043](src/view.rs#L1043)，id / value / placeholder）；`sync_surface_widgets`（[view.rs:337](src/view.rs#L337)）按节点 id 缓存 `Entity<InputState>`，订阅 `Change` → `SurfaceEventKind::TextChanged`、`PressEnter` → `Submitted`，仅在未聚焦时同步 value，避免打断输入。注意本 crate 的类型叫 `InputSpec`；`InputWidgetSpec` 是 `flick-ui` 的 `render.rs`（[render.rs:68](../flick-ui/src/render.rs#L68)）里的注入描述。
+- **Surface 内可编辑控件**：`collect_inputs`（[view.rs:1049](src/view.rs#L1049)）递归 `Section` / `Row` / `Column` 收集 `InputSpec`（[view.rs:1043](src/view.rs#L1043)，id / value / placeholder）；`sync_surface_widgets`（[view.rs:337](src/view.rs#L337)）按节点 id 缓存 `Entity<InputState>`，订阅 `Change` → `SurfaceEventKind::TextChanged`、`PressEnter` → `Submitted`，仅在未聚焦时同步 value，避免打断输入。注意本 crate 的类型叫 `InputSpec`。
 - **附件与剪贴板链**：`input_capture.rs` 是纯函数层——`paths_from_clipboard_text`（[input_capture.rs:85](src/input_capture.rs#L85)）识别 Linux 文件管理器以 `text/plain` 给出的路径文本，`snapshot_from_clipboard_item`（[input_capture.rs:140](src/input_capture.rs#L140)）按「图片 > 外部路径 > 文本」优先级产出 `SearchInputSnapshot`，`clipboard_fingerprint`（[input_capture.rs:179](src/input_capture.rs#L179)）用 `DefaultHasher` 算指纹。副作用在 `clipboard_watch.rs`：应用级轮询 1s（[clipboard_watch.rs:38](src/clipboard_watch.rs#L38)）、5s 变更窗口（[clipboard_watch.rs:36](src/clipboard_watch.rs#L36)）、`baseline_known` 避免启动时误导入旧剪贴板（[clipboard_watch.rs:19](src/clipboard_watch.rs#L19)）；轮询任务持有 `&mut AsyncApp`，窗口销毁 / 重建不丢状态。
 - **主题与尺寸单一来源**：`PANEL_WIDTH = 800.0`（[theme.rs:7](src/theme.rs#L7)）同时供 `Metrics::default().width` 与 `detached::DETACHED_WIDTH`；`ThemeMode` / `UiTheme` / `Metrics`（[theme.rs:11](src/theme.rs#L11) / [theme.rs:88](src/theme.rs#L88) / [theme.rs:31](src/theme.rs#L31)）是纯数据，`resolve()`（[theme.rs:110](src/theme.rs#L110)）产出配色与度量。初始主题按「配置文件 > `FLICK_SHELL_THEME` > gsettings > 暗色」探测（[lib.rs:137](src/lib.rs#L137)）；写回由 `persist_theme`（[view.rs:1080](src/view.rs#L1080)）完成。
 - **字体解析**：`ui_font_family` / `ui_mono_font_family`（[lib.rs:62](src/lib.rs#L62) / [lib.rs:79](src/lib.rs#L79)）用 `fc-match` 探测，刻意避开不存在的 `.SystemUIFont` 并优先 Noto Sans CJK，保证中英文混排。
@@ -91,7 +91,7 @@ cargo run -p flick-shell-gpui --bin flick-gpui-demo   # 独立演示，不依赖
 ## 与其他 crate 的关系
 
 - `flick-daemon`：在主线程调用本 crate 的 `run_with_theme(screen)` 起 UI，是唯一的生产者；两者靠 `UiToHost` / `HostToUi` 通道协作。
-- `flick-ui`：本 crate 启用其 `gpui` feature，用 `render_surface_with_inputs` / `SurfaceStyle` 渲染 Surface，布局字段共用以确保尺寸估算与渲染一致。
+- `flick-surface-gpui`：原生 Surface 的工厂契约（`NativeSurfaceFactory` / `NativeSurfaceInit` / `NativeSurfaceHost`）与视觉骨架；尺寸口径在 `flick-plugin-surface`，布局字段共用确保尺寸估算与渲染一致。
 - `flick-application`：复用 `presenter` 的 `PanelState` / `UiEvent` / `Effect`，状态机前移到这里，GPUI 只做呈现。
 - `flick-runtime` / `flick-builtins`：仅 `flick-gpui-demo` 的 `fake_host` 使用，用于独立演示。
 - `flick-platform-linux`：链入依赖但未直接在 UI 代码中使用（Portal 快捷键在 daemon 侧）。

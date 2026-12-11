@@ -9,7 +9,7 @@
 1. **声明式 Surface**：`SurfaceContent` + `SurfaceHandler`，任何宿主（含 headless / CLI / 测试）都能渲染，位于 `flick-builtins`；
 2. **原生 Surface**：直接用 GPUI 绘制，只有 GUI 宿主能用，位于本 crate。
 
-拆开的核心原因是**依赖方向**：原生工厂类型 `Arc<dyn flick_ui::native::NativeSurfaceFactory>` 定义在 `flick-ui` 的 `gpui` feature 下，如果和动作逻辑放在一起，`flick-builtins` 就会被迫依赖 `flick-ui[gpui]` → `gpui-kit` → `wgpu`，带来两个后果：
+拆开的核心原因是**依赖方向**：原生工厂类型 `Arc<dyn flick_surface_gpui::NativeSurfaceFactory>` 定义在 `flick-surface-gpui` 下，如果和动作逻辑放在一起，`flick-builtins` 就会被迫依赖 `flick-surface-gpui` → `gpui-kit` → `wgpu`，带来两个后果：
 
 - `flick-runtime` / `flick-builtins` 的单元测试也要编整套图形栈（编译时间与内存显著上升）；
 - CLI 与任何 headless 场景无法只取用轻量的内置动作。
@@ -19,12 +19,12 @@
 ```
 flick-domain → flick-runtime → flick-builtins        （无 gpui / wgpu / tokio 运行时）
                                     ↑            ↑
-                          flick-shell-gpui   flick-builtins-gui → flick-ui[gpui] + gpui-kit
+                          flick-shell-gpui   flick-builtins-gui → flick-surface-gpui + gpui-kit
                                                       ↑
                                                  flick-daemon（调用 register_native）
 ```
 
-另外，`flick-plugin` 是纯契约层（不依赖 tokio / gpui），`flick_ui::native::NativeSurfaceFactory` 不能进 `Plugin` trait，只能由桥接层/本 crate 注册，这也是必须有一个 GUI 侧 crate 的原因。
+另外，`flick-plugin` 是纯契约层（不依赖 tokio / gpui），`flick_surface_gpui::NativeSurfaceFactory` 不能进 `Plugin` trait，只能由桥接层/本 crate 注册，这也是必须有一个 GUI 侧 crate 的原因。
 
 ## 文件对应关系
 

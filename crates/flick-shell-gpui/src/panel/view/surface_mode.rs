@@ -11,7 +11,7 @@
 use super::{PanelLayout, PanelView};
 use crate::theme;
 use crate::theme::Metrics;
-use flick_ui::col;
+use flick_surface_gpui::col;
 use gpui_kit::component::label::Label;
 use gpui_kit::*;
 
@@ -144,9 +144,9 @@ mod tests {
     /// 底栏内容属于当前 Surface：切走时 `release_native_surface` 会清空它。
     #[test]
     fn footer_state_starts_empty_and_clears() {
-        let mut footer = flick_ui::footer::SurfaceFooter::default();
+        let mut footer = flick_plugin_protocol::footer::SurfaceFooter::default();
         assert!(footer.is_empty());
-        footer.status = Some(flick_ui::footer::FooterSlot::info("3 个结果"));
+        footer.status = Some(flick_plugin_protocol::footer::FooterSlot::info("3 个结果"));
         assert!(!footer.is_empty());
         footer.clear();
         assert!(footer.is_empty());

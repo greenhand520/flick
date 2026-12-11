@@ -22,8 +22,8 @@ use crate::theme;
 use crate::theme::Metrics;
 use flick_application::presenter::PanelState;
 use flick_domain::{ActionOutcome, SearchResultView};
-use flick_ui::col;
-use flick_ui::footer::{FooterSlot, SurfaceFooter};
+use flick_surface_gpui::col;
+use flick_plugin_protocol::footer::{FooterSlot, SurfaceFooter};
 use gpui_kit::component::label::Label;
 use gpui_kit::*;
 
@@ -218,7 +218,7 @@ fn outcome_text(outcome: &ActionOutcome) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{outcome_text, search_footer_content};
-    use flick_ui::footer::FooterTone;
+    use flick_plugin_protocol::footer::FooterTone;
     use flick_domain::{ActionError, ActionOutcome, ActionId, RouteItem};
 
     fn panel_with_results(n: usize) -> flick_application::presenter::PanelState {

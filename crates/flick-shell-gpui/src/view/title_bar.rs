@@ -15,7 +15,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use flick_ui::col;
+use flick_surface_gpui::col;
 use gpui::Window;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::label::Label;

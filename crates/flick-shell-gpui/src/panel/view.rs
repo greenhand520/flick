@@ -24,8 +24,8 @@ use crate::panel::{Effect, UiEvent};
 use crate::view::{DetachSurface, HidePanel, SelectNext, SelectPrev, ToggleThemeAction};
 use crate::{Metrics, theme};
 use flick_domain::{HostToUi, InputSource, SearchInputSnapshot, UiInputKind, UiToHost};
-use flick_ui::SurfaceStyle;
-use flick_ui::col;
+use flick_plugin_protocol::SurfaceStyle;
+use flick_surface_gpui::col;
 use flick_plugin_surface::NativeSurfaceRegistry;
 use flick_surface_gpui::{NativeSurface, SurfaceSearchEvent};
 use gpui_kit::base::input::{InputEvent, InputState};
@@ -111,7 +111,7 @@ pub struct PanelView {
     last_panel_h: f32,
     /// Surface 模式底栏的三格内容；插件经 `NativeSurfaceHost` 推送。
     /// 搜索模式不使用它（内容由 shell 现算）。切换 Surface 时清空。
-    pub(crate) footer: flick_ui::footer::SurfaceFooter,
+    pub(crate) footer: flick_plugin_protocol::footer::SurfaceFooter,
     /// 「正在执行…」占位是否已「解锁」显示。慢调用超过阈值才置真，避免每次
     /// 点击快速动作都闪一帧占位行。
     running_row_armed: bool,
@@ -219,7 +219,7 @@ impl PanelView {
             native_search_handler: false,
             native_host: None,
             last_panel_h: 0.0,
-            footer: flick_ui::footer::SurfaceFooter::default(),
+            footer: flick_plugin_protocol::footer::SurfaceFooter::default(),
             running_row_armed: false,
             last_active_invocation: None,
             _running_task: None,

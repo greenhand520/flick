@@ -13,7 +13,7 @@
 use super::PanelView;
 use flick_plugin_protocol::SurfaceStyle;
 use flick_surface_gpui::{NativeSurfaceInit, SurfaceSearchEvent};
-use flick_ui::native::NativeSurfaceHost;
+use flick_surface_gpui::NativeSurfaceHost;
 use gpui_kit::{App, Context, IntoElement};
 use std::rc::Rc;
 
@@ -131,7 +131,7 @@ impl PanelView {
         let input_entity_text = self.input.clone();
         // 底栏三格写回面板视图自己的 `footer`：插件可能在 `render` 内调用，
         // 同样推迟到本轮 effect 再改状态并重绘。未声明 `footer` 的 Surface
-        // 收不到任何一格（写入直接丢弃，和 `flick-ui` 的契约一致）。
+        // 收不到任何一格（写入直接丢弃，和 `flick-plugin-protocol` 的契约一致）。
         let footer_enabled = self
             .app_state
             .panel

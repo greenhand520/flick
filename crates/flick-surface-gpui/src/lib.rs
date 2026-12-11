@@ -5,9 +5,11 @@
 //! `flick-plugin-surface`——三者拼起来才是一个能用的 Surface。
 
 pub mod footer;
+pub mod host;
 pub mod registry;
 
 pub use footer::render_footer;
+pub use host::NativeSurfaceHost;
 pub use registry::{
     BackFn, CloseFn, FooterSlotFn, InputTextFn, NativeSurface, NativeSurfaceFactory,
     NativeSurfaceInit, NavigateFn, NoticeFn, ResizeFn, SurfaceSearchEvent, SurfaceSearchHandler,

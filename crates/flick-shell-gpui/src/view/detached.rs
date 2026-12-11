@@ -9,11 +9,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use flick_domain::{SurfaceSessionId, UiToHost, WindowControlStyle};
-use flick_ui::col;
+use flick_surface_gpui::col;
 use flick_plugin_surface::NativeSurfaceRegistry;
 use flick_surface_gpui::{NativeSurface, NativeSurfaceInit, SurfaceSearchEvent};
-use flick_ui::native::NativeSurfaceHost;
-use flick_ui::style::SurfaceStyle;
+use flick_surface_gpui::NativeSurfaceHost;
+use flick_plugin_protocol::SurfaceStyle;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::label::Label;
 
@@ -125,7 +125,7 @@ pub struct DetachedSurfaceView {
     /// Surface 声明的底栏开关；`false` 时整个底栏不渲染。
     footer: bool,
     /// 底栏三格内容；插件经 `NativeSurfaceHost` 推送。
-    footer_content: flick_ui::footer::SurfaceFooter,
+    footer_content: flick_plugin_protocol::footer::SurfaceFooter,
     /// 视图弱引用，供插件回调（可能在 `render` 内）推迟改写底栏状态。
     ///
     /// 底栏回调闭包与 `native` 同寿命：两者都在视图构造时建立，`native`
@@ -210,7 +210,7 @@ impl DetachedSurfaceView {
         let window_handle = window.window_handle();
         // 三格写回本视图：插件可能在 `render` 内调用，同样推迟到本轮 effect
         // 再改状态并重绘。未声明 `footer` 的 Surface 收不到任何一格——写入
-        // 直接丢弃，和 `flick-ui` 里 `NativeSurfaceHost` 的契约一致。
+        // 直接丢弃，和 `NativeSurfaceHost` 的契约一致。
         let weak_self = cx.entity().downgrade();
         // 三格回调统一由 `view::footer_host` 提供：写回、重绘、以及「未声明
         // `footer` 就丢弃」的短路都在那里，面板与独立窗口共用同一份实现。
@@ -380,7 +380,7 @@ impl DetachedSurfaceView {
             close_tx,
             error: None,
             footer,
-            footer_content: flick_ui::footer::SurfaceFooter::default(),
+            footer_content: flick_plugin_protocol::footer::SurfaceFooter::default(),
             weak_self,
         };
         // 新视图接上搜索框后先补一条 `Changed`：插件不必自己保存初始文本。
