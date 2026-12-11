@@ -20,6 +20,18 @@ use crate::theme::{self, Metrics};
 /// 底栏文字字号。
 const FOOTER_FONT_SIZE: f32 = 11.0;
 
+/// 行盒相对格子的上移量：把**视觉中心**对齐到格的几何中心。
+///
+/// 先前用 `items_center()` 居中整格，文字看起来仍偏下。原因不在盒子对齐，而在
+/// 行盒本身：CJK 字体（Noto Sans CJK 的 hhea ascent/descent = 1.16 / 0.288 em）
+/// 为声调、上方附加笔画留了大量 ascent，汉字墨迹整体沉在基线附近。11px 字号的
+/// 行盒 15.9px 里，墨迹实际只占 2.6–9.3px——行盒居中后墨迹中心落在 8.6px，而
+/// 20px 格的几何中心是 10px。行盒内部的这个偏移，单靠 `items_center` 无论怎样
+/// 都消不掉，必须让行盒自己上移。
+///
+/// 8.6 − 10 ≈ −1.4px，四舍五入取整像素，避免小字号下的亚像素模糊。
+const FOOTER_TEXT_LIFT: f32 = 1.0;
+
 /// 语气对应的文字颜色。
 ///
 /// `Info` 用次要文字色；`Warning` / `Error` 取主题的警告 / 危险色。
@@ -82,8 +94,6 @@ fn render_cell(
     color: impl Fn(FooterTone) -> flick_domain::theme::ThemeColor,
 ) -> Option<AnyElement> {
     let slot = slot?;
-    // `h_full` + `items_center`：文字在格内**上下居中**。底栏高度含顶部的
-    // 1px 分隔线，格高相应少 1px，居中后文字上下留白相等。
     let mut cell = div()
         .h_full()
         .flex()
@@ -98,12 +108,12 @@ fn render_cell(
     }
     Some(
         cell.child(
-            // 文字容器自身也按内容高度收紧并居中，避免 `truncate` 撑满格高后
-            // 文字被顶到上沿。
+            // 行盒居中后再整块上移，把墨迹的对齐从「行盒中心」推到「视觉中心」
+            // （见 `FOOTER_TEXT_LIFT` 的说明）。
             div()
-                .flex()
-                .items_center()
                 .truncate()
+                .relative()
+                .top(px(-FOOTER_TEXT_LIFT))
                 .child(Label::new(slot.text.clone()).text_size(px(FOOTER_FONT_SIZE)))
                 .text_color(col(color(slot.tone))),
         )
