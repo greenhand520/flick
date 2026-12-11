@@ -62,11 +62,28 @@ pub fn command_to_message(
     let request = match command {
         SurfaceCommand::Close => PluginRequest::CloseWindow,
         SurfaceCommand::Navigate {
-            surface_id, params, ..
-        } => PluginRequest::Navigate {
-            surface_id: surface_id.clone(),
-            params: params.clone(),
-        },
+            plugin_id,
+            surface_id,
+            params,
+        } => {
+            // 空串是「本插件的另一个 Surface」（协议 `Navigate` 的语义）；
+            // 非空则是跨插件跳转，只有宿主能裁决，必须走 `HostCall` 的审批
+            // 通道，否则一次越权跳转会被当成普通导航静默放行。
+            if plugin_id.is_empty() {
+                PluginRequest::Navigate {
+                    surface_id: surface_id.clone(),
+                    params: params.clone(),
+                }
+            } else {
+                PluginRequest::Call {
+                    call: HostCall::OpenSurface {
+                        plugin_id: plugin_id.clone(),
+                        surface_id: surface_id.clone(),
+                        params: params.clone(),
+                    },
+                }
+            }
+        }
         SurfaceCommand::Back => PluginRequest::Back,
         SurfaceCommand::Resize { min, max } => PluginRequest::Resize {
             min: *min,
@@ -121,6 +138,11 @@ pub fn socket_from_args(
     while let Some(arg) = args.next() {
         if arg == "--socket" {
             return match args.next() {
+                // 下一个是 flag 说明值没给：`Ok("--verbose")` 会让后面的
+                // 连接报一个与真实原因毫无关系的 io 错误。
+                Some(value) if value.starts_with('-') => Err(WireError::Rejected(format!(
+                    "--socket 后面缺路径，实际是 {value}"
+                ))),
                 Some(path) => Ok(path.into()),
                 None => Err(WireError::Rejected("--socket 后面缺路径".into())),
             };
@@ -151,10 +173,26 @@ pub fn spawn_transport(connection: flick_plugin_ipc::Connection) -> UiBridge {
         runtime.block_on(async move {
             let mut connection = connection;
             loop {
+                // `biased` 是必须的，不是优化：UI 侧 drop 掉 sender 时，
+                // 读分支可能恰好也是 Ready（宿主刚写完最后一帧）。随机轮询
+                // 会让「退出」和「再读一帧」这两件事五五开，测试因此偶发。
                 tokio::select! {
+                    // `biased`：UI 侧 drop 掉 sender 后立刻收尾，不与读分支
+                    // 抢同一轮的调度顺序（默认随机，测试会偶发）。
+                    biased;
+                    outgoing = out_rx.recv() => match outgoing {
+                        Some(message) => {
+                            if let Err(error) = connection.write_plugin(&message).await {
+                                tracing::debug!(%error, "写宿主失败");
+                                break;
+                            }
+                        }
+                        // UI 侧已关（窗口都关了）：没有话要说了。
+                        None => break,
+                    },
                     incoming = connection.read_host() => match incoming {
                         Ok(message) => {
-                            // UI 侧已经关掉（窗口都关了）：不再往里塞。
+                            // 对端已经关了全部窗口，再塞也没人接。
                             if in_tx.send(message).is_err() {
                                 break;
                             }
@@ -163,15 +201,6 @@ pub fn spawn_transport(connection: flick_plugin_ipc::Connection) -> UiBridge {
                             tracing::debug!(%error, "插件连接结束");
                             break;
                         }
-                    },
-                    outgoing = out_rx.recv() => match outgoing {
-                        Some(message) => {
-                            if let Err(error) = connection.write_plugin(&message).await {
-                                tracing::debug!(%error, "写宿主失败");
-                                break;
-                            }
-                        }
-                        None => break,
                     },
                 }
             }
@@ -348,5 +377,97 @@ mod tests {
             socket_from_args(["--socket".to_string()].into_iter()),
             Err(WireError::Rejected(_))
         ));
+    }
+
+    /// UI 侧把桥丢掉（所有窗口都关了）之后，后台线程必须退出并关掉连接：
+    /// 宿主那边要能读到 `Closed`，而不是对着一条半死的 socket 空等。
+    #[tokio::test]
+    async fn dropping_the_bridge_closes_the_connection() {
+        let (host_stream, plugin_stream) = UnixStream::pair().expect("建 socket 对");
+        let mut host = Connection::from_stream(host_stream);
+        let bridge = spawn_transport(Connection::from_stream(plugin_stream));
+        drop(bridge);
+
+        // 宿主写一帧：后台线程已退出，写可能成功（缓冲）也可能失败，都不重要。
+        let _ = host
+            .write_host(&HostMessage::Welcome {
+                host_version: "x".into(),
+            })
+            .await;
+        // 关键是读得到结束，且不被拖住。
+        match tokio::time::timeout(std::time::Duration::from_secs(5), host.read_plugin()).await {
+            Ok(Err(WireError::Closed)) => {}
+            Ok(other) => panic!("期望读到连接结束，实际：{other:?}"),
+            Err(_elapsed) => panic!("5 秒内没等到连接关闭"),
+        }
+    }
+
+    /// 跨插件跳转不能走 `Navigate`：那个报文语义是「本插件的另一个
+    /// Surface」，宿主不会再做权限校验。
+    #[test]
+    fn cross_plugin_navigation_goes_through_host_call() {
+        let command = SurfaceCommand::Navigate {
+            plugin_id: "other.plugin".into(),
+            surface_id: "page".into(),
+            params: BTreeMap::new(),
+        };
+        match command_to_message(session(), &command).expect("该产生一帧") {
+            PluginMessage::Request {
+                request:
+                    PluginRequest::Call {
+                        call: HostCall::OpenSurface { plugin_id, .. },
+                    },
+                ..
+            } => assert_eq!(plugin_id, "other.plugin"),
+            other => panic!("跨插件跳转应走 HostCall，实际：{other:?}"),
+        }
+    }
+
+    /// `--socket` 后面跟的是另一个 flag：值没给，要报错。
+    #[test]
+    fn socket_argument_does_not_swallow_a_flag() {
+        assert!(matches!(
+            socket_from_args(["--socket".to_string(), "--verbose".to_string()].into_iter()),
+            Err(WireError::Rejected(_))
+        ));
+    }
+
+    /// `Resize` 的两端都可能单独为空，映射要原样保留。
+    #[test]
+    fn resize_keeps_optional_edges() {
+        let command = SurfaceCommand::Resize {
+            min: None,
+            max: Some((640.0, 480.0)),
+        };
+        match command_to_message(session(), &command).expect("该产生一帧") {
+            PluginMessage::Request {
+                request: PluginRequest::Resize { min, max },
+                ..
+            } => {
+                assert_eq!(min, None);
+                assert_eq!(max, Some((640.0, 480.0)));
+            }
+            other => panic!("意外的帧：{other:?}"),
+        }
+    }
+
+    /// 打开链接是权限敏感操作，走 `Call` 而不是窗口控制。
+    #[test]
+    fn open_url_becomes_a_host_call() {
+        match command_to_message(
+            session(),
+            &SurfaceCommand::OpenUrl("https://example.com".into()),
+        )
+        .expect("该产生一帧")
+        {
+            PluginMessage::Request {
+                request:
+                    PluginRequest::Call {
+                        call: HostCall::OpenUrl { url },
+                    },
+                ..
+            } => assert_eq!(url, "https://example.com"),
+            other => panic!("意外的帧：{other:?}"),
+        }
     }
 }
