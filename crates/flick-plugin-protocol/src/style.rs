@@ -1,7 +1,12 @@
 //! Surface 样式（纯数据，不依赖 gpui）。
 
+use serde::{Deserialize, Serialize};
+
 /// 一套 Surface 呈现样式（颜色 + 尺寸）。
-#[derive(Debug, Clone, Copy)]
+///
+/// 可序列化：进程外插件要经线协议拿到同一份样式，颜色用 `(r,g,b,a)` 元组传递，
+/// 与 `flick-ui` 当年的 `col()` 换算口径一致。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SurfaceStyle {
     /// 面板底色（Surface 根容器的背景，通常近不透明）。
     pub panel_bg: (u8, u8, u8, u8),

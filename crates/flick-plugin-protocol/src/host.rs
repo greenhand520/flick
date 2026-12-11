@@ -6,6 +6,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use flick_domain::plugin_data::PluginDataStore;
 use flick_domain::{ActionError, ActionOutcome, SurfaceSessionId};
 
@@ -19,7 +21,7 @@ use crate::footer::FooterSlot;
 ///
 /// **也没有关窗口 / 填搜索框 / 写底栏**：那几类在 [`SurfaceHost`] 上有专用方法，
 /// 因为它们在进程内是普通的同步写回，不该为此绕一圈消息队列。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HostCall {
     /// 用系统默认程序打开链接。
     OpenUrl { url: String },
@@ -36,7 +38,7 @@ pub enum HostCall {
 }
 
 /// 打开 Surface 时由谁发起（本期只作信息字段，不做权限区分）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SurfaceCaller {
     /// 宿主自己打开的（例如首次启动的首页）。
     Host,
@@ -50,7 +52,7 @@ pub enum SurfaceCaller {
 }
 
 /// 宿主最终决定的打开方式；插件必须尊重。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SurfacePlacementMode {
     /// 无边框、置顶、带圆角阴影（默认）。
     Panel,
@@ -62,7 +64,7 @@ pub enum SurfacePlacementMode {
 ///
 /// **不带** `search_text`、**不带** meta：搜索框文本与 `footer` / `needs_search` /
 /// 尺寸都是插件进程自己的状态，宿主不参与，也就不必发一遍。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenSurface {
     /// 会话 id，插件在写回宿主时原样带上。
     pub session_id: SurfaceSessionId,

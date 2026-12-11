@@ -7,11 +7,13 @@
 //! 是否显示底栏在创建 Surface 之前由 `NativeSurfaceMeta::footer` 声明，
 //! 运行期不可切换。
 
+use serde::{Deserialize, Serialize};
+
 /// 底栏文案的语气，决定染色。
 ///
 /// 语气只有三档：`Info` 用默认（muted）文字色，`Warning` 用主题 warning，
 /// `Error` 用主题 danger。帮助格忽略语气，恒用默认色。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FooterTone {
     /// 普通信息：默认 muted 文字色。
     #[default]
@@ -23,7 +25,7 @@ pub enum FooterTone {
 }
 
 /// 底栏某一格的内容。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FooterSlot {
     /// 显示的单行文本；过长时由渲染层截断并省略。
     pub text: String,
@@ -58,7 +60,7 @@ impl FooterSlot {
 }
 
 /// 底栏三格内容；`None` 表示该格留空（不渲染占位符）。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SurfaceFooter {
     /// 左格：状态 / 结果。
     pub status: Option<FooterSlot>,
@@ -113,5 +115,29 @@ mod tests {
         assert_eq!(FooterSlot::info("a").tone, FooterTone::Info);
         assert_eq!(FooterSlot::warning("a").tone, FooterTone::Warning);
         assert_eq!(FooterSlot::error("a").tone, FooterTone::Error);
+    }
+
+    /// 底栏三格要能跨进程传：线协议里它们是普通载荷，缺 serde 就会在 runner
+    /// 那边静默变成「写不进底栏」。
+    #[test]
+    fn footer_survives_a_wire_round_trip() {
+        let footer = SurfaceFooter {
+            status: Some(FooterSlot::info("5 个结果")),
+            message: Some(FooterSlot::error("找不到文件")),
+            hint: Some(FooterSlot::warning("回车 搜索")),
+        };
+        let encoded = rmp_serde::to_vec_named(&footer).expect("编码底栏");
+        let decoded: SurfaceFooter = rmp_serde::from_slice(&encoded).expect("解码底栏");
+        assert_eq!(decoded, footer);
+    }
+
+    /// 空格子也要原样回来：`None` 与「有格子但内容为空」在线上必须可区分。
+    #[test]
+    fn empty_footer_survives_a_wire_round_trip() {
+        let footer = SurfaceFooter::default();
+        let encoded = rmp_serde::to_vec_named(&footer).expect("编码空格子");
+        let decoded: SurfaceFooter = rmp_serde::from_slice(&encoded).expect("解码空格子");
+        assert_eq!(decoded, footer);
+        assert!(decoded.is_empty());
     }
 }
