@@ -37,6 +37,10 @@ impl PanelView {
             if let Some(bar) = crate::view::footer::render_footer(&footer, ui, &metrics) {
                 // 内容区与底栏之间留出 `footer_gap`：底栏贴着卡片底沿，
                 // 插件自绘区域的最后一行不该压在分隔线上。
+                //
+                // 卡片多余的高度由上面那条弹簧吸收（见 `render`），底栏才不会被
+                // 撑高——它必须严格是 `footer_height`，文字才能垂直居中；间隔也
+                // 只有这一份。
                 panel = panel
                     .child(div().w_full().flex_none().h(px(self.footer_gap())))
                     .child(bar);

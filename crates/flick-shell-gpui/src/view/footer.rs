@@ -20,17 +20,14 @@ use crate::theme::{self, Metrics};
 /// 底栏文字字号。
 const FOOTER_FONT_SIZE: f32 = 11.0;
 
-/// 行盒相对格子的上移量：把**视觉中心**对齐到格的几何中心。
+/// 文字行高，**必须显式给定**。
 ///
-/// 先前用 `items_center()` 居中整格，文字看起来仍偏下。原因不在盒子对齐，而在
-/// 行盒本身：CJK 字体（Noto Sans CJK 的 hhea ascent/descent = 1.16 / 0.288 em）
-/// 为声调、上方附加笔画留了大量 ascent，汉字墨迹整体沉在基线附近。11px 字号的
-/// 行盒 15.9px 里，墨迹实际只占 2.6–9.3px——行盒居中后墨迹中心落在 8.6px，而
-/// 20px 格的几何中心是 10px。行盒内部的这个偏移，单靠 `items_center` 无论怎样
-/// 都消不掉，必须让行盒自己上移。
-///
-/// 8.6 − 10 ≈ −1.4px，四舍五入取整像素，避免小字号下的亚像素模糊。
-const FOOTER_TEXT_LIFT: f32 = 1.0;
+/// `Label`（gpui-kit 组件）自带 `.line_height(rems(1.25))`，那是按组件默认字号
+/// 算出来的绝对行高，而 `.text_size(11px)` 只改字号、不改它。两者不匹配时，行盒
+/// 比 11px 文字该有的高度大出一截，多出来的空间摊在行的上下——这时无论外层是
+/// `items_center` 还是改 inset，居中的都是一个「虚高」的盒子，文字看上去永远
+/// 贴着分隔线。显式给定比字号略大的绝对行高，行盒才收回到文字本身。
+const FOOTER_LINE_HEIGHT: f32 = 14.0;
 
 /// 语气对应的文字颜色。
 ///
@@ -94,6 +91,9 @@ fn render_cell(
     color: impl Fn(FooterTone) -> flick_domain::theme::ThemeColor,
 ) -> Option<AnyElement> {
     let slot = slot?;
+    // 格子占满底栏的整行高度，文字在格内垂直居中——`items_center` 要作用在
+    // 「和底栏等高」的格子上才有意义；格子若按内容收缩，居中的只是一个虚高的
+    // 行盒，文字就会贴着分隔线。
     let mut cell = div()
         .h_full()
         .flex()
@@ -108,13 +108,15 @@ fn render_cell(
     }
     Some(
         cell.child(
-            // 行盒居中后再整块上移，把墨迹的对齐从「行盒中心」推到「视觉中心」
-            // （见 `FOOTER_TEXT_LIFT` 的说明）。
+            // 行高显式给定（见 `FOOTER_LINE_HEIGHT`）：不覆盖的话 `Label` 的
+            // `rems(1.25)` 会让行盒虚高，居中再怎么调都对不上。
             div()
                 .truncate()
-                .relative()
-                .top(px(-FOOTER_TEXT_LIFT))
-                .child(Label::new(slot.text.clone()).text_size(px(FOOTER_FONT_SIZE)))
+                .child(
+                    Label::new(slot.text.clone())
+                        .text_size(px(FOOTER_FONT_SIZE))
+                        .line_height(px(FOOTER_LINE_HEIGHT)),
+                )
                 .text_color(col(color(slot.tone))),
         )
         .into_any_element(),
@@ -139,7 +141,11 @@ pub fn render_footer(
         div()
             .id("flick-footer")
             .w_full()
+            // 底栏与卡片底边之间不留空隙（`PanelView` 在有底栏时把卡片底边内边距
+            // 让给了内容区与分隔线之间），所以这条占满 `footer_height` 就够，
+            // 三格在整条里垂直居中。
             .h(px(height))
+            .max_h(px(height))
             .flex_none()
             .flex()
             .items_center()
@@ -192,8 +198,8 @@ mod tests {
     }
 
     #[test]
-    fn footer_height_is_twenty() {
-        assert_eq!(Metrics::default().footer_height, 20.0);
+    fn footer_height_is_thirty() {
+        assert_eq!(Metrics::default().footer_height, 30.0);
     }
 
     #[test]

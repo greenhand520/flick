@@ -797,8 +797,8 @@ mod tests {
         assert_eq!(h - detached_chrome_height(false, false), 520.0);
 
         let (_, h) = detached_size(false, Some(huge), true, 1366.0, 768.0);
-        // 底栏那一块 32（间隔 12 + 底栏 20）：内容区 520 + 顶栏 44 + 下留白 16 + 32。
-        assert_eq!(h, 612.0);
+        // 底栏那一块 42（间隔 12 + 底栏 30）：内容区 520 + 顶栏 44 + 下留白 16 + 42。
+        assert_eq!(h, 622.0);
         assert_eq!(h - detached_chrome_height(false, true), 520.0);
     }
 

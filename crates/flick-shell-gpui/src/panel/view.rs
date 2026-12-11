@@ -637,6 +637,20 @@ impl Render for PanelView {
             panel = panel.child(chips);
         }
 
+        // 底栏可见时，卡片定高而内容可能不足：多余的高度交给这条弹簧吸收，
+        // 而不是落到末尾的底栏上——底栏必须严格是 `footer_height`，文字才能
+        // 在整条里垂直居中；放在内容之前也不会把内容与底栏之间的留白撑成两倍。
+        if self.footer_visible() {
+            panel = panel.child(
+                div()
+                    .w_full()
+                    .flex_basis(px(0.0))
+                    .flex_grow(1.0)
+                    .flex_shrink(1.0)
+                    .min_h(px(0.0)),
+            );
+        }
+
         // 模式分发：打开 Surface 时渲染 Surface 内容区，否则渲染搜索结果（或空态）。
         panel = if self.app_state.panel.opened_surface().is_some() {
             self.render_surface_mode(&layout, &ui, panel, window, cx)
@@ -743,11 +757,24 @@ impl PanelView {
         }
     }
 
+    /// 卡片底边的垂直内边距：底栏可见时收紧为 0，底栏直接压在卡片底沿上。
+    ///
+    /// `padding_bottom` 是「内容区最后一行与卡片底边之间」的那道留白。有底栏时
+    /// 底栏占住了那段，留白要挪到内容区与底栏之间（见 `footer_gap`），卡片底边
+    /// 不能再留一份——否则底栏下面多出一截，文字被挤到分隔线附近，看着不居中。
+    fn panel_padding_bottom(&self) -> f32 {
+        if self.footer_visible() {
+            0.0
+        } else {
+            self.metrics.padding_bottom
+        }
+    }
+
     /// 内容区与底栏之间那条透明间隔的高度；底栏不可见时为 0。
     ///
-    /// 卡片底边恒为 `padding_h`，底栏是压在卡片**底沿**上的一条——它和结果区之间
-    /// 的这道留白由这条间隔提供，与卡片顶部、左右两侧的留白一致。间隔不再和
-    /// 卡片底边的内边距叠加，所以最后一行的底距恰好是 `padding_bottom`。
+    /// 卡片底边在有底栏时不再留白（见 `panel_padding_bottom`），这道留白整体
+    /// 挪到内容区与底栏之间——只有一份，不叠加，所以结果区最后一行到分隔线的
+    /// 距离始终是一个 `padding_bottom`。
     fn footer_gap(&self) -> f32 {
         if self.footer_visible() {
             self.metrics.padding_bottom
@@ -820,11 +847,11 @@ impl PanelView {
             .text_color(col(ui.text))
             .rounded(px(self.metrics.radius_panel))
             // 卡片四周内边距统一为 `padding_h`，让输入区、结果区与面板四条边的
-            // 距离完全一致。底栏可见时它压在底沿上，与结果区之间的留白由
-            // `footer_gap()` 那条透明间隔提供，不再与这里的底边内边距叠加。
+            // 距离完全一致。底栏可见时它压在底沿上：底边那份留白让给底栏，
+            // 见 `panel_padding_bottom`。
             .px(px(self.metrics.padding_h))
             .pt(px(self.metrics.padding_h))
-            .pb(px(self.metrics.padding_h))
+            .pb(px(self.panel_padding_bottom()))
             .border_1()
             .border_color(col(ui.search_box_border));
         (panel, ui)

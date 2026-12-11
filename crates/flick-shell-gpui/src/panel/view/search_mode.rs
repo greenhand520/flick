@@ -63,8 +63,13 @@ impl PanelView {
                 ui,
                 &metrics,
             ) {
-                // 结果区与底栏之间留出 `footer_gap`：底栏贴着卡片底沿，最后一行
-                // 结果不该压在分隔线上（与 `layout.rs` 里的底栏块同高）。
+                // 结果区与底栏之间只留一份 `padding_bottom`（卡片底边内边距在
+                // 有底栏时归零，见 `PanelView::panel_padding_bottom`），最后一行
+                // 结果不压在分隔线上。
+                //
+                // 卡片多余的高度由上面那条弹簧吸收（见 `render`），不能让底栏变高
+                // ——底栏必须严格是 `footer_height`，文字才能在整条里居中；也不能
+                // 涨到这条间隔上，否则结果区与底栏之间会变成两倍留白。
                 panel = panel
                     .child(div().w_full().flex_none().h(px(self.footer_gap())))
                     .child(footer);
