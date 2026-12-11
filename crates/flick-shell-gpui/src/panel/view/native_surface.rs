@@ -129,14 +129,18 @@ impl PanelView {
             let weak = self.weak_self.clone();
             let host: FooterSlotFn = Rc::new(move |cx, value| {
                 if !footer_enabled {
+                    tracing::debug!(
+                        target: "flick::surface",
+                        "丢弃底栏写入：该 Surface 未声明 footer"
+                    );
                     return;
                 }
-                    let weak = weak.clone();
-                    cx.defer(move |cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            *pick(&mut this.footer) = value;
-                            cx.notify();
-                        });
+                let weak = weak.clone();
+                cx.defer(move |cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        *pick(&mut this.footer) = value;
+                        cx.notify();
+                    });
                 });
             });
             host
