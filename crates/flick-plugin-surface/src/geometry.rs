@@ -12,6 +12,8 @@
 
 use flick_domain::SurfacePosition;
 
+use crate::metrics::Metrics;
+
 /// 独立窗口默认宽度（与内嵌面板一致）。
 pub const DETACHED_WIDTH: f32 = 800.0;
 
@@ -33,31 +35,11 @@ pub const DETACHED_CASCADE_WRAP: usize = 8;
 /// 窗口宽高下界。
 pub const DETACHED_MIN_SIDE: f32 = flick_domain::SURFACE_MIN_SIDE;
 
-/// 计算窗口开销所需的一小组主题数字。
-///
-/// 由调用方从主题（内嵌用 `Metrics`、独立窗口用默认 `Metrics`）填好传入：
-/// 本模块不持有主题数字，避免两处各写一份常量。
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ChromeMetrics {
-    /// 内嵌面板的高度上限。
-    pub panel_max_height: f32,
-    /// 搜索行高度。
-    pub input_height: f32,
-    /// 内容区与结果区/底栏之间的间距。
-    pub content_gap: f32,
-    /// 面板底部的内边距；也是内容区与底栏之间的透明间隔。
-    pub padding_bottom: f32,
-    /// 面板水平内边距。
-    pub padding_h: f32,
-    /// 底栏高度。
-    pub footer_height: f32,
-}
-
 /// 内嵌面板里 Surface 内容区的默认高度。
 ///
 /// 独立窗口的**默认**高度也以它为准，所以屏幕够高时没声明尺寸的 Surface 换壳后
 /// 看起来一样高（只多一条顶栏）。
-pub fn embedded_content_budget(m: &ChromeMetrics) -> f32 {
+pub fn embedded_content_budget(m: &Metrics) -> f32 {
     (m.panel_max_height - m.input_height - m.content_gap - m.padding_bottom - m.padding_h).max(0.0)
 }
 
@@ -71,7 +53,7 @@ pub fn title_bar_height(needs_search: bool) -> f32 {
 }
 
 /// 底栏连同其上方间隔占的高度；`footer` 为 false 时为 0。
-pub fn footer_reserve_height(m: &ChromeMetrics, footer: bool) -> f32 {
+pub fn footer_reserve_height(m: &Metrics, footer: bool) -> f32 {
     if footer {
         m.padding_bottom + m.footer_height
     } else {
@@ -80,7 +62,7 @@ pub fn footer_reserve_height(m: &ChromeMetrics, footer: bool) -> f32 {
 }
 
 /// 独立窗口里「内容区之外」的高度：顶栏 + 下内边距 + 底栏块。
-pub fn detached_chrome_height(m: &ChromeMetrics, needs_search: bool, footer: bool) -> f32 {
+pub fn detached_chrome_height(m: &Metrics, needs_search: bool, footer: bool) -> f32 {
     title_bar_height(needs_search) + DETACHED_PAD_V + footer_reserve_height(m, footer)
 }
 
@@ -89,7 +71,7 @@ pub fn detached_chrome_height(m: &ChromeMetrics, needs_search: bool, footer: boo
 /// 上界由目标显示器尺寸决定（`screen_w` / `screen_h`），下界统一为
 /// [`DETACHED_MIN_SIDE`]——插件给出负数或极小值也不会退化成不可用窗口。
 pub fn detached_size(
-    m: &ChromeMetrics,
+    m: &Metrics,
     needs_search: bool,
     geometry: Option<SurfacePosition>,
     footer: bool,
@@ -132,7 +114,7 @@ pub fn detached_size(
 /// Wayland 客户端无法直接指定窗口坐标，插件想挪动窗口只能靠「选哪块屏 + 屏内
 /// 偏移」表达；无论哪种模式，最终都逐轴夹进显示器，保证窗口完整可见。
 pub fn detached_bounds(
-    m: &ChromeMetrics,
+    m: &Metrics,
     display: (f32, f32, f32, f32),
     cursor: Option<(f32, f32)>,
     index: usize,
@@ -182,16 +164,9 @@ pub fn cascade_offset(index: usize) -> (f32, f32) {
 mod tests {
     use super::*;
 
-    /// 与 shell 的默认 `Metrics` 同值；变了要两边一起改。
-    fn m() -> ChromeMetrics {
-        ChromeMetrics {
-            panel_max_height: 600.0,
-            input_height: 48.0,
-            content_gap: 8.0,
-            padding_bottom: 12.0,
-            padding_h: 12.0,
-            footer_height: 30.0,
-        }
+    /// 默认 `Metrics`：这些期望值钉住的就是宿主默认尺寸。
+    fn m() -> Metrics {
+        Metrics::default()
     }
 
     #[test]

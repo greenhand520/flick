@@ -4,6 +4,7 @@
 //! 两者拆开是为了让 daemon 的依赖图里不出现 gpui。
 
 pub mod geometry;
+pub mod metrics;
 pub mod registry;
 
 pub use geometry::{
@@ -11,6 +12,7 @@ pub use geometry::{
     detached_bounds, detached_chrome_height, detached_size, embedded_content_budget,
     footer_reserve_height, title_bar_height,
 };
+pub use metrics::{BUTTON_RADIUS, CARD_RADIUS, Metrics, PANEL_WIDTH};
 pub use registry::{
     NativeSurfaceMetaEntry, NativeSurfaceRegistry, SurfaceViewFactory,
 };
