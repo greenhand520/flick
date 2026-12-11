@@ -31,13 +31,17 @@ fn tone_color(tone: FooterTone, ui: &theme::UiTheme) -> flick_domain::theme::The
     }
 }
 
-/// 单格在 flex 里的骨架：`(basis, grow, shrink, min_w)`。
+/// 单格在 flex 里的骨架：`basis` / `grow` / `shrink` / `min_width`。
 ///
-/// `grow` 为 `None`（空槽位）时整格不渲染；`false` 按内容取自然宽度、
-/// 不参与拉伸（`basis: auto`）；`true` 占满剩余空间（`basis: 0`）。
+/// `grow` 为 `None`（空槽位）时整格不渲染；状态格按内容取自然宽度、不参与
+/// 拉伸（`basis: auto, grow: 0`）；信息格与帮助格都 `basis: 0, grow: 1`——
+/// 两者平分底栏的剩余空间。
 ///
-/// 自然宽度之和超出底栏时 `shrink` 生效：左右两格按 basis 比例收窄，中格
-/// basis 为 0，收缩量也是 0，只在内容超出自身宽度时被截断。
+/// 帮助格必须自己去 grow，而不是靠外层 `justify_end` 把它推到右边：底栏是
+/// `flex` 行，格宽等于内容宽时剩余空间落在**行尾的空白**里，不在格内，
+/// `justify_end` 对它无从发挥。让它占位、再把文字推到格的右边缘才靠得住。
+///
+/// 宽度不够时 `shrink` 生效：三格都按 basis 1 收缩，内容超出自身宽度则截断。
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct CellLayout {
     basis: Length,
@@ -46,23 +50,28 @@ struct CellLayout {
     min_width: f32,
 }
 
-fn cell_layout(grow: Option<bool>) -> Option<CellLayout> {
-    let grow = grow?;
-    Some(if grow {
-        CellLayout {
-            basis: px(0.0).into(),
-            grow: 1.0,
-            shrink: 1.0,
-            min_width: 0.0,
-        }
-    } else {
-        CellLayout {
+/// 格的排布方式：`Natural` 按内容宽度靠左，`Fill` 平分剩余空间。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CellWidth {
+    Natural,
+    Fill,
+}
+
+fn cell_layout(width: CellWidth) -> CellLayout {
+    match width {
+        CellWidth::Natural => CellLayout {
             basis: Length::Auto,
             grow: 0.0,
             shrink: 1.0,
             min_width: 0.0,
-        }
-    })
+        },
+        CellWidth::Fill => CellLayout {
+            basis: px(0.0).into(),
+            grow: 1.0,
+            shrink: 1.0,
+            min_width: 0.0,
+        },
+    }
 }
 
 /// 渲染单格；空槽位返回 `None`，这一格不占宽度。
@@ -132,15 +141,15 @@ pub fn render_footer(
 /// 前两格按内容取自然宽度并靠左（信息格吃掉剩余空间），帮助格贴右边缘。
 fn build_cells(footer: &SurfaceFooter, ui: &theme::UiTheme) -> Vec<AnyElement> {
     let cells = [
-        (footer.status.as_ref(), false, false),
-        // 中格吃掉剩余空间：内容左对齐，文本过长时截断而不是把右格挤走。
-        (footer.message.as_ref(), true, false),
-        (footer.hint.as_ref(), false, true),
+        (footer.status.as_ref(), CellWidth::Natural, false),
+        // 状态格与帮助格各自取自然宽度时，剩余空间由中间与右侧平分——
+        // 信息紧贴状态格，帮助贴右边缘。
+        (footer.message.as_ref(), CellWidth::Fill, false),
+        (footer.hint.as_ref(), CellWidth::Fill, true),
     ];
     cells
         .into_iter()
-        .filter_map(|(slot, grow, align_end)| {
-            let layout = cell_layout(Some(grow))?;
+        .filter_map(|(slot, width, align_end)| {
             let color = |tone: FooterTone| {
                 if align_end {
                     // 帮助文案不该变成警告/错误色。
@@ -149,7 +158,7 @@ fn build_cells(footer: &SurfaceFooter, ui: &theme::UiTheme) -> Vec<AnyElement> {
                     tone_color(tone, ui)
                 }
             };
-            render_cell(slot, layout, align_end, color)
+            render_cell(slot, cell_layout(width), align_end, color)
         })
         .collect()
 }
@@ -158,7 +167,7 @@ fn build_cells(footer: &SurfaceFooter, ui: &theme::UiTheme) -> Vec<AnyElement> {
 mod tests {
     // 不要 `use super::*`：本文件的 `use gpui_kit::*;` 会把 gpui 的 `test` 宏
     // 带进作用域，令内置 `#[test]` 解析到 gpui 宏而递归爆栈（同 `detached.rs`）。
-    use super::{Length, build_cells, cell_layout, px, render_footer, tone_color};
+    use super::{CellWidth, Length, build_cells, cell_layout, px, render_footer, tone_color};
     use crate::theme::{self, Metrics};
     use flick_ui::footer::{FooterSlot, FooterTone, SurfaceFooter};
 
@@ -232,29 +241,22 @@ mod tests {
         assert!(build_cells(&empty, &ui).is_empty(), "三格全空时没有子元素");
     }
 
-    /// 空槽位没有骨架，有内容才有。
-    #[test]
-    fn empty_slot_has_no_cell_layout() {
-        assert!(cell_layout(None).is_none());
-        assert!(cell_layout(Some(true)).is_some());
-        assert!(cell_layout(Some(false)).is_some());
-    }
-
-    /// 左右两格取自然宽度、不吃剩余空间；中格 basis 归零、吃掉剩余空间。
+    /// 状态格取自然宽度；信息格与帮助格平分剩余空间。
     ///
-    /// 三格宽度 `1:2:1` 的旧写法会强行三等分，正是用户要求「动态调整宽度」
-    /// 要换掉的行为，所以这里把 flex 取值钉死。
+    /// 帮助格**不能**只取自然宽度再靠外层 `justify_end` 推右：底栏是 flex 行，
+    /// 格宽等于内容宽时剩余空间落在行尾空白里，文字会紧贴中格而不贴右边缘
+    /// （用户实测踩到过）。所以这里钉住「帮助格必须自己 grow」。
     #[test]
-    fn side_cells_take_natural_width_and_middle_grows() {
-        let side = cell_layout(Some(false)).expect("自然宽度格");
-        assert_eq!(side.basis, Length::Auto, "左右格按内容取宽");
-        assert_eq!(side.grow, 0.0, "左右格不参与拉伸");
-        assert_eq!(side.shrink, 1.0, "内容超宽时左右格可收窄");
-        assert_eq!(side.min_width, 0.0, "收窄不被最小宽度挡住");
+    fn status_takes_natural_width_and_tail_cells_fill() {
+        let status = cell_layout(CellWidth::Natural);
+        assert_eq!(status.basis, Length::Auto, "状态格按内容取宽");
+        assert_eq!(status.grow, 0.0, "状态格不参与拉伸");
+        assert_eq!(status.shrink, 1.0, "内容超宽时可收窄");
+        assert_eq!(status.min_width, 0.0, "收窄不被最小宽度挡住");
 
-        let middle = cell_layout(Some(true)).expect("中格");
-        assert_eq!(middle.basis, Length::from(px(0.0)), "中格不带固有宽度");
-        assert_eq!(middle.grow, 1.0, "中格吃掉剩余空间");
-        assert_eq!(middle.shrink, 1.0);
+        let fill = cell_layout(CellWidth::Fill);
+        assert_eq!(fill.basis, Length::from(px(0.0)), "拉伸格不带固有宽度");
+        assert_eq!(fill.grow, 1.0, "拉伸格平分剩余空间");
+        assert_eq!(fill.shrink, 1.0);
     }
 }

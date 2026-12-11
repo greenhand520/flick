@@ -63,7 +63,11 @@ impl PanelView {
                 ui,
                 &metrics,
             ) {
-                panel = panel.child(footer);
+                // 结果区与底栏之间留出 `footer_gap`：底栏贴着卡片底沿，最后一行
+                // 结果不该压在分隔线上（与 `layout.rs` 里的底栏块同高）。
+                panel = panel
+                    .child(div().w_full().flex_none().h(px(self.footer_gap())))
+                    .child(footer);
             }
         }
         panel
