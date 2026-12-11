@@ -14,7 +14,7 @@ use crate::theme::ThemeMode;
 
 /// 三个窗口控制按钮的类别。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WindowControlKind {
+pub enum WindowControlKind {
     /// 最小化。
     Minimize,
     /// 最大化 / 还原。
@@ -24,7 +24,7 @@ pub(crate) enum WindowControlKind {
 }
 
 /// 一套窗口控制图标（普通态 + hover 态）。
-pub(crate) struct WindowControlIconSet {
+pub struct WindowControlIconSet {
     minimize: &'static [u8],
     minimize_hover: &'static [u8],
     maximize: &'static [u8],
@@ -35,7 +35,7 @@ pub(crate) struct WindowControlIconSet {
 
 impl WindowControlIconSet {
     /// 按按钮类别与 hover 状态取 SVG 字节。
-    pub(crate) fn icon(&self, kind: WindowControlKind, hovered: bool) -> &'static [u8] {
+    pub fn icon(&self, kind: WindowControlKind, hovered: bool) -> &'static [u8] {
         match (kind, hovered) {
             (WindowControlKind::Minimize, false) => self.minimize,
             (WindowControlKind::Minimize, true) => self.minimize_hover,
@@ -51,7 +51,7 @@ impl WindowControlIconSet {
     /// 不能使用 `Icon::data()`：该路径会把 SVG 当作 alpha mask 再用主题色
     /// 整体染色，导致原 SVG 的多色与重叠图形丢失。`img()` 走
     /// `render_single_frame`，会保留 SVG 自身颜色。
-    pub(crate) fn image(&self, kind: WindowControlKind, hovered: bool) -> Arc<Image> {
+    pub fn image(&self, kind: WindowControlKind, hovered: bool) -> Arc<Image> {
         let bytes = self.icon(kind, hovered);
         Arc::new(Image {
             format: ImageFormat::Svg,
@@ -115,7 +115,7 @@ icon_set!(WINDWOOD, "windwood");
 /// 优先级：macOS → osx-arc；desktop 含 ubuntu → windwood；含 gnome → adwaita；
 /// 含 kde/plasma → breeze；`/etc/os-release` 的 ID 含 ubuntu → windwood；
 /// 否则 gpui 内置图标。
-pub(crate) fn detect_auto_style(
+pub fn detect_auto_style(
     is_macos: bool,
     desktop: Option<&str>,
     os_id: Option<&str>,
@@ -141,7 +141,7 @@ pub(crate) fn detect_auto_style(
 }
 
 /// 读取当前进程环境并推断 `auto` 的具体风格。
-pub(crate) fn detect_auto_style_from_env() -> WindowControlStyle {
+pub fn detect_auto_style_from_env() -> WindowControlStyle {
     let mut desktop_parts = Vec::new();
     if let Ok(value) = std::env::var("XDG_CURRENT_DESKTOP") {
         desktop_parts.push(value);
@@ -159,7 +159,7 @@ pub(crate) fn detect_auto_style_from_env() -> WindowControlStyle {
 }
 
 /// 解析风格对应的图标集；`gpui` 返回 `None`，表示使用内置图标。
-pub(crate) fn icon_set(
+pub fn icon_set(
     style: WindowControlStyle,
     theme: ThemeMode,
 ) -> Option<&'static WindowControlIconSet> {

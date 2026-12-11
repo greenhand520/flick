@@ -12,7 +12,7 @@ pub mod detached;
 pub mod footer;
 /// 底栏三格的协议层写回宿主（内嵌面板与独立窗口共用）。
 pub(crate) mod footer_host;
-pub(crate) mod title_bar;
+pub(crate) use flick_plugin_ui_gpui::title_bar;
 
 actions!(
     flick_shell,

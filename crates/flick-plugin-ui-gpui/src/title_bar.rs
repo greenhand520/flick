@@ -15,7 +15,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use flick_plugin_ui_gpui::col;
+use crate::col;
 use gpui::Window;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::label::Label;
@@ -26,7 +26,7 @@ use crate::theme::{Metrics, UiTheme};
 use crate::window_controls::{WindowControlIconSet, WindowControlKind};
 
 /// 无插件图标时左侧显示的默认图标（应用自身的 Flick 图标）。
-const DEFAULT_ICON: &[u8] = include_bytes!("../../assets/flick_icon.svg");
+const DEFAULT_ICON: &[u8] = include_bytes!("../assets/flick_icon.svg");
 
 /// 标题栏左侧图标尺寸。
 const TITLE_ICON_SIZE: f32 = 24.0;
@@ -40,19 +40,19 @@ const TITLE_MAX_WIDTH: f32 = 160.0;
 /// 标题栏左侧图标：插件提供的 SVG，保留原始颜色绘制。
 ///
 /// 为 `None` 时绘制编译期内嵌的默认 Flick 图标（`assets/flick_icon.svg`）。
-pub(crate) struct TitleIcon {
+pub struct TitleIcon {
     bytes: Arc<[u8]>,
 }
 
 impl TitleIcon {
     /// 由插件图标字节构造；非 SVG 数据由调用方预先过滤。
-    pub(crate) fn plugin(bytes: Arc<[u8]>) -> Self {
+    pub fn plugin(bytes: Arc<[u8]>) -> Self {
         Self { bytes }
     }
 }
 
 /// 标题栏中部的搜索框。
-pub(crate) enum SearchSlot {
+pub enum SearchSlot {
     /// 不显示搜索框，剩余宽度由空白吸收。
     None,
     /// 受控输入框；由调用方持有 `InputState` 并订阅事件。
@@ -63,14 +63,14 @@ pub(crate) enum SearchSlot {
 ///
 /// 只有关闭必须由调用方决定（主页交给泵销毁窗口、独立窗口先通知宿主）；
 /// 最小化 / 最大化默认调用 [`Window::minimize_window`] / [`Window::zoom_window`]。
-pub(crate) struct TitleBarActions<V: 'static> {
+pub struct TitleBarActions<V: 'static> {
     on_close: Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>,
     on_minimize: Option<Rc<dyn Fn(&mut V, &mut Window)>>,
     on_maximize: Option<Rc<dyn Fn(&mut V, &mut Window)>>,
 }
 
 impl<V: 'static> TitleBarActions<V> {
-    pub(crate) fn new(on_close: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static) -> Self {
+    pub fn new(on_close: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static) -> Self {
         Self {
             on_close: Rc::new(on_close),
             on_minimize: None,
@@ -80,21 +80,21 @@ impl<V: 'static> TitleBarActions<V> {
 
     /// 覆盖最小化行为；不调用则使用窗口默认最小化。
     #[allow(dead_code)]
-    pub(crate) fn on_minimize(mut self, f: impl Fn(&mut V, &mut Window) + 'static) -> Self {
+    pub fn on_minimize(mut self, f: impl Fn(&mut V, &mut Window) + 'static) -> Self {
         self.on_minimize = Some(Rc::new(f));
         self
     }
 
     /// 覆盖最大化行为；不调用则使用窗口默认最大化。
     #[allow(dead_code)]
-    pub(crate) fn on_maximize(mut self, f: impl Fn(&mut V, &mut Window) + 'static) -> Self {
+    pub fn on_maximize(mut self, f: impl Fn(&mut V, &mut Window) + 'static) -> Self {
         self.on_maximize = Some(Rc::new(f));
         self
     }
 }
 
 /// 标题栏配置；`render` 消费自身产出完整标题栏元素。
-pub(crate) struct TitleBar {
+pub struct TitleBar {
     id: &'static str,
     height: f32,
     icon: Option<TitleIcon>,
@@ -105,7 +105,7 @@ pub(crate) struct TitleBar {
 }
 
 impl TitleBar {
-    pub(crate) fn new(id: &'static str, height: f32) -> Self {
+    pub fn new(id: &'static str, height: f32) -> Self {
         Self {
             id,
             height,
@@ -113,41 +113,41 @@ impl TitleBar {
             title: None,
             search: SearchSlot::None,
             // 与独立窗口面板保持一致：标题栏内容不额外贴边。
-            pad_left: super::detached::DETACHED_PAD_V,
-            pad_right: super::detached::DETACHED_PAD_V,
+            pad_left: flick_plugin_surface::geometry::DETACHED_PAD_V,
+            pad_right: flick_plugin_surface::geometry::DETACHED_PAD_V,
         }
     }
 
     /// 插件图标；不调用（或传 `None`）时左侧显示默认 Flick 图标。
-    pub(crate) fn icon(mut self, icon: Option<TitleIcon>) -> Self {
+    pub fn icon(mut self, icon: Option<TitleIcon>) -> Self {
         self.icon = icon;
         self
     }
 
-    pub(crate) fn title(mut self, title: impl Into<SharedString>) -> Self {
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
         self
     }
 
-    pub(crate) fn search(mut self, search: SearchSlot) -> Self {
+    pub fn search(mut self, search: SearchSlot) -> Self {
         self.search = search;
         self
     }
 
     #[allow(dead_code)]
-    pub(crate) fn pad_left(mut self, pad: f32) -> Self {
+    pub fn pad_left(mut self, pad: f32) -> Self {
         self.pad_left = pad;
         self
     }
 
     #[allow(dead_code)]
-    pub(crate) fn pad_right(mut self, pad: f32) -> Self {
+    pub fn pad_right(mut self, pad: f32) -> Self {
         self.pad_right = pad;
         self
     }
 
     /// 绘制标题栏。
-    pub(crate) fn render<V: 'static>(
+    pub fn render<V: 'static>(
         self,
         window: &mut Window,
         actions: TitleBarActions<V>,

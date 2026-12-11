@@ -12,7 +12,7 @@ pub use flick_plugin_ui_gpui::theme;
 
 pub use flick_plugin_ui_gpui::{ui_font_family, ui_mono_font_family};
 pub mod view;
-pub(crate) mod window_controls;
+pub(crate) use flick_plugin_ui_gpui::window_controls;
 
 pub use flick_application::presenter::{PanelAction, PanelEvent, PanelState, SelectionState};
 pub use panel::PanelView;
