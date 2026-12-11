@@ -39,6 +39,34 @@ pub(crate) fn max_surface_side() -> (f32, f32) {
     )
 }
 
+/// 把插件请求的内容区尺寸换成窗口尺寸：返回（夹取后的内容尺寸，窗口高度）。
+///
+/// 与 `detached_size` 同一口径：请求值描述内容区，先按内嵌默认内容预算与屏幕
+/// 可用高度夹取，再加窗口开销，否则窗口顶住屏高时内容区会被扣掉一整个顶栏与
+/// 内边距。不夹预算的话，运行时请求会比注册时声明更高，插件无从推断。
+///
+/// `chrome` 是窗口自身开销（顶栏、内边距、底栏），`footer` 是其中底栏那一段，
+/// `budget` 是内嵌形态的内容预算。
+pub(crate) fn surface_window_size(
+    width: f32,
+    height: f32,
+    chrome: f32,
+    footer: f32,
+    budget: f32,
+) -> (flick_domain::SurfaceSize, f32) {
+    let (max_w, max_h) = max_surface_side();
+    let clamped = flick_domain::SurfaceSize::new(width, height).clamp(
+        flick_domain::SurfaceSize::new(
+            flick_domain::SURFACE_MIN_SIDE,
+            flick_domain::SURFACE_MIN_SIDE,
+        ),
+        flick_domain::SurfaceSize::new(max_w, max_h),
+    );
+    let resize_cap = (max_h - (chrome - footer)).max(0.0).min(budget);
+    let window_h = (clamped.height.min(resize_cap) + chrome).clamp(DETACHED_MIN_SIDE, max_h);
+    (clamped, window_h)
+}
+
 /// 由主题构造 Surface 渲染样式。
 ///
 /// 独立窗口的**尺寸估算**与**渲染**共用这一个构造入口，使两者的布局字段
@@ -76,6 +104,11 @@ pub struct DetachedSurfaceView {
     pub surface_theme: flick_domain::ThemeMode,
     /// 插件原生 Surface；存在时优先于声明式内容渲染。
     native: Option<NativeSurface>,
+    /// 插件经宿主发起的调用（关 / 导航 / 改窗口尺寸 / 底栏写回……）。
+    ///
+    /// 插件可能在自身 `render` 里调用；那时本视图正被借用，调用先排队，`Render`
+    /// 末尾再执行。
+    native_host: Option<Rc<crate::view::deferred_host::DeferredHost>>,
     focus: FocusHandle,
     /// 搜索框（仅 `needs_search` 时建立），其 Change/Enter 回调到原生视图。
     search_input: Option<Entity<InputState>>,
@@ -195,7 +228,7 @@ impl DetachedSurfaceView {
             .into_fns()
         };
 
-        let native = plugin_id.as_deref().and_then(|plugin_id| {
+        let (native, native_host) = plugin_id.as_deref().and_then(|plugin_id| {
             flick_surface_gpui::lookup_factory(&native_surfaces, plugin_id, &surface_id)
                 .map(|factory| {
                     let host_session = Some(session_id);
@@ -246,23 +279,13 @@ impl DetachedSurfaceView {
                             let Some((width, height)) = size else {
                                 return;
                             };
-                            let (max_w, max_h) = max_surface_side();
-                            let clamped = flick_domain::SurfaceSize::new(width, height).clamp(
-                                flick_domain::SurfaceSize::new(
-                                    flick_domain::SURFACE_MIN_SIDE,
-                                    flick_domain::SURFACE_MIN_SIDE,
-                                ),
-                                flick_domain::SurfaceSize::new(max_w, max_h),
+                            let (clamped, window_h) = surface_window_size(
+                                width,
+                                height,
+                                resize_chrome,
+                                resize_footer,
+                                resize_budget,
                             );
-                            // 与 `detached_size` 同一口径：请求值描述内容区，先按内嵌
-                            // 默认内容预算与屏幕可用高度夹取，再加窗口开销，否则窗口
-                            // 顶住屏高时内容区会被扣掉一整个顶栏与内边距。不夹预算的话
-                            // 运行时请求会比注册时声明更高，插件无从推断。
-                            let resize_cap = (max_h - (resize_chrome - resize_footer))
-                                .max(0.0)
-                                .min(resize_budget);
-                            let window_h = (clamped.height.min(resize_cap) + resize_chrome)
-                                .clamp(DETACHED_MIN_SIDE, max_h);
                             // 插件可能在自身 `render` 内请求尺寸，此时窗口正被借用；
                             // 推迟到本轮 effect 再调 `resize`，否则 `update_window`
                             // 只会拿到 "window not found" 而静默失败。
@@ -320,6 +343,9 @@ impl DetachedSurfaceView {
                         set_hint,
                     };
                     let style = surface_style(&theme);
+                    // 派发器与工厂调用绑定：插件在这一帧 `create` 里排下的调用，
+                    // 要等视图建好、窗口可用之后才有地方执行。
+                    let dispatch = Rc::new(crate::view::deferred_host::DeferredHost::new(host));
                     let init = NativeSurfaceInit {
                         plugin_id,
                         surface_id: &surface_id,
@@ -328,13 +354,13 @@ impl DetachedSurfaceView {
                         from_surface_id: from_surface_id.as_deref(),
                         theme_snapshot: &theme,
                         style: &style,
-                        host: Rc::new(crate::view::deferred_host::DeferredHost::new(host))
-                            as Rc<dyn flick_plugin_protocol::SurfaceHost>,
+                        host: dispatch.clone() as Rc<dyn flick_plugin_protocol::SurfaceHost>,
                         data: plugin_data.clone(),
                     };
-                    factory.create(init, cx)
+                    (factory.create(init, cx), Some(dispatch))
                 })
-        });
+        })
+        .map_or((None, None), |(native, dispatch)| (Some(native), dispatch));
 
         let mut view = Self {
             session_id,
@@ -345,6 +371,7 @@ impl DetachedSurfaceView {
             window_controls,
             surface_theme,
             native,
+            native_host,
             focus,
             search_input,
             search_text: search_text.clone(),
@@ -394,6 +421,92 @@ impl DetachedSurfaceView {
             session_id: self.session_id,
         });
         let _ = self.close_tx.send(window.window_handle());
+    }
+}
+
+impl DetachedSurfaceView {
+    /// 执行插件这一帧排下的宿主调用。
+    ///
+    /// 与面板那份的差别在「落地方式」：独立窗口要改的是**这个窗口**，所以几何
+    /// 请求直接 `resize_window`；底栏写回本视图；关窗走泵（窗口不能在更新帧里销毁）。
+    fn flush_native_calls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dispatch) = self.native_host.clone() else {
+            return;
+        };
+        let calls = dispatch.take();
+        if calls.is_empty() {
+            return;
+        }
+        let callbacks = dispatch.callbacks().clone();
+        let mut picker = crate::view::deferred_host::SlotPicker::default();
+        for call in calls {
+            use crate::view::deferred_host::DeferredCall;
+            match call {
+                DeferredCall::Close => {
+                    // 先让宿主知道会话结束，再请泵在更新帧之外销毁窗口。
+                    let _ = self
+                        .surface_tx
+                        .send(UiToHost::SurfaceClosed { session_id: self.session_id });
+                    let _ = self.close_tx.send(window.window_handle());
+                }
+                DeferredCall::Back => (callbacks.back)(cx),
+                DeferredCall::Navigate {
+                    plugin_id,
+                    surface_id,
+                    params,
+                } => (callbacks.navigate)(cx, &plugin_id, &surface_id, params),
+                DeferredCall::Resize { position, size } => {
+                    // 独立窗口只接受尺寸：Wayland 下客户端无法设定 toplevel 绝对坐标。
+                    // 与 `resize` 回调共用同一套口径，动画里也不会算出两种结果。
+                    if let Some((width, height)) = size {
+                        if let Some(position) = position {
+                            tracing::debug!(
+                                ?position,
+                                "独立 Surface 窗口无法应用位置请求（Wayland 限制）"
+                            );
+                        }
+                        let metrics = theme::Metrics::default();
+                        let (clamped, window_h) = surface_window_size(
+                            width,
+                            height,
+                            detached_chrome_height(&metrics, self.needs_search, self.footer),
+                            footer_reserve_height(self.footer),
+                            embedded_content_budget(&metrics),
+                        );
+                        window.resize(Size {
+                            width: px(clamped.width),
+                            height: px(window_h),
+                        });
+                    }
+                }
+                DeferredCall::Notice(text) => (callbacks.notice)(cx, &text),
+                DeferredCall::OpenUrl(url) => (callbacks.notice)(cx, &url),
+                DeferredCall::DesktopNotify { title, body } => {
+                    (callbacks.notice)(cx, &format!("{title}：{body}"));
+                }
+                DeferredCall::Footer { slot, value } => picker.push(slot, value),
+            }
+        }
+        let mut changed = false;
+        for (slot, value) in picker.finish() {
+            if !self.footer {
+                break;
+            }
+            let target = match slot {
+                crate::view::deferred_host::FooterSlotKind::Status => &mut self.footer_content.status,
+                crate::view::deferred_host::FooterSlotKind::Message => {
+                    &mut self.footer_content.message
+                }
+                crate::view::deferred_host::FooterSlotKind::Hint => &mut self.footer_content.hint,
+            };
+            if *target != value {
+                *target = value;
+                changed = true;
+            }
+        }
+        if changed {
+            cx.notify();
+        }
     }
 }
 
@@ -518,7 +631,7 @@ impl Render for DetachedSurfaceView {
                 .child(footer);
         }
 
-        div()
+        let root = div()
             .id("flick-detached-root")
             .size_full()
             .flex()
@@ -528,7 +641,11 @@ impl Render for DetachedSurfaceView {
             .key_context("FlickDetached")
             .on_action(cx.listener(Self::on_close))
             .child(panel)
-            .into_any_element()
+            .into_any_element();
+        // 插件在本帧 `render` 里排下的宿主调用：此时视图不再被借用，可以安全地
+        // 关窗、改尺寸、写底栏。
+        self.flush_native_calls(window, cx);
+        root
     }
 }
 
@@ -540,12 +657,49 @@ mod tests {
     use super::{
         DETACHED_MIN_SIDE, DETACHED_PAD_V, DETACHED_TITLEBAR_HEIGHT, DETACHED_WIDTH,
         cascade_offset, detached_bounds, detached_chrome_height, detached_size,
-        embedded_content_budget, footer_reserve_height,
+        embedded_content_budget, footer_reserve_height, max_surface_side, surface_window_size,
     };
     use flick_domain::SurfacePosition;
 
     use crate::panel::DetachPayload;
     use crate::theme;
+
+    #[test]
+    fn window_size_adds_chrome_and_caps_to_budget() {
+        let metrics = theme::Metrics::default();
+        let chrome = detached_chrome_height(&metrics, false, false);
+        let footer = footer_reserve_height(false);
+        let budget = embedded_content_budget(&metrics);
+        // 小尺寸：原样通过，窗口高度 = 内容高度 + 窗口开销。
+        let (clamped, window_h) = surface_window_size(320.0, 200.0, chrome, footer, budget);
+        assert_eq!(clamped.width, 320.0);
+        assert_eq!(clamped.height, 200.0);
+        assert!((window_h - (200.0 + chrome)).abs() < 0.01);
+        // 超高：窗口高度先被屏幕夹，内容高度再让位给窗口开销——两者相加不会
+        // 超过屏幕可用高度，否则窗口顶住屏幕时内容区会被顶栏与内边距吃掉。
+        let (_, window_h) = surface_window_size(320.0, 4000.0, chrome, footer, budget);
+        let (_, max_h) = max_surface_side();
+        assert!(window_h <= max_h + 0.01, "窗口高度不该超过屏幕");
+        assert!(
+            window_h - chrome <= max_h - chrome + 0.01,
+            "内容高度 = 窗口高度 - 窗口开销"
+        );
+    }
+
+    #[test]
+    fn window_size_never_goes_below_min_side() {
+        let metrics = theme::Metrics::default();
+        let (clamped, window_h) = surface_window_size(
+            10.0,
+            10.0,
+            detached_chrome_height(&metrics, true, true),
+            footer_reserve_height(true),
+            embedded_content_budget(&metrics),
+        );
+        assert_eq!(clamped.width, flick_domain::SURFACE_MIN_SIDE);
+        assert_eq!(clamped.height, flick_domain::SURFACE_MIN_SIDE);
+        assert!(window_h >= DETACHED_MIN_SIDE);
+    }
 
     #[test]
     fn detached_payload_round_trip_keeps_surface_id() {
