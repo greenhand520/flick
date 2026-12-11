@@ -72,7 +72,11 @@ pub(crate) fn surface_window_size(
 /// 独立窗口的**尺寸估算**与**渲染**共用这一个构造入口，使两者的布局字段
 /// （pad/row_gap/line_height/section_gap 等）不可能漂移。
 pub(crate) fn surface_style(theme: &flick_domain::theme::ThemeSnapshot) -> SurfaceStyle {
-    SurfaceStyle::from_theme(theme)
+    SurfaceStyle {
+        font_family: crate::ui_font_family().to_string(),
+        mono_font_family: crate::ui_mono_font_family().to_string(),
+        ..SurfaceStyle::from_theme(theme)
+    }
 }
 
 // 尺寸口径（顶栏高度、窗口开销、级联位移、整窗尺寸与落点）统一在纯逻辑层，

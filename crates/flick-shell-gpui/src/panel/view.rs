@@ -1072,6 +1072,8 @@ impl PanelView {
             primary: ui.selected_bg.into(),
             primary_fg: ui.selected_fg.into(),
             radius_row: self.metrics.radius_row,
+            font_family: crate::ui_font_family().to_string(),
+            mono_font_family: crate::ui_mono_font_family().to_string(),
             ..SurfaceStyle::default()
         }
     }

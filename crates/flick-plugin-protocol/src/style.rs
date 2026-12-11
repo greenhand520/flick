@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// 可序列化：进程外插件要经线协议拿到同一份样式，颜色用 `(r,g,b,a)` 元组传递，
 /// 与 `flick-ui` 当年的 `col()` 换算口径一致。
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SurfaceStyle {
     /// 面板底色（Surface 根容器的背景，通常近不透明）。
     pub panel_bg: (u8, u8, u8, u8),
@@ -60,6 +60,13 @@ pub struct SurfaceStyle {
     pub line_height: f32,
     /// 分组间距（不同 section 之间的垂直间隔）。
     pub section_gap: f32,
+    /// UI 无衬线字体族。
+    ///
+    /// 插件进程与宿主进程各自探测字体，探测结果可能不同（换台机器、装了不同的
+    /// 字体包）。这里把宿主的结论直接带过去，插件画出来的字才和宿主一致。
+    pub font_family: String,
+    /// UI 等宽字体族（代码块、路径等需要对齐的文本）。
+    pub mono_font_family: String,
 }
 
 impl Default for SurfaceStyle {
@@ -91,6 +98,8 @@ impl Default for SurfaceStyle {
             row_gap: 8.0,
             line_height: 22.0,
             section_gap: 10.0,
+            font_family: "sans-serif".to_string(),
+            mono_font_family: "monospace".to_string(),
         }
     }
 }
@@ -125,5 +134,38 @@ impl SurfaceStyle {
             radius_result: snapshot.pack.radii.result,
             ..Self::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_name_fallback_families() {
+        let style = SurfaceStyle::default();
+        assert_eq!(style.font_family, "sans-serif");
+        assert_eq!(style.mono_font_family, "monospace");
+    }
+
+    #[test]
+    fn from_theme_keeps_default_fonts() {
+        // 字体不是主题的一部分：主题文件只给颜色和圆角，字体由运行环境探测，
+        // 所以 `from_theme` 不该改动这两项——它只覆盖颜色与圆角。
+        let snapshot = flick_domain::theme::ThemeSnapshot::builtin(flick_domain::ThemeMode::Dark);
+        let style = SurfaceStyle::from_theme(&snapshot);
+        assert_eq!(style.font_family, SurfaceStyle::default().font_family);
+        assert_eq!(style.mono_font_family, SurfaceStyle::default().mono_font_family);
+    }
+
+    #[test]
+    fn fonts_survive_the_wire() {
+        // 跨进程传递时字体族必须完整往返，否则插件进程会退回默认族、字形对不上。
+        let mut style = SurfaceStyle::default();
+        style.font_family = "Noto Sans CJK SC".to_string();
+        style.mono_font_family = "Noto Sans Mono CJK SC".to_string();
+        let bytes = rmp_serde::to_vec_named(&style).expect("编码");
+        let back: SurfaceStyle = rmp_serde::from_slice(&bytes).expect("解码");
+        assert_eq!(back, style);
     }
 }
