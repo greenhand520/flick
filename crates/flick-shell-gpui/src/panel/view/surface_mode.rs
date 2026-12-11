@@ -5,7 +5,8 @@
 //! 搜索行以下的区域：
 //!
 //! 1. 交互错误提示（红色，显示在内容区顶部）；
-//! 2. 原生 Surface 内容区（插件自绘、自行滚动），或在未注册原生工厂时显示不可用提示。
+//! 2. 原生 Surface 内容区（插件自绘、自行滚动），或在未注册原生工厂时显示不可用提示；
+//! 3. 插件声明了 `footer` 时，内容区之下再追加一条三格底栏。
 
 use super::{PanelLayout, PanelView};
 use crate::theme;
@@ -29,6 +30,18 @@ impl PanelView {
         let native = self.resolve_native_surface(&style, cx);
         let metrics = self.metrics;
         panel = panel.child(self.render_surface_body(ui, native, &metrics, cx));
+        // 底栏是否显示在创建 Surface 之前由插件声明，运行期不可切换。
+        let footer_declared = self
+            .app_state
+            .panel
+            .opened_surface()
+            .is_some_and(|open| open.footer);
+        if footer_declared {
+            let footer = self.footer.clone();
+            if let Some(bar) = crate::view::footer::render_footer(&footer, ui, &metrics) {
+                panel = panel.child(bar);
+            }
+        }
         panel
     }
 
@@ -95,5 +108,43 @@ impl PanelView {
             ),
         }
         .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // 不 `use super::*`：父模块的 `use gpui_kit::*;` 会把 gpui 的 `test` 宏带进
+    // 作用域（同 `view::footer` / `view::detached` 的注释）。
+    fn open(footer: bool) -> flick_domain::SurfaceOpen {
+        flick_domain::SurfaceOpen {
+            surface_id: "page".into(),
+            session_id: flick_domain::SurfaceSessionId::new(),
+            needs_search: false,
+            plugin_id: None,
+            params: Default::default(),
+            from_plugin_id: None,
+            from_surface_id: None,
+            search_placeholder: None,
+            geometry: None,
+            footer,
+        }
+    }
+
+    /// 底栏可见性只来自插件声明：`SurfaceOpen.footer` 是唯一来源。
+    #[test]
+    fn footer_visibility_follows_declaration() {
+        assert!(open(true).footer);
+        assert!(!open(false).footer);
+    }
+
+    /// 底栏内容属于当前 Surface：切走时 `release_native_surface` 会清空它。
+    #[test]
+    fn footer_state_starts_empty_and_clears() {
+        let mut footer = flick_ui::footer::SurfaceFooter::default();
+        assert!(footer.is_empty());
+        footer.status = Some(flick_ui::footer::FooterSlot::info("3 个结果"));
+        assert!(!footer.is_empty());
+        footer.clear();
+        assert!(footer.is_empty());
     }
 }

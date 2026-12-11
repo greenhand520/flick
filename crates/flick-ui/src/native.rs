@@ -46,6 +46,9 @@ pub struct NativeSurfaceInit<'a> {
     pub from_surface_id: Option<&'a str>,
 }
 
+/// 底栏单格写入回调：`(cx, 内容)`，`None` 表示清空该格。
+pub type FooterSlotFn = Rc<dyn Fn(&mut App, Option<FooterSlot>)>;
+
 /// 原生 Surface 访问宿主的最小出口。
 #[derive(Clone)]
 pub struct NativeSurfaceHost {
@@ -110,16 +113,16 @@ pub struct NativeSurfaceHost {
     /// 只有声明了 `NativeSurfaceMeta::footer = true` 的 Surface 才生效，
     /// 否则宿主丢弃这次写入。可在任何时机调用（包括 `render` 内），宿主内部
     /// 推迟到本轮 effect 再写入，避免在借用实体时改状态。
-    pub set_status: Rc<dyn Fn(&mut App, Option<FooterSlot>)>,
+    pub set_status: FooterSlotFn,
     /// 写底栏中格（信息）：`(cx, 内容)`，`None` 清空该格。
     ///
     /// 用 [`FooterSlot::warning`] / [`FooterSlot::error`] 决定染色，
     /// [`FooterSlot::info`] 为默认色。其余同 [`Self::set_status`]。
-    pub set_message: Rc<dyn Fn(&mut App, Option<FooterSlot>)>,
+    pub set_message: FooterSlotFn,
     /// 写底栏右格（快捷键 / 短帮助）：`(cx, 内容)`，`None` 清空该格。
     ///
     /// 该格渲染时忽略语气，恒用默认色。其余同 [`Self::set_status`]。
-    pub set_hint: Rc<dyn Fn(&mut App, Option<FooterSlot>)>,
+    pub set_hint: FooterSlotFn,
 }
 
 impl NativeSurfaceHost {

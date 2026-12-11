@@ -103,6 +103,9 @@ pub struct PanelView {
     native_search_handler: bool,
     /// 上一次记录过的面板高度，用于排查「Surface 打开后高度不对」。
     last_panel_h: f32,
+    /// Surface 模式底栏的三格内容；插件经 `NativeSurfaceHost` 推送。
+    /// 搜索模式不使用它（内容由 shell 现算）。切换 Surface 时清空。
+    pub(crate) footer: flick_ui::footer::SurfaceFooter,
     /// 「正在执行…」占位是否已「解锁」显示。慢调用超过阈值才置真，避免每次
     /// 点击快速动作都闪一帧占位行。
     running_row_armed: bool,
@@ -209,6 +212,7 @@ impl PanelView {
             native_search: String::new(),
             native_search_handler: false,
             last_panel_h: 0.0,
+            footer: flick_ui::footer::SurfaceFooter::default(),
             running_row_armed: false,
             last_active_invocation: None,
             _running_task: None,
@@ -558,6 +562,8 @@ impl PanelView {
             self.native = None;
             self.native_search.clear();
             self.native_search_handler = false;
+            // 底栏内容属于上一个 Surface，切走后一律清空，避免串面显示。
+            self.footer.clear();
             crate::mem_trace("native_surface_released");
         }
     }

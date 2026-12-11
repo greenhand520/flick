@@ -11,6 +11,8 @@
 //! 本期主题切换不走这里：`PanelView::set_theme` 会把新主题推给已缓存的视图。
 
 use super::PanelView;
+use flick_ui::footer::FooterSlot;
+use flick_ui::native::FooterSlotFn;
 use flick_ui::SurfaceStyle;
 use flick_ui::native::{NativeSurfaceHost, NativeSurfaceInit, SurfaceSearchEvent};
 use gpui_kit::{App, Context, IntoElement};
@@ -115,6 +117,21 @@ impl PanelView {
         // defer 回调里经 `with_window(input.entity_id())` 找窗口。
         let input_entity = self.input.clone();
         let input_entity_text = self.input.clone();
+        // 底栏三格写回面板视图自己的 `footer`：插件可能在 `render` 内调用，
+        // 同样推迟到本轮 effect 再改状态并重绘。
+        let slot = |pick: fn(&mut flick_ui::footer::SurfaceFooter) -> &mut Option<FooterSlot>| {
+            let weak = self.weak_self.clone();
+            let host: FooterSlotFn = Rc::new(move |cx, value| {
+                    let weak = weak.clone();
+                    cx.defer(move |cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            *pick(&mut this.footer) = value;
+                            cx.notify();
+                        });
+                });
+            });
+            host
+        };
         NativeSurfaceHost {
             close: {
                 let tx = host_tx.clone();
@@ -186,10 +203,9 @@ impl PanelView {
                     });
                 })
             },
-            // 底栏三格：Task 7 之前先丢弃，接入 `PanelView.footer` 时替换。
-            set_status: Rc::new(|_, _| {}),
-            set_message: Rc::new(|_, _| {}),
-            set_hint: Rc::new(|_, _| {}),
+            set_status: slot(|footer| &mut footer.status),
+            set_message: slot(|footer| &mut footer.message),
+            set_hint: slot(|footer| &mut footer.hint),
         }
     }
 
