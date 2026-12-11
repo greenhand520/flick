@@ -83,18 +83,28 @@ pub fn title_bar_height(needs_search: bool) -> f32 {
     }
 }
 
-/// 独立窗口里「内容区之外」的高度：顶栏 + 下内边距 + 底栏。
+/// 独立窗口里「内容区之外」的高度：顶栏 + 下内边距 + （底栏间隔 + 底栏）。
 ///
 /// `detached_size` 把内容区高度加上它才是整窗高度；`detached_bounds` 与
 /// 插件的 `resize` 请求反过来用它把「内容区坐标」换算成「窗口坐标」。
+///
+/// 底栏在这里被算成「间隔 + 底栏」一整块：`footer_reserve_height`。
 pub fn detached_chrome_height(needs_search: bool, footer: bool) -> f32 {
     let title_h = title_bar_height(needs_search);
-    let footer_h = if footer {
-        theme::Metrics::default().footer_height
+    title_h + DETACHED_PAD_V + footer_reserve_height(footer)
+}
+
+/// 底栏连同其上方间隔占的高度；`footer` 为 false 时为 0。
+///
+/// 与内嵌面板的 `panel::layout::footer_height` 同口径：内容区与底栏之间的
+/// `padding_bottom` 透明间隔属于底栏那一块，不占内容预算。
+pub fn footer_reserve_height(footer: bool) -> f32 {
+    let metrics = theme::Metrics::default();
+    if footer {
+        metrics.padding_bottom + metrics.footer_height
     } else {
         0.0
-    };
-    title_h + DETACHED_PAD_V + footer_h
+    }
 }
 
 /// 由是否有搜索框与插件声明的几何计算独立窗口尺寸 `(宽, 高)`。
@@ -114,7 +124,7 @@ pub fn detached_size(
     screen_h: f32,
 ) -> (f32, f32) {
     let metrics = theme::Metrics::default();
-    let footer_h = if footer { metrics.footer_height } else { 0.0 };
+    let footer_h = footer_reserve_height(footer);
     let chrome = detached_chrome_height(needs_search, footer);
     let content_budget = embedded_content_budget(&metrics);
     // 独立窗口的标题栏不占内容预算，整窗 = 内容区 + 顶栏 + 下留白 + 底栏：
@@ -359,11 +369,7 @@ impl DetachedSurfaceView {
                     // （顶栏、内边距、底栏）由 `detached_chrome_height` 补上。
                     let resize_handle = window.window_handle();
                     let resize_chrome = detached_chrome_height(needs_search, footer);
-                    let resize_footer = if footer {
-                        theme::Metrics::default().footer_height
-                    } else {
-                        0.0
-                    };
+                    let resize_footer = footer_reserve_height(footer);
                     let resize_budget = embedded_content_budget(&theme::Metrics::default());
                     let host = NativeSurfaceHost {
                         close: Rc::new(move |_cx| {
@@ -659,7 +665,8 @@ impl Render for DetachedSurfaceView {
                         .child(body),
                 ),
         );
-        // 底栏：只在 Surface 声明 `footer` 时出现，三格全空也不渲染。
+        // 底栏：只在 Surface 声明 `footer` 时出现，且至少有一格有内容——空着的
+        // 底栏会白占一条高度，不如先不画，等插件写入状态再一起出现。
         if self.footer
             && let Some(footer) =
                 crate::view::footer::render_footer(&self.footer_content, &ui, &metrics)
@@ -692,7 +699,7 @@ mod tests {
     use super::{
         DETACHED_MIN_SIDE, DETACHED_PAD_V, DETACHED_TITLEBAR_HEIGHT, DETACHED_WIDTH,
         cascade_offset, detached_bounds, detached_chrome_height, detached_size,
-        embedded_content_budget,
+        embedded_content_budget, footer_reserve_height,
     };
     use flick_domain::SurfacePosition;
 
@@ -719,7 +726,12 @@ mod tests {
     /// 声明底栏的 Surface：独立窗口与内嵌形态一样多出底栏那一条。
     #[test]
     fn detached_size_adds_footer_height() {
-        let footer_h = theme::Metrics::default().footer_height;
+        let footer_h = footer_reserve_height(true);
+        assert_eq!(
+            footer_h,
+            theme::Metrics::default().padding_bottom + theme::Metrics::default().footer_height,
+            "底栏那一块 = 与内容区之间的间隔 + 底栏本身"
+        );
         // 未声明尺寸：直接补一条底栏。
         let (_, plain) = detached_size(false, None, false, 4096.0, 2160.0);
         let (_, with_footer) = detached_size(false, None, true, 4096.0, 2160.0);
@@ -757,8 +769,8 @@ mod tests {
             4096.0,
             2160.0,
         );
-        let content = h - DETACHED_TITLEBAR_HEIGHT - DETACHED_PAD_V - m.footer_height;
-        assert_eq!(content, 300.0);
+        let content = h - DETACHED_TITLEBAR_HEIGHT - DETACHED_PAD_V - footer_reserve_height(true);
+        assert_eq!(content, 300.0, "底栏那一块 = 间隔 {} + 底栏 {}", m.padding_bottom, m.footer_height);
     }
 
     /// 1366x768 显示器：`(x, y, w, h)`。
@@ -785,8 +797,8 @@ mod tests {
         assert_eq!(h - detached_chrome_height(false, false), 520.0);
 
         let (_, h) = detached_size(false, Some(huge), true, 1366.0, 768.0);
-        // 底栏 24：内容区 520 + 顶栏 44 + 下留白 16 + 底栏 24。
-        assert_eq!(h, 604.0);
+        // 底栏那一块 36（间隔 12 + 底栏 24）：内容区 520 + 顶栏 44 + 下留白 16 + 36。
+        assert_eq!(h, 616.0);
         assert_eq!(h - detached_chrome_height(false, true), 520.0);
     }
 
@@ -796,9 +808,12 @@ mod tests {
         let geometry = SurfacePosition::sized(520.0, 300.0);
         let (_, h) = detached_size(false, Some(geometry), false, 1366.0, 768.0);
         assert_eq!(h, 44.0 + 300.0 + 16.0);
-        // 有搜索框时顶栏用 `PANEL_INPUT_HEIGHT`(64)，底栏再加 24。
+        // 有搜索框时顶栏用 `PANEL_INPUT_HEIGHT`(64)，底栏那一块再加 36。
         let (_, h) = detached_size(true, Some(geometry), true, 1366.0, 768.0);
-        assert_eq!(h, crate::PANEL_INPUT_HEIGHT + 300.0 + 16.0 + 24.0);
+        assert_eq!(
+            h,
+            crate::PANEL_INPUT_HEIGHT + 300.0 + 16.0 + footer_reserve_height(true)
+        );
     }
 
     /// 未声明几何时，独立窗口的内容区与内嵌面板的默认内容区等值
@@ -859,7 +874,7 @@ mod tests {
                         height: viewport_h,
                     }),
                 );
-                let footer_h = if footer { m.footer_height } else { 0.0 };
+                let footer_h = footer_reserve_height(footer);
                 let embedded_content = embedded_window - footer_h;
 
                 let (_, detached_window) = detached_size(
@@ -971,21 +986,24 @@ mod tests {
         // 内容区扎根光标：窗口顶边 = 光标 - 顶栏 44（上内边距为 0）。
         assert_eq!(y_plain, 150.0 - 44.0);
         assert_eq!(y_footer, 150.0 - 44.0);
-        // 底栏挂在内容区下面：窗口顶边不动，底边往下多出底栏那一条。
+        // 底栏挂在内容区下面：窗口顶边不动，底边往下多出底栏那一块（间隔 + 底栏）。
         assert_eq!(y_plain, y_footer);
-        assert_eq!(h_footer - h_plain, 24.0);
-        assert_eq!(y_footer + h_footer - (y_plain + h_plain), 24.0);
+        assert_eq!(h_footer - h_plain, footer_reserve_height(true));
+        assert_eq!(
+            y_footer + h_footer - (y_plain + h_plain),
+            footer_reserve_height(true)
+        );
     }
 
-    /// 默认尺寸与 chrome 逐项对齐：内容区 520，顶栏 44（搜索行 64），下内边距 16，底栏 24。
+    /// 默认尺寸与 chrome 逐项对齐：内容区 520，顶栏 44（搜索行 64），下内边距 16，底栏那一块 36。
     #[test]
     fn detached_chrome_height_matches_default_size() {
         let (_, h) = detached_size(false, None, false, 1366.0, 768.0);
         // 内容区 520 + 顶栏 44 + 下内边距 16（上边距为 0，见 `Render`）。
         assert_eq!(h, 520.0 + 44.0 + 16.0);
         let (_, h) = detached_size(false, None, true, 1366.0, 768.0);
-        // 声明底栏：底栏挂在下面，且带底栏时整窗多一条 24。
-        assert_eq!(h, 520.0 + 44.0 + 16.0 + 24.0);
+        // 声明底栏：底栏挂在下面，带底栏时整窗多出「间隔 12 + 底栏 24」。
+        assert_eq!(h, 520.0 + 44.0 + 16.0 + footer_reserve_height(true));
         let (_, h) = detached_size(true, None, false, 1366.0, 768.0);
         // 有搜索框时顶栏就是搜索行（`PANEL_INPUT_HEIGHT` = 64）。
         assert_eq!(h, 520.0 + 64.0 + 16.0);

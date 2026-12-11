@@ -535,12 +535,7 @@ mod tests {
         // 输入 64 + tag(24) + 间距(8) + 方块行(86.5) + 上下内边距(12×2)
         assert_eq!(
             h,
-            m.input_height
-                + 24.0
-                + 8.0
-                + recent_tile_size(&m)
-                + m.padding_bottom
-                + m.padding_h
+            m.input_height + 24.0 + 8.0 + recent_tile_size(&m) + m.padding_h * 2.0
         );
     }
 
@@ -561,7 +556,7 @@ mod tests {
         let (_, h) = desired_size(&s, &m);
         assert_eq!(
             h,
-            m.input_height + recent_section_height(1, &m) + m.padding_bottom + m.padding_h
+            m.input_height + recent_section_height(1, &m) + m.padding_h * 2.0
         );
     }
 
@@ -587,9 +582,10 @@ mod tests {
                 + 8.0
                 + 32.0
                 + (3.0 * tile + 2.0 * metrics.row_gap)
-                + 12.0
-                + metrics.padding_h
+                // 卡片上下内边距 12×2 + 底栏与内容区之间的间隔 12 + 底栏 24。
+                + metrics.padding_h * 2.0
+                + metrics.padding_bottom
                 + metrics.footer_height;
-        assert!((h - expected).abs() < 0.001);
+        assert!((h - expected).abs() < 0.001, "实际 {h}，期望 {expected}");
     }
 }

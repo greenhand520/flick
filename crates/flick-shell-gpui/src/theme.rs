@@ -72,8 +72,8 @@ pub struct Metrics {
     pub row_gap: f32,
     /// 面板**内容区**的最大高度（输入行 + 间距 + 结果区/Surface 区）。
     ///
-    /// 底栏不计在内：搜索模式恒带底栏、Surface 按插件声明，两者都会在内容上限
-    /// 之外再加 [`Metrics::footer_height`]，因此窗口总高最大为
+    /// 底栏不计在内：搜索模式在搜索落地后、Surface 在插件声明且真报了状态或信息
+    /// 时，才会在内容上限之外再加「间隔 + 底栏」那一块，因此窗口总高最大为
     /// [`Metrics::panel_max_height_with_footer`]。
     pub panel_max_height: f32,
     /// 面板卡片圆角；视觉上取窗口圆角（26）的一半，故为 13。
@@ -98,7 +98,10 @@ pub struct Metrics {
     /// 搜索输入框自身（gpui Input）的左右内边距；用于覆盖 gpui 默认的 Large=12px，
     /// 在不改变字体大小的前提下把放大镜/文字拉近卡片边缘。
     pub input_padding_h: f32,
-    /// 面板底部内边距；有结果 / Surface 时加在内容区下方，避免最后一行贴住卡片底边。
+    /// 内容区与底栏之间的透明间隔（底栏不可见时不存在）。
+    ///
+    /// 卡片四周的内边距恒为 `padding_h`，底栏压在卡片底沿上，所以它与内容区
+    /// 之间的这道留白单独由本值提供——不再叠加在卡片底边内边距之上。
     pub padding_bottom: f32,
     /// 底栏高度（含上方的分隔线与自身内边距；渲染层不再额外加边距）。
     pub footer_height: f32,
@@ -130,13 +133,14 @@ impl Default for Metrics {
 }
 
 impl Metrics {
-    /// 面板内容上限 + 底栏：整个窗口卡片的最大高度。
+    /// 面板内容上限 + 底栏那一块：整个窗口卡片的最大高度。
     ///
     /// `panel_max_height` 本身描述的是「输入行 + 间距 + 结果区」的上限；底栏
-    /// 占的是卡片底部的额外一条，不能挤占结果区，所以两者相加。需要这个值时
-    /// 一律调用本方法，不要在别处自己加 `footer_height`。
+    /// 连同它与内容区之间的间隔占的是卡片底部的额外一条，不能挤占结果区，
+    /// 所以两者相加。需要这个值时一律调用本方法，不要在别处自己加
+    /// `footer_height`。
     pub fn panel_max_height_with_footer(&self) -> f32 {
-        self.panel_max_height + self.footer_height
+        self.panel_max_height + self.padding_bottom + self.footer_height
     }
 }
 
@@ -207,7 +211,9 @@ mod tests {
         let m = Metrics::default();
         assert_eq!(m.footer_height, 24.0);
         assert_eq!(m.panel_max_height, 600.0);
-        assert_eq!(m.panel_max_height_with_footer(), 624.0);
+        assert_eq!(m.padding_bottom, 12.0);
+        // 600 内容 + 12 间隔 + 24 底栏。
+        assert_eq!(m.panel_max_height_with_footer(), 636.0);
     }
 
     #[test]

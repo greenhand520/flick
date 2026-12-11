@@ -30,15 +30,15 @@ impl PanelView {
         let native = self.resolve_native_surface(&style, cx);
         let metrics = self.metrics;
         panel = panel.child(self.render_surface_body(ui, native, &metrics, cx));
-        // 底栏是否显示在创建 Surface 之前由插件声明（`footer_visible` 对 Surface
-        // 模式只看声明），运行期不可切换。
+        // 底栏是否显示在创建 Surface 之前由插件声明，运行期不可切换；
+        // 声明之后还要真有状态或信息可报（见 `PanelView::footer_visible`）。
         if self.footer_visible() {
             let footer = self.footer.clone();
             if let Some(bar) = crate::view::footer::render_footer(&footer, ui, &metrics) {
-                // 内容区与底栏之间留出 `padding_bottom`：底栏贴着卡片底沿，
+                // 内容区与底栏之间留出 `footer_gap`：底栏贴着卡片底沿，
                 // 插件自绘区域的最后一行不该压在分隔线上。
                 panel = panel
-                    .child(div().w_full().flex_none().h(px(metrics.padding_bottom)))
+                    .child(div().w_full().flex_none().h(px(self.footer_gap())))
                     .child(bar);
             }
         }

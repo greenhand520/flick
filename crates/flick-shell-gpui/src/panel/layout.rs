@@ -41,13 +41,27 @@ pub fn recent_section_visible(
 
 /// 搜索模式底栏是否显示。
 ///
-/// 只有**真正搜索过**才显示：有结果（含动作回显）或输入了查询词。快捷键刚唤出、
-/// 空查询停在「最近使用」态时不显示——底栏要给的是结果与错误反馈，此时没东西可报。
+/// 只在**搜索真的落地之后**显示：结果区有行，或动作回了结果/报错。刚唤出、
+/// 空查询停在「最近使用」态、或者只敲了字而结果还没回来时都不显示——底栏报的
+/// 是结果与错误，此时报出来的数字是上一批结果，属于过期信息。
 ///
 /// 底栏是否显示会影响窗口高度，所以渲染（`search_mode`）与布局
 /// （`content_size`）必须共用这一个判据。
 pub fn search_footer_visible(panel: &PanelState) -> bool {
-    !panel.routes.is_empty() || panel.last_outcome.is_some() || !panel.query.trim().is_empty()
+    !panel.routes.is_empty() || panel.last_outcome.is_some()
+}
+
+/// Surface 底栏那一块的高度：与内容区之间的间隔 + 底栏本身。
+///
+/// 只看插件声明，不看当时有没有内容：Surface 在创建**之前**就必须定下窗口
+/// 尺寸，只能按声明算，否则底栏一写入窗口就得跳。声明了但暂时没内容的底栏，
+/// 渲染侧先不画（见 `PanelView::footer_visible`），位置一直留着。
+fn surface_footer_block(open_footer: bool, m: &Metrics) -> f32 {
+    if open_footer {
+        m.padding_bottom + m.footer_height
+    } else {
+        0.0
+    }
 }
 
 /// 面板可用视口上限（逻辑像素）。
@@ -67,8 +81,9 @@ pub struct ViewportLimit {
 pub fn desired_size(state: &AppState, m: &Metrics) -> (f32, f32) {
     let panel = &state.panel;
     let attachments_h = attachment_height(panel);
-    // 上下内边距恒为 `padding_h * 2`：底栏只是**替换**卡片上原有的那道底边留白，
-    // 不额外吃掉高度（`padding_bottom` 是给卡片外层的，不是这里）。
+    // 卡片上下内边距恒为 `padding_h * 2`（`view.rs` 的 `.pt` / `.pb` 都是
+    // `padding_h`）。底栏与内容区之间那条 `padding_bottom` 的透明间隔不在
+    // 这里算——底栏可见时它被当作底栏的一部分，见 `content_size`。
     let search_vpad = m.padding_h * 2.0;
     if let Some(open) = panel.opened_surface() {
         let declared = state
@@ -78,7 +93,7 @@ pub fn desired_size(state: &AppState, m: &Metrics) -> (f32, f32) {
         // 本函数不带视口约束（只给纯函数单测用）：插件声明多高就给多高，
         // 屏幕夹取由 `desired_size_within` 负责。底栏占内容之外的额外一条，
         // 声明的尺寸描述的是内容区。
-        let footer_h = footer_height(open.footer, m);
+        let footer_h = surface_footer_block(open.footer, m);
         let height = declared.map_or(m.panel_max_height + footer_h, |(_, h)| h + footer_h);
         let content_floor = m.input_height + attachments_h + search_vpad;
         return (
@@ -119,7 +134,7 @@ pub fn desired_size_within(
         let width = declared
             .map_or(m.width, |(width, _)| width)
             .clamp(flick_domain::SURFACE_MIN_SIDE.min(max_w), max_w);
-        let footer_h = footer_height(open.footer, m);
+        let footer_h = surface_footer_block(open.footer, m);
         let content_cap = viewport_h - footer_h;
         let height =
             declared.map_or(m.panel_max_height.min(content_cap), |(_, h)| h.min(content_cap));
@@ -165,11 +180,16 @@ fn content_size(state: &AppState, m: &Metrics, max_h: Option<f32>) -> (f32, f32)
         0.0
     };
     let gap = if results_h > 0.0 { m.content_gap } else { 0.0 };
-    // 底栏只在搜索过后出现（见 `search_footer_visible`）。`max_h` 是整个窗口的
-    // 上限，底栏要从里面让出位置，而不是把窗口撑过上限；内容上限
-    // （`panel_max_height`）也在这里统一生效，调用方传进来的上限再大也不会把面板拉高。
+    // 底栏只在搜索真的落地之后出现（见 `search_footer_visible`）：有结果才有底栏，
+    // 只敲字、结果还没回来那段期间不出现，也不会报上一批结果的过期数字。
+    // `max_h` 是整个窗口的上限，底栏要从里面让出位置，而不是把窗口撑过上限；
+    // 内容上限（`panel_max_height`）也在这里统一生效，调用方传进来的上限再大
+    // 也不会把面板拉高。
+    //
+    // 底栏那一块高度 = `padding_bottom`（与内容区之间的透明间隔）+ `footer_height`，
+    // 与 `view.rs` 里 `.pb(padding_h)` 之上再垫一条 `footer_gap()` 的排版一致。
     let footer_h = if search_footer_visible(panel) {
-        m.footer_height
+        m.padding_bottom + m.footer_height
     } else {
         0.0
     };
@@ -186,11 +206,6 @@ fn content_size(state: &AppState, m: &Metrics, max_h: Option<f32>) -> (f32, f32)
         (m.input_height + recent_h + gap + results_h + attachments_h + search_vpad).min(content_h);
     let minimum = (m.input_height + recent_h + attachments_h + search_vpad).min(content_h);
     (m.width, clamp_window_height(height.max(minimum) + footer_h, window_h))
-}
-
-/// Surface 模式下底栏占用的额外高度：未声明底栏时为 0。
-fn footer_height(footer: bool, m: &Metrics) -> f32 {
-    if footer { m.footer_height } else { 0.0 }
 }
 
 /// 兼容入口：只按高度上限收紧。
@@ -564,9 +579,9 @@ mod tests {
         let (w_plain, h_plain) = desired_size(&plain, &m);
         let (w_footer, h_footer) = desired_size(&with_footer, &m);
         assert_eq!(w_plain, w_footer);
-        // 未声明尺寸：回退到 内容上限 / 内容上限 + 底栏；差额只能是一条底栏。
+        // 未声明尺寸：回退到 内容上限 / 内容上限 + 底栏那一块；差额只能是底栏那块。
         assert_eq!(h_plain, m.panel_max_height);
-        assert_eq!(h_footer - h_plain, m.footer_height);
+        assert_eq!(h_footer - h_plain, m.padding_bottom + m.footer_height);
 
         let (_, h_plain) = desired_size_with_limit(&plain, &m, None);
         let (_, h_footer) = desired_size_with_limit(&with_footer, &m, None);
@@ -608,7 +623,7 @@ mod tests {
             true,
         );
         let (_, h) = desired_size_with_limit(&s, &m, Some(limit));
-        assert_eq!(h, 300.0 + m.footer_height);
+        assert_eq!(h, 300.0 + m.padding_bottom + m.footer_height);
     }
 
     /// 视口极矮（小于内容下限：输入框 + 图片附件 + 内边距）时，
@@ -693,11 +708,10 @@ mod tests {
         s.panel.routes = (0..3).map(demo_route).collect();
         let (_, searched) = desired_size(&s, &m);
         let routes_h = sections_height(&build_result_sections(&s.panel.routes), &m);
-        // 搜索后的高度 = 刚唤出态 + 结果区（结果 + 与输入行的间距）+ 一条底栏。
-        assert_eq!(
-            searched - idle,
-            routes_h + m.content_gap + m.footer_height
-        );
+        // 搜索后的高度 = 刚唤出态 + 结果区（结果 + 与输入行的间距）+ 底栏那一块
+        // （间隔 + 底栏）。
+        let footer_block = m.padding_bottom + m.footer_height;
+        assert_eq!(searched - idle, routes_h + m.content_gap + footer_block);
     }
 
     fn demo_route(i: usize) -> flick_domain::SearchResult {
@@ -727,24 +741,38 @@ mod tests {
         let routes_h = sections_height(&build_result_sections(&s.panel.routes), &m);
         // 最近使用小节与结果区**互斥**：结果一落地，原先那份高度就被换掉了。
         let recent_h = recent_section_height(s.recent.len(), &m);
+        let footer_block = m.padding_bottom + m.footer_height;
         assert_eq!(
             searched - idle,
-            routes_h - recent_h + m.content_gap + m.footer_height,
-            "结果态相对「最近使用」态应多出结果区、间距与一条底栏"
+            routes_h - recent_h + m.content_gap + footer_block,
+            "结果态相对「最近使用」态应多出结果区、间距与底栏那一块"
         );
     }
 
-    /// 只敲了关键词、结果还没回来时就要让出底栏高度，否则结果落地瞬间窗口会
-    /// 突然往上跳一条。
+    /// 只敲字、结果还没回来时不占底栏高度：那时底栏只能报上一批结果的过期数字，
+    /// 不如等结果落地再一起出现。
     #[test]
-    fn footer_reserves_height_for_a_pending_query() {
+    fn pending_query_does_not_reserve_footer_height() {
         let m = Metrics::default();
         let mut s = state();
         assert!(!search_footer_visible(&s.panel));
         let (_, idle) = desired_size(&s, &m);
         s.panel.query = "git".into();
-        assert!(search_footer_visible(&s.panel));
+        assert!(!search_footer_visible(&s.panel), "没结果时不该显示底栏");
         let (_, typed) = desired_size(&s, &m);
-        assert_eq!(typed - idle, m.footer_height);
+        assert_eq!(typed, idle, "只敲字不该改变窗口高度");
+    }
+
+    /// Surface 的底栏高度只看插件声明：声明了就一直留着位置，与当时有没有内容
+    /// 无关——窗口尺寸在 Surface 创建前就定死，写入状态时不该再跳一下。
+    #[test]
+    fn surface_footer_block_follows_the_declaration_only() {
+        let m = Metrics::default();
+        assert_eq!(surface_footer_block(false, &m), 0.0);
+        assert_eq!(
+            surface_footer_block(true, &m),
+            m.padding_bottom + m.footer_height,
+            "声明底栏就留出「间隔 + 底栏」"
+        );
     }
 }

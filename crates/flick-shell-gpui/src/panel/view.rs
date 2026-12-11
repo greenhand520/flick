@@ -743,31 +743,30 @@ impl PanelView {
         }
     }
 
-    /// 面板卡片本体：绝对定位（插件坐标 + 拖动偏移）、焦点上下文、快捷键与拖动手势。
+    /// 内容区与底栏之间那条透明间隔的高度；底栏不可见时为 0。
     ///
-    /// 两种模式共用同一张卡片——模式只决定卡片的**内容**，不决定卡片外观。
-    /// 卡片底部的内边距：显示底栏时用 `padding_bottom`，否则与其它三边同为
-    /// `padding_h`。
-    ///
-    /// 输入区、结果区与卡片四条边的距离要一致（`padding_h`）。底栏是贴着卡片
-    /// 底沿的一条独立底色，它上方必须留出 `padding_bottom`，否则最后一行结果
-    /// 会直接压在分隔线上——所以底栏出现时底边改按 `padding_bottom` 让位。
-    fn footer_padding_bottom(&self) -> f32 {
-        let metrics = self.metrics;
+    /// 卡片底边恒为 `padding_h`，底栏是压在卡片**底沿**上的一条——它和结果区之间
+    /// 的这道留白由这条间隔提供，与卡片顶部、左右两侧的留白一致。间隔不再和
+    /// 卡片底边的内边距叠加，所以最后一行的底距恰好是 `padding_bottom`。
+    fn footer_gap(&self) -> f32 {
         if self.footer_visible() {
-            metrics.padding_bottom
+            self.metrics.padding_bottom
         } else {
-            metrics.padding_h
+            0.0
         }
     }
 
-    /// 当前画面是否带底栏：Surface 看插件声明，搜索模式看是否搜索过。
+    /// 当前画面是否带底栏。
     ///
-    /// 渲染（各模式的 `render_*_mode`）与布局（`panel::layout`）必须用同一判据，
-    /// 否则窗口高度会和实际渲染的高度差一条底栏。
+    /// 搜索模式看搜索是否已落地（[`crate::panel::search_footer_visible`]）；
+    /// Surface 模式看插件声明，但**还没有任何一格内容**时不画——那时窗口已经按
+    /// 声明留好了位置，画一条空底栏只会显得漏了东西，等插件写入状态再出现。
+    ///
+    /// 判据必须与布局（`panel::layout`）的口径对得上，否则窗口高度会和实际
+    /// 渲染高度差一条底栏。
     pub(crate) fn footer_visible(&self) -> bool {
         match self.app_state.panel.opened_surface() {
-            Some(open) => open.footer,
+            Some(open) => open.footer && !self.footer.is_empty(),
             None => crate::panel::search_footer_visible(&self.app_state.panel),
         }
     }
@@ -821,11 +820,11 @@ impl PanelView {
             .text_color(col(ui.text))
             .rounded(px(self.metrics.radius_panel))
             // 卡片四周内边距统一为 `padding_h`，让输入区、结果区与面板四条边的
-            // 距离完全一致；**底边**由底栏自己让出 `footer_padding_bottom()`
-            // （底栏可见时它垫在底栏下方，否则就是卡片最后一道留白）。
+            // 距离完全一致。底栏可见时它压在底沿上，与结果区之间的留白由
+            // `footer_gap()` 那条透明间隔提供，不再与这里的底边内边距叠加。
             .px(px(self.metrics.padding_h))
             .pt(px(self.metrics.padding_h))
-            .pb(px(self.footer_padding_bottom()))
+            .pb(px(self.metrics.padding_h))
             .border_1()
             .border_color(col(ui.search_box_border));
         (panel, ui)
