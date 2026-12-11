@@ -246,10 +246,8 @@ impl PanelView {
         self.app_state.theme = theme;
         if let Some((_, native)) = self.native.as_ref() {
             let style = crate::detached::surface_style(&self.app_state.theme);
-            if let Some(apply) = native.apply_theme_snapshot.as_ref() {
+            if let Some(apply) = native.apply_theme.as_ref() {
                 apply(cx, &self.app_state.theme, &style);
-            } else if let Some(apply) = native.apply_theme.as_ref() {
-                apply(cx, self.app_state.theme.mode, &style);
             }
         }
         cx.notify();

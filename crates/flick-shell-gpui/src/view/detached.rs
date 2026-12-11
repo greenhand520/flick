@@ -82,7 +82,7 @@ pub fn detached_size(
         DETACHED_TITLEBAR_HEIGHT
     };
     // 内嵌面板的内容区高度：面板总高减去搜索行、间距与上下内边距。
-    let metrics = crate::theme::Metrics::default();
+    let metrics = theme::Metrics::default();
     let embedded_content_h = (metrics.panel_max_height
         - metrics.input_height
         - metrics.content_gap
@@ -327,8 +327,8 @@ impl DetachedSurfaceView {
                             cx.defer(move |cx| {
                                 let _ = cx.update_window(resize_handle, |_, window, _| {
                                     window.resize(gpui_kit::size(
-                                        gpui_kit::px(size.width),
-                                        gpui_kit::px(size.height),
+                                        px(size.width),
+                                        px(size.height),
                                     ));
                                 });
                             });
@@ -428,10 +428,8 @@ impl DetachedSurfaceView {
         self.surface_theme = self.theme.mode;
         if let Some(native) = self.native.as_ref() {
             let style = surface_style(&self.theme);
-            if let Some(apply) = native.apply_theme_snapshot.as_ref() {
+            if let Some(apply) = native.apply_theme.as_ref() {
                 apply(cx, &self.theme, &style);
-            } else if let Some(apply) = native.apply_theme.as_ref() {
-                apply(cx, self.theme.mode, &style);
             }
         }
         cx.notify();

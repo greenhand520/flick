@@ -51,7 +51,7 @@ impl NativeSurfaceFactory for ManagerFactory {
         let entity = cx.new(|_cx| ManagerView::new(palette, shared_slot()));
         let weak = entity.downgrade();
         let mut surface = NativeSurface::new(entity.into());
-        surface.apply_theme_snapshot = Some(Box::new(move |cx, theme, _style| {
+        surface.apply_theme = Some(Box::new(move |cx, theme, _style| {
             // 先同步 gpui-component 全局 Theme（组件底色/强调色随主题走），
             // 再刷新自己的调色板。
             sync_component_theme(theme, cx);

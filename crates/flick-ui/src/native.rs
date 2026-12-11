@@ -138,10 +138,8 @@ pub struct NativeSurface {
     pub view: AnyView,
     /// 宿主搜索框事件；`None` 表示该 Surface 不接受搜索。
     pub search: Option<SurfaceSearchHandler>,
-    /// 可选的主题切换回调；插件自行决定如何重绘。
-    pub apply_theme: Option<Box<dyn Fn(&mut App, flick_domain::ThemeMode, &SurfaceStyle)>>,
-    /// 新主题回调；存在时优先于 `apply_theme`。
-    pub apply_theme_snapshot:
+    /// 新主题回调；插件自行决定如何重绘。
+    pub apply_theme:
         Option<Box<dyn Fn(&mut App, &flick_domain::theme::ThemeSnapshot, &SurfaceStyle)>>,
 }
 
@@ -152,7 +150,6 @@ impl NativeSurface {
             view,
             search: None,
             apply_theme: None,
-            apply_theme_snapshot: None,
         }
     }
 

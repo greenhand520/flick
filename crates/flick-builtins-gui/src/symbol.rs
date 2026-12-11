@@ -1128,7 +1128,7 @@ impl NativeSurfaceFactory for EmojiFactory {
         let entity = cx.new(|_cx| EmojiView::new(palette, init.data.clone()));
         let weak = entity.downgrade();
         let mut surface = NativeSurface::new(entity.into());
-        surface.apply_theme_snapshot = Some(Box::new(move |cx, theme, _style| {
+        surface.apply_theme = Some(Box::new(move |cx, theme, _style| {
             let palette = Palette::from_snapshot(theme);
             let _ = weak.update(cx, |this, cx| {
                 this.palette = palette;
@@ -1151,7 +1151,7 @@ impl NativeSurfaceFactory for SymbolFactory {
         let entity = cx.new(|_cx| SymbolView::new(palette, available_fonts, init.data.clone()));
         let weak = entity.downgrade();
         let mut surface = NativeSurface::new(entity.into());
-        surface.apply_theme_snapshot = Some(Box::new(move |cx, theme, _style| {
+        surface.apply_theme = Some(Box::new(move |cx, theme, _style| {
             let palette = Palette::from_snapshot(theme);
             let _ = weak.update(cx, |this, cx| {
                 this.palette = palette;

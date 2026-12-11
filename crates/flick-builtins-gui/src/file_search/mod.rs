@@ -1756,7 +1756,7 @@ impl NativeSurfaceFactory for FileSearchFactory {
                     cx.notify();
                 });
             }));
-        surface.apply_theme_snapshot = Some(Box::new(move |cx, theme, _style| {
+        surface.apply_theme = Some(Box::new(move |cx, theme, _style| {
             let palette = Palette::from_snapshot(theme);
             let _ = weak.update(cx, |this, cx| {
                 this.palette = palette;
