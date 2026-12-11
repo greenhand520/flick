@@ -28,8 +28,9 @@ use flick_builtins::file_search::types::{
 };
 use flick_builtins::file_search::{FILE_SEARCH_PLUGIN_ID, SURFACE_ID, shared_state};
 use flick_ui::col;
+use flick_ui::footer::FooterSlot;
 use flick_ui::native::{
-    NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, NativeSurfaceRegistry,
+    NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, NativeSurfaceHost, NativeSurfaceRegistry,
     SurfaceSearchEvent,
 };
 use gpui_kit::component::Sizable;
@@ -384,13 +385,15 @@ pub struct FileSearchView {
     editor: Option<TypeEditor>,
     /// 编辑器输入框订阅。
     _editor_subscriptions: Vec<Subscription>,
+    /// 宿主出口（底栏三格走这里）。
+    host: NativeSurfaceHost,
 }
 
 impl FileSearchView {
     /// 构造视图。
     ///
     /// 搜索框归宿主所有，视图只持有文本（见 [`FileSearchView::query`]）。
-    fn new(palette: Palette) -> Self {
+    fn new(palette: Palette, host: NativeSurfaceHost) -> Self {
         Self {
             palette,
             query: String::new(),
@@ -410,7 +413,43 @@ impl FileSearchView {
             notice: None,
             editor: None,
             _editor_subscriptions: Vec::new(),
+            host,
         }
+    }
+
+    /// 底栏左格：命中数。
+    ///
+    /// 空查询时没有结果可数，返回 `None`（底栏这一格留白）。
+    fn status_text(&self) -> Option<String> {
+        let shown = self.hits.len();
+        let total = self.total.unwrap_or(shown as u64);
+        if shown == 0 && matches!(self.state, SearchState::Idle) {
+            return None;
+        }
+        Some(if total as usize > shown {
+            format!("{shown} / {total} 个文件")
+        } else {
+            format!("{shown} 个文件")
+        })
+    }
+
+    /// 底栏右格：提示（快捷键随宿主收集到的绑定而定，这里只报固定项）。
+    fn footer_hint() -> FooterSlot {
+        FooterSlot::info("回车 搜索 · esc 关闭")
+    }
+
+    /// 把当前状态推到宿主底栏。
+    ///
+    /// 视图回调只拿得到 `Context`，而宿主回调要 `&mut App`：先记下这一轮的
+    /// 内容，再 `defer` 到 effect 末尾交给宿主，避免在视图借用期间重入。
+    fn push_footer(&self, cx: &mut Context<Self>) {
+        let status = self.status_text().map(FooterSlot::info);
+        let hint = Some(Self::footer_hint());
+        let host = self.host.clone();
+        cx.defer(move |cx| {
+            (host.set_status)(cx, status);
+            (host.set_hint)(cx, hint);
+        });
     }
 
     /// 当前类型配置存储。
@@ -465,6 +504,7 @@ impl FileSearchView {
             self.state = SearchState::Idle;
             self.total = None;
             self.notice = None;
+            self.push_footer(cx);
             cx.notify();
             return;
         }
@@ -493,6 +533,7 @@ impl FileSearchView {
         if text.is_empty() {
             self.hits.clear();
             self.state = SearchState::Idle;
+            self.push_footer(cx);
             cx.notify();
             return;
         }
@@ -602,6 +643,7 @@ impl FileSearchView {
         self.focus = if self.hits.is_empty() { None } else { Some(0) };
         self.total = total;
         self.sort_results();
+        self.push_footer(cx);
         cx.notify();
     }
 
@@ -1744,7 +1786,8 @@ struct FileSearchFactory;
 impl NativeSurfaceFactory for FileSearchFactory {
     fn create(&self, init: NativeSurfaceInit<'_>, cx: &mut App) -> NativeSurface {
         let palette = Palette::from_snapshot(init.theme_snapshot);
-        let entity = cx.new(|_cx| FileSearchView::new(palette));
+        // 宿主出口让给视图：底栏三格由插件自己填。
+        let entity = cx.new(|_cx| FileSearchView::new(palette, init.host));
         let weak = entity.downgrade();
         // 搜索框用宿主的：它已经有输入法、粘贴全选、清空按钮等行为，也保证
         // 本界面与主页的输入手感一致。
@@ -1779,7 +1822,7 @@ pub fn register(registry: &mut NativeSurfaceRegistry) {
             needs_search: true,
             search_placeholder: Some("搜索本地文件，回车立即搜索".into()),
             geometry: None,
-            footer: false,
+            footer: true,
             settings_surface: false,
         },
         Arc::new(FileSearchFactory),
@@ -1789,6 +1832,9 @@ pub fn register(registry: &mut NativeSurfaceRegistry) {
 #[cfg(test)]
 mod tests {
     use super::{CACHE_ENTRIES, CachedResults, prefix_fallback, run_async, spawn_blocking};
+
+    use super::{FileSearchView, SearchState};
+    use flick_builtins::file_search::model::FileHit;
     use std::collections::VecDeque;
 
     fn entry(key: &str, query: &str) -> CachedResults {
@@ -1798,6 +1844,33 @@ mod tests {
             hits: Vec::new(),
             total: None,
         }
+    }
+
+    /// 底栏左格文案：多页结果带总数，单页只报条数，空查询不留字。
+    #[test]
+    fn footer_status_reports_hits() {
+        let mut view = FileSearchView::new(
+            super::Palette::from_snapshot(&flick_domain::theme::ThemeSnapshot::builtin(
+                flick_domain::ThemeMode::Dark,
+            )),
+            flick_ui::native::NativeSurfaceHost::noop(),
+        );
+        assert_eq!(view.status_text(), None, "空查询时左格留白");
+
+        view.state = SearchState::Ready;
+        assert_eq!(view.status_text().as_deref(), Some("0 个文件"));
+
+        view.hits = vec![hit("a.rs"), hit("b.rs")];
+        assert_eq!(view.status_text().as_deref(), Some("2 个文件"));
+
+        view.total = Some(9);
+        assert_eq!(view.status_text().as_deref(), Some("2 / 9 个文件"));
+
+        assert_eq!(FileSearchView::footer_hint().text, "回车 搜索 · esc 关闭");
+    }
+
+    fn hit(path: &str) -> FileHit {
+        FileHit::from_path(std::path::PathBuf::from(path))
     }
 
     /// 多敲一个字时，用「去掉最后一个字」的缓存结果顶上。
