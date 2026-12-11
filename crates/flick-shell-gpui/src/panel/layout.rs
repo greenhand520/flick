@@ -64,10 +64,12 @@ pub fn desired_size(state: &AppState, m: &Metrics) -> (f32, f32) {
         let width = declared.map_or(m.width, |(width, _)| width);
         // Surface 高度不受 `panel_max_height`（搜索结果的内容上限）约束：
         // 插件声明多高就给多高，屏幕夹取交给调用方与内层滚动容器。
+        // 底栏占的是内容之外的额外一条，声明的尺寸描述的是内容区。
         let height = declared.map_or(m.panel_max_height, |(_, height)| height);
+        let height = height.max(m.input_height + attachments_h + search_vpad);
         return (
             width.max(flick_domain::SURFACE_MIN_SIDE),
-            height.max(m.input_height + attachments_h + search_vpad),
+            height + footer_height(open.footer, m),
         );
     }
     content_size(state, m, None)
@@ -104,9 +106,10 @@ pub fn desired_size_within(
             .map_or(m.width, |(width, _)| width)
             .clamp(flick_domain::SURFACE_MIN_SIDE.min(max_w), max_w);
         let height = declared.map_or(m.panel_max_height.min(max_h), |(_, height)| height.min(max_h));
+        let height = height.max(m.input_height + attachments_h + search_vpad);
         return (
             width.max(flick_domain::SURFACE_MIN_SIDE),
-            height.max(m.input_height + attachments_h + search_vpad),
+            height + footer_height(open.footer, m),
         );
     }
     content_size(state, m, Some(max_h))
@@ -136,11 +139,18 @@ fn content_size(state: &AppState, m: &Metrics, max_h: Option<f32>) -> (f32, f32)
         0.0
     };
     let gap = if results_h > 0.0 { m.content_gap } else { 0.0 };
-    let max_h = max_h.unwrap_or(m.panel_max_height);
+    // 搜索模式恒带底栏；底栏高度从内容上限里让出来，而不是把窗口撑高。
+    let footer_h = m.footer_height;
+    let max_h = max_h.map_or(m.panel_max_height, |h| h.min(m.panel_max_height)) - footer_h;
     let height =
         (m.input_height + recent_h + gap + results_h + attachments_h + search_vpad).min(max_h);
     let minimum = (m.input_height + recent_h + attachments_h + search_vpad).min(max_h);
-    (m.width, height.max(minimum))
+    (m.width, height.max(minimum) + footer_h)
+}
+
+/// Surface 模式下底栏占用的额外高度：未声明底栏时为 0。
+fn footer_height(footer: bool, m: &Metrics) -> f32 {
+    if footer { m.footer_height } else { 0.0 }
 }
 
 /// 兼容入口：只按高度上限收紧。
@@ -194,6 +204,16 @@ mod tests {
         needs_search: bool,
         geometry: Option<flick_domain::SurfacePosition>,
     ) {
+        open_surface_footer(s, needs_search, geometry, false);
+    }
+
+    /// 与 [`open_surface_with`] 相同，但可指定底栏开关。
+    fn open_surface_footer(
+        s: &mut AppState,
+        needs_search: bool,
+        geometry: Option<flick_domain::SurfacePosition>,
+        footer: bool,
+    ) {
         s.panel.restore_surface(
             flick_domain::SurfaceOpen {
                 surface_id: "info".into(),
@@ -205,7 +225,7 @@ mod tests {
                 from_surface_id: None,
                 search_placeholder: None,
                 geometry,
-                footer: false,
+                footer,
             },
             String::new(),
             needs_search,
@@ -232,9 +252,11 @@ mod tests {
     #[test]
     fn empty_panel_is_input_only_height() {
         let s = state();
-        let (w, h) = desired_size(&s, &Metrics::default());
+        let m = Metrics::default();
+        let (w, h) = desired_size(&s, &m);
         assert_eq!(w, PANEL_WIDTH);
-        assert_eq!(h, Metrics::default().input_height + Metrics::default().padding_h * 2.0);
+        // 搜索模式恒带底栏：输入行 + 上下内边距 + 底栏。
+        assert_eq!(h, m.input_height + m.padding_h * 2.0 + m.footer_height);
     }
 
     #[test]
@@ -250,12 +272,14 @@ mod tests {
             mime: Some("text/plain".into()),
         };
         s.panel.input = SearchInputSnapshot::files(vec![file], InputSource::Paste);
-        let (_, h) = desired_size(&s, &Metrics::default());
+        let m = Metrics::default();
+        let (_, h) = desired_size(&s, &m);
         assert_eq!(
             h,
-            Metrics::default().input_height + ATTACHMENT_ROW_HEIGHT
-                + Metrics::default().padding_bottom
-                + Metrics::default().padding_h
+            m.input_height + ATTACHMENT_ROW_HEIGHT
+                + m.padding_bottom
+                + m.padding_h
+                + m.footer_height
         );
     }
 
@@ -271,12 +295,14 @@ mod tests {
             },
             InputSource::ClipboardRecent,
         );
-        let (_, h) = desired_size(&s, &Metrics::default());
+        let m = Metrics::default();
+        let (_, h) = desired_size(&s, &m);
         assert_eq!(
             h,
-            Metrics::default().input_height + ATTACHMENT_IMAGE_HEIGHT
-                + Metrics::default().padding_bottom
-                + Metrics::default().padding_h
+            m.input_height + ATTACHMENT_IMAGE_HEIGHT
+                + m.padding_bottom
+                + m.padding_h
+                + m.footer_height
         );
     }
 
@@ -292,8 +318,10 @@ mod tests {
                 ))
             })
             .collect();
-        let (_w, h) = desired_size(&s, &Metrics::default());
-        assert_eq!(h, Metrics::default().panel_max_height);
+        let m = Metrics::default();
+        let (_w, h) = desired_size(&s, &m);
+        // 底栏从内容上限里让出高度，而不是把窗口撑过上限。
+        assert_eq!(h, m.panel_max_height);
     }
 
     /// 统一搜索框之后：`needs_search=false` 的 Surface 仍然占一行输入高度。
@@ -476,5 +504,42 @@ mod tests {
             !recent_section_visible(&s.panel, true, &entries),
             "补参搜索模式下不应渲染最近使用"
         );
+    }
+
+    /// 带底栏的 Surface：窗口高度 = 内容 + 底栏，其余（最小高度）不变。
+    #[test]
+    fn footer_adds_height_to_surface_window() {
+        let m = Metrics::default();
+        let mut plain = state();
+        open_surface(&mut plain, false);
+        let mut with_footer = state();
+        open_surface_footer(&mut with_footer, false, None, true);
+
+        let (w_plain, h_plain) = desired_size(&plain, &m);
+        let (w_footer, h_footer) = desired_size(&with_footer, &m);
+        assert_eq!(w_plain, w_footer);
+        assert_eq!(h_footer - h_plain, m.footer_height);
+
+        let (_, h_plain) = desired_size_with_limit(&plain, &m, None);
+        let (_, h_footer) = desired_size_with_limit(&with_footer, &m, None);
+        assert_eq!(h_footer - h_plain, m.footer_height);
+    }
+
+    /// 搜索模式（含普通搜索）不受底栏影响：带结果时仍是内容上限内的紧凑高度。
+    #[test]
+    fn footer_never_changes_search_window() {
+        let m = Metrics::default();
+        let mut s = state();
+        s.panel.routes = (0..3)
+            .map(|i| {
+                flick_search::project_route_item(&RouteItem::action(
+                    ActionId::new(format!("a{i}")).unwrap(),
+                    format!("T{i}"),
+                    1.0,
+                ))
+            })
+            .collect();
+        let (_, h) = desired_size(&s, &m);
+        assert!(h <= m.panel_max_height, "搜索视图不应超出内容上限，实际 {h}");
     }
 }

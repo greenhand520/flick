@@ -531,10 +531,16 @@ mod tests {
         }];
         let m = Metrics::default();
         let (_, h) = desired_size(&s, &m);
-        // 输入 64 + 「最近使用」tag(24) + 间距(8) + 方块行(86.5) + 底部内边距(12)
+        // 输入 64 + 「最近使用」tag(24) + 间距(8) + 方块行(86.5) + 底部内边距(12) + 底栏(28)
         assert_eq!(
             h,
-            m.input_height + 24.0 + 8.0 + recent_tile_size(&m) + m.padding_bottom + m.padding_h
+            m.input_height
+                + 24.0
+                + 8.0
+                + recent_tile_size(&m)
+                + m.padding_bottom
+                + m.padding_h
+                + m.footer_height
         );
     }
 
@@ -555,7 +561,11 @@ mod tests {
         let (_, h) = desired_size(&s, &m);
         assert_eq!(
             h,
-            m.input_height + recent_section_height(1, &m) + m.padding_bottom + m.padding_h
+            m.input_height
+                + recent_section_height(1, &m)
+                + m.padding_bottom
+                + m.padding_h
+                + m.footer_height
         );
     }
 
@@ -577,7 +587,13 @@ mod tests {
         let columns = MAX_GRID_COLUMNS;
         let tile = grid_tile_size(&metrics, columns);
         let expected =
-            metrics.input_height + 8.0 + 32.0 + (3.0 * tile + 2.0 * metrics.row_gap) + 12.0 + metrics.padding_h;
+            metrics.input_height
+                + 8.0
+                + 32.0
+                + (3.0 * tile + 2.0 * metrics.row_gap)
+                + 12.0
+                + metrics.padding_h
+                + metrics.footer_height;
         assert!((h - expected).abs() < 0.001);
     }
 }
