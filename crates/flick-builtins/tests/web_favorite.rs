@@ -1,8 +1,9 @@
 //! 网页搜索插件的集成测试：搜索来源的引擎/网站行与两个内部动作。
 //!
-//! 动作在「有查询词」时会真的调用系统浏览器（`flick_platform::open_url`），
-//! 因此测试只走「缺参」路径：引擎行的 `text` 为空时动作回 `NeedsInput`。
-//! 网站行一律直接打开浏览器（需求如此），测试只检查它携带的目标字段。
+//! 动作在「有查询词」时会调用宿主注入的链接打开器（`PluginPlatform::open_url`）；
+//! 默认运行时装的是空实现，测试不会拉起浏览器。即便将来换成系统实现，
+//! 这里也只走「缺参」路径：引擎行的 `text` 为空时动作回 `NeedsInput`。
+//! 网站行一律直接打开链接（需求如此），测试只检查它携带的目标字段。
 
 use flick_domain::{
     ActionOutcome, ActionRequest, Deadline, InputContext, InputSource, QueryGeneration,

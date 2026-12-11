@@ -8,7 +8,7 @@ use flick_domain::{
     PluginPaths, PluginPlatform, PluginRegistrationFailure, QueryGeneration, RouteItem,
     SearchProviderDescriptor, SurfaceSessionId,
 };
-use flick_platform::{NoopNotifier, PluginPlatformFacade};
+use flick_platform::{NoopNotifier, PluginPlatformFacade, UrlOpener};
 use flick_search::ProviderHandle;
 use flick_plugin::{
     ActionHandler, Plugin, PluginLifecycle, PluginRegistrationError, SettingsProvider,
@@ -168,6 +168,18 @@ struct SurfaceSessionState {
 ///
 /// 活动调用记录在 `tokio::sync::Mutex<HashMap>` 中，
 /// 因此可以从任意任务中取消它们。
+/// 默认运行时用的链接打开器：什么都不做。
+///
+/// 宿主没注入平台之前（含所有单测），插件调用 `open_url` 只是空转，
+/// 不会替开发者拉起浏览器；daemon 启动后用 `set_platform` 换成系统实现。
+struct SilentUrlOpener;
+
+impl UrlOpener for SilentUrlOpener {
+    fn open(&self, _url: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 pub struct ActionRuntime {
     registry: Arc<RwLock<ActionRegistry>>,
     active: Arc<tokio::sync::Mutex<HashMap<InvocationId, ActiveEntry>>>,
@@ -388,10 +400,16 @@ impl ActionRuntime {
     /// `host_info` 仍为构造入参，用于装入带 `NoopNotifier` 的默认平台门面；
     /// 宿主启动后可调用 [`Self::set_platform`] 换成通知器可用的门面。
     pub fn new(host_info: Arc<flick_domain::HostInfo>, paths: Arc<dyn PluginPaths>) -> Self {
-        let default_platform: Arc<dyn PluginPlatform> = Arc::new(PluginPlatformFacade::new(
-            Arc::clone(&host_info),
-            Arc::new(NoopNotifier),
-        ));
+        // 测试直接驱动内置插件时会走到 `open_url`，这里放一个**空实现**：
+        // 默认运行时不该替用户拉起浏览器。daemon 会在启动后用
+        // `set_platform` 换成带系统实现的门面。
+        let default_platform: Arc<dyn PluginPlatform> = Arc::new(
+            PluginPlatformFacade::with_url_opener(
+                Arc::clone(&host_info),
+                Arc::new(NoopNotifier),
+                Arc::new(SilentUrlOpener),
+            ),
+        );
         Self {
             registry: Arc::new(RwLock::new(ActionRegistry::new())),
             active: Arc::new(tokio::sync::Mutex::new(HashMap::new())),

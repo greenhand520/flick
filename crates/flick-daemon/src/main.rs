@@ -220,9 +220,12 @@ fn run_graphical(
                 let host_info: Arc<flick_domain::HostInfo> =
                     Arc::new(platform.host_info.collect_host_info());
                 let runtime = Arc::new(ActionRuntime::new(Arc::clone(&host_info), paths));
-                runtime.set_platform(Arc::new(PluginPlatformFacade::new(
+                // 显式使用系统链接打开器：默认门面故意不拉起浏览器，
+                // 只有真正的宿主进程才把插件请求转给桌面。
+                runtime.set_platform(Arc::new(PluginPlatformFacade::with_url_opener(
                     Arc::clone(&host_info),
                     Arc::clone(&platform.notifier),
+                    Arc::new(flick_platform::SystemUrlOpener),
                 )));
                 // 内置插件注册失败只记录并跳过，不阻断宿主启动。
                 flick_builtins::register_builtin(&runtime).await;

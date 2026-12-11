@@ -24,7 +24,7 @@ pub use gpu::{GpuSelection, GpuSelector, GpuVendor, SelectionSource};
 pub use host::{HostInfoCollector, NoopHostInfoCollector};
 pub use notification::{NoopNotifier, Notifier};
 pub use plugin_platform::PluginPlatformFacade;
-pub use url::open_url;
+pub use url::{SystemUrlOpener, UrlOpener, open_url, open_url_with};
 pub use screen::{MonitorRect, NoopScreenGeometry, ScreenGeometry};
 pub use tray::{
     MenuItemSpec, TrayError, TrayEvent, TrayService, argb_from_rgba, map_menu_click, menu_spec,

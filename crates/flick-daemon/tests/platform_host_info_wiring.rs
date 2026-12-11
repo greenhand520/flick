@@ -13,9 +13,15 @@ fn daemon_reuses_host_info_for_runtime_and_platform_facade() {
         "runtime should receive the host info snapshot"
     );
     assert!(
-        MAIN.contains("PluginPlatformFacade::new(")
+        MAIN.contains("PluginPlatformFacade::with_url_opener(")
             && MAIN.contains("Arc::clone(&host_info)")
             && MAIN.contains("Arc::clone(&platform.notifier)"),
         "facade should receive the same host info snapshot and real notifier"
+    );
+    // 门面的默认构造刻意不拉起浏览器（单测里插件调 open_url 只会空转），
+    // 真实的宿主进程必须显式装上系统实现。
+    assert!(
+        MAIN.contains("flick_platform::SystemUrlOpener"),
+        "daemon should hand the facade the real url opener"
     );
 }
