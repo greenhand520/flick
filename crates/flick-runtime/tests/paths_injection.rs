@@ -74,6 +74,7 @@ impl Plugin for DemoPlugin {
         
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
 
     }

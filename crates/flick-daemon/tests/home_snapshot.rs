@@ -99,6 +99,7 @@ fn activation_plugin(action_id: &str) -> ActivationPlugin {
             supported_architectures: vec![],
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         },
         actions: vec![ActionDescriptor::new(
             ActionId::new(action_id).unwrap(),
@@ -150,6 +151,7 @@ fn test_plugin(id: &str, name: &str, actions: &[(&str, &str)]) -> TestPlugin {
             supported_architectures: vec![],
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         },
         actions: actions
             .iter()
@@ -916,6 +918,7 @@ async fn dependency_failed_plugin_is_only_in_failure_section() {
         supported_architectures: vec![],
         capabilities: vec![],
         capability_dependencies: vec![],
+        startup: flick_domain::PluginStartup::default(),
     };
     let plugin = TestPlugin {
         manifest,

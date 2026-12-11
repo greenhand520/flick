@@ -125,6 +125,7 @@ impl Plugin for DemoPlugin {
         
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
 
     }
@@ -370,6 +371,7 @@ impl Plugin for HookPlugin {
             supported_architectures: vec![],
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
     }
 

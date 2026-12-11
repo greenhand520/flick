@@ -117,7 +117,7 @@ mod tests {
     use super::*;
     use flick_domain::{
         ActionDescriptor, ActionId, ConcurrencyPolicy, DependencyRequirement, PluginDependency,
-        PluginKind, PluginProfile,
+        PluginKind, PluginProfile, PluginStartup,
     };
     use std::sync::Arc;
 
@@ -154,6 +154,7 @@ mod tests {
 
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: PluginStartup::default(),
         }
     }
 

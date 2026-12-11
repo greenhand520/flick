@@ -274,6 +274,7 @@ impl flick_plugin::Plugin for EchoPlugin {
             supported_architectures: vec![],
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
     }
 
@@ -900,6 +901,7 @@ impl flick_plugin::Plugin for BusyPlugin {
             supported_architectures: vec![],
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
     }
 

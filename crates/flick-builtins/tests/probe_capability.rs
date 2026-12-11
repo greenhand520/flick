@@ -65,6 +65,7 @@ impl Plugin for FakeHostReportPlugin {
                 plugin_callable: true,
             }],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
     }
 

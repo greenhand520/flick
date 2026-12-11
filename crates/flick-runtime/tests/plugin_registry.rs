@@ -62,6 +62,7 @@ fn manifest(id: &str) -> PluginManifest {
 
         capabilities: vec![],
         capability_dependencies: vec![],
+        startup: flick_domain::PluginStartup::default(),
     }
 }
 

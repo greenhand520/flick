@@ -166,6 +166,7 @@ fn manifest(id: &str, dependencies: Vec<(&str, DependencyRequirement)>) -> Plugi
         supported_architectures: Vec::new(),
         capabilities: Vec::new(),
         capability_dependencies: Vec::new(),
+        startup: flick_domain::PluginStartup::default(),
     }
 }
 

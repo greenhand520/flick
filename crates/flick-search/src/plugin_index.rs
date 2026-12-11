@@ -64,7 +64,7 @@ impl PluginIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flick_domain::{PluginKind, PluginProfile};
+    use flick_domain::{PluginKind, PluginProfile, PluginStartup};
 
     fn manifest(id: &str, name: &str) -> PluginManifest {
         PluginManifest {
@@ -83,6 +83,7 @@ mod tests {
             supported_architectures: Vec::new(),
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: PluginStartup::default(),
         }
     }
 

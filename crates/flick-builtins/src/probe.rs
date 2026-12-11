@@ -102,6 +102,7 @@ impl Plugin for ProbePlugin {
             supported_os: vec![],
             supported_architectures: vec![],
             capabilities: vec![],
+            startup: flick_domain::PluginStartup::default(),
             capability_dependencies: vec![CapabilityDependency {
                 id: CapabilityId::from_static(HOST_REPORT_CAPABILITY),
                 requirement: DependencyRequirement::Required,

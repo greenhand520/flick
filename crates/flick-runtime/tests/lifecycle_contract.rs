@@ -45,6 +45,7 @@ impl Plugin for CountingPlugin {
         
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
 
     }

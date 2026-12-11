@@ -1625,6 +1625,7 @@ mod active_guard_tests {
 
                 capabilities: vec![],
                 capability_dependencies: vec![],
+                startup: flick_domain::PluginStartup::default(),
             }
         }
 
@@ -1723,6 +1724,7 @@ mod path_input_tests {
 
                 capabilities: vec![],
                 capability_dependencies: vec![],
+                startup: flick_domain::PluginStartup::default(),
             }
         }
 
@@ -1911,6 +1913,7 @@ mod concurrency_tests {
                 supported_architectures: vec![],
                 capabilities: vec![],
                 capability_dependencies: vec![],
+                startup: flick_domain::PluginStartup::default(),
             }
         }
 
@@ -2364,6 +2367,7 @@ mod native_surface_meta_tests {
                     supported_architectures: vec![],
                     capabilities: vec![],
                     capability_dependencies: vec![],
+                    startup: flick_domain::PluginStartup::default(),
                 }
             }
 

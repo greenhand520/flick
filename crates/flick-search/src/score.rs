@@ -853,8 +853,8 @@ fn range_start(range: Option<(usize, usize)>) -> usize {
 mod tests {
     use super::*;
     use flick_domain::{
-        ActionDescriptor, ActionId, ConcurrencyPolicy, InputContext, InputSource, QueryGeneration,
-        SearchInputSnapshot,
+        ActionDescriptor, ActionId, ConcurrencyPolicy, InputContext, InputSource, PluginStartup,
+        QueryGeneration, SearchInputSnapshot,
     };
 
     fn context(text: &str) -> InputContext {
@@ -1130,6 +1130,7 @@ mod tests {
             supported_architectures: vec![],
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: PluginStartup::default(),
         };
         let action_match = score_action(&descriptor, Some(&plugin), &context("echo")).unwrap();
         assert_eq!(action_match.matched_field, MatchField::Description);
@@ -1167,6 +1168,7 @@ mod tests {
 
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: PluginStartup::default(),
         };
         let m = score_action(&descriptor, Some(&plugin), &context("demo"))
             .expect("插件关键词命中应召回动作");
@@ -1411,6 +1413,7 @@ mod tests {
             supported_architectures: vec![],
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: PluginStartup::default(),
         }
     }
 

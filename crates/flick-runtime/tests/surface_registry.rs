@@ -44,6 +44,7 @@ impl Plugin for TwoSurfacePlugin {
             supported_architectures: vec![],
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
     }
 
@@ -142,6 +143,7 @@ impl Plugin for SharedPlugin {
             supported_architectures: vec![],
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
     }
 

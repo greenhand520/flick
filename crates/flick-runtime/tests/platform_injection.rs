@@ -75,6 +75,7 @@ impl Plugin for DemoPlugin {
             supported_architectures: vec![],
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
     }
 

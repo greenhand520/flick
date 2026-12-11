@@ -134,6 +134,7 @@ impl Plugin for OcrPlugin {
             supported_architectures: vec![],
             capabilities: vec![descriptor()],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
     }
 

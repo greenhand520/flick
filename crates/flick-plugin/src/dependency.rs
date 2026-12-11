@@ -96,7 +96,7 @@ fn has_broken_required(
 mod tests {
     use super::*;
     use crate::contract::PluginRegistrationError;
-    use flick_domain::{PluginDependency, PluginKind, PluginProfile};
+    use flick_domain::{PluginDependency, PluginKind, PluginProfile, PluginStartup};
 
     /// 构造一个只带依赖声明的最小 manifest。
     fn manifest(id: &str, dependencies: Vec<(&str, DependencyRequirement)>) -> PluginManifest {
@@ -123,6 +123,7 @@ mod tests {
         
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: PluginStartup::default(),
         }
 
     }

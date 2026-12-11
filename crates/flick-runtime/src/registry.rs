@@ -549,6 +549,7 @@ fn minimal_manifest(plugin_id: &str) -> PluginManifest {
 
         capabilities: vec![],
         capability_dependencies: vec![],
+        startup: flick_domain::PluginStartup::default(),
     }
 }
 
@@ -834,6 +835,7 @@ mod tests {
 
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         };
         let mk = |id: &'static str, title: &str| {
             let mut d = ActionDescriptor::new(
@@ -916,6 +918,7 @@ mod tests {
 
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         };
         let dir = |id: &'static str, title: &str, keywords: Vec<&str>| {
             let mut d = ActionDescriptor::new(
@@ -982,6 +985,7 @@ mod tests {
             supported_architectures: vec![],
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
     }
 
@@ -1144,6 +1148,7 @@ mod tests {
 
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
     }
 

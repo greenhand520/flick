@@ -230,6 +230,21 @@ impl SurfacePosition {
     }
 }
 
+/// 插件进程的启动策略。
+///
+/// 写在 `PluginManifest` 上而不是另起一份 profile 表：`PluginManifest` 本身就是
+/// `manifest.toml` 的反序列化目标，声明与代码因此不会各说各话。
+///
+/// 进程内插件（`PluginKind::BuiltInRust`）忽略此字段——它没有进程可拉。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PluginStartup {
+    /// 首次被调用时才拉起（默认）。
+    #[default]
+    Lazy,
+    /// 宿主启动时一并拉起。
+    Eager,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginManifest {
     pub id: String,
@@ -259,6 +274,9 @@ pub struct PluginManifest {
     /// 该插件声明依赖的其它插件能力（Phase 5）。
     #[serde(default)]
     pub capability_dependencies: Vec<CapabilityDependency>,
+    /// 进程启动策略；旧 manifest 不写即为 [`PluginStartup::Lazy`]。
+    #[serde(default)]
+    pub startup: PluginStartup,
 }
 
 impl PluginManifest {
@@ -294,6 +312,7 @@ mod tests {
             supported_architectures: vec![],
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: PluginStartup::default(),
         }
     }
 
@@ -307,6 +326,29 @@ mod tests {
             serde_json::from_value(serde_json::Value::Object(object)).unwrap();
         assert!(back.icon.is_none());
         assert!(back.permissions.is_empty());
+    }
+
+    /// 不写 `startup` 的旧 manifest 照常解析，默认惰性启动。
+    #[test]
+    fn manifest_without_startup_field_parses_as_lazy() {
+        let value = serde_json::to_value(sample()).unwrap();
+        let mut object = value.as_object().unwrap().clone();
+        object.remove("startup");
+        let back: PluginManifest =
+            serde_json::from_value(serde_json::Value::Object(object)).unwrap();
+        assert_eq!(back.startup, PluginStartup::Lazy);
+        assert_eq!(PluginStartup::default(), PluginStartup::Lazy);
+    }
+
+    /// 声明 eager 的插件能被读出来；枚举只有两档，序列化就是变体名。
+    #[test]
+    fn startup_declaration_round_trips() {
+        let mut manifest = sample();
+        manifest.startup = PluginStartup::Eager;
+        let json = serde_json::to_string(&manifest).unwrap();
+        assert!(json.contains("\"startup\":\"Eager\""), "{json}");
+        let back: PluginManifest = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.startup, PluginStartup::Eager);
     }
 
     #[test]

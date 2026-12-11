@@ -40,6 +40,7 @@ impl Plugin for AppSearchPlugin {
         
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
 
     }
@@ -145,6 +146,7 @@ impl Plugin for SurfacePlugin {
         
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
 
     }
@@ -311,6 +313,7 @@ impl Plugin for SearchablePlugin {
         
             capabilities: vec![],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
 
     }

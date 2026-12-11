@@ -55,6 +55,7 @@ impl flick_runtime::Plugin for CallerPlugin {
             supported_architectures: vec![],
             capabilities: vec![],
             capability_dependencies: self.dependency.clone().into_iter().collect(),
+            startup: flick_domain::PluginStartup::default(),
         }
     }
 
@@ -120,6 +121,7 @@ impl flick_runtime::Plugin for ProviderPlugin {
             supported_architectures: vec![],
             capabilities: vec![self.descriptor.clone()],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
     }
 
@@ -319,6 +321,7 @@ impl flick_runtime::Plugin for RecordingProviderPlugin {
             supported_architectures: vec![],
             capabilities: vec![self.descriptor.clone()],
             capability_dependencies: vec![],
+            startup: flick_domain::PluginStartup::default(),
         }
     }
 
@@ -365,6 +368,7 @@ impl flick_runtime::Plugin for InvokerCallerPlugin {
             supported_architectures: vec![],
             capabilities: vec![],
             capability_dependencies: self.dependency.clone().into_iter().collect(),
+            startup: flick_domain::PluginStartup::default(),
         }
     }
 
@@ -539,6 +543,7 @@ impl flick_runtime::Plugin for RecursiveProviderPlugin {
             supported_os: vec![],
             supported_architectures: vec![],
             capabilities: vec![descriptor("com.test.recursive", 1, true)],
+            startup: flick_domain::PluginStartup::default(),
             capability_dependencies: vec![CapabilityDependency {
                 id: CapabilityId::new("com.test.recursive").unwrap(),
                 requirement: DependencyRequirement::Required,
