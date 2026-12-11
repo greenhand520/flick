@@ -8,6 +8,10 @@
 //! 3. 「正在执行…」延迟占位行（慢调用超过阈值才显示）。
 //!
 //! 这三者互斥，优先级为：占位行 > 结果区 > 最近使用。
+//!
+//! 内容区之下恒有一条底栏：左格结果数、中格最近一次动作错误、右格快捷键。
+//! 底栏高度由布局（`panel::layout`）从内容上限里扣除，所以这里的滚动区
+//! 必须同步让出同样的高度，否则最后一行会被底栏压住。
 
 use super::{PanelLayout, PanelView};
 use crate::panel::layout::recent_section_visible;
@@ -15,8 +19,10 @@ use crate::panel::search_layout::{SECTION_GAP, build_result_sections};
 use crate::panel::widgets::should_show_running_row;
 use crate::theme;
 use crate::theme::Metrics;
+use flick_application::presenter::PanelState;
 use flick_domain::{ActionOutcome, SearchResultView};
 use flick_ui::col;
+use flick_ui::footer::{FooterSlot, SurfaceFooter};
 use gpui_kit::component::label::Label;
 use gpui_kit::*;
 
@@ -49,6 +55,14 @@ impl PanelView {
             let metrics = self.metrics;
             panel = panel.child(self.render_results(layout, ui, &metrics, cx));
         }
+        let metrics = self.metrics;
+        if let Some(footer) = crate::view::footer::render_footer(
+            &search_footer_content(&self.app_state.panel),
+            ui,
+            &metrics,
+        ) {
+            panel = panel.child(footer);
+        }
         panel
     }
 
@@ -71,7 +85,9 @@ impl PanelView {
         metrics: &Metrics,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let results_max = (layout.search_max - metrics.input_height).max(0.0);
+        // 结果区与底栏都在搜索框之下：两者共用 `search_max - 输入行` 的高度。
+        let results_max =
+            (layout.search_max - metrics.input_height - metrics.footer_height).max(0.0);
         let mut results = div()
             .id("flick-results")
             .flex()
@@ -148,12 +164,30 @@ impl PanelView {
     }
 }
 
+/// 搜索模式底栏的三格内容：左=结果数，中=最近一次动作错误，右=快捷键帮助。
+///
+/// 中格只放 `Error`：其余结果（数据/文本/链接/文件）仍由结果区的回显行展示，
+/// 错误移到中格后结果区不再重复渲染 `Error:` 那一行。
+pub(crate) fn search_footer_content(panel: &PanelState) -> SurfaceFooter {
+    let status = FooterSlot::info(format!("{} 个结果", panel.routes.len()));
+    let message = match panel.last_outcome.as_ref() {
+        Some(ActionOutcome::Error(error)) => Some(FooterSlot::error(error.to_string())),
+        _ => None,
+    };
+    SurfaceFooter {
+        status: Some(status),
+        message,
+        hint: Some(FooterSlot::info("回车 打开 · ↑↓ 选择 · esc 关闭")),
+    }
+}
+
 /// 把动作结果映射为面板内回显的一行文字；`Notice` 由宿主发系统通知，面板里不再占一行。
 fn outcome_text(outcome: &ActionOutcome) -> Option<String> {
     match outcome {
         ActionOutcome::Data(value) => Some(format!("Result: {value}")),
         ActionOutcome::Notice { .. } => None,
-        ActionOutcome::Error(error) => Some(format!("Error: {error}")),
+        // 错误改由底栏中格展示（红色），结果区不再重复一行。
+        ActionOutcome::Error(_) => None,
         ActionOutcome::Text(text) => Some(text.clone()),
         ActionOutcome::Url(url) => Some(url.clone()),
         ActionOutcome::File(file) => Some(file.display_name.clone()),
@@ -161,5 +195,60 @@ fn outcome_text(outcome: &ActionOutcome) -> Option<String> {
             unreachable!("OpenSurface 已由 opened_surface 分支处理")
         }
         ActionOutcome::NeedsInput { placeholder, .. } => Some(format!("需要输入：{placeholder}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{outcome_text, search_footer_content};
+    use flick_ui::footer::FooterTone;
+    use flick_domain::{ActionError, ActionOutcome, ActionId, RouteItem};
+
+    fn panel_with_results(n: usize) -> flick_application::presenter::PanelState {
+        let mut panel = crate::panel::tests::state().panel;
+        panel.routes = (0..n)
+            .map(|i| {
+                flick_search::project_route_item(&RouteItem::action(
+                    ActionId::new(format!("a{i}")).unwrap(),
+                    format!("T{i}"),
+                    1.0,
+                ))
+            })
+            .collect();
+        panel
+    }
+
+    #[test]
+    fn footer_shows_result_count_in_status() {
+        let footer = search_footer_content(&panel_with_results(3));
+        assert_eq!(footer.status.unwrap().text, "3 个结果");
+        assert!(footer.message.is_none());
+        assert!(footer.hint.is_some());
+    }
+
+    #[test]
+    fn footer_shows_error_in_message_slot() {
+        let mut panel = panel_with_results(0);
+        panel.last_outcome = Some(ActionOutcome::Error(ActionError::InvalidInput {
+            message: "bad".into(),
+        }));
+        let footer = search_footer_content(&panel);
+        assert_eq!(footer.status.unwrap().text, "0 个结果");
+        let message = footer.message.unwrap();
+        assert_eq!(message.tone, FooterTone::Error);
+        assert!(message.text.contains("bad"), "{}", message.text);
+    }
+
+    #[test]
+    fn non_error_outcome_keeps_message_empty() {
+        let mut panel = panel_with_results(1);
+        panel.last_outcome = Some(ActionOutcome::Text("copied".into()));
+        assert!(search_footer_content(&panel).message.is_none());
+    }
+
+    /// 错误已经在中格显示，结果区不再重复 `Error:` 一行。
+    #[test]
+    fn error_outcome_no_longer_renders_a_row() {
+        assert!(outcome_text(&ActionOutcome::Error(ActionError::DeadlineExceeded)).is_none());
     }
 }
