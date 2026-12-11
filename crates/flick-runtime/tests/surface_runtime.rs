@@ -242,6 +242,53 @@ async fn open_surface_carries_footer_flag() {
     assert!(!plain.footer);
 }
 
+/// 「谁画这扇窗」由插件的 `kind` 决定，且在打开 Surface 时就已定下。
+///
+/// 宿主靠这个标志决定是本地建视图，还是把 `OpenWindow` 投给插件进程——
+/// 判错了就会去画一个本不该存在的视图。
+#[tokio::test]
+async fn open_surface_reports_whether_the_plugin_draws_it() {
+    let embedded = ActionRuntime::default();
+    embedded
+        .register_plugin(&SurfacePlugin { m: manifest() })
+        .await
+        .unwrap();
+    embedded.set_native_surface_metadata(vec![(
+        "demo.surface".into(),
+        "info".into(),
+        meta(false, None),
+    )]);
+    let open = embedded
+        .open_surface("demo.surface", "info", &Default::default())
+        .await
+        .unwrap();
+    assert!(
+        !open.rendered_by_plugin,
+        "进程内插件由宿主自己建视图"
+    );
+
+    // `register_plugin` 会把内置插件统一标成 `BuiltInRust`，插件自己写进
+    // manifest 的 `kind` 会被覆盖——进程外插件必须显式指定 kind 注册。
+    let external = ActionRuntime::default();
+    external
+        .register_plugin_with_kind(&SurfacePlugin { m: manifest() }, PluginKind::SubProcess)
+        .await
+        .unwrap();
+    external.set_native_surface_metadata(vec![(
+        "demo.surface".into(),
+        "info".into(),
+        meta(false, None),
+    )]);
+    let open = external
+        .open_surface("demo.surface", "info", &Default::default())
+        .await
+        .unwrap();
+    assert!(
+        open.rendered_by_plugin,
+        "进程外插件的窗口归它自己的进程"
+    );
+}
+
 /// 底栏开关与搜索框开关相互独立：两者相邻取值，换错也必须被测出来。
 #[tokio::test]
 async fn footer_and_needs_search_are_independent() {

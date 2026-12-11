@@ -13,4 +13,4 @@ pub mod supervisor;
 
 pub use connection::Connection;
 pub use message::{FooterSlotKind, HostMessage, PluginMessage, PluginRequest, WireError};
-pub use supervisor::{PluginSupervisor, SpawnSpec, socket_path};
+pub use supervisor::{PluginSupervisor, PluginWindowReply, SpawnSpec, socket_path};
