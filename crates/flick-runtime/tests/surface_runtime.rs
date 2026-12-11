@@ -240,3 +240,33 @@ async fn open_surface_carries_footer_flag() {
         .unwrap();
     assert!(!plain.footer);
 }
+
+/// 底栏开关与搜索框开关相互独立：两者相邻取值，换错也必须被测出来。
+#[tokio::test]
+async fn footer_and_needs_search_are_independent() {
+    let rt = ActionRuntime::default();
+    rt.register_plugin(&SurfacePlugin { m: manifest() })
+        .await
+        .unwrap();
+    rt.set_native_surface_metadata(vec![(
+        "demo.surface".into(),
+        "info".into(),
+        meta_with_footer(true, Some("搜索…"), false),
+    )]);
+    let open = invoke_open(&rt).await;
+    assert!(open.needs_search, "needs_search 来自 needs_search");
+    assert!(!open.footer, "footer 不随 needs_search 置位");
+
+    let rt = ActionRuntime::default();
+    rt.register_plugin(&SurfacePlugin { m: manifest() })
+        .await
+        .unwrap();
+    rt.set_native_surface_metadata(vec![(
+        "demo.surface".into(),
+        "info".into(),
+        meta_with_footer(false, None, true),
+    )]);
+    let open = invoke_open(&rt).await;
+    assert!(!open.needs_search);
+    assert!(open.footer, "footer 不随 needs_search 归零");
+}

@@ -222,6 +222,62 @@ fn show_home_intent_is_not_an_action_request() {
     ));
 }
 
+/// 旧宿主发来的 `SurfaceOpened` 帧里没有 `footer` 键：新外壳必须照常解析，
+/// 并按「未声明 = 不显示底栏」处理。
+#[test]
+fn surface_opened_without_footer_defaults_to_false() {
+    let legacy = serde_json::json!({
+        "SurfaceOpened": {
+            "from_session_id": null,
+            "surface_id": "detail",
+            "open": {
+                "surface_id": "detail",
+                "session_id": SurfaceSessionId::new(),
+                "needs_search": true,
+                "plugin_id": "demo.plugin",
+                "params": {},
+                "from_plugin_id": null,
+                "from_surface_id": null,
+                "search_placeholder": null,
+                "geometry": null
+            }
+        }
+    });
+    let parsed: HostToUi = serde_json::from_value(legacy).expect("缺 footer 键也应能解析");
+    let HostToUi::SurfaceOpened { open, .. } = parsed else {
+        panic!("应解析为 SurfaceOpened");
+    };
+    assert!(!open.footer, "缺省时必须不显示底栏");
+    assert!(open.needs_search, "其余字段不受影响");
+
+    // 显式 true 往返后仍是 true。
+    let mut value = serde_json::to_value(HostToUi::SurfaceOpened {
+        from_session_id: None,
+        surface_id: "detail".into(),
+        open: flick_domain::SurfaceOpen {
+            footer: true,
+            needs_search: true,
+            ..open
+        },
+    })
+    .expect("序列化");
+    let reparsed: HostToUi = serde_json::from_value(value.clone()).expect("反序列化");
+    let HostToUi::SurfaceOpened { open, .. } = reparsed else {
+        panic!("应解析为 SurfaceOpened");
+    };
+    assert!(open.footer);
+    assert!(open.needs_search);
+    value["SurfaceOpened"]["open"]
+        .as_object_mut()
+        .expect("open 是对象")
+        .remove("footer");
+    let legacy: HostToUi = serde_json::from_value(value).expect("去掉 footer 后仍可解析");
+    let HostToUi::SurfaceOpened { open, .. } = legacy else {
+        panic!("应解析为 SurfaceOpened");
+    };
+    assert!(!open.footer);
+}
+
 #[test]
 fn host_to_ui_round_trips() {
     let messages = vec![

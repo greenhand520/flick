@@ -1190,7 +1190,13 @@ pub struct NativeSurfaceHost {
     pub notice: Rc<dyn Fn(&mut App, &str)>,                           // 让宿主弹一条通知
     pub set_search_placeholder: Rc<dyn Fn(&mut App, &str)>,           // 改搜索框占位文字
     pub set_search_text: Rc<dyn Fn(&mut App, &str)>,                  // 回填搜索框文本（不再回调插件）
+    pub set_status: Rc<dyn Fn(&mut App, Option<FooterSlot>)>,         // 底栏左格（状态/结果数）
+    pub set_message: Rc<dyn Fn(&mut App, Option<FooterSlot>)>,        // 底栏中格（提示/报错）
+    pub set_hint: Rc<dyn Fn(&mut App, Option<FooterSlot>)>,           // 底栏右格（快捷键）
 }
+
+/// 底栏一格的内容；`tone` 决定颜色（Info 默认灰、Warning 橙、Error 红）。
+pub struct FooterSlot { pub text: String, pub tone: FooterTone }
 
 pub struct NativeSurface {
     pub view: AnyView,
@@ -1224,6 +1230,16 @@ NativeSurface::new(entity.into()).with_search(Box::new(move |cx, event| {
 插件**接管**后（注册了 `search` 回调），面板不再把这段输入当成动作查询，回车也不会走宿主的提交逻辑——搜索框完全属于界面。推荐的处理方式：`Changed` 防抖后再查、`Cleared` 立即回空闲态、`Submitted` 跳过防抖立即查；需要把文本改写成规范形式（比如把自然语言解析成结构化查询）时用 `init.host.set_search_text(cx, "…")` 回填，这次写入不会再次触发 `Changed`。
 
 > 只有「以输入框为中心」的界面才该接管搜索框。列表/详情类界面把 `needs_search` 留成 `false` 即可。
+
+**底栏（`footer` + `set_status` / `set_message` / `set_hint`）**：`NativeSurfaceMeta.footer = true` 让宿主在面板（或独立窗口）底部多渲染一条 28px 的三格底栏，按 1:2:1 分成左（状态/结果数）、中（提示/报错）、右（快捷键帮助）。**开关在注册时声明，运行期不能切换**；三格内容由插件随时 push，传 `None` 即清空该格：
+
+```rust
+init.host.set_status(cx, Some(FooterSlot::info("12 个文件")));
+init.host.set_message(cx, Some(FooterSlot::warning("索引正在重建")));
+init.host.set_hint(cx, Some(FooterSlot::info("回车 打开 · esc 关闭")));
+```
+
+回调可以在 `render` 期间调用，宿主内部会把状态变更推迟到本轮 effect；三格全空时整条底栏不占高度。
 
 **注册方式**：插件 crate 导出 `pub fn native_factories() -> Vec<(String, String, Arc<dyn NativeSurfaceFactory>)>`（`(plugin_id, surface_id, factory)` 三元组），并在 `plugins/plugins.toml` 里给该插件设 `native = true`；`cargo xtask plugins sync` 生成的桥接 crate 会调用它，把工厂注册进 `NativeSurfaceRegistry`。手写的聚合入口不会被保留——**不要手改 `plugin-bridges/`**。
 
