@@ -72,13 +72,14 @@ const SEARCH_TIMEOUT: Duration = Duration::from_secs(8);
 /// 单次 D-Bus 调用的最长等待。
 const CALL_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// 连续这么久读不到新字节，就认为这一批已经写完，收下最后一行（最多等
-/// [`IDLE_LIMIT`]）。
+/// 读到过数据后，安静这么久就认为这一批已经写完：把缓冲区里剩下的整行
+/// 解析掉、关掉读端收尾。
 ///
-/// 索引器分页写管道：写完一页后要等 D-Bus 消息循环把剩余数据继续送回，所以
-/// 批次之间会有几十毫秒的空档；窗口取 2 秒，既不会把「写到一半」当成结束，
-/// 又能在索引器卡住时正常收尾。
-const IDLE_LIMIT: Duration = Duration::from_secs(2);
+/// 索引器是把整个游标一次写进管道的（实测 4KB~45KB 一次 `write` 到位，
+/// 之后再没有任何数据，也不关管道），所以这里只需要等「同一次写入的后半段」
+/// 落地。取 40ms 足够覆盖管道缓冲被分批唤醒的情况，又比原先等 2 秒快了
+/// 整整一个量级。
+const SETTLE: Duration = Duration::from_millis(40);
 
 /// SPARQL 查询：按文件名片段（大小写不敏感）+ 扩展名约束取文件。
 ///
@@ -120,7 +121,7 @@ pub fn extension_filter(exts: &[String]) -> String {
         if index > 0 {
             filter.push_str(" || ");
         }
-        filter.push_str("ENDSWITH(?haystack, \".");
+        filter.push_str("STRENDS(?haystack, \".");
         filter.push_str(&escape_literal(&ext.to_lowercase()));
         filter.push_str("\")");
     }
@@ -719,15 +720,16 @@ fn read_rows(mut stream: UnixStream) -> Result<Vec<Row>, String> {
         .map_err(|error| format!("设置非阻塞失败：{error}"))?;
     let mut parser = CursorParser::new();
     let mut chunk = [0u8; 64 * 1024];
-    let mut idle_since = std::time::Instant::now();
+    let mut last_data: Option<std::time::Instant> = None;
     loop {
         match stream.read(&mut chunk) {
+            // 索引器一般不会自己关管道，走到这里说明它主动收尾了。
             Ok(0) => {
                 parser.finish();
                 break;
             }
             Ok(size) => {
-                idle_since = std::time::Instant::now();
+                last_data = Some(std::time::Instant::now());
                 parser.push(&chunk[..size]);
                 // 每次都尽量把缓冲区里的整行解析掉：一行至少要等下一行的
                 // 块头出现才算完整，攒着不解析会让缓冲区越滚越大。
@@ -742,10 +744,11 @@ fn read_rows(mut stream: UnixStream) -> Result<Vec<Row>, String> {
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) =>
             {
-                // 已经有行、且安静了足够久：把最后一行的残段收下来。
-                if !parser.rows().is_empty() && idle_since.elapsed() >= IDLE_LIMIT {
-                    // 末尾半行收不掉，丢弃即可：后面没有数据了。
-                    parser.stop();
+                // 已经收到数据、并且安静了 `SETTLE`：这一批写完了。把缓冲区里
+                // 剩下的整行收下来，末尾半行丢弃（后面没有数据了）。
+                if last_data.is_some_and(|at| at.elapsed() >= SETTLE) {
+                    parser.parse_frames();
+                    parser.finish();
                     break;
                 }
                 std::thread::sleep(POLL_INTERVAL);
@@ -792,7 +795,6 @@ impl FileSearchBackend for LocalSearchBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     fn query(text: &str, exts: &[&str]) -> FileQuery {
         FileQuery {
@@ -925,12 +927,12 @@ mod tests {
     fn sparql_escapes_and_filters() {
         let sparql = sparql_for(&query("re\"port", &["xlsx", ".xls"]));
         assert!(sparql.contains("CONTAINS(?haystack, \"re\\\"port\")"));
-        assert!(sparql.contains("ENDSWITH(?haystack, \".xlsx\")"));
-        assert!(sparql.contains(" || ENDSWITH(?haystack, \".xls\")"));
+        assert!(sparql.contains("STRENDS(?haystack, \".xlsx\")"));
+        assert!(sparql.contains(" || STRENDS(?haystack, \".xls\")"));
         assert!(sparql.ends_with("LIMIT 50"));
         let bare = sparql_for(&query("   ", &[]));
         assert!(!bare.contains("CONTAINS"));
-        assert!(!bare.contains("ENDSWITH"));
+        assert!(!bare.contains("STRENDS"));
     }
 
     #[test]

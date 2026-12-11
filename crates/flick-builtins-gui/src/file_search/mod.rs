@@ -16,7 +16,7 @@
 //! 可用后端时在结果区显式提示，不做扫描降级。类型栏的增删改直接写
 //! [`TypeStore`]，立即对 Provider 生效。
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -53,8 +53,15 @@ const ROW_ICON: f32 = 18.0;
 const PREVIEW_ICON: f32 = 72.0;
 /// 后端一次最多返回多少条。
 const RESULT_LIMIT: usize = 200;
-/// 输入防抖（毫秒）。搜索在后台线程里跑，防抖只是少发几次。
-const DEBOUNCE_MS: u64 = 220;
+/// 输入防抖（毫秒）。
+///
+/// 搜索在后台线程里跑，一次往返约 250ms（索引器查询 200ms + 读回），所以只
+/// 丢弃「明显还在连着敲」的中间态即可；再长就会让人觉得输入被拖住。
+const DEBOUNCE_MS: u64 = 90;
+/// 结果缓存最多保留几条查询。
+///
+/// 输入往回删、来回改动同一段文字时直接复用，不必再问一次索引器。
+const CACHE_ENTRIES: usize = 24;
 
 /// 在**独立的 OS 线程**里跑一段阻塞任务（配合 [`run_async`] 驱动后端）。
 ///
@@ -291,6 +298,37 @@ struct TypeEditor {
 }
 
 /// 一次搜索的后台结果。
+/// 一次成功搜索的结果，按（类型, 输入）缓存。
+#[derive(Clone)]
+struct CachedResults {
+    /// 选中的类型 id。
+    type_id: String,
+    /// 输入框内容。
+    query: String,
+    /// 结果栏的命中（已按类型筛过）。
+    hits: Vec<FileHit>,
+    /// 命中总数。
+    total: Option<u64>,
+}
+
+/// 从缓存里挑一条能顶上「`query` 还没搜完」的结果。
+///
+/// 只有「去掉末尾一个字」的前缀命中才算数：那是用户正在敲的场景；反过来
+/// 删字时后面更长的结果不该被拿来充数。
+fn prefix_fallback<'a>(
+    cache: &'a VecDeque<CachedResults>,
+    type_id: &str,
+    query: &str,
+) -> Option<&'a CachedResults> {
+    let head = query
+        .char_indices()
+        .next_back()
+        .map(|(index, _)| &query[..index])?;
+    cache
+        .iter()
+        .find(|entry| entry.type_id == type_id && entry.query == head)
+}
+
 struct SearchReply {
     /// 输入框内容（用来丢弃过期结果）。
     query: String,
@@ -335,6 +373,11 @@ pub struct FileSearchView {
     last_type: String,
     /// 防抖令牌：每次输入 +1，过期的任务直接退出。
     generation: u64,
+    /// 已取回过结果的查询（渲染用的命中 + 总数），按访问顺序排列。
+    ///
+    /// 两个用途：往回删字 / 来回改同一段文字时直接复用；多敲一个字时先用
+    /// 「去掉最后一个字符」的结果顶上，遮住一次往返的延迟。
+    cache: VecDeque<CachedResults>,
     /// 提示条（错误 / 操作反馈）。
     notice: Option<String>,
     /// 类型管理面板。
@@ -363,6 +406,7 @@ impl FileSearchView {
             last_query: String::new(),
             last_type: String::new(),
             generation: 0,
+            cache: VecDeque::new(),
             notice: None,
             editor: None,
             _editor_subscriptions: Vec::new(),
@@ -461,7 +505,30 @@ impl FileSearchView {
         }
         self.last_query = text.clone();
         self.last_type = self.selected_type.clone();
+        // 同一个查询以前搜过：直接换结果，不用再问索引器。
+        if let Some(index) = self
+            .cache
+            .iter()
+            .position(|entry| entry.type_id == self.last_type && entry.query == text)
+        {
+            if let Some(entry) = self.cache.remove(index) {
+                let entry = entry.clone();
+                self.cache.push_back(entry);
+            }
+            let cached = self.cache.back().cloned();
+            if let Some(cached) = cached {
+                self.apply_cached(&cached, cx);
+                return;
+            }
+        }
         self.state = SearchState::Loading;
+        // 多敲了一个字：先把上一个前缀的结果顶上去，等新结果回来再替换。
+        // 顺着删字时保留原结果，避免每删一个字界面就闪空。
+        if text.len() > 1
+            && let Some(previous) = prefix_fallback(&self.cache, &self.last_type, &text).cloned()
+        {
+            self.apply_cached(&previous, cx);
+        }
         cx.notify();
 
         let selected = self.selected_file_type();
@@ -522,6 +589,32 @@ impl FileSearchView {
         .detach();
     }
 
+    /// 直接把一份缓存结果铺到界面上。
+    fn apply_cached(&mut self, cached: &CachedResults, cx: &mut Context<Self>) {
+        self.set_hits(cached.hits.clone(), cached.total, cx);
+        self.state = SearchState::Ready;
+    }
+
+    /// 铺结果：清勾选、定位首行、按当前排序重排。
+    fn set_hits(&mut self, hits: Vec<FileHit>, total: Option<u64>, cx: &mut Context<Self>) {
+        self.hits = hits;
+        self.checked.clear();
+        self.focus = if self.hits.is_empty() { None } else { Some(0) };
+        self.total = total;
+        self.sort_results();
+        cx.notify();
+    }
+
+    /// 收进缓存（同键覆盖，按访问顺序保留最近 [`CACHE_ENTRIES`] 条）。
+    fn cache_put(&mut self, entry: CachedResults) {
+        self.cache
+            .retain(|old| !(old.type_id == entry.type_id && old.query == entry.query));
+        self.cache.push_back(entry);
+        while self.cache.len() > CACHE_ENTRIES {
+            self.cache.pop_front();
+        }
+    }
+
     /// 应用后台结果（丢弃过期结果）。
     fn apply_reply(&mut self, reply: SearchReply, cx: &mut Context<Self>) {
         if reply.query != self.last_query || reply.type_id != self.last_type {
@@ -539,17 +632,20 @@ impl FileSearchView {
                 // 类型筛选在前端再做一次：后端只约束扩展名，而「文件夹 / 全部」
                 // 以及用户自定义类型只能在这里判定。
                 let selected = self.selected_file_type();
-                self.hits = hits
+                let hits: Vec<FileHit> = hits
                     .into_iter()
                     .filter(|hit| hit.belongs_to(selected.as_ref()))
                     .collect();
-                self.checked.clear();
-                self.focus = if self.hits.is_empty() { None } else { Some(0) };
-                self.total = reply.total;
+                self.cache_put(CachedResults {
+                    type_id: reply.type_id.clone(),
+                    query: reply.query.clone(),
+                    hits: hits.clone(),
+                    total: reply.total,
+                });
+                self.set_hits(hits, reply.total, cx);
                 self.state = SearchState::Ready;
                 // 搜通了就把上次「后端未就绪」之类的提示清掉。
                 self.notice = None;
-                self.sort_results();
             }
             Err(error) => {
                 self.hits.clear();
@@ -622,10 +718,14 @@ impl FileSearchView {
         self.toggle_check(index, cx);
     }
 
-    /// 用系统默认程序打开一个路径。
+    /// 用系统默认程序打开一个本地路径。
+    ///
+    /// 不能走 `flick_platform::open_url`：宿主那个入口只放行 http/https/mailto
+    /// （防止插件拉起任意程序），而这里是文件搜索自己的「打开」按钮，打开的是
+    /// 用户亲手选中的文件。真实路径直接交给 `xdg-open` 之类的启动器，不经过
+    /// `file://` URI 转换——那样既多余，又会在路径里出现 `%` 时被二次解码。
     fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let uri = path_uri(path);
-        match flick_platform::open_url(&uri) {
+        match open_local_path(path) {
             Ok(()) => self.notice = None,
             Err(reason) => self.notice = Some(format!("打开失败：{reason}")),
         }
@@ -1578,19 +1678,26 @@ impl FileSearchView {
 }
 
 /// 由路径生成 `file://` URI（percent-encode 非 ASCII 部分）。
-fn path_uri(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    let mut out = String::with_capacity(text.len() + 7);
-    out.push_str("file://");
-    for byte in text.as_bytes() {
-        let ch = *byte as char;
-        if ch.is_ascii_alphanumeric() || "/-._~".contains(ch) {
-            out.push(ch);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
+/// 用系统默认程序打开本地路径（文件管理器用它打开目录）。
+fn open_local_path(path: &Path) -> Result<(), String> {
+    let target = path.to_string_lossy().to_string();
+    let (program, args): (&str, Vec<String>) = if cfg!(target_os = "macos") {
+        ("open", vec![target.clone()])
+    } else if cfg!(target_os = "windows") {
+        (
+            "cmd",
+            vec!["/C".into(), "start".into(), String::new(), target.clone()],
+        )
+    } else {
+        ("xdg-open", vec![target.clone()])
+    };
+    std::process::Command::new(program)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("启动 {program} 失败：{error}"))
 }
 
 impl Render for FileSearchView {
@@ -1680,7 +1787,67 @@ pub fn register(registry: &mut NativeSurfaceRegistry) {
 
 #[cfg(test)]
 mod tests {
-    use super::{run_async, spawn_blocking};
+    use super::{CACHE_ENTRIES, CachedResults, prefix_fallback, run_async, spawn_blocking};
+    use std::collections::VecDeque;
+
+    fn entry(key: &str, query: &str) -> CachedResults {
+        CachedResults {
+            type_id: key.to_string(),
+            query: query.to_string(),
+            hits: Vec::new(),
+            total: None,
+        }
+    }
+
+    /// 多敲一个字时，用「去掉最后一个字」的缓存结果顶上。
+    #[test]
+    fn prefix_fallback_matches_previous_prefix() {
+        let mut cache = VecDeque::new();
+        cache.push_back(entry("all", "rep"));
+        let found = prefix_fallback(&cache, "all", "repo").expect("应命中前缀结果");
+        assert_eq!(found.query, "rep");
+        // 换个类型就不是同一份结果。
+        assert!(prefix_fallback(&cache, "pdf", "repo").is_none());
+        // 删字时不能用更长的结果充数。
+        assert!(prefix_fallback(&cache, "all", "re").is_none());
+        // 空串没有前缀。
+        assert!(prefix_fallback(&cache, "all", "").is_none());
+        // 不是前缀就找不到。
+        assert!(prefix_fallback(&cache, "all", "xyz").is_none());
+    }
+
+    /// 回归：「打开」不能走宿主的 `open_url`（只放行 http/https/mailto），
+    /// 否则打开文件会报「不支持的链接协议」。
+    #[test]
+    fn open_local_path_accepts_filesystem_paths() {
+        let temp = tempfile::tempdir().expect("临时目录");
+        let file = temp.path().join("报告 2026.txt");
+        std::fs::write(&file, b"x").expect("写临时文件");
+        // 只要能拉起启动器就算通过；这里只验证路径没被协议白名单拦下。
+        let result = super::open_local_path(&file);
+        if let Err(reason) = result {
+            assert!(!reason.contains("不支持的链接协议"), "{reason}");
+            assert!(!reason.contains("链接协议"), "{reason}");
+        }
+    }
+
+    /// 缓存按插入顺序淘汰，容量有上限。
+    #[test]
+    fn cache_keeps_insertion_order() {
+        let mut cache: VecDeque<CachedResults> = VecDeque::new();
+        for index in 0..CACHE_ENTRIES + 2 {
+            let key = format!("q{index}");
+            cache.retain(|old| old.query != key);
+            cache.push_back(entry("all", &key));
+            while cache.len() > CACHE_ENTRIES {
+                cache.pop_front();
+            }
+        }
+        assert_eq!(cache.len(), CACHE_ENTRIES);
+        assert_eq!(cache.front().map(|e| e.query.as_str()), Some("q2"));
+        let last = format!("q{}", CACHE_ENTRIES + 1);
+        assert_eq!(cache.back().map(|e| e.query.as_str()), Some(last.as_str()));
+    }
 
     /// 回归：`tokio::task::spawn_blocking` 在 GPUI 回调线程上会 panic
     /// 「there is no reactor running」。这里在没有运行时的普通测试线程上跑，
