@@ -16,7 +16,7 @@ use flick_domain::plugin_data::PluginDataStore;
 use flick_domain::{ActionError, ActionOutcome};
 use flick_plugin_protocol::{FooterSlot, HostCall, SurfaceHost};
 
-use flick_plugin_ui_gpui::NativeSurfaceHost;
+use crate::NativeSurfaceHost;
 
 /// 一次被推迟的宿主调用。
 #[derive(Debug, Clone, PartialEq)]
@@ -77,7 +77,7 @@ pub enum FooterSlotKind {
 /// 插件常把底栏当状态机用（先写状态、再写提示），逐条执行会让宿主白白重绘
 /// 中间态；合并后一次到位。
 #[derive(Debug, Default)]
-pub(crate) struct SlotPicker {
+pub struct SlotPicker {
     status: Option<Option<FooterSlot>>,
     message: Option<Option<FooterSlot>>,
     hint: Option<Option<FooterSlot>>,
@@ -85,7 +85,7 @@ pub(crate) struct SlotPicker {
 
 impl SlotPicker {
     /// 记下一次写入。
-    pub(crate) fn push(&mut self, slot: FooterSlotKind, value: Option<FooterSlot>) {
+    pub fn push(&mut self, slot: FooterSlotKind, value: Option<FooterSlot>) {
         match slot {
             FooterSlotKind::Status => self.status = Some(value),
             FooterSlotKind::Message => self.message = Some(value),
@@ -94,7 +94,7 @@ impl SlotPicker {
     }
 
     /// 取出最终结果，按「状态 / 信息 / 提示」顺序。
-    pub(crate) fn finish(self) -> Vec<(FooterSlotKind, Option<FooterSlot>)> {
+    pub fn finish(self) -> Vec<(FooterSlotKind, Option<FooterSlot>)> {
         let mut out = Vec::new();
         if let Some(value) = self.status {
             out.push((FooterSlotKind::Status, value));
@@ -113,7 +113,7 @@ impl SlotPicker {
 ///
 /// `run` 是「谁来执行」：视图每帧把它给出的队列取空即可。这里只负责记账，
 /// 不碰窗口——所以它在 `render` 期间被调用是安全的。
-pub(crate) struct DeferredHost {
+pub struct DeferredHost {
     callbacks: NativeSurfaceHost,
     queue: RefCell<Vec<DeferredCall>>,
 }
@@ -128,7 +128,7 @@ impl std::fmt::Debug for DeferredHost {
 
 impl DeferredHost {
     /// 用一份宿主回调构造。
-    pub(crate) fn new(callbacks: NativeSurfaceHost) -> Self {
+    pub fn new(callbacks: NativeSurfaceHost) -> Self {
         Self {
             callbacks,
             queue: RefCell::new(Vec::new()),
@@ -136,12 +136,12 @@ impl DeferredHost {
     }
 
     /// 取走全部排队调用；视图在渲染结束后逐条执行。
-    pub(crate) fn take(&self) -> Vec<DeferredCall> {
+    pub fn take(&self) -> Vec<DeferredCall> {
         std::mem::take(&mut self.queue.borrow_mut())
     }
 
     /// 宿主回调本体：执行时由视图持有 `&mut App`。
-    pub(crate) fn callbacks(&self) -> &NativeSurfaceHost {
+    pub fn callbacks(&self) -> &NativeSurfaceHost {
         &self.callbacks
     }
 
@@ -252,7 +252,7 @@ mod tests {
     // 免得 gpui 的 `test` 宏遮蔽内置 `#[test]`。
     use super::{DeferredCall, DeferredHost, FooterSlotKind, SlotPicker};
     use flick_plugin_protocol::{FooterSlot, HostCall, SurfaceHost};
-    use flick_plugin_ui_gpui::NativeSurfaceHost;
+    use crate::NativeSurfaceHost;
 
     /// 只记调用、不执行：本模块只验证「攒了哪些调用」。
     fn host() -> DeferredHost {

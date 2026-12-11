@@ -18,7 +18,7 @@ use flick_domain::{ActionError, ActionOutcome};
 use flick_plugin_protocol::{FooterSlot, HostCall, SurfaceFooter, SurfaceHost};
 use gpui_kit::App;
 
-use flick_plugin_ui_gpui::FooterSlotFn;
+use crate::FooterSlotFn;
 
 /// 要改的那一格。
 ///
@@ -27,7 +27,7 @@ use flick_plugin_ui_gpui::FooterSlotFn;
 pub(crate) type SlotPicker = fn(&mut SurfaceFooter) -> &mut Option<FooterSlot>;
 
 /// 三格写回的公共部分：一次写入 = 改状态 + 重绘，且只在声明了 `footer` 时发生。
-pub(crate) struct FooterSlots {
+pub struct FooterSlots {
     /// 真正的写入与重绘，由视图提供。
     write: Rc<dyn Fn(&mut App, SlotPicker, Option<FooterSlot>)>,
 }
@@ -36,7 +36,7 @@ impl FooterSlots {
     /// `enabled` 为 false（Surface 未声明 `footer`）时写入整条短路：不写状态、
     /// 不重绘、也不打日志——插件会在自己的 `render` 里推送，任何日志都会随
     /// 重绘刷屏。
-    pub(crate) fn new<W>(enabled: bool, write: W) -> Self
+    pub fn new<W>(enabled: bool, write: W) -> Self
     where
         W: Fn(&mut App, SlotPicker, Option<FooterSlot>) + 'static,
     {
@@ -51,7 +51,7 @@ impl FooterSlots {
     }
 
     /// `NativeSurfaceHost` 需要的三个回调。
-    pub(crate) fn into_fns(self) -> (FooterSlotFn, FooterSlotFn, FooterSlotFn) {
+    pub fn into_fns(self) -> (FooterSlotFn, FooterSlotFn, FooterSlotFn) {
         let status = self.slot(|footer| &mut footer.status);
         let message = self.slot(|footer| &mut footer.message);
         let hint = self.slot(|footer| &mut footer.hint);
@@ -84,7 +84,7 @@ pub(crate) struct SharedFooterHost {
 #[allow(dead_code)]
 impl SharedFooterHost {
     /// 用一份共享底栏与唤醒回调构造；渲染侧读同一个 `Arc`。
-    pub(crate) fn new(
+    pub fn new(
         footer: Arc<Mutex<SurfaceFooter>>,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {

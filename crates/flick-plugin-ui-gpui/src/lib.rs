@@ -10,8 +10,10 @@
 // 搬完即可删掉这行 allow。
 #![allow(dead_code)]
 
+pub mod deferred_host;
 pub mod fonts;
 pub mod footer;
+pub mod footer_host;
 pub mod host;
 pub mod registry;
 pub mod theme;
@@ -20,7 +22,9 @@ pub mod window_controls;
 
 pub use flick_plugin_protocol::SurfaceCommand;
 pub use fonts::{ui_font_family, ui_mono_font_family};
+pub use deferred_host::{DeferredCall, DeferredHost, FooterSlotKind, SlotPicker};
 pub use footer::render_footer;
+pub use footer_host::FooterSlots;
 pub use host::NativeSurfaceHost;
 pub use registry::{
     BackFn, CloseFn, FooterSlotFn, InputTextFn, NativeSurface, NativeSurfaceFactory,
