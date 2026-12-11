@@ -9,7 +9,7 @@ flick-domain = { path = "../flick-domain" }
 flick-platform = { path = "../flick-platform" }
 flick-plugin-protocol = { path = "../flick-plugin-protocol" }
 flick-plugin-surface = { path = "../flick-plugin-surface" }
-flick-surface-gpui = { path = "../flick-surface-gpui" }
+flick-plugin-ui-gpui = { path = "../flick-plugin-ui-gpui" }
 gpui-kit = "0.11"
 serde_json = { workspace = true }
 tokio = { workspace = true }

@@ -30,8 +30,8 @@ use flick_builtins::file_search::{FILE_SEARCH_PLUGIN_ID, SURFACE_ID, shared_stat
 use std::rc::Rc;
 
 use flick_plugin_protocol::{FooterSlot, SurfaceHost};
-use flick_surface_gpui::col;
-use flick_surface_gpui::{
+use flick_plugin_ui_gpui::col;
+use flick_plugin_ui_gpui::{
     NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, SurfaceSearchEvent,
 };
 use gpui_kit::component::Sizable;

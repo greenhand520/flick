@@ -34,7 +34,7 @@ pub fn register_native(
     // BEGIN GENERATED NATIVE
     for (plugin_id, surface_id, meta, factory) in flick_plugin_bridge_flick_plugin_host_info::native_factories() {
         metadata.push((plugin_id.clone(), surface_id.clone(), meta.clone()));
-        flick_surface_gpui::register_factory(registry, &plugin_id, &surface_id, meta, factory);
+        flick_plugin_ui_gpui::register_factory(registry, &plugin_id, &surface_id, meta, factory);
     }
 // END GENERATED NATIVE
     metadata

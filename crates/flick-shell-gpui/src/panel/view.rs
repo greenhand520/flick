@@ -25,9 +25,9 @@ use crate::view::{DetachSurface, HidePanel, SelectNext, SelectPrev, ToggleThemeA
 use crate::{Metrics, theme};
 use flick_domain::{HostToUi, InputSource, SearchInputSnapshot, UiInputKind, UiToHost};
 use flick_plugin_protocol::SurfaceStyle;
-use flick_surface_gpui::col;
+use flick_plugin_ui_gpui::col;
 use flick_plugin_surface::NativeSurfaceRegistry;
-use flick_surface_gpui::{NativeSurface, SurfaceSearchEvent};
+use flick_plugin_ui_gpui::{NativeSurface, SurfaceSearchEvent};
 use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::label::Label;

@@ -1,6 +1,6 @@
 //! 插件经宿主的出口：一组 `Rc<dyn Fn>` 回调，由宿主（面板 / 独立窗口）实现。
 //!
-//! 这是 `flick-surface-gpui` 那套 `NativeSurfaceFactory` 的配套契约：工厂把
+//! 这是 `flick-plugin-ui-gpui` 那套 `NativeSurfaceFactory` 的配套契约：工厂把
 //! [`NativeSurfaceHost`] 挂在 [`NativeSurfaceInit`] 上传给插件，插件在 `render`
 //! 里调这些回调请求宿主做事。
 //!

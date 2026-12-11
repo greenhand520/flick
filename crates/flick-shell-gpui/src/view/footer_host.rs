@@ -18,7 +18,7 @@ use flick_domain::{ActionError, ActionOutcome};
 use flick_plugin_protocol::{FooterSlot, HostCall, SurfaceFooter, SurfaceHost};
 use gpui_kit::App;
 
-use flick_surface_gpui::FooterSlotFn;
+use flick_plugin_ui_gpui::FooterSlotFn;
 
 /// 要改的那一格。
 ///

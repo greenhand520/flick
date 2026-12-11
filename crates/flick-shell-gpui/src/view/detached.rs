@@ -9,10 +9,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use flick_domain::{SurfaceSessionId, UiToHost, WindowControlStyle};
-use flick_surface_gpui::col;
+use flick_plugin_ui_gpui::col;
 use flick_plugin_surface::NativeSurfaceRegistry;
-use flick_surface_gpui::{NativeSurface, NativeSurfaceInit, SurfaceSearchEvent};
-use flick_surface_gpui::NativeSurfaceHost;
+use flick_plugin_ui_gpui::{NativeSurface, NativeSurfaceInit, SurfaceSearchEvent};
+use flick_plugin_ui_gpui::NativeSurfaceHost;
 use flick_plugin_protocol::SurfaceStyle;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::label::Label;
@@ -233,7 +233,7 @@ impl DetachedSurfaceView {
         };
 
         let (native, native_host) = plugin_id.as_deref().and_then(|plugin_id| {
-            flick_surface_gpui::lookup_factory(&native_surfaces, plugin_id, &surface_id)
+            flick_plugin_ui_gpui::lookup_factory(&native_surfaces, plugin_id, &surface_id)
                 .map(|factory| {
                     let host_session = Some(session_id);
                     let surface_tx_close = surface_tx.clone();

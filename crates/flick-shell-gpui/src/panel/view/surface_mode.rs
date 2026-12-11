@@ -11,7 +11,7 @@
 use super::{PanelLayout, PanelView};
 use crate::theme;
 use crate::theme::Metrics;
-use flick_surface_gpui::col;
+use flick_plugin_ui_gpui::col;
 use gpui_kit::component::label::Label;
 use gpui_kit::*;
 

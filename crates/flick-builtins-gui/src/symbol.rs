@@ -10,8 +10,8 @@ use flick_builtins::symbol::emoji_data::{EMOJI_GROUPS, EmojiDef, VarKind};
 use flick_builtins::symbol::symbol_data::SYMBOL_GROUPS;
 use flick_builtins::symbol::symbol_fonts;
 use flick_builtins::symbol::{EMOJI_SURFACE_ID, PLUGIN_ID, SYMBOL_SURFACE_ID};
-use flick_surface_gpui::col;
-use flick_surface_gpui::{NativeSurface, NativeSurfaceFactory, NativeSurfaceInit};
+use flick_plugin_ui_gpui::col;
+use flick_plugin_ui_gpui::{NativeSurface, NativeSurfaceFactory, NativeSurfaceInit};
 use gpui_kit::component::label::Label;
 use gpui_kit::*;
 

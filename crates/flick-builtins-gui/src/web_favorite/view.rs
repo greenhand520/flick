@@ -10,7 +10,7 @@ use std::sync::Arc;
 use flick_builtins::web_favorite::icon_store;
 use flick_builtins::web_favorite::model::{AppData, Icon};
 use flick_builtins::web_favorite::{Store, StoreSlot};
-use flick_surface_gpui::col;
+use flick_plugin_ui_gpui::col;
 use gpui_kit::component::Sizable;
 use gpui_kit::component::Size;
 use gpui_kit::component::button::{Button, ButtonVariants};

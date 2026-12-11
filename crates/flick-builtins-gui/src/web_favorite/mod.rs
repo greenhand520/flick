@@ -32,7 +32,7 @@ use view::ManagerView;
 use std::sync::Arc;
 
 use flick_builtins::web_favorite::{PLUGIN_ID, SETTINGS_SURFACE_ID, shared_slot};
-use flick_surface_gpui::{NativeSurface, NativeSurfaceFactory, NativeSurfaceInit};
+use flick_plugin_ui_gpui::{NativeSurface, NativeSurfaceFactory, NativeSurfaceInit};
 use gpui_kit::{App, AppContext};
 
 use self::common::{Palette, sync_component_theme};

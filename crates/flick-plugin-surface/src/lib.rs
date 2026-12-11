@@ -1,6 +1,6 @@
 //! Surface 的注册信息与窗口尺寸口径（纯逻辑，**不依赖 gpui**）。
 //!
-//! daemon 只需要知道「有哪些 Surface、该开多大窗」；渲染在 `flick-surface-gpui`。
+//! daemon 只需要知道「有哪些 Surface、该开多大窗」；渲染在 `flick-plugin-ui-gpui`。
 //! 两者拆开是为了让 daemon 的依赖图里不出现 gpui。
 
 pub mod geometry;

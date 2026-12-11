@@ -16,7 +16,7 @@ use flick_domain::plugin_data::PluginDataStore;
 use flick_domain::{ActionError, ActionOutcome};
 use flick_plugin_protocol::{FooterSlot, HostCall, SurfaceHost};
 
-use flick_surface_gpui::NativeSurfaceHost;
+use flick_plugin_ui_gpui::NativeSurfaceHost;
 
 /// 一次被推迟的宿主调用。
 #[derive(Debug, Clone, PartialEq)]
@@ -252,7 +252,7 @@ mod tests {
     // 免得 gpui 的 `test` 宏遮蔽内置 `#[test]`。
     use super::{DeferredCall, DeferredHost, FooterSlotKind, SlotPicker};
     use flick_plugin_protocol::{FooterSlot, HostCall, SurfaceHost};
-    use flick_surface_gpui::NativeSurfaceHost;
+    use flick_plugin_ui_gpui::NativeSurfaceHost;
 
     /// 只记调用、不执行：本模块只验证「攒了哪些调用」。
     fn host() -> DeferredHost {

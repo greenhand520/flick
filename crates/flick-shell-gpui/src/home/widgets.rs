@@ -6,7 +6,7 @@ use gpui_kit::component::label::Label;
 use gpui_kit::*;
 
 use crate::theme::{self, CARD_RADIUS};
-use flick_surface_gpui::col;
+use flick_plugin_ui_gpui::col;
 
 use super::parse_json_value;
 

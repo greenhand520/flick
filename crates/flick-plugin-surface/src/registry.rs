@@ -2,7 +2,7 @@
 //!
 //! 创建视图需要宿主的 `App`，所以工厂在这里只是一个不透明句柄：
 //! 纯逻辑层只负责「按 `(plugin_id, surface_id)` 存取」，真正能创建视图的工厂由
-//! `flick-surface-gpui` 的同名类型提供。
+//! `flick-plugin-ui-gpui` 的同名类型提供。
 
 use std::any::Any;
 use std::collections::HashMap;

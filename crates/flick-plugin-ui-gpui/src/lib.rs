@@ -6,7 +6,18 @@
 //!
 //! 依赖方向是「插件 → 本 crate → 协议 + gpui」，宿主不会反过来被插件的组件绑住。
 
+pub mod footer;
+pub mod host;
+pub mod registry;
+
 pub use flick_plugin_protocol::SurfaceCommand;
+pub use footer::render_footer;
+pub use host::NativeSurfaceHost;
+pub use registry::{
+    BackFn, CloseFn, FooterSlotFn, InputTextFn, NativeSurface, NativeSurfaceFactory,
+    NativeSurfaceInit, NavigateFn, NoticeFn, ResizeFn, SurfaceSearchEvent, SurfaceSearchHandler,
+    lookup_factory, register_factory,
+};
 
 use gpui_kit::Rgba;
 

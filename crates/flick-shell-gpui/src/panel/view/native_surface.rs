@@ -12,8 +12,8 @@
 
 use super::PanelView;
 use flick_plugin_protocol::SurfaceStyle;
-use flick_surface_gpui::{NativeSurfaceInit, SurfaceSearchEvent};
-use flick_surface_gpui::NativeSurfaceHost;
+use flick_plugin_ui_gpui::{NativeSurfaceInit, SurfaceSearchEvent};
+use flick_plugin_ui_gpui::NativeSurfaceHost;
 use gpui_kit::{App, Context, IntoElement};
 use std::rc::Rc;
 
@@ -43,7 +43,7 @@ impl PanelView {
         let open = self.app_state.panel.opened_surface()?.clone();
         let session = self.app_state.panel.surface_session();
         let plugin_id = open.plugin_id.clone()?;
-        let factory = flick_surface_gpui::lookup_factory(
+        let factory = flick_plugin_ui_gpui::lookup_factory(
             &self.native_surfaces,
             &plugin_id,
             &open.surface_id,

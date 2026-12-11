@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use flick_domain::{FileInput, ImageData, SearchInputSnapshot, SurfaceOpen, UiToHost};
-use flick_surface_gpui::col;
+use flick_plugin_ui_gpui::col;
 
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{Icon, IconName, Sizable};

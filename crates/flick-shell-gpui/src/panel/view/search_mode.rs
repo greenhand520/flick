@@ -22,7 +22,7 @@ use crate::theme;
 use crate::theme::Metrics;
 use flick_application::presenter::PanelState;
 use flick_domain::{ActionOutcome, SearchResultView};
-use flick_surface_gpui::col;
+use flick_plugin_ui_gpui::col;
 use flick_plugin_protocol::footer::{FooterSlot, SurfaceFooter};
 use gpui_kit::component::label::Label;
 use gpui_kit::*;
