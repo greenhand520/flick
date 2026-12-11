@@ -96,6 +96,8 @@ pub struct Metrics {
     pub input_padding_h: f32,
     /// 面板底部内边距；有结果 / Surface 时加在内容区下方，避免最后一行贴住卡片底边。
     pub padding_bottom: f32,
+    /// 底栏高度（含上方的分隔线与自身内边距；渲染层不再额外加边距）。
+    pub footer_height: f32,
 }
 
 impl Default for Metrics {
@@ -118,7 +120,19 @@ impl Default for Metrics {
             content_gap: 8.0,
             input_padding_h: 4.0,
             padding_bottom: 12.0,
+            footer_height: 28.0,
         }
+    }
+}
+
+impl Metrics {
+    /// 面板卡片的内容上限：底栏在时把底栏高度加回来。
+    ///
+    /// `panel_max_height` 本身描述的是「输入行 + 间距 + 结果区」的上限；底栏
+    /// 占的是卡片底部的额外一条，不能挤占结果区，所以两者相加。需要这个值时
+    /// 一律调用本方法，不要在别处自己加 `footer_height`。
+    pub fn panel_max_height_with_footer(&self) -> f32 {
+        self.panel_max_height + self.footer_height
     }
 }
 
@@ -181,6 +195,15 @@ mod tests {
 
     fn snapshot(mode: DomainMode) -> flick_domain::theme::ThemeSnapshot {
         flick_domain::theme::ThemeSnapshot::builtin(mode)
+    }
+
+    /// 底栏高度是唯一来源：面板内容上限加上它正好等于「结果区上限 + 底栏」。
+    #[test]
+    fn footer_height_is_added_to_panel_max_height() {
+        let m = Metrics::default();
+        assert_eq!(m.footer_height, 28.0);
+        assert_eq!(m.panel_max_height, 600.0);
+        assert_eq!(m.panel_max_height_with_footer(), 628.0);
     }
 
     #[test]
