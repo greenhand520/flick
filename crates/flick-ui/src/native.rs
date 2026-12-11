@@ -19,6 +19,7 @@ pub fn col(color: impl Into<(u8, u8, u8, u8)>) -> Rgba {
     }
 }
 
+use crate::footer::FooterSlot;
 use crate::style::SurfaceStyle;
 use flick_domain::plugin_data::PluginDataStore;
 use flick_domain::{NativeSurfaceMeta, SurfaceDescriptor};
@@ -104,6 +105,39 @@ pub struct NativeSurfaceHost {
     /// **不会**再回调插件（否则插件与搜索框会互相触发）。`needs_search=false`
     /// 的 Surface 没有搜索框，调用被忽略。
     pub set_search_text: Rc<dyn Fn(&mut App, &str)>,
+    /// 写底栏左格（状态 / 结果）：`(cx, 内容)`，`None` 清空该格。
+    ///
+    /// 只有声明了 `NativeSurfaceMeta::footer = true` 的 Surface 才生效，
+    /// 否则宿主丢弃这次写入。可在任何时机调用（包括 `render` 内），宿主内部
+    /// 推迟到本轮 effect 再写入，避免在借用实体时改状态。
+    pub set_status: Rc<dyn Fn(&mut App, Option<FooterSlot>)>,
+    /// 写底栏中格（信息）：`(cx, 内容)`，`None` 清空该格。
+    ///
+    /// 用 [`FooterSlot::warning`] / [`FooterSlot::error`] 决定染色，
+    /// [`FooterSlot::info`] 为默认色。其余同 [`Self::set_status`]。
+    pub set_message: Rc<dyn Fn(&mut App, Option<FooterSlot>)>,
+    /// 写底栏右格（快捷键 / 短帮助）：`(cx, 内容)`，`None` 清空该格。
+    ///
+    /// 该格渲染时忽略语气，恒用默认色。其余同 [`Self::set_status`]。
+    pub set_hint: Rc<dyn Fn(&mut App, Option<FooterSlot>)>,
+}
+
+impl NativeSurfaceHost {
+    /// 全部回调都丢弃的宿主出口：给不关心宿主的测试与占位使用。
+    pub fn noop() -> Self {
+        Self {
+            close: Rc::new(|_| {}),
+            navigate: Rc::new(|_, _, _, _| {}),
+            back: Rc::new(|_| {}),
+            resize: Rc::new(|_, _, _| {}),
+            notice: Rc::new(|_, _| {}),
+            set_search_placeholder: Rc::new(|_, _| {}),
+            set_search_text: Rc::new(|_, _| {}),
+            set_status: Rc::new(|_, _| {}),
+            set_message: Rc::new(|_, _| {}),
+            set_hint: Rc::new(|_, _| {}),
+        }
+    }
 }
 
 /// 宿主搜索框向原生 Surface 投递的事件。

@@ -186,6 +186,10 @@ impl PanelView {
                     });
                 })
             },
+            // 底栏三格：Task 7 之前先丢弃，接入 `PanelView.footer` 时替换。
+            set_status: Rc::new(|_, _| {}),
+            set_message: Rc::new(|_, _| {}),
+            set_hint: Rc::new(|_, _| {}),
         }
     }
 

@@ -376,6 +376,11 @@ impl DetachedSurfaceView {
                                 });
                             });
                         }),
+                        // 底栏三格：Task 9 之前先丢弃，接入
+                        // `DetachedSurfaceView.footer` 时替换。
+                        set_status: Rc::new(|_, _| {}),
+                        set_message: Rc::new(|_, _| {}),
+                        set_hint: Rc::new(|_, _| {}),
                     };
                     let style = surface_style(&theme);
                     let init = NativeSurfaceInit {
