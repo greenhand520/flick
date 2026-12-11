@@ -16,6 +16,7 @@ use crate::file_search::FileSearchPlugin;
 use crate::ocr::OcrPlugin;
 use crate::probe::ProbePlugin;
 use crate::symbol::SymbolPlugin;
+use flick_plugin_emoji::EmojiPlugin;
 use flick_runtime::{ActionRuntime, Plugin, PluginRegistrationError};
 
 pub use web_favorite::{PLUGIN_ID as WEB_SEARCH_PLUGIN_ID, WebFavoritePlugin};
@@ -41,9 +42,10 @@ pub async fn register_builtin(runtime: &ActionRuntime) {
     // 成功插件的 `()`，反而吃掉真正的错误。
     let apps = AppsPlugin::default();
     let file_search = FileSearchPlugin::default();
-    let plugins: [&dyn Plugin; 6] = [
+    let plugins: [&dyn Plugin; 7] = [
         &apps,
         &SymbolPlugin,
+        &EmojiPlugin,
         &WebFavoritePlugin::default(),
         &OcrPlugin,
         &ProbePlugin,
