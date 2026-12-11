@@ -78,15 +78,16 @@ pub struct OpenSurface {
 
 /// 插件可用的宿主能力。
 ///
-/// 每个方法都对应 gpui 侧 `NativeSurfaceHost` 的一个回调，只是接口方向反过来：
-/// 插件持有宿主（`Arc<dyn SurfaceHost>`），宿主不再持有回调闭包。
+/// 每个方法都对应一个宿主侧回调，只是接口方向反过来：插件持有宿主，宿主不再
+/// 把回调闭包塞给插件。
 ///
 /// 实现方要保证「方法本身不阻塞」：进程内实现只投递 channel，进程外实现只写
 /// socket 并立即返回。插件 UI 线程调用这些方法时不该被宿主拖住。
-/// 与 `flick-ui` 里那份 gpui 宿主（`Rc<dyn Fn>`、不跨线程）不同，本 trait 要求
-/// `Send + Sync`：进程外插件在 runner 线程里持有它，进程内 UI 侧的实现同样要能
-/// 被塞进 `Arc` 送过 channel。
-pub trait SurfaceHost: Send + Sync {
+///
+/// **不要求 `Send + Sync`**：进程内的插件界面只活在 UI 线程上，宿主侧的实现
+/// 也全是不跨线程的 `Rc` 闭包；硬套 `Arc` 只会逼出 `unsafe impl Send`。跨进程
+/// 那一档（`flick-plugin-runner`）自己持有线程安全的实现，由它保证约束。
+pub trait SurfaceHost {
     /// 请求宿主关闭当前 Surface。
     fn close(&self);
 
