@@ -102,6 +102,11 @@ pub struct PanelView {
     native_search: String,
     /// 当前原生 Surface 是否用 `with_search` 接管了宿主搜索框。
     native_search_handler: bool,
+    /// 插件经宿主发起的调用（关 / 导航 / 改尺寸 / 底栏写回……）。
+    ///
+    /// 插件在自身 `render` 里调用宿主时，本视图正被借用，`&mut App` 也拿不到；
+    /// 调用先排进这里，等渲染结束后由 [`super::view::native_surface`] 执行。
+    pub(crate) native_host: Option<Rc<crate::view::deferred_host::DeferredHost>>,
     /// 上一次记录过的面板高度，用于排查「Surface 打开后高度不对」。
     last_panel_h: f32,
     /// Surface 模式底栏的三格内容；插件经 `NativeSurfaceHost` 推送。
@@ -212,6 +217,7 @@ impl PanelView {
             _subscriptions: vec![input_sub],
             native_search: String::new(),
             native_search_handler: false,
+            native_host: None,
             last_panel_h: 0.0,
             footer: flick_ui::footer::SurfaceFooter::default(),
             running_row_armed: false,
@@ -561,6 +567,9 @@ impl PanelView {
     fn release_native_surface(&mut self) {
         if self.native.is_some() {
             self.native = None;
+            // 派发器随视图一起释放：插件手里若还攥着 `SurfaceHost`，调用会排队但
+            // 没人执行，不会写回已关闭的 Surface。
+            self.native_host = None;
             self.native_search.clear();
             self.native_search_handler = false;
             // 底栏内容属于上一个 Surface，切走后一律清空，避免串面显示。

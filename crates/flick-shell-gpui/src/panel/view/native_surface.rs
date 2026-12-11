@@ -59,9 +59,11 @@ impl PanelView {
             _ => true,
         };
         if needs_create {
-            let host = Rc::new(crate::view::deferred_host::DeferredHost::new(
-                self.native_host(session),
-            )) as Rc<dyn flick_plugin_protocol::SurfaceHost>;
+            let dispatch = Rc::new(crate::view::deferred_host::DeferredHost::new(
+                self.native_callbacks(session),
+            ));
+            self.native_host = Some(dispatch.clone());
+            let host = dispatch as Rc<dyn flick_plugin_protocol::SurfaceHost>;
             let theme_snapshot =
                 flick_domain::theme::ThemeSnapshot::builtin(self.app_state.theme.mode);
             let init = NativeSurfaceInit {
@@ -94,6 +96,8 @@ impl PanelView {
         }
 
         self.sync_native_search(cx);
+        // 插件在本帧渲染里排下的宿主调用，现在执行：此刻面板实体不再被借用。
+        self.flush_native_calls(cx);
         let (_, native) = self.native.as_ref()?;
         Some(native.view.clone().into_any_element())
     }
@@ -101,7 +105,10 @@ impl PanelView {
     /// 构造插件访问宿主的出口：转成 `UiToHost` 消息或本视图内的状态变更。
     ///
     /// 面板内嵌形态没有独立 Surface 会话时（`session` 为空），导航/关闭类请求丢弃。
-    fn native_host(&self, session: Option<flick_domain::SurfaceSessionId>) -> NativeSurfaceHost {
+    fn native_callbacks(
+        &self,
+        session: Option<flick_domain::SurfaceSessionId>,
+    ) -> NativeSurfaceHost {
         let host_tx = self.host_tx.clone();
         // 内嵌形态的位置/尺寸都写进 `AppState`：位置把卡片放到插件要求的左上角
         // （拖动偏移仍单独累加），尺寸由 `desired_size_within` 读取；任一变化都触发重排。
@@ -220,6 +227,56 @@ impl PanelView {
             set_status,
             set_message,
             set_hint,
+        }
+    }
+
+    /// 执行插件这一帧排下的宿主调用。
+    ///
+    /// 调用方是渲染末尾，此时面板实体不再被借用。每条都落到 `NativeSurfaceHost`
+    /// 的一个回调上：关闭 / 导航 / 返回投给宿主线程，几何写回 `AppState`，底栏三格
+    /// 写回本视图，提示弹桌面通知。
+    fn flush_native_calls(&mut self, cx: &mut Context<Self>) {
+        let Some(dispatch) = self.native_host.clone() else {
+            return;
+        };
+        let calls = dispatch.take();
+        if calls.is_empty() {
+            return;
+        }
+        let callbacks = dispatch.callbacks().clone();
+        let mut picker = crate::view::deferred_host::SlotPicker::default();
+        for call in calls {
+            use crate::view::deferred_host::DeferredCall;
+            match call {
+                DeferredCall::Close => (callbacks.close)(cx),
+                DeferredCall::Back => (callbacks.back)(cx),
+                DeferredCall::Navigate {
+                    plugin_id,
+                    surface_id,
+                    params,
+                } => (callbacks.navigate)(cx, &plugin_id, &surface_id, params),
+                DeferredCall::Resize { position, size } => (callbacks.resize)(cx, position, size),
+                DeferredCall::Notice(text) => (callbacks.notice)(cx, &text),
+                DeferredCall::OpenUrl(url) => (callbacks.notice)(cx, &url),
+                DeferredCall::DesktopNotify { title, body } => {
+                    (callbacks.notice)(cx, &format!("{title}：{body}"));
+                }
+                DeferredCall::Footer { slot, value } => picker.push(slot, value),
+            }
+        }
+        // 底栏三格可能被写多次（插件逐字段更新），只把最后一次的结果落下去。
+        for (slot, value) in picker.finish() {
+            match slot {
+                crate::view::deferred_host::FooterSlotKind::Status => {
+                    (callbacks.set_status)(cx, value);
+                }
+                crate::view::deferred_host::FooterSlotKind::Message => {
+                    (callbacks.set_message)(cx, value);
+                }
+                crate::view::deferred_host::FooterSlotKind::Hint => {
+                    (callbacks.set_hint)(cx, value);
+                }
+            }
         }
     }
 

@@ -10,13 +10,11 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use flick_domain::plugin_data::PluginDataStore;
 use flick_domain::{ActionError, ActionOutcome};
 use flick_plugin_protocol::{FooterSlot, HostCall, SurfaceHost};
-use gpui_kit::App;
 
 use flick_ui::native::NativeSurfaceHost;
 
@@ -36,7 +34,7 @@ pub enum DeferredCall {
     },
     /// 返回上一级。
     Back,
-    /// 请求几何：`(位置, 尺寸)`，对应协议 `resize(min, max)` 的两个参数。
+    /// 请求几何：`(位置, 尺寸)`，即协议 `resize` 的两个参数（位置在前）。
     Resize {
         /// 相对面板左上角的坐标。
         position: Option<(f32, f32)>,
@@ -74,6 +72,43 @@ pub enum FooterSlotKind {
     Hint,
 }
 
+/// 一次 flush 里同一格被写多次时只留最后一次。
+///
+/// 插件常把底栏当状态机用（先写状态、再写提示），逐条执行会让宿主白白重绘
+/// 中间态；合并后一次到位。
+#[derive(Debug, Default)]
+pub(crate) struct SlotPicker {
+    status: Option<Option<FooterSlot>>,
+    message: Option<Option<FooterSlot>>,
+    hint: Option<Option<FooterSlot>>,
+}
+
+impl SlotPicker {
+    /// 记下一次写入。
+    pub(crate) fn push(&mut self, slot: FooterSlotKind, value: Option<FooterSlot>) {
+        match slot {
+            FooterSlotKind::Status => self.status = Some(value),
+            FooterSlotKind::Message => self.message = Some(value),
+            FooterSlotKind::Hint => self.hint = Some(value),
+        }
+    }
+
+    /// 取出最终结果，按「状态 / 信息 / 提示」顺序。
+    pub(crate) fn finish(self) -> Vec<(FooterSlotKind, Option<FooterSlot>)> {
+        let mut out = Vec::new();
+        if let Some(value) = self.status {
+            out.push((FooterSlotKind::Status, value));
+        }
+        if let Some(value) = self.message {
+            out.push((FooterSlotKind::Message, value));
+        }
+        if let Some(value) = self.hint {
+            out.push((FooterSlotKind::Hint, value));
+        }
+        out
+    }
+}
+
 /// 排队中的宿主出口。
 ///
 /// `run` 是「谁来执行」：视图每帧把它给出的队列取空即可。这里只负责记账，
@@ -100,18 +135,12 @@ impl DeferredHost {
         }
     }
 
-    /// 取走全部排队调用；视图在渲染结束后调用。
-    ///
-    /// 下一步把它接到两个视图的 `render` 末尾。
-    #[allow(dead_code)]
+    /// 取走全部排队调用；视图在渲染结束后逐条执行。
     pub(crate) fn take(&self) -> Vec<DeferredCall> {
         std::mem::take(&mut self.queue.borrow_mut())
     }
 
     /// 宿主回调本体：执行时由视图持有 `&mut App`。
-    ///
-    /// 下一步视图执行队列时用它把 [`DeferredCall`] 翻译成真实回调。
-    #[allow(dead_code)]
     pub(crate) fn callbacks(&self) -> &NativeSurfaceHost {
         &self.callbacks
     }
@@ -141,8 +170,8 @@ impl SurfaceHost for DeferredHost {
     }
 
     fn resize(&self, min: Option<(f32, f32)>, max: Option<(f32, f32)>) {
-        // 协议把两个参数都叫 min/max（尺寸上下限），宿主这边对应的是
-        // （位置，尺寸），语义在 `DeferredCall::Resize` 里写清楚。
+        // 协议的两个参数沿用旧回调的名字，实际语义是（位置，尺寸）：宿主那侧
+        // `resize(cx, 位置, 尺寸)` 就是这么解释的，这里原样传下去。
         self.push(DeferredCall::Resize {
             position: min,
             size: max,
@@ -217,17 +246,11 @@ impl SurfaceHost for DeferredHost {
     }
 }
 
-/// 把宿主的 `Rc<dyn Fn>` 回调接到 [`DeferredCall`] 上（视图侧共用）。
-///
-/// 下一步视图执行队列时用它。
-#[allow(dead_code)]
-pub(crate) type CallbackRunner = Rc<dyn Fn(&mut App, DeferredCall)>;
-
 #[cfg(test)]
 mod tests {
     // 不 `use super::*`：父模块没有通配导入，但保持与其它视图测试一致，
     // 免得 gpui 的 `test` 宏遮蔽内置 `#[test]`。
-    use super::{DeferredCall, DeferredHost, FooterSlotKind};
+    use super::{DeferredCall, DeferredHost, FooterSlotKind, SlotPicker};
     use flick_plugin_protocol::{FooterSlot, HostCall, SurfaceHost};
     use flick_ui::native::NativeSurfaceHost;
 
@@ -298,6 +321,23 @@ mod tests {
         assert_eq!(calls.len(), 2);
         assert!(matches!(calls[0], DeferredCall::OpenUrl(_)));
         assert!(matches!(calls[1], DeferredCall::DesktopNotify { .. }));
+    }
+
+    #[test]
+    fn slot_picker_keeps_only_the_last_write_per_slot() {
+        let mut picker = SlotPicker::default();
+        picker.push(FooterSlotKind::Status, Some(FooterSlot::info("旧")));
+        picker.push(FooterSlotKind::Status, Some(FooterSlot::info("新")));
+        picker.push(FooterSlotKind::Message, None);
+        let out = picker.finish();
+        assert_eq!(out.len(), 2, "只写过信息的格子不该凭空多出一条");
+        assert_eq!(out[0].0, FooterSlotKind::Status);
+        assert_eq!(
+            out[0].1.as_ref().map(|slot| slot.text.as_str()),
+            Some("新"),
+            "同一格写两次只留最后一次"
+        );
+        assert_eq!(out[1], (FooterSlotKind::Message, None));
     }
 
     #[test]
