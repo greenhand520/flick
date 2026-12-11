@@ -7,6 +7,7 @@
 use gpui_kit::*;
 
 pub mod detached;
+pub mod footer;
 pub(crate) mod title_bar;
 
 actions!(
