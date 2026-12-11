@@ -531,7 +531,8 @@ mod tests {
         }];
         let m = Metrics::default();
         let (_, h) = desired_size(&s, &m);
-        // 输入 64 + 「最近使用」tag(24) + 间距(8) + 方块行(86.5) + 底部内边距(12) + 底栏(28)
+        // 「最近使用」态没搜索过，不带底栏：
+        // 输入 64 + tag(24) + 间距(8) + 方块行(86.5) + 上下内边距(12×2)
         assert_eq!(
             h,
             m.input_height
@@ -540,7 +541,6 @@ mod tests {
                 + recent_tile_size(&m)
                 + m.padding_bottom
                 + m.padding_h
-                + m.footer_height
         );
     }
 
@@ -561,11 +561,7 @@ mod tests {
         let (_, h) = desired_size(&s, &m);
         assert_eq!(
             h,
-            m.input_height
-                + recent_section_height(1, &m)
-                + m.padding_bottom
-                + m.padding_h
-                + m.footer_height
+            m.input_height + recent_section_height(1, &m) + m.padding_bottom + m.padding_h
         );
     }
 

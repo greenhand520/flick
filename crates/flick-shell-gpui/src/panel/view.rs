@@ -746,6 +746,32 @@ impl PanelView {
     /// 面板卡片本体：绝对定位（插件坐标 + 拖动偏移）、焦点上下文、快捷键与拖动手势。
     ///
     /// 两种模式共用同一张卡片——模式只决定卡片的**内容**，不决定卡片外观。
+    /// 卡片底部的内边距：显示底栏时用 `padding_bottom`，否则与其它三边同为
+    /// `padding_h`。
+    ///
+    /// 输入区、结果区与卡片四条边的距离要一致（`padding_h`）。底栏是贴着卡片
+    /// 底沿的一条独立底色，它上方必须留出 `padding_bottom`，否则最后一行结果
+    /// 会直接压在分隔线上——所以底栏出现时底边改按 `padding_bottom` 让位。
+    fn footer_padding_bottom(&self) -> f32 {
+        let metrics = self.metrics;
+        if self.footer_visible() {
+            metrics.padding_bottom
+        } else {
+            metrics.padding_h
+        }
+    }
+
+    /// 当前画面是否带底栏：Surface 看插件声明，搜索模式看是否搜索过。
+    ///
+    /// 渲染（各模式的 `render_*_mode`）与布局（`panel::layout`）必须用同一判据，
+    /// 否则窗口高度会和实际渲染的高度差一条底栏。
+    pub(crate) fn footer_visible(&self) -> bool {
+        match self.app_state.panel.opened_surface() {
+            Some(open) => open.footer,
+            None => crate::panel::search_footer_visible(&self.app_state.panel),
+        }
+    }
+
     fn render_panel_frame(
         &mut self,
         layout: &PanelLayout,
@@ -794,9 +820,12 @@ impl PanelView {
             .bg(col(ui.search_box_bg))
             .text_color(col(ui.text))
             .rounded(px(self.metrics.radius_panel))
-            // 搜索视图的上下左右内边距统一为 `padding_h`，让输入区、结果区
-            // 与面板四条边的距离完全一致。
-            .p(px(self.metrics.padding_h))
+            // 卡片四周内边距统一为 `padding_h`，让输入区、结果区与面板四条边的
+            // 距离完全一致；**底边**由底栏自己让出 `footer_padding_bottom()`
+            // （底栏可见时它垫在底栏下方，否则就是卡片最后一道留白）。
+            .px(px(self.metrics.padding_h))
+            .pt(px(self.metrics.padding_h))
+            .pb(px(self.footer_padding_bottom()))
             .border_1()
             .border_color(col(ui.search_box_border));
         (panel, ui)

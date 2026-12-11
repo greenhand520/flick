@@ -124,7 +124,7 @@ impl Default for Metrics {
             content_gap: 8.0,
             input_padding_h: 4.0,
             padding_bottom: 12.0,
-            footer_height: 28.0,
+            footer_height: 24.0,
         }
     }
 }
@@ -205,9 +205,9 @@ mod tests {
     #[test]
     fn footer_height_is_added_to_panel_max_height() {
         let m = Metrics::default();
-        assert_eq!(m.footer_height, 28.0);
+        assert_eq!(m.footer_height, 24.0);
         assert_eq!(m.panel_max_height, 600.0);
-        assert_eq!(m.panel_max_height_with_footer(), 628.0);
+        assert_eq!(m.panel_max_height_with_footer(), 624.0);
     }
 
     #[test]

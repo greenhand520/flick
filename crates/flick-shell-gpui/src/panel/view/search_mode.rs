@@ -9,9 +9,10 @@
 //!
 //! 这三者互斥，优先级为：占位行 > 结果区 > 最近使用。
 //!
-//! 内容区之下恒有一条底栏：左格结果数、中格最近一次动作错误、右格快捷键。
-//! 底栏高度由布局（`panel::layout`）从内容上限里扣除，所以这里的滚动区
-//! 必须同步让出同样的高度，否则最后一行会被底栏压住。
+//! **搜索过之后**内容区之下多一条底栏：左格结果数、中格最近一次动作错误、
+//! 右格快捷键（是否显示见 [`crate::panel::search_footer_visible`]）。底栏高度
+//! 由布局（`panel::layout`）从内容上限里扣除，所以这里的滚动区必须同步让出
+//! 同样的高度，否则最后一行会被底栏压住。
 
 use super::{PanelLayout, PanelView};
 use crate::panel::layout::recent_section_visible;
@@ -52,16 +53,18 @@ impl PanelView {
         {
             panel = panel.child(self.render_running_row(ui));
         } else if has_results {
-            let metrics = self.metrics;
-            panel = panel.child(self.render_results(layout, ui, &metrics, cx));
+            panel = panel.child(self.render_results(layout, ui, cx));
         }
-        let metrics = self.metrics;
-        if let Some(footer) = crate::view::footer::render_footer(
-            &search_footer_content(&self.app_state.panel),
-            ui,
-            &metrics,
-        ) {
-            panel = panel.child(footer);
+        // 底栏只在搜索过后出现：快捷键刚唤出、停在「最近使用」态时不占高度。
+        if self.footer_visible() {
+            let metrics = self.metrics;
+            if let Some(footer) = crate::view::footer::render_footer(
+                &search_footer_content(&self.app_state.panel),
+                ui,
+                &metrics,
+            ) {
+                panel = panel.child(footer);
+            }
         }
         panel
     }
@@ -82,12 +85,17 @@ impl PanelView {
         &mut self,
         layout: &PanelLayout,
         ui: &theme::UiTheme,
-        metrics: &Metrics,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // 结果区与底栏都在搜索框之下：两者共用 `search_max - 输入行` 的高度。
-        let results_max =
-            (layout.search_max - metrics.input_height - metrics.footer_height).max(0.0);
+        let metrics = self.metrics;
+        // 结果区与底栏都在搜索框之下：两者共用 `search_max - 输入行` 的高度；
+        // 底栏出现时结果区必须让出它，否则最后一行会被盖住。
+        let footer_h = if self.footer_visible() {
+            metrics.footer_height
+        } else {
+            0.0
+        };
+        let results_max = (layout.search_max - metrics.input_height - footer_h).max(0.0);
         let mut results = div()
             .id("flick-results")
             .flex()
@@ -119,7 +127,7 @@ impl PanelView {
             );
         }
 
-        if let Some(row) = self.render_outcome_row(ui, metrics) {
+        if let Some(row) = self.render_outcome_row(ui, &metrics) {
             results = results.child(row);
         }
         results.into_any_element()

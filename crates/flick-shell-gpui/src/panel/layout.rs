@@ -39,6 +39,17 @@ pub fn recent_section_visible(
         && panel.last_outcome.is_none()
 }
 
+/// 搜索模式底栏是否显示。
+///
+/// 只有**真正搜索过**才显示：有结果（含动作回显）或输入了查询词。快捷键刚唤出、
+/// 空查询停在「最近使用」态时不显示——底栏要给的是结果与错误反馈，此时没东西可报。
+///
+/// 底栏是否显示会影响窗口高度，所以渲染（`search_mode`）与布局
+/// （`content_size`）必须共用这一个判据。
+pub fn search_footer_visible(panel: &PanelState) -> bool {
+    !panel.routes.is_empty() || panel.last_outcome.is_some() || !panel.query.trim().is_empty()
+}
+
 /// 面板可用视口上限（逻辑像素）。
 ///
 /// 由窗口真实尺寸换算：`height` 是搜索框以下可用的高度，`width` 是整块屏宽度。
@@ -56,6 +67,8 @@ pub struct ViewportLimit {
 pub fn desired_size(state: &AppState, m: &Metrics) -> (f32, f32) {
     let panel = &state.panel;
     let attachments_h = attachment_height(panel);
+    // 上下内边距恒为 `padding_h * 2`：底栏只是**替换**卡片上原有的那道底边留白，
+    // 不额外吃掉高度（`padding_bottom` 是给卡片外层的，不是这里）。
     let search_vpad = m.padding_h * 2.0;
     if let Some(open) = panel.opened_surface() {
         let declared = state
@@ -152,12 +165,23 @@ fn content_size(state: &AppState, m: &Metrics, max_h: Option<f32>) -> (f32, f32)
         0.0
     };
     let gap = if results_h > 0.0 { m.content_gap } else { 0.0 };
-    // 搜索模式恒带底栏。`max_h` 是整个窗口的上限，底栏要从里面让出位置，
-    // 而不是把窗口撑过上限；内容上限（`panel_max_height`）也在这里统一生效，
-    // 调用方传进来的上限再大也不会把面板拉高。
-    let footer_h = m.footer_height;
+    // 底栏只在搜索过后出现（见 `search_footer_visible`）。`max_h` 是整个窗口的
+    // 上限，底栏要从里面让出位置，而不是把窗口撑过上限；内容上限
+    // （`panel_max_height`）也在这里统一生效，调用方传进来的上限再大也不会把面板拉高。
+    let footer_h = if search_footer_visible(panel) {
+        m.footer_height
+    } else {
+        0.0
+    };
     let window_h = max_h.unwrap_or(m.panel_max_height_with_footer());
-    let content_h = (window_h - footer_h).min(m.panel_max_height);
+    // 内容上限：没有底栏时是 `panel_max_height`，有底栏时再让出一条底栏——
+    // 底栏是「内容之外」的一条，不能挤占内容本该有的高度。
+    let content_cap = if footer_h > 0.0 {
+        m.panel_max_height
+    } else {
+        window_h
+    };
+    let content_h = (window_h - footer_h).min(content_cap);
     let height =
         (m.input_height + recent_h + gap + results_h + attachments_h + search_vpad).min(content_h);
     let minimum = (m.input_height + recent_h + attachments_h + search_vpad).min(content_h);
@@ -271,8 +295,8 @@ mod tests {
         let m = Metrics::default();
         let (w, h) = desired_size(&s, &m);
         assert_eq!(w, PANEL_WIDTH);
-        // 搜索模式恒带底栏：输入行 + 上下内边距 + 底栏。
-        assert_eq!(h, m.input_height + m.padding_h * 2.0 + m.footer_height);
+        // 刚唤出、没搜索过：只有输入行 + 上下内边距，不带底栏。
+        assert_eq!(h, m.input_height + m.padding_h * 2.0);
     }
 
     #[test]
@@ -292,10 +316,7 @@ mod tests {
         let (_, h) = desired_size(&s, &m);
         assert_eq!(
             h,
-            m.input_height + ATTACHMENT_ROW_HEIGHT
-                + m.padding_bottom
-                + m.padding_h
-                + m.footer_height
+            m.input_height + ATTACHMENT_ROW_HEIGHT + m.padding_bottom + m.padding_h
         );
     }
 
@@ -315,10 +336,7 @@ mod tests {
         let (_, h) = desired_size(&s, &m);
         assert_eq!(
             h,
-            m.input_height + ATTACHMENT_IMAGE_HEIGHT
-                + m.padding_bottom
-                + m.padding_h
-                + m.footer_height
+            m.input_height + ATTACHMENT_IMAGE_HEIGHT + m.padding_bottom + m.padding_h
         );
     }
 
@@ -593,7 +611,7 @@ mod tests {
         assert_eq!(h, 300.0 + m.footer_height);
     }
 
-    /// 视口极矮（小于内容下限：输入框 + 图片附件 + 内边距 + 底栏）时，
+    /// 视口极矮（小于内容下限：输入框 + 图片附件 + 内边距）时，
     /// 窗口也绝不能顶出视口——这是底栏引入前就存在、且最容易再犯的一类越界。
     #[test]
     fn tiny_viewport_still_caps_window_height() {
@@ -603,7 +621,8 @@ mod tests {
             mime: "image/png".into(),
             bytes: vec![0, 1, 2],
         });
-        let floor = m.input_height + ATTACHMENT_IMAGE_HEIGHT + m.padding_h * 2.0 + m.footer_height;
+        // 没搜索过，不带底栏：下限就是输入框 + 图片附件 + 上下内边距。
+        let floor = m.input_height + ATTACHMENT_IMAGE_HEIGHT + m.padding_h * 2.0;
         for limit in [120.0, 100.0, 60.0, 20.0] {
             let (_, h) = desired_size_within(
                 &s,
@@ -651,19 +670,81 @@ mod tests {
     fn footer_never_changes_search_window() {
         let m = Metrics::default();
         let mut s = state();
-        s.panel.routes = (0..3)
-            .map(|i| {
-                flick_search::project_route_item(&RouteItem::action(
-                    ActionId::new(format!("a{i}")).unwrap(),
-                    format!("T{i}"),
-                    1.0,
-                ))
-            })
-            .collect();
+        s.panel.routes = (0..3).map(demo_route).collect();
         let (_, h) = desired_size(&s, &m);
         assert!(
             h <= m.panel_max_height,
             "搜索视图不应超出内容上限，实际 {h}"
         );
+    }
+
+    /// 对照组：同一批结果，底栏若**不**显示，窗口理应正好矮一条底栏。
+    ///
+    /// 这条从另一侧钉住同一个结论（[`footer_appears_only_after_a_search`] 是
+    /// 从「最近使用」态涨上去，这条是从「有结果」态掉下来），两边都要求净增量
+    /// 恰为一条底栏，任何一处判据漏掉都会让其中一条失败。
+    #[test]
+    fn removing_footer_shrinks_the_window_by_one_footer() {
+        let m = Metrics::default();
+        let mut s = state();
+        // 「刚唤出」态：没结果、没查询词、没有动作回显。
+        assert!(!search_footer_visible(&s.panel));
+        let (_, idle) = desired_size(&s, &m);
+        s.panel.routes = (0..3).map(demo_route).collect();
+        let (_, searched) = desired_size(&s, &m);
+        let routes_h = sections_height(&build_result_sections(&s.panel.routes), &m);
+        // 搜索后的高度 = 刚唤出态 + 结果区（结果 + 与输入行的间距）+ 一条底栏。
+        assert_eq!(
+            searched - idle,
+            routes_h + m.content_gap + m.footer_height
+        );
+    }
+
+    fn demo_route(i: usize) -> flick_domain::SearchResult {
+        flick_search::project_route_item(&RouteItem::action(
+            ActionId::new(format!("a{i}")).unwrap(),
+            format!("T{i}"),
+            1.0,
+        ))
+    }
+
+    /// 底栏只在搜索过后出现：「最近使用」态不占高度，出现时恰好多一条底栏高。
+    ///
+    /// 「最近使用」态与结果态的区别不只是多了底栏，还多了结果区、少了最近使用
+    /// 小节，所以这里比的是**同一状态下底栏开关**的差：判据直接换成「没搜索过」，
+    /// 除底栏外其余输入一字不改。
+    #[test]
+    fn footer_appears_only_after_a_search() {
+        let m = Metrics::default();
+        let mut s = state();
+        s.recent = vec![test_recent_entry()];
+        assert!(!search_footer_visible(&s.panel), "「最近使用」态不该显示底栏");
+        let (_, idle) = desired_size(&s, &m);
+
+        s.panel.routes = (0..3).map(demo_route).collect();
+        assert!(search_footer_visible(&s.panel), "有结果时必须显示底栏");
+        let (_, searched) = desired_size(&s, &m);
+        let routes_h = sections_height(&build_result_sections(&s.panel.routes), &m);
+        // 最近使用小节与结果区**互斥**：结果一落地，原先那份高度就被换掉了。
+        let recent_h = recent_section_height(s.recent.len(), &m);
+        assert_eq!(
+            searched - idle,
+            routes_h - recent_h + m.content_gap + m.footer_height,
+            "结果态相对「最近使用」态应多出结果区、间距与一条底栏"
+        );
+    }
+
+    /// 只敲了关键词、结果还没回来时就要让出底栏高度，否则结果落地瞬间窗口会
+    /// 突然往上跳一条。
+    #[test]
+    fn footer_reserves_height_for_a_pending_query() {
+        let m = Metrics::default();
+        let mut s = state();
+        assert!(!search_footer_visible(&s.panel));
+        let (_, idle) = desired_size(&s, &m);
+        s.panel.query = "git".into();
+        assert!(search_footer_visible(&s.panel));
+        let (_, typed) = desired_size(&s, &m);
+        assert_eq!(typed - idle, m.footer_height);
     }
 }

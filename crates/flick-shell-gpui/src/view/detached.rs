@@ -664,7 +664,10 @@ impl Render for DetachedSurfaceView {
             && let Some(footer) =
                 crate::view::footer::render_footer(&self.footer_content, &ui, &metrics)
         {
-            panel = panel.child(footer);
+            // 插件绘制区与底栏之间留出 `padding_bottom`，与内嵌面板一致。
+            panel = panel
+                .child(div().w_full().flex_none().h(px(metrics.padding_bottom)))
+                .child(footer);
         }
 
         div()
@@ -782,7 +785,8 @@ mod tests {
         assert_eq!(h - detached_chrome_height(false, false), 520.0);
 
         let (_, h) = detached_size(false, Some(huge), true, 1366.0, 768.0);
-        assert_eq!(h, 608.0);
+        // 底栏 24：内容区 520 + 顶栏 44 + 下留白 16 + 底栏 24。
+        assert_eq!(h, 604.0);
         assert_eq!(h - detached_chrome_height(false, true), 520.0);
     }
 
@@ -792,9 +796,9 @@ mod tests {
         let geometry = SurfacePosition::sized(520.0, 300.0);
         let (_, h) = detached_size(false, Some(geometry), false, 1366.0, 768.0);
         assert_eq!(h, 44.0 + 300.0 + 16.0);
-        // 有搜索框时顶栏用 `PANEL_INPUT_HEIGHT`(64)，底栏再加 28。
+        // 有搜索框时顶栏用 `PANEL_INPUT_HEIGHT`(64)，底栏再加 24。
         let (_, h) = detached_size(true, Some(geometry), true, 1366.0, 768.0);
-        assert_eq!(h, crate::PANEL_INPUT_HEIGHT + 300.0 + 16.0 + 28.0);
+        assert_eq!(h, crate::PANEL_INPUT_HEIGHT + 300.0 + 16.0 + 24.0);
     }
 
     /// 未声明几何时，独立窗口的内容区与内嵌面板的默认内容区等值
@@ -969,19 +973,19 @@ mod tests {
         assert_eq!(y_footer, 150.0 - 44.0);
         // 底栏挂在内容区下面：窗口顶边不动，底边往下多出底栏那一条。
         assert_eq!(y_plain, y_footer);
-        assert_eq!(h_footer - h_plain, 28.0);
-        assert_eq!(y_footer + h_footer - (y_plain + h_plain), 28.0);
+        assert_eq!(h_footer - h_plain, 24.0);
+        assert_eq!(y_footer + h_footer - (y_plain + h_plain), 24.0);
     }
 
-    /// 默认尺寸与 chrome 逐项对齐：内容区 520，顶栏 44（搜索行 64），下内边距 16，底栏 28。
+    /// 默认尺寸与 chrome 逐项对齐：内容区 520，顶栏 44（搜索行 64），下内边距 16，底栏 24。
     #[test]
     fn detached_chrome_height_matches_default_size() {
         let (_, h) = detached_size(false, None, false, 1366.0, 768.0);
         // 内容区 520 + 顶栏 44 + 下内边距 16（上边距为 0，见 `Render`）。
         assert_eq!(h, 520.0 + 44.0 + 16.0);
         let (_, h) = detached_size(false, None, true, 1366.0, 768.0);
-        // 声明底栏：底栏挂在下面，且带底栏时整窗多一条 28。
-        assert_eq!(h, 520.0 + 44.0 + 16.0 + 28.0);
+        // 声明底栏：底栏挂在下面，且带底栏时整窗多一条 24。
+        assert_eq!(h, 520.0 + 44.0 + 16.0 + 24.0);
         let (_, h) = detached_size(true, None, false, 1366.0, 768.0);
         // 有搜索框时顶栏就是搜索行（`PANEL_INPUT_HEIGHT` = 64）。
         assert_eq!(h, 520.0 + 64.0 + 16.0);
