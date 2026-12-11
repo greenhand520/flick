@@ -71,23 +71,7 @@ impl Palette {
 /// 带 `.font_weight(SEMIBOLD)` 时会因找不到匹配字重而反复输出
 /// `failed to load font ... .SystemUIFont ...` 警告。这里用 `fc-match` 选一个
 /// 真实存在的族，并由 `txt()` 显式设置，避免走 `.SystemUIFont`。
-fn ui_font_family() -> &'static str {
-    static FONT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    FONT.get_or_init(|| {
-        std::process::Command::new("fc-match")
-            .args(["-f", "%{family}", "sans-serif"])
-            .output()
-            .ok()
-            .and_then(|output| String::from_utf8(output.stdout).ok())
-            .and_then(|text| {
-                text.split(',')
-                    .next()
-                    .map(|name| name.trim().to_string())
-                    .filter(|name| !name.is_empty())
-            })
-            .unwrap_or_else(|| "Noto Sans CJK SC".to_string())
-    })
-}
+use flick_plugin_ui_gpui::ui_font_family;
 
 /// Emoji 彩色字体是否已成功加载。
 ///

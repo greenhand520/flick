@@ -6,11 +6,14 @@
 //!
 //! 依赖方向是「插件 → 本 crate → 协议 + gpui」，宿主不会反过来被插件的组件绑住。
 
+pub mod fonts;
 pub mod footer;
 pub mod host;
 pub mod registry;
+pub mod theme;
 
 pub use flick_plugin_protocol::SurfaceCommand;
+pub use fonts::{ui_font_family, ui_mono_font_family};
 pub use footer::render_footer;
 pub use host::NativeSurfaceHost;
 pub use registry::{

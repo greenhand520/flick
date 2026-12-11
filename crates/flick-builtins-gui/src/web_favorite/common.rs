@@ -80,23 +80,7 @@ impl Palette {
 }
 
 /// 探测系统实际安装的 UI 无衬线字体族（Linux 上没有 `.SystemUIFont` 别名）。
-pub(super) fn ui_font_family() -> &'static str {
-    static FONT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    FONT.get_or_init(|| {
-        std::process::Command::new("fc-match")
-            .args(["-f", "%{family}", "sans-serif"])
-            .output()
-            .ok()
-            .and_then(|output| String::from_utf8(output.stdout).ok())
-            .and_then(|text| {
-                text.split(',')
-                    .next()
-                    .map(|name| name.trim().to_string())
-                    .filter(|name| !name.is_empty())
-            })
-            .unwrap_or_else(|| "Noto Sans CJK SC".to_string())
-    })
-}
+pub(super) use flick_plugin_ui_gpui::ui_font_family;
 
 /// 创建文本标签。
 pub(super) fn txt(s: impl Into<String>, size: f32, color: Rgba8) -> Label {

@@ -65,7 +65,7 @@ pub fn resolve(snapshot: &flick_domain::theme::ThemeSnapshot) -> (UiTheme, Metri
 }
 
 /// 把 [`flick_domain::theme::ThemeColor`] 转成 gpui 的 HSLA。
-pub(crate) fn color_to_hsla(color: impl Into<flick_domain::theme::ThemeColor>) -> gpui_kit::Hsla {
+pub fn color_to_hsla(color: impl Into<flick_domain::theme::ThemeColor>) -> gpui_kit::Hsla {
     let flick_domain::theme::ThemeColor { r, g, b, a } = color.into();
     gpui_kit::Rgba {
         r: r as f32 / 255.0,
@@ -76,7 +76,7 @@ pub(crate) fn color_to_hsla(color: impl Into<flick_domain::theme::ThemeColor>) -
     .into()
 }
 /// 把主题快照同步到 gpui-kit 组件全局主题（含下拉 popover 背景）。
-pub(crate) fn apply_component_theme(
+pub fn apply_component_theme(
     snapshot: &flick_domain::theme::ThemeSnapshot,
     window: Option<&mut gpui_kit::Window>,
     cx: &mut gpui_kit::App,
