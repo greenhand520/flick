@@ -2,7 +2,7 @@
 //!
 //! 底栏分三格：左 1/4 状态、中 1/2 信息、右 1/4 帮助。内容来源有两种：
 //! - 搜索模式：由外壳根据当前结果与提示现算（不经过本模块的回调）；
-//! - Surface 模式：插件经 [`crate::native::NativeSurfaceHost`] 的三个回调写入。
+//! - Surface 模式：插件经 [`crate::host::SurfaceHost`] 的三个回调写入。
 //!
 //! 是否显示底栏在创建 Surface 之前由 `NativeSurfaceMeta::footer` 声明，
 //! 运行期不可切换。

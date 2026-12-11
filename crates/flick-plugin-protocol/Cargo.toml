@@ -1,0 +1,8 @@
+[package]
+name = "flick-plugin-protocol"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+flick-domain = { path = "../flick-domain" }
+serde = { workspace = true }
