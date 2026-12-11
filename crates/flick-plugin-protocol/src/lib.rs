@@ -8,5 +8,7 @@ pub mod host;
 pub mod style;
 
 pub use footer::{FooterSlot, FooterTone, SurfaceFooter};
-pub use host::{HostCall, NoopSurfaceHost, SurfaceHost};
+pub use host::{
+    HostCall, NoopSurfaceHost, OpenSurface, SurfaceCaller, SurfaceHost, SurfacePlacementMode,
+};
 pub use style::SurfaceStyle;

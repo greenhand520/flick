@@ -12,8 +12,6 @@
 
 use super::PanelView;
 use flick_ui::SurfaceStyle;
-use flick_ui::footer::FooterSlot;
-use flick_ui::native::FooterSlotFn;
 use flick_ui::native::{NativeSurfaceHost, NativeSurfaceInit, SurfaceSearchEvent};
 use gpui_kit::{App, Context, IntoElement};
 use std::rc::Rc;
@@ -125,15 +123,12 @@ impl PanelView {
             .panel
             .opened_surface()
             .is_some_and(|open| open.footer);
-        let slot = |pick: fn(&mut flick_ui::footer::SurfaceFooter) -> &mut Option<FooterSlot>| {
-            let weak = self.weak_self.clone();
-            let host: FooterSlotFn = Rc::new(move |cx, value| {
-                // 未声明 `footer` 的 Surface 不该推送，静默丢弃——与 `flick-ui`
-                // 的契约一致（两侧都不打日志：插件在 `render` 内推送，任何日志
-                // 都会随重绘刷屏）。
-                if !footer_enabled {
-                    return;
-                }
+        // 三格回调统一由 `view::footer_host` 提供：写回、重绘、以及「未声明
+        // `footer` 就丢弃」的短路都在那里，面板与独立窗口共用同一份实现。
+        let weak = self.weak_self.clone();
+        let (set_status, set_message, set_hint) = crate::view::footer_host::FooterSlots::new(
+            footer_enabled,
+            move |cx, pick, value| {
                 let weak = weak.clone();
                 cx.defer(move |cx| {
                     let _ = weak.update(cx, |this, cx| {
@@ -141,9 +136,9 @@ impl PanelView {
                         cx.notify();
                     });
                 });
-            });
-            host
-        };
+            },
+        )
+        .into_fns();
         NativeSurfaceHost {
             close: {
                 let tx = host_tx.clone();
@@ -215,9 +210,9 @@ impl PanelView {
                     });
                 })
             },
-            set_status: slot(|footer| &mut footer.status),
-            set_message: slot(|footer| &mut footer.message),
-            set_hint: slot(|footer| &mut footer.hint),
+            set_status,
+            set_message,
+            set_hint,
         }
     }
 

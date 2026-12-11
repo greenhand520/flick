@@ -10,9 +10,8 @@ use std::sync::Arc;
 
 use flick_domain::{SurfacePosition, SurfaceSessionId, UiToHost, WindowControlStyle};
 use flick_ui::col;
-use flick_ui::footer::FooterSlot;
 use flick_ui::native::{
-    FooterSlotFn, NativeSurface, NativeSurfaceHost, NativeSurfaceInit, NativeSurfaceRegistry,
+    NativeSurface, NativeSurfaceHost, NativeSurfaceInit, NativeSurfaceRegistry,
     SurfaceSearchEvent,
 };
 use flick_ui::style::SurfaceStyle;
@@ -333,16 +332,11 @@ impl DetachedSurfaceView {
         // 再改状态并重绘。未声明 `footer` 的 Surface 收不到任何一格——写入
         // 直接丢弃，和 `flick-ui` 里 `NativeSurfaceHost` 的契约一致。
         let weak_self = cx.entity().downgrade();
-        let slot = |pick: fn(&mut flick_ui::footer::SurfaceFooter) -> &mut Option<FooterSlot>| {
+        // 三格回调统一由 `view::footer_host` 提供：写回、重绘、以及「未声明
+        // `footer` 就丢弃」的短路都在那里，面板与独立窗口共用同一份实现。
+        let (set_status, set_message, set_hint) = {
             let weak = weak_self.clone();
-            let host: FooterSlotFn = Rc::new(move |cx, value| {
-                if !footer {
-                    tracing::debug!(
-                        target: "flick::surface",
-                        "丢弃底栏写入：该 Surface 未声明 footer"
-                    );
-                    return;
-                }
+            crate::view::footer_host::FooterSlots::new(footer, move |cx, pick, value| {
                 let weak = weak.clone();
                 cx.defer(move |cx| {
                     let _ = weak.update(cx, |this, cx| {
@@ -350,8 +344,8 @@ impl DetachedSurfaceView {
                         cx.notify();
                     });
                 });
-            });
-            host
+            })
+            .into_fns()
         };
 
         let native = plugin_id.as_deref().and_then(|plugin_id| {
@@ -475,9 +469,9 @@ impl DetachedSurfaceView {
                                 });
                             });
                         }),
-                        set_status: slot(|footer| &mut footer.status),
-                        set_message: slot(|footer| &mut footer.message),
-                        set_hint: slot(|footer| &mut footer.hint),
+                        set_status,
+                        set_message,
+                        set_hint,
                     };
                     let style = surface_style(&theme);
                     let init = NativeSurfaceInit {

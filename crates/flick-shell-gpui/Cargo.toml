@@ -19,6 +19,7 @@ flick-runtime = { path = "../flick-runtime" }
 flick-builtins = { path = "../flick-builtins" }
 flick-platform = { path = "../flick-platform" }
 flick-ui = { path = "../flick-ui", features = ["gpui"] }
+flick-plugin-protocol = { path = "../flick-plugin-protocol" }
 gpui-kit = "0.11"
 tokio = { workspace = true }
 tracing = { workspace = true }
