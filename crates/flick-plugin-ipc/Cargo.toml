@@ -14,4 +14,16 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+# 别的 crate 想拿 `fake-plugin` 当真进程靶子时，经这个特性打开它。
+flick-plugin-ipc = { path = ".", default-features = false, features = ["fake-plugin"] }
 
+[features]
+default = []
+# 编译 `src/bin/fake-plugin.rs`。只有测试需要：它是个哑插件，不能随产品发出去。
+fake-plugin = []
+
+
+[[bin]]
+name = "fake-plugin"
+path = "src/bin/fake-plugin.rs"
+required-features = ["fake-plugin"]

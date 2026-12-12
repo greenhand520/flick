@@ -34,6 +34,10 @@ mod headless;
 #[path = "../src/lifecycle.rs"]
 mod lifecycle;
 
+#[allow(dead_code)]
+#[path = "../src/plugin_windows.rs"]
+mod plugin_windows;
+
 // ─── 测试守护进程接线 ─────────────────────────────────────────────────────
 
 struct TestRuntimeAdapter {

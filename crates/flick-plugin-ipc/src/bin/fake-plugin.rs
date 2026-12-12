@@ -8,10 +8,12 @@
 //! - `--report-as <id>`：`Hello` 里自报的 id，默认取 `--as`，缺省 `demo`。
 //! - `--no-hello`：连上但什么都不发，用来测首帧校验。
 //! - `--ignore-shutdown`：收到 `Shutdown` 也不退出，用来测强杀路径。
+//! - `--echo-open`：收到 `OpenWindow` 就回一条 `PluginRequest::Resize`，
+//!   用来测宿主能不能把插件的窗口请求接回去。
 
 use std::path::PathBuf;
 
-use flick_plugin_ipc::{Connection, HostMessage, PluginMessage};
+use flick_plugin_ipc::{Connection, HostMessage, PluginMessage, PluginRequest};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
@@ -28,6 +30,7 @@ async fn main() {
         .unwrap_or_else(|| "demo".to_string());
     let no_hello = args.iter().any(|arg| arg == "--no-hello");
     let ignore_shutdown = args.iter().any(|arg| arg == "--ignore-shutdown");
+    let echo_open = args.iter().any(|arg| arg == "--echo-open");
 
     let mut connection = match Connection::connect(&PathBuf::from(&socket)).await {
         Ok(connection) => connection,
@@ -55,6 +58,20 @@ async fn main() {
                 std::thread::sleep(std::time::Duration::from_secs(30));
             }
             Ok(HostMessage::Shutdown(())) => return,
+            Ok(HostMessage::OpenWindow { session_id, .. }) if echo_open => {
+                // 真实插件此时会自己开窗；这里只回一条尺寸请求，证明「宿主请求
+                // 开窗 → 插件接住 → 插件回话」这一整圈是通的。
+                let reply = PluginMessage::Request {
+                    session_id,
+                    request: PluginRequest::Resize {
+                        min: Some((640.0, 480.0)),
+                        max: Some((640.0, 480.0)),
+                    },
+                };
+                if connection.write_plugin(&reply).await.is_err() {
+                    return;
+                }
+            }
             Ok(_) => {}
             Err(_) => return,
         }

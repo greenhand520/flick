@@ -217,7 +217,10 @@ impl PluginSupervisor {
     }
 
     /// 收插件的一条消息。
-    pub async fn recv(&mut self) -> Result<PluginMessage, WireError> {
+    ///
+    /// 收 `&self` 而不是 `&mut self`：进程句柄到处按 `Arc` 共享，收帧循环
+    /// 要和别的持有者并存；并发语义由内部那把连接锁保证。
+    pub async fn recv(&self) -> Result<PluginMessage, WireError> {
         self.connection.lock().await.read_plugin().await
     }
 
@@ -228,10 +231,7 @@ impl PluginSupervisor {
     /// [`PluginWindowReply::Opened`] 只表示**宿主把请求写进了连接**；插件
     /// 若因为找不到 Surface 等自身原因开不出来，会紧接着发一条
     /// `HostMessage` 之外的失败回执由上层记录。
-    pub async fn open_window(
-        &self,
-        message: HostMessage,
-    ) -> Result<PluginWindowReply, WireError> {
+    pub async fn open_window(&self, message: HostMessage) -> Result<PluginWindowReply, WireError> {
         let (reply, wait) = oneshot::channel();
         if self
             .outbound

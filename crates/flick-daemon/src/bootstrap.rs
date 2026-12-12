@@ -379,6 +379,10 @@ pub struct DaemonIpcDispatcher {
     pub session: Arc<dyn flick_platform::SessionDiagnosticsProvider>,
     pub socket_path: PathBuf,
     pub lifecycle: DaemonLifecycle,
+    /// 进程外插件的窗口总管；`None` 表示还没登记插件进程。
+    pub plugin_windows: Option<Arc<super::plugin_windows::PluginWindows>>,
+    /// 数据目录：插件窗口要用它找主题包，开窗时才读。
+    pub dirs: Option<flick_data::DataDirectories>,
 }
 
 #[async_trait::async_trait]
@@ -735,19 +739,72 @@ impl DaemonIpcDispatcher {
         if let InvocationResult::Completed(ActionOutcome::Notice { message }) = &result {
             notify_message(message, &self.notifier);
         }
-        if !data_only {
-            if let InvocationResult::SurfaceOpened(open) = &result {
-                let _ = self.host_event_tx.send(HostToUi::ShowSearchPanel {
-                    activation_token: None,
-                });
-                let _ = self.host_event_tx.send(HostToUi::SurfaceOpened {
-                    from_session_id: None,
-                    surface_id: open.surface_id.clone(),
-                    open: open.clone(),
-                });
-            }
+        if !data_only && let InvocationResult::SurfaceOpened(open) = &result {
+            let _ = self.host_event_tx.send(HostToUi::ShowSearchPanel {
+                activation_token: None,
+            });
+            // 进程外插件的窗口只能由它自己开：先请它开，再把事件照常交给外壳
+            // （外壳那边没有它的视图，收到后会转成「页面不可用」或忽略）。
+            self.open_plugin_window(open).await;
+            let _ = self.host_event_tx.send(HostToUi::SurfaceOpened {
+                from_session_id: None,
+                surface_id: open.surface_id.clone(),
+                open: open.clone(),
+            });
         }
         ipc_result_from_invocation(result)
+    }
+
+    /// 现取插件窗口要用的主题与窗口控制风格。
+    ///
+    /// 主题每时每刻都可能被用户改（切明暗、换主题包），所以开窗那一刻才读，
+    /// 不缓存。设置系统不可用时退回内建深色——插件照样能开窗，只是配色朴素。
+    pub fn host_chrome(&self) -> super::plugin_windows::HostChrome {
+        match (&self.dirs, self.settings.as_deref()) {
+            (Some(dirs), Some(service)) => super::plugin_windows::HostChrome {
+                theme: crate::theme::snapshot(dirs, service),
+                window_controls: window_controls(service),
+            },
+            _ => super::plugin_windows::HostChrome::default(),
+        }
+    }
+
+    /// 请插件进程把它自己的窗口开出来。
+    ///
+    /// 开不出来时告诉用户原因：宿主不会替插件画占位，静默失败会让人以为
+    /// 快捷键没响应。
+    pub(crate) async fn open_plugin_window(&self, open: &SurfaceOpen) {
+        use super::plugin_windows::WindowOwner;
+        if WindowOwner::of(open) != WindowOwner::PluginProcess {
+            return;
+        }
+        let Some(windows) = &self.plugin_windows else {
+            return;
+        };
+        // 目录只在找主题包时用到；没有目录时用内建深色，窗口照样开得出来。
+        let chrome = self.host_chrome();
+        let style = flick_plugin_protocol::SurfaceStyle::from_theme(&chrome.theme);
+        if let Err(reason) = windows.open(open, &chrome, style).await {
+            warn!(plugin_id = ?open.plugin_id, %reason, "插件窗口没能打开");
+            // 走系统通知：外壳没有「弹条」的通道，而静默什么都不发生更糟。
+            notify_message(
+                &format!("{} 的窗口没打开：{reason}", open.surface_id),
+                &self.notifier,
+            );
+        }
+    }
+
+    /// 插件进程发回来的一条消息到了：宿主需要接手的翻成事件，其余丢掉。
+    ///
+    /// 插件那边是另一个进程，它的 `PluginRequest::Resize` 只有本进程能变成
+    /// 「改窗」的动作，所以这条翻译必须在这里做。
+    pub(crate) fn on_plugin_message(&self, message: &flick_plugin_ipc::PluginMessage) {
+        let Some(windows) = &self.plugin_windows else {
+            return;
+        };
+        if let Some(event) = windows.translate(message) {
+            let _ = self.host_event_tx.send(event);
+        }
     }
 
     /// 汇总所有已注册插件的依赖状态，供 `flick doctor` 输出。
@@ -1220,6 +1277,7 @@ fn ipc_result_from_invocation(result: InvocationResult) -> IpcResult {
 pub fn create_ipc_dispatcher(
     runtime: Arc<ActionRuntime>,
     settings: Option<Arc<SettingsService>>,
+    plugin_windows: Option<Arc<super::plugin_windows::PluginWindows>>,
     coordinator: Arc<ApplicationCoordinator>,
     host_event_tx: mpsc::UnboundedSender<HostToUi>,
     intent_tx: mpsc::UnboundedSender<UiIntent>,
@@ -1230,16 +1288,18 @@ pub fn create_ipc_dispatcher(
     session: Arc<dyn flick_platform::SessionDiagnosticsProvider>,
     socket_path: PathBuf,
     lifecycle: DaemonLifecycle,
+    dirs: Option<flick_data::DataDirectories>,
 ) -> Arc<DaemonIpcDispatcher> {
     let runtime_port = Arc::new(RuntimeAdapter { runtime }) as Arc<dyn RuntimePort>;
     let invocation = InvocationService::new(Arc::clone(&runtime_port));
-    Arc::new(DaemonIpcDispatcher {
+    let dispatcher = DaemonIpcDispatcher {
         runtime: runtime_port,
         invocation,
         settings,
         coordinator,
         intent_tx,
-        host_event_tx,
+        // 窗口总管也要一个出口，先复制一份再交出所有权。
+        host_event_tx: host_event_tx.clone(),
         portal,
         hotkeys,
         hotkey_store,
@@ -1247,7 +1307,16 @@ pub fn create_ipc_dispatcher(
         session,
         socket_path,
         lifecycle,
-    })
+        dirs,
+        // 进程外插件的窗口：登记之后，CLI 打开这类 Surface 时才会真的把
+        // `OpenWindow` 投给插件进程，而不是只把事件扔给外壳。进程由调用方
+        // 异步拉起后再填进表；没给（无头、测试）就留空表，CLI 打不开这类
+        // 窗口时会如实报错而不是假装开过。
+        plugin_windows: Some(
+            plugin_windows.unwrap_or_else(|| Arc::new(super::plugin_windows::PluginWindows::new())),
+        ),
+    };
+    Arc::new(dispatcher)
 }
 
 pub struct DaemonHandle {
@@ -1403,7 +1472,8 @@ pub async fn run_headless(
 
     let event_worker = spawn_headless_event_worker(host_event_rx, lifecycle.token());
 
-    let settings = init_settings(&runtime, headless.dirs).await;
+    let headless_dirs = headless.dirs;
+    let settings = init_settings(&runtime, headless_dirs.clone()).await;
     if let Some(service) = &settings {
         wire_settings(&runtime, service);
         spawn_retention_worker(Arc::clone(service), lifecycle.token());
@@ -1414,6 +1484,7 @@ pub async fn run_headless(
     let dispatcher = create_ipc_dispatcher(
         runtime,
         settings,
+        None,
         coordinator,
         host_event_tx.clone(),
         intent_tx,
@@ -1424,6 +1495,7 @@ pub async fn run_headless(
         Arc::new(flick_platform::NoopSessionProbe),
         socket_path.clone(),
         lifecycle.clone(),
+        headless_dirs,
     );
     let handle = match bind_and_run_ipc(&socket_path, dispatcher, lifecycle.token()).await {
         Ok(handle) => handle,
@@ -2591,7 +2663,6 @@ mod ipc_mapping_tests {
     }
 }
 
-
 /// 进程外插件的 socket 目录。
 ///
 /// 放在 daemon 的 runtime 目录下：那是会话级的临时位置，daemon 退出后由
@@ -2621,10 +2692,7 @@ pub fn sub_process_root(dirs: &flick_data::DataDirectories) -> std::path::PathBu
 }
 
 /// 某个进程外插件的安装目录：`<配置根>/plugins/sub_process/<plugin_id>`。
-pub fn sub_process_dir(
-    dirs: &flick_data::DataDirectories,
-    plugin_id: &str,
-) -> std::path::PathBuf {
+pub fn sub_process_dir(dirs: &flick_data::DataDirectories, plugin_id: &str) -> std::path::PathBuf {
     sub_process_root(dirs).join(plugin_id)
 }
 
@@ -2709,10 +2777,7 @@ pub async fn register_sub_process_plugins(
             continue;
         }
         let plugin = SubProcessPlugin { manifest };
-        match runtime
-            .register_plugin_with_kind(&plugin, kind)
-            .await
-        {
+        match runtime.register_plugin_with_kind(&plugin, kind).await {
             Ok(()) => registered.push(plugin.manifest()),
             Err(error) => tracing::warn!(%plugin_id, ?error, "进程外插件注册失败"),
         }
@@ -2810,7 +2875,12 @@ mod eager_startup_tests {
         ));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("建临时根");
-        DataDirectories::with_roots(root.join("config"), root.join("data"), root.join("cache"), root)
+        DataDirectories::with_roots(
+            root.join("config"),
+            root.join("data"),
+            root.join("cache"),
+            root,
+        )
     }
 
     #[test]

@@ -46,6 +46,10 @@ mod bootstrap;
 #[path = "../src/lifecycle.rs"]
 mod lifecycle;
 
+#[allow(dead_code)]
+#[path = "../src/plugin_windows.rs"]
+mod plugin_windows;
+
 // ─── 测试辅助函数 ───────────────────────────────────────────────────────────
 
 struct TestRuntimeAdapter {
@@ -203,6 +207,8 @@ async fn build_dispatcher_with_lifecycle(
             session: Arc::new(flick_platform::NoopSessionProbe),
             socket_path: std::path::PathBuf::from("/tmp/flick-bootstrap-test.sock"),
             lifecycle,
+            plugin_windows: None,
+            dirs: None,
         },
         events,
     )
@@ -305,7 +311,10 @@ async fn headless_runtime_registers_apps_search() {
 
     // apps 插件已注册。
     let ids = runtime.registered_plugin_ids().await;
-    assert!(ids.iter().any(|id| id == "flick.builtin.apps"), "got {ids:?}");
+    assert!(
+        ids.iter().any(|id| id == "flick.builtin.apps"),
+        "got {ids:?}"
+    );
 
     // apps 动作是 Internal 重执行入口：不参与关键词召回，故不出现在 route 候选里。
     let routes = runtime.route("应用", InputType::PlainText).await;
@@ -395,7 +404,9 @@ async fn coordinator_invoke_from_ui_returns_completion() {
                 assert_eq!(generation, QueryGeneration::INITIAL);
                 let candidate = items
                     .iter()
-                    .find(|item| item.entry.action_id().map(ActionId::as_str) == Some("flick.test.echo.run"))
+                    .find(|item| {
+                        item.entry.action_id().map(ActionId::as_str) == Some("flick.test.echo.run")
+                    })
                     .expect("echo candidate");
                 break candidate.id.clone();
             }
@@ -757,9 +768,11 @@ async fn hotkey_commands_manage_and_persist_bindings() {
         host_event_tx,
         hotkey_store: Some(Arc::clone(&store)),
         notifier: Arc::new(flick_platform::NoopNotifier),
-            session: Arc::new(flick_platform::NoopSessionProbe),
+        session: Arc::new(flick_platform::NoopSessionProbe),
         socket_path: std::path::PathBuf::from("/tmp/flick-hotkeys-test.sock"),
         lifecycle: lifecycle::DaemonLifecycle::new(),
+        plugin_windows: None,
+        dirs: None,
     };
 
     let target = InvocationTarget::action(ActionId::from_static("flick.builtin.apps.launch"));
@@ -940,9 +953,11 @@ async fn busy_action_maps_to_busy_ipc_code() {
         host_event_tx,
         hotkey_store: None,
         notifier: Arc::new(flick_platform::NoopNotifier),
-            session: Arc::new(flick_platform::NoopSessionProbe),
+        session: Arc::new(flick_platform::NoopSessionProbe),
         socket_path: std::path::PathBuf::from("/tmp/flick-busy-test.sock"),
         lifecycle: lifecycle::DaemonLifecycle::new(),
+        plugin_windows: None,
+        dirs: None,
     };
 
     let result = dispatcher

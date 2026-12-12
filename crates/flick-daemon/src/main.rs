@@ -5,6 +5,7 @@ mod headless;
 mod home;
 mod lifecycle;
 mod platform;
+mod plugin_windows;
 mod theme;
 
 use clap::Parser;
@@ -266,6 +267,18 @@ fn run_graphical(
                 if !supervisors.is_empty() {
                     tracing::info!(count = supervisors.len(), "started plugin processes");
                 }
+                // 窗口总管先建出来：插件的 Surface 要到 CLI / 面板调用时才开，
+                // 但进程此刻就到齐了。
+                let plugin_windows =
+                    std::sync::Arc::new(crate::plugin_windows::PluginWindows::new());
+                // 插件回帧（尺寸请求、底栏、导航）由一条收帧任务投给订阅方，
+                // 这里登记谁接：改派表自己。
+                let (plugin_frame_tx, mut plugin_frame_rx) =
+                    mpsc::unbounded_channel::<flick_plugin_ipc::PluginMessage>();
+                plugin_windows.subscribe(plugin_frame_tx).await;
+                for supervisor in supervisors {
+                    plugin_windows.add(supervisor).await;
+                }
                 // 原生 Surface 元数据只用于插件目录；在后台线程同步到运行时，
                 // UI 线程的注册表继续负责创建视图。
                 let mut metadata_registry = flick_plugin_surface::NativeSurfaceRegistry::new();
@@ -296,7 +309,7 @@ fn run_graphical(
                 // 设置系统先于 UI 工作线程与协调器初始化：UI 线程要处理 `SetTheme`，
                 // 还要把设置变更热转发给 shell（主题、结果条数上限）；协调器则需要
                 // 持久化的使用统计（frecency 与「最近使用」）。
-                let settings = bootstrap::init_settings(&runtime, Some(dirs)).await;
+                let settings = bootstrap::init_settings(&runtime, Some(dirs.clone())).await;
 
                 // 插件私有数据与设置共用同一个 SQLite；没有设置存储时插件数据 API 返回不可用。
                 let plugin_data_store = settings.as_ref().map(|service| {
@@ -386,6 +399,7 @@ fn run_graphical(
                 let ui_home = Arc::clone(&home_service);
                 let ui_host_tx = host_event_tx.clone();
                 let ui_notifier = Arc::clone(&platform.notifier);
+                let ui_plugin_windows = std::sync::Arc::clone(&plugin_windows);
                 let ui_worker = tokio::spawn(async move {
                     let mut rx = ui_cmd_rx;
                     loop {
@@ -547,6 +561,14 @@ fn run_graphical(
                                 // 插件在 Surface 运行期请求的通知：统一走系统通知。
                                 Some(UiToHost::Notice { message }) => {
                                     crate::bootstrap::notify_message(&message, &ui_notifier);
+                                }
+                                // 会话结束：协调器清运行时记录，窗口这边也得跟着关，
+                                // 否则插件进程里的窗口会比宿主的面板活得久。
+                                Some(UiToHost::SurfaceClosed { session_id }) => {
+                                    ui_coordinator
+                                        .handle_ui(UiToHost::SurfaceClosed { session_id })
+                                        .await;
+                                    ui_plugin_windows.close(session_id).await;
                                 }
                                 Some(command) => ui_coordinator.handle_ui(command).await,
                                 None => break,
@@ -741,9 +763,12 @@ fn run_graphical(
 
                 // 关闭时停掉插件生命周期（含设置订阅任务），先留一份句柄。
                 let runtime_shutdown = Arc::clone(&runtime);
+                // 插件窗口开窗时要现读主题包，目录得跟改派表一起活着。
+                let dirs_for_dispatcher = dirs.clone();
                 let dispatcher = bootstrap::create_ipc_dispatcher(
                     runtime,
                     settings,
+                    Some(std::sync::Arc::clone(&plugin_windows)),
                     coordinator,
                     host_event_tx.clone(),
                     intent_tx,
@@ -754,7 +779,23 @@ fn run_graphical(
                     Arc::clone(&platform.session),
                     socket_path.clone(),
                     lifecycle.clone(),
+                    Some(dirs_for_dispatcher),
                 );
+                // 插件回帧泵：把插件进程发来的消息翻成外壳事件（目前是尺寸请求）。
+                let frame_dispatcher = std::sync::Arc::clone(&dispatcher);
+                let frame_lifecycle = lifecycle.clone();
+                let plugin_frame_pump = tokio::spawn(async move {
+                    loop {
+                        tokio::select! {
+                            _ = frame_lifecycle.cancelled() => break,
+                            message = plugin_frame_rx.recv() => match message {
+                                Some(message) => frame_dispatcher.on_plugin_message(&message),
+                                None => break,
+                            }
+                        }
+                    }
+                });
+
                 let handle =
                     match bootstrap::bind_and_run_ipc(&socket_path, dispatcher, lifecycle.token())
                         .await
@@ -804,9 +845,8 @@ fn run_graphical(
 
                 // 先收插件进程：它们的窗口还挂在界面上，宿主窗口先关的话，
                 // 插件那边会看到「宿主没了」而走异常路径。
-                for supervisor in supervisors {
-                    supervisor.shutdown().await;
-                }
+                plugin_windows.shutdown_all().await;
+                plugin_frame_pump.abort();
                 let _ = host_event_tx.send(HostToUi::Shutdown);
                 portal.shutdown().await;
                 if let Some(handle) = handle {

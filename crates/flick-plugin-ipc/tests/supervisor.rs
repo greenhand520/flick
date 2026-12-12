@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use flick_domain::SurfaceSessionId;
-use flick_plugin_ipc::{HostMessage, PluginSupervisor, SpawnSpec, WireError, socket_path};
+use flick_plugin_ipc::{
+    HostMessage, PluginRequest, PluginSupervisor, SpawnSpec, WireError, socket_path,
+};
 
 /// 假插件可执行文件，由 cargo 在编译测试时一并产出。
 fn fake_plugin() -> PathBuf {
@@ -131,4 +133,49 @@ async fn plugin_exit_surfaces_as_closed() {
         Ok(message) => panic!("插件不该主动发消息：{message:?}"),
         Err(other) => panic!("期望 Closed，实际：{other:?}"),
     }
+}
+
+/// 宿主请插件开窗后，插件回的窗口请求能经 `recv` 原样拿到。
+///
+/// 这条串的是「宿主 → 插件开窗 → 插件回话 → 宿主收帧」的整条链路，也是守护
+/// 进程把 `Resize` 翻成 `HostToUi::SurfaceResized` 的输入。
+#[tokio::test]
+async fn a_plugin_answers_an_open_window_request() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let supervisor = PluginSupervisor::spawn(spec(&["--echo-open"]), dir.path())
+        .await
+        .expect("启动应成功");
+
+    let session = SurfaceSessionId::new();
+    let reply = supervisor
+        .open_window(HostMessage::OpenWindow {
+            session_id: session,
+            needs_search: false,
+            surface: "page".into(),
+            params: Default::default(),
+            theme: flick_domain::theme::ThemeSnapshot::builtin(flick_domain::ThemeMode::Dark),
+            style: flick_plugin_protocol::SurfaceStyle::default(),
+            window_controls: flick_domain::WindowControlStyle::default(),
+            footer: false,
+        })
+        .await
+        .expect("写请求");
+    assert!(matches!(reply, flick_plugin_ipc::PluginWindowReply::Opened));
+
+    let message = tokio::time::timeout(Duration::from_secs(2), supervisor.recv())
+        .await
+        .expect("插件应当在时限内回话")
+        .expect("读回帧");
+    match message {
+        flick_plugin_ipc::PluginMessage::Request {
+            session_id: got,
+            request: PluginRequest::Resize { min, max },
+        } => {
+            assert_eq!(got, session);
+            assert_eq!(min, Some((640.0, 480.0)));
+            assert_eq!(max, Some((640.0, 480.0)));
+        }
+        other => panic!("期望尺寸请求，实际：{other:?}"),
+    }
+    assert!(supervisor.shutdown().await, "插件应在时限内自己退出");
 }
