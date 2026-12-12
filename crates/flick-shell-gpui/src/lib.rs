@@ -959,27 +959,16 @@ pub fn run_with_config(
                                 } => {
                                     // 工厂没注册：仍按会话打开（面板/独立窗渲染「页面不可用」），
                                     // 只把「找不到」这个事实发出去，怎么提示由守护进程决定。
-                                    // 窗口归插件进程画的不查：宿主的注册表里本来就只有
-                                    // 能在本进程创建视图的那些，查了只会误报「找不到」。
-                                    if !open.rendered_by_plugin
-                                        && native_surfaces
-                                            .lookup(
-                                                open.plugin_id.as_deref().unwrap_or_default(),
-                                                &surface_id,
-                                            )
-                                            .is_none()
+                                    if native_surfaces
+                                        .lookup(
+                                            open.plugin_id.as_deref().unwrap_or_default(),
+                                            &surface_id,
+                                        )
+                                        .is_none()
                                     {
                                         let _ = host_tx_open.send(UiToHost::SurfaceNotFound {
                                             plugin_id: open.plugin_id.clone(),
                                             surface_id: surface_id.clone(),
-                                        });
-                                    }
-                                    if open.rendered_by_plugin {
-                                        // 窗口是插件进程自己开的，宿主没有它的视图，
-                                        // 也无从知道插件想要多大——尺寸问插件。
-                                        let _ = host_tx_open.send(UiToHost::WindowSize {
-                                            session_id: open.session_id,
-                                            size: None,
                                         });
                                     }
                                     if from_session_id.is_none()

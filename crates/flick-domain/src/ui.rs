@@ -293,22 +293,6 @@ pub enum UiToHost {
         /// 通知正文。
         message: String,
     },
-    /// 外壳问守护进程：这个 Surface 的窗口该多大。
-    ///
-    /// 窗口由**插件进程**自己开时，宿主的布局代码手里没有那个视图（没有
-    /// 搜索框、结果行、底栏），尺寸只有插件知道。外壳在收到 `SurfaceOpened`
-    /// 后发出这条询问；守护进程用插件声明的尺寸加上自己的窗口约定算出内容区
-    /// 大小，再用 [`HostToUi::SurfaceResized`] 回填那个会话。
-    ///
-    /// `size` 为 `None` 表示「按插件的声明来」；带值时是外壳已知的尺寸
-    /// （例如插件进程报上来的），目前恒为 `None`，字段留给把请求转发给插件
-    /// 实现时复用。
-    WindowSize {
-        /// 要问宽高的 Surface 会话。
-        session_id: SurfaceSessionId,
-        /// 外壳已知的尺寸；`None` 表示由守护进程按插件声明计算。
-        size: Option<(f32, f32)>,
-    },
     /// 外壳发现某个 Surface 没有注册工厂，无法渲染出内容。
     ///
     /// 事件只陈述事实：要不要弹提示、弹什么，由收事件的一侧决定。默认处理是
@@ -379,17 +363,6 @@ pub enum HostToUi {
     SurfaceBackRequested {
         /// 发起返回的当前 Surface 会话。
         from_session_id: SurfaceSessionId,
-    },
-    /// 这个 Surface 的窗口该多大。
-    ///
-    /// 由守护进程回答[外壳的询问](UiToHost::WindowSize)：窗口归插件进程画的
-    /// Surface，宿主的布局代码拿不到那个视图，尺寸得按插件声明算。外壳收到
-    /// 后与 [`HostToUi::SurfaceResized`] 走同一条路——改那扇窗的内容区。
-    WindowSize {
-        /// 要定尺寸的 Surface 会话。
-        session_id: SurfaceSessionId,
-        /// 内容区尺寸；`None` 表示沿用插件声明的默认值。
-        size: Option<(f32, f32)>,
     },
     /// 进程外插件请求改变自己的窗口尺寸；UI 去改对应那扇窗。
     ///

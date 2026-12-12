@@ -41,8 +41,8 @@ pub use events::{
 };
 pub use layout::{
     ATTACHMENT_IMAGE_HEIGHT, ATTACHMENT_ROW_HEIGHT, ViewportLimit, desired_size,
-    desired_size_with_limit, desired_size_within, plugin_window_size,
-    recent_section_visible, search_footer_visible,
+    desired_size_with_limit, desired_size_within, recent_section_visible,
+    search_footer_visible,
 };
 pub use state::AppState;
 pub(crate) use surface::{plugin_icon_bytes, surface_display};
