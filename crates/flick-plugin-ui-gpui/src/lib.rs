@@ -23,6 +23,7 @@ pub use flick_plugin_protocol::SurfaceCommand;
 pub use fonts::{ui_font_family, ui_mono_font_family};
 pub use icon::{is_svg_bytes, plugin_icon_bytes};
 pub use deferred_host::{DeferredCall, DeferredHost, FooterSlotKind, SlotPicker};
+pub use detached::{DetachedSurfaceView, SurfaceChrome};
 pub use footer::render_footer;
 pub use footer_host::FooterSlots;
 pub use host::NativeSurfaceHost;

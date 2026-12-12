@@ -9,6 +9,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use flick_domain::{SurfaceSessionId, UiToHost, WindowControlStyle};
+use flick_plugin_protocol::FooterSlot;
+use crate::FooterSlotKind;
 use crate::col;
 use flick_plugin_surface::NativeSurfaceRegistry;
 use crate::{NativeSurface, NativeSurfaceInit, SurfaceSearchEvent};
@@ -111,6 +113,21 @@ pub use flick_plugin_surface::placement::{
     embedded_content_budget, footer_reserve_height, title_bar_height,
 };
 
+/// 这扇 Surface 被谁装着。
+///
+/// 内容区与底栏只有一份实现；差别仅在「外面那一圈」：独立窗口自带顶栏
+/// （图标 + 搜索框 + 窗口控制），内嵌进搜索面板时顶栏属于面板本身，这里画的
+/// 是与面板卡片一致的纯内容区。同一个 Surface 在两处换来换去，不该出现两种
+/// 排版。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SurfaceChrome {
+    /// 独立窗口：顶栏 + 圆角卡片 + 四周内边距，空白处可拖动整窗。
+    #[default]
+    Window,
+    /// 嵌在宿主面板的卡片里：不画顶栏，也不画卡片外框——面板已经给了。
+    Panel,
+}
+
 /// 独立 Surface 窗口视图。
 pub struct DetachedSurfaceView {
     session_id: SurfaceSessionId,
@@ -159,20 +176,29 @@ pub struct DetachedSurfaceView {
     /// 加了 `#[allow(dead_code)]` 就是在提醒这一点。
     #[allow(dead_code)]
     weak_self: WeakEntity<Self>,
+    /// 由谁装着：独立窗口还是宿主面板。默认独立窗口，构造函数里按需改。
+    chrome: SurfaceChrome,
 }
 
 impl DetachedSurfaceView {
     /// 把搜索框事件投递给当前原生 Surface；未注册回调的 Surface 忽略。
     ///
-    /// 独立窗口里搜索框只服务插件（宿主不做动作搜索），所以这里无需返回值：
-    /// 没有插件接手的事件直接丢弃。
-    fn dispatch_search(&mut self, event: SurfaceSearchEvent<'_>, cx: &mut App) {
+    /// 返回 `true` 表示插件接手了这次输入；独立窗口里结果无人读取，内嵌面板
+    /// 用它决定「这条输入还要不要拿去搜动作」。
+    pub fn dispatch_search(&mut self, event: SurfaceSearchEvent<'_>, cx: &mut App) -> bool {
         let Some(native) = self.native.as_ref() else {
-            return;
+            return false;
         };
-        if let Some(handler) = native.search.as_ref() {
-            handler(cx, event);
-        }
+        let Some(handler) = native.search.as_ref() else {
+            return false;
+        };
+        handler(cx, event);
+        true
+    }
+
+    /// 这个 Surface 是否注册了搜索回调（内嵌面板据此决定图标按钮的语义）。
+    pub fn takes_search(&self) -> bool {
+        self.native.as_ref().is_some_and(|native| native.search.is_some())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -246,7 +272,7 @@ impl DetachedSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(
+        let view = Self::build(
             session_id,
             needs_search,
             search_placeholder,
@@ -265,7 +291,34 @@ impl DetachedSurfaceView {
             Some(host),
             window,
             cx,
-        )
+        );
+        view
+    }
+
+    /// 写底栏某一格并重绘。
+    ///
+    /// 两种宿主（本进程直连的 `NativeSurfaceHost`、经消息队列来的
+    /// `SurfaceCommand::FooterSlot`）都落到这里，格位与值在这里汇合。
+    pub fn write_footer_slot(
+        &mut self,
+        cx: &mut Context<Self>,
+        slot: FooterSlotKind,
+        value: Option<FooterSlot>,
+    ) {
+        if !self.footer {
+            return;
+        }
+        *crate::footer_host::slot_mut(&mut self.footer_content, slot) = value;
+        cx.notify();
+    }
+
+    /// 改成另一种「谁装着」。
+    ///
+    /// 只影响外面那一圈，内容区与底栏不动；用构造后设置而不是再加参数，
+    /// 是因为多数调用点要的就是默认的独立窗口形态。
+    pub fn with_chrome(mut self, chrome: SurfaceChrome) -> Self {
+        self.chrome = chrome;
+        self
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -329,23 +382,23 @@ impl DetachedSurfaceView {
         let window_handle = window.window_handle();
         // 三格写回本视图：插件可能在 `render` 内调用，同样推迟到本轮 effect
         // 再改状态并重绘。未声明 `footer` 的 Surface 收不到任何一格——写入
-        // 直接丢弃，和 `NativeSurfaceHost` 的契约一致。
-        let weak_self = cx.entity().downgrade();
-        // 三格回调统一由 `view::footer_host` 提供：写回、重绘、以及「未声明
-        // `footer` 就丢弃」的短路都在那里，面板与独立窗口共用同一份实现。
-        let (set_status, set_message, set_hint) = {
-            let weak = weak_self.clone();
-            crate::footer_host::FooterSlots::new(footer, move |cx, pick, value| {
+        // 直接丢弃，和 `NativeSurfaceHost` 的契约一致。两种宿主（本进程直连 /
+        // 经消息队列）都从这一份写回出发，差别只在外层包装。
+        let write_footer = {
+            let weak = cx.entity().downgrade();
+            move |cx: &mut App, slot: FooterSlotKind, value: Option<FooterSlot>| {
                 let weak = weak.clone();
                 cx.defer(move |cx| {
                     let _ = weak.update(cx, |this, cx| {
-                        *pick(&mut this.footer_content) = value;
-                        cx.notify();
+                        this.write_footer_slot(cx, slot, value);
                     });
                 });
-            })
-            .into_fns()
+            }
         };
+        let write_footer = Rc::new(write_footer);
+        let weak_self = cx.entity().downgrade();
+        let (set_status, set_message, set_hint) =
+            crate::footer_host::FooterSlots::new(footer, write_footer.clone()).into_fns();
 
         // 外部出口存在时，下面这整段「造回调」都不该发生：回调本身就是出口。
         // 视图仍要建一个 `DeferredHost` 来收集插件排队的调用，由调用方每帧取走。
@@ -486,6 +539,7 @@ impl DetachedSurfaceView {
                         set_status,
                         set_message,
                         set_hint,
+                        set_footer_slot: write_footer.clone(),
                     };
                     let style = surface_style(&theme);
                     // 派发器与工厂调用绑定：插件在这一帧 `create` 里排下的调用，
@@ -528,6 +582,7 @@ impl DetachedSurfaceView {
             footer,
             footer_content: flick_plugin_protocol::footer::SurfaceFooter::default(),
             weak_self,
+            chrome: SurfaceChrome::Window,
         };
         // 新视图接上搜索框后先补一条 `Changed`：插件不必自己保存初始文本。
         if view.native.is_some() {
@@ -706,14 +761,19 @@ impl Render for DetachedSurfaceView {
             let _ = surface_tx.send(UiToHost::SurfaceClosed { session_id });
             let _ = close_tx.send(window.window_handle());
         });
-        let icon_set = window_controls::icon_set(self.window_controls, self.theme.mode.into());
-        let title_bar = TitleBar::new("flick-detached-titlebar", title_bar_h)
-            .icon(icon)
-            .title(surface_title.unwrap_or_default())
-            .search(search)
-            .pad_left(6.0)
-            .pad_right(6.0)
-            .render(window, actions, icon_set, &ui, &metrics, cx);
+        // 顶栏只在独立窗口里画；嵌进面板时「上面那一条」是面板自己的搜索行，
+        // 插件窗口再画一条等于两条搜索框叠着。
+        let chrome = self.chrome;
+        let title_bar = (chrome == SurfaceChrome::Window).then(|| {
+            let icon_set = window_controls::icon_set(self.window_controls, self.theme.mode.into());
+            TitleBar::new("flick-detached-titlebar", title_bar_h)
+                .icon(icon)
+                .title(surface_title.unwrap_or_default())
+                .search(search)
+                .pad_left(6.0)
+                .pad_right(6.0)
+                .render(window, actions, icon_set, &ui, &metrics, cx)
+        });
 
         let mut panel = div()
             .id("flick-detached-panel")
@@ -725,19 +785,29 @@ impl Render for DetachedSurfaceView {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(px(metrics.radius_panel))
             .bg(col(ui.panel_bg))
-            .text_color(col(ui.text))
-            // 上边距为 0：标题栏内容自身的上下留白相等，使文字/控制按钮
-            // 到窗口上边缘的距离，与到插件绘制区域的距离一致。
-            .px(px(DETACHED_PAD_V))
-            .pt(px(0.0))
-            .pb(px(DETACHED_PAD_V))
-            // 卡片空白处拖动整个窗口。
-            .on_mouse_down(MouseButton::Left, |_ev, window, _cx| {
-                window.start_window_move()
-            })
-            .child(title_bar);
+            .text_color(col(ui.text));
+        match chrome {
+            SurfaceChrome::Window => {
+                panel = panel
+                    .rounded(px(metrics.radius_panel))
+                    // 上边距为 0：标题栏内容自身的上下留白相等，使文字/控制按钮
+                    // 到窗口上边缘的距离，与到插件绘制区域的距离一致。
+                    .px(px(DETACHED_PAD_V))
+                    .pt(px(0.0))
+                    .pb(px(DETACHED_PAD_V))
+                    // 卡片空白处拖动整个窗口。
+                    .on_mouse_down(MouseButton::Left, |_ev, window, _cx| {
+                        window.start_window_move()
+                    });
+                if let Some(title_bar) = title_bar {
+                    panel = panel.child(title_bar);
+                }
+            }
+            // 嵌在宿主面板里：外框、内边距、（需要搜索时的）输入行都由面板提供，
+            // 这里只铺内容，免得出现两圈边距。
+            SurfaceChrome::Panel => {}
+        }
         if let Some(row) = error_row {
             panel = panel.child(row);
         }

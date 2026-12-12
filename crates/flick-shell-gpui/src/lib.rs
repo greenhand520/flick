@@ -324,6 +324,7 @@ fn show_search_panel(
     activation_token: Option<String>,
     host_tx_open: &mpsc::UnboundedSender<UiToHost>,
     hide_tx_open: &mpsc::UnboundedSender<()>,
+    surface_close_tx_open: &mpsc::UnboundedSender<AnyWindowHandle>,
     detach_tx_open: &mpsc::UnboundedSender<(DetachPayload, flick_domain::theme::ThemeSnapshot)>,
     theme_tx_open: &mpsc::UnboundedSender<flick_domain::theme::ThemeSnapshot>,
     home_tx_open: &mpsc::UnboundedSender<HomeOpenRequest>,
@@ -338,6 +339,7 @@ fn show_search_panel(
                 app,
                 host_tx_open.clone(),
                 hide_tx_open.clone(),
+                surface_close_tx_open.clone(),
                 detach_tx_open.clone(),
                 theme_tx_open.clone(),
                 home_tx_open.clone(),
@@ -385,6 +387,7 @@ fn open_panel_window(
     app: &mut App,
     host_tx: mpsc::UnboundedSender<UiToHost>,
     hide_tx: mpsc::UnboundedSender<()>,
+    surface_close_tx: mpsc::UnboundedSender<AnyWindowHandle>,
     detach_tx: mpsc::UnboundedSender<(DetachPayload, flick_domain::theme::ThemeSnapshot)>,
     theme_tx: mpsc::UnboundedSender<flick_domain::theme::ThemeSnapshot>,
     home_tx: mpsc::UnboundedSender<HomeOpenRequest>,
@@ -411,6 +414,7 @@ fn open_panel_window(
 
     let host_tx1 = host_tx.clone();
     let hide_tx1 = hide_tx.clone();
+    let surface_close_tx1 = surface_close_tx.clone();
     let detach_tx1 = detach_tx.clone();
     let theme_tx1 = theme_tx.clone();
     let home_tx1 = home_tx.clone();
@@ -427,6 +431,7 @@ fn open_panel_window(
             PanelView::new(
                 host_tx1.clone(),
                 hide_tx1.clone(),
+                surface_close_tx1.clone(),
                 detach_tx1.clone(),
                 theme_tx1.clone(),
                 home_tx1.clone(),
@@ -714,6 +719,9 @@ pub fn run_with_config(
             // 视图失焦自发隐藏时，通过该通道请求应用级泵销毁窗口（在窗口更新帧之外执行）。
             let (hide_tx, mut hide_rx) = mpsc::unbounded_channel::<()>();
             let hide_tx_open = hide_tx.clone();
+            let (surface_close_tx, mut surface_close_rx) =
+                mpsc::unbounded_channel::<AnyWindowHandle>();
+            let surface_close_tx_open = surface_close_tx.clone();
             let (detach_tx, mut detach_rx) =
                 mpsc::unbounded_channel::<(DetachPayload, flick_domain::theme::ThemeSnapshot)>();
             let (close_tx, mut close_rx) = mpsc::unbounded_channel::<AnyWindowHandle>();
@@ -751,6 +759,7 @@ pub fn run_with_config(
                 // 保持发送端存活，避免通道关闭后 select 分支忙循环。
                 let _detach_tx_guard = detach_tx_open.clone();
                 let _close_tx_guard = close_tx_open.clone();
+                let _surface_close_guard = surface_close_tx_open.clone();
                 let _theme_tx_guard = theme_tx_open.clone();
                 let _window_controls_tx_guard = window_controls_tx_open.clone();
                 // 主页窗口句柄（单实例）与请求通道。
@@ -781,6 +790,7 @@ pub fn run_with_config(
                                         activation_token,
                                         &host_tx_open,
                                         &hide_tx_open,
+                                        &surface_close_tx_open,
                                         &detach_tx_open,
                                         &theme_tx_open,
                                         &home_tx_open,
@@ -1130,6 +1140,19 @@ pub fn run_with_config(
                             // 失焦等视图自发隐藏：在窗口更新帧之外统一销毁窗口。
                             if let Some(h) = handle.take() {
                                 close_window(cx, h);
+                            }
+                        }
+                        _ = surface_close_rx.recv() => {
+                            // 内嵌 Surface 请求关闭 = 面板退回搜索模式，窗口不动：
+                            // 只要把会话结束掉，下一次渲染自然回到搜索结果。
+                            if let Some(handle) = handle {
+                                let _ = handle.update(cx, |view, window, cx| {
+                                    view.downcast::<PanelView>().map(|view| {
+                                        view.update(cx, |view, cx| {
+                                            view.dispatch(UiEvent::SurfaceBack, window, cx)
+                                        })
+                                    })
+                                });
                             }
                         }
                         maybe = home_rx.recv() => {

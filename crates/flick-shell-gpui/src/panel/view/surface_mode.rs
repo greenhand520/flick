@@ -17,49 +17,35 @@ use gpui_kit::*;
 
 impl PanelView {
     /// 在已搭好的卡片上追加 Surface 内容区，返回完整面板。
+    ///
+    /// 内容区就是共享库里的 `DetachedSurfaceView` 实体——独立窗口显示的也是它，
+    /// 排版、搜索框接管、底栏三格全由那一份代码负责。这里只补面板特有的一行
+    /// 错误提示，以及「还没建出来」的占位。
     pub(crate) fn render_surface_mode(
         &mut self,
         _layout: &PanelLayout,
         ui: &theme::UiTheme,
         mut panel: gpui_kit::Stateful<gpui_kit::Div>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        // 原生 Surface 的样式：颜色跟主题走，行圆角跟 metrics 走。
-        let style = self.native_surface_style(ui);
-        let native = self.resolve_native_surface(&style, cx);
-        let metrics = self.metrics;
-        panel = panel.child(self.render_surface_body(ui, native, &metrics, cx));
-        // 底栏是否显示在创建 Surface 之前由插件声明，运行期不可切换；
-        // 声明之后还要真有状态或信息可报（见 `PanelView::footer_visible`）。
-        if self.footer_visible() {
-            let footer = self.footer.clone();
-            if let Some(bar) = crate::view::footer::render_footer(&footer, ui, &metrics) {
-                // 内容区与底栏之间留出 `footer_gap`：底栏贴着卡片底沿，
-                // 插件自绘区域的最后一行不该压在分隔线上。
-                //
-                // 卡片多余的高度由上面那条弹簧吸收（见 `render`），底栏才不会被
-                // 撑高——它必须严格是 `footer_height`，文字才能垂直居中；间隔也
-                // 只有这一份。
-                panel = panel
-                    .child(div().w_full().flex_none().h(px(self.footer_gap())))
-                    .child(bar);
-            }
-        }
+        let surface = self.resolve_native_surface(window, cx);
+        let metrics = self.metrics_snapshot;
+        panel = panel.child(self.render_surface_body(ui, surface, &metrics, cx));
         panel
     }
 
-    /// Surface 内容区：错误提示 + 原生视图（或不可用提示）。
+    /// Surface 内容区：错误提示 + 共享视图（或不可用提示）。
     fn render_surface_body(
         &mut self,
         ui: &theme::UiTheme,
-        native: Option<AnyElement>,
+        surface: Option<Entity<flick_plugin_ui_gpui::DetachedSurfaceView>>,
         metrics: &Metrics,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut body = div().w_full().flex().flex_col().min_h(px(0.0));
         // 交互失败的错误提示（红色）显示在 Surface 顶部。
-        if let Some(err) = self.app_state.surface_error().map(str::to_owned) {
+        if let Some(err) = self.panel_state.surface_error().map(str::to_owned) {
             body = body.child(
                 div()
                     .w_full()
@@ -68,9 +54,9 @@ impl PanelView {
                     .child(Label::new(err)),
             );
         }
-        match native {
-            // 面板高度已由 `desired_size` 按视口给足，Surface 区再 `flex_1` 占满
-            // 剩余高度并自行滚动；固定 `max_h` 会让内容被面板 `overflow_hidden` 裁掉。
+        match surface {
+            // 面板高度已由 `desired_size` 按视口给足，内容区再 `flex_1` 占满剩余
+            // 高度；滚动与底栏都在共享视图内部，这里不再套一层滚动容器。
             Some(view) => body.child(
                 div()
                     .id("flick-native-surface")
@@ -82,19 +68,7 @@ impl PanelView {
                     .rounded(px(metrics.radius_card))
                     .overflow_hidden()
                     .bg(col(ui.panel_bg))
-                    .child(
-                        div()
-                            .id("flick-native-surface-scroll")
-                            .w_full()
-                            .h_full()
-                            .overflow_y_scroll()
-                            .pt(px(metrics.content_gap))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                            )
-                            .child(view),
-                    ),
+                    .child(view),
             ),
             // 没有原生工厂时不再回退声明式渲染：统一显示不可用提示。
             None => body.child(

@@ -6,11 +6,7 @@
 
 use gpui_kit::*;
 
-/// 把宿主的 `Rc<dyn Fn>` 回调包成协议层 `SurfaceHost`（两个视图共用）。
-pub(crate) use flick_plugin_ui_gpui::deferred_host;
 pub mod footer;
-/// 底栏三格的协议层写回宿主（内嵌面板与独立窗口共用）。
-pub(crate) use flick_plugin_ui_gpui::footer_host;
 pub(crate) use flick_plugin_ui_gpui::title_bar;
 
 actions!(

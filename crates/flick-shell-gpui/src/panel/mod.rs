@@ -46,6 +46,7 @@ pub use layout::{
 };
 pub use state::AppState;
 pub(crate) use surface::{plugin_icon_bytes, surface_display};
+pub(crate) use view::OpenSurfaceView;
 pub use view::PanelView;
 use widgets::*;
 

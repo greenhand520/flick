@@ -72,9 +72,9 @@ impl PanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let anchor = section.positions.first().copied().unwrap_or(0);
-        let columns = tile_columns(&self.metrics);
-        let column_gap = grid_column_gap(&self.metrics, columns);
-        let tile_size = grid_tile_size(&self.metrics, columns);
+        let columns = tile_columns(&self.metrics_snapshot);
+        let column_gap = grid_column_gap(&self.metrics_snapshot, columns);
+        let tile_size = grid_tile_size(&self.metrics_snapshot, columns);
         let entries: Vec<_> = section
             .items
             .iter()
@@ -86,7 +86,7 @@ impl PanelView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(self.metrics.row_gap));
+            .gap(px(self.metrics_snapshot.row_gap));
         // 显式按列数切行：flex_wrap 会按宽度“能塞几个塞几个”，无法保证真正按列数排。
         // 行不强制 w_full，避免 GPUI 在尾部再计入一次 gap 而把最后一个方块顶出右边缘。
         for row_entries in entries.chunks(columns.max(1)) {
@@ -107,7 +107,7 @@ impl PanelView {
         ui: &theme::UiTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let selected = index == self.app_state.panel.selection.index;
+        let selected = index == self.panel_state.panel.selection.index;
         let (bg, fg) = if selected {
             (ui.selected_bg, ui.selected_fg)
         } else {
@@ -129,7 +129,7 @@ impl PanelView {
             .gap(px(TILE_LAYER_GAP))
             .pt(px(TILE_INNER_PADDING))
             .pb(px(TILE_INNER_PADDING))
-            .rounded(px(self.metrics.radius_result))
+            .rounded(px(self.metrics_snapshot.radius_result))
             .border_1()
             .border_color(col(ui.result_border))
             .bg(col(bg))
@@ -137,16 +137,16 @@ impl PanelView {
             .cursor_pointer()
             .hover(|style| style.bg(col(ui.hover_bg)))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if this.app_state.panel.selection.index != index {
-                    this.app_state.panel.selection.index =
-                        index.clamp(0, this.app_state.panel.selection.total.saturating_sub(1));
+                if this.panel_state.panel.selection.index != index {
+                    this.panel_state.panel.selection.index =
+                        index.clamp(0, this.panel_state.panel.selection.total.saturating_sub(1));
                     cx.notify();
                 }
             }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
-                    this.app_state.panel.selection.index = index;
+                    this.panel_state.panel.selection.index = index;
                     this.dispatch(UiEvent::Submitted, window, cx);
                     cx.stop_propagation();
                 }),
@@ -169,7 +169,7 @@ impl PanelView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(self.metrics.row_gap));
+            .gap(px(self.metrics_snapshot.row_gap));
         for (item, position) in section.items.iter().zip(section.positions.iter().copied()) {
             list = list.child(self.render_result_list_row(item, position, ui, cx));
         }
@@ -183,7 +183,7 @@ impl PanelView {
         ui: &theme::UiTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let selected = index == self.app_state.panel.selection.index;
+        let selected = index == self.panel_state.panel.selection.index;
         let (bg, fg) = if selected {
             (ui.selected_bg, ui.selected_fg)
         } else {
@@ -192,28 +192,28 @@ impl PanelView {
         let icon = self.render_result_icon(item, 20.0, ui);
         let mut row = div()
             .id(format!("flick-result-row-{}", item.id))
-            .h(px(self.metrics.row_height))
+            .h(px(self.metrics_snapshot.row_height))
             .w_full()
             .flex()
             .items_center()
             .gap(px(8.0))
             .px_3()
-            .rounded(px(self.metrics.radius_row))
+            .rounded(px(self.metrics_snapshot.radius_row))
             .border_1()
             .border_color(col(ui.result_border))
             .bg(col(bg))
             .text_color(col(fg))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if this.app_state.panel.selection.index != index {
-                    this.app_state.panel.selection.index =
-                        index.clamp(0, this.app_state.panel.selection.total.saturating_sub(1));
+                if this.panel_state.panel.selection.index != index {
+                    this.panel_state.panel.selection.index =
+                        index.clamp(0, this.panel_state.panel.selection.total.saturating_sub(1));
                     cx.notify();
                 }
             }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
-                    this.app_state.panel.selection.index = index;
+                    this.panel_state.panel.selection.index = index;
                     this.dispatch(UiEvent::Submitted, window, cx);
                     cx.stop_propagation();
                 }),
@@ -288,27 +288,27 @@ impl PanelView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !recent_section_visible(
-            &self.app_state.panel,
-            self.app_state.show_recent,
-            &self.app_state.recent,
+            &self.panel_state.panel,
+            self.panel_state.show_recent,
+            &self.panel_state.recent,
         ) {
             return None;
         }
-        let size = recent_tile_size(&self.metrics);
+        let size = recent_tile_size(&self.metrics_snapshot);
         let mut row = div()
             .id("flick-recent-row")
             .w_full()
             .h(px(size))
             .flex()
             .items_center()
-            .gap(px(self.metrics.row_gap))
+            .gap(px(self.metrics_snapshot.row_gap))
             .min_w(px(0.0))
             .overflow_x_scroll()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, _, cx| cx.stop_propagation()),
             );
-        for entry in &self.app_state.recent {
+        for entry in &self.panel_state.recent {
             let title = recent_tile_title(entry);
             let name = if entry.plugin_name.is_empty() {
                 entry.plugin_id.clone()
@@ -322,7 +322,7 @@ impl PanelView {
             let bytes = entry
                 .plugin_icon
                 .as_deref()
-                .and_then(|key| self.app_state.icon_cache.get(key).cloned().flatten());
+                .and_then(|key| self.panel_state.icon_cache.get(key).cloned().flatten());
             let (first_line, second_line) = split_tile_title(&title, size);
             let icon_size = tile_icon_size(size);
             let icon = match bytes {
@@ -354,7 +354,7 @@ impl PanelView {
                 .gap(px(TILE_LAYER_GAP))
                 .pt(px(TILE_INNER_PADDING))
                 .pb(px(TILE_INNER_PADDING))
-                .rounded(px(self.metrics.radius_result))
+                .rounded(px(self.metrics_snapshot.radius_result))
                 .border_1()
                 .border_color(col(ui.result_border))
                 .bg(col(ui.result_bg))
@@ -373,9 +373,9 @@ impl PanelView {
                             // `ActionInput`，含 fields.id 等绑定字段）反序列化还原为
                             // 输入，否则 apps 等会退化成「无输入」分支返回空数组。
                             let invocation_id = flick_domain::InvocationId::new();
-                            this.app_state.panel.active_invocation = Some(invocation_id);
+                            this.panel_state.panel.active_invocation = Some(invocation_id);
                             let item = item_id.clone().unwrap_or_default();
-                            let input = handle
+                            let search_input = handle
                                 .as_deref()
                                 .and_then(|json| {
                                     serde_json::from_str::<flick_domain::ActionInput>(json).ok()
@@ -397,7 +397,7 @@ impl PanelView {
                                     flick_domain::EntryInvocation {
                                         action_id: action_id.clone(),
                                         item_id: item,
-                                        input,
+                                        input: search_input,
                                         display,
                                     },
                                 ),

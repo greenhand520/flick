@@ -38,18 +38,18 @@ impl PanelView {
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         // 「最近使用」一节：无活动 Surface、且当前没有搜索结果时才渲染。
         if recent_section_visible(
-            &self.app_state.panel,
-            self.app_state.show_recent,
-            &self.app_state.recent,
+            &self.panel_state.panel,
+            self.panel_state.show_recent,
+            &self.panel_state.recent,
         ) && let Some(row) = self.render_recent_row(ui, cx)
         {
             panel = panel.child(row);
         }
 
         let has_results =
-            !self.app_state.panel.routes.is_empty() || self.app_state.panel.last_outcome.is_some();
+            !self.panel_state.panel.routes.is_empty() || self.panel_state.panel.last_outcome.is_some();
         // 优先级：延迟占位行 > 结果区。两者都为空时只留输入区（最近使用已在上方）。
-        if self.running_row_armed && should_show_running_row(self.app_state.panel.active_invocation)
+        if self.running_row_armed && should_show_running_row(self.panel_state.panel.active_invocation)
         {
             panel = panel.child(self.render_running_row(ui));
         } else if has_results {
@@ -57,9 +57,9 @@ impl PanelView {
         }
         // 底栏只在搜索过后出现：快捷键刚唤出、停在「最近使用」态时不占高度。
         if self.footer_visible() {
-            let metrics = self.metrics;
+            let metrics = self.metrics_snapshot;
             if let Some(footer) = crate::view::footer::render_footer(
-                &search_footer_content(&self.app_state.panel),
+                &search_footer_content(&self.panel_state.panel),
                 ui,
                 &metrics,
             ) {
@@ -96,7 +96,7 @@ impl PanelView {
         ui: &theme::UiTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let metrics = self.metrics;
+        let metrics = self.metrics_snapshot;
         // 结果区与底栏都在搜索框之下：两者共用 `search_max - 输入行` 的高度；
         // 底栏出现时结果区必须让出它，否则最后一行会被盖住。
         let footer_h = if self.footer_visible() {
@@ -119,7 +119,7 @@ impl PanelView {
                 cx.listener(|_, _, _, cx| cx.stop_propagation()),
             );
 
-        let sections = build_result_sections(&self.app_state.panel.routes);
+        let sections = build_result_sections(&self.panel_state.panel.routes);
         for section in &sections {
             let block = match section.view {
                 SearchResultView::Grid => self.render_result_grid(section, ui, cx),
@@ -156,7 +156,7 @@ impl PanelView {
                 .bg(col(ui.surface))
                 .text_color(col(ui.text_muted))
         };
-        if let Some(open) = self.app_state.panel.opened_surface() {
+        if let Some(open) = self.panel_state.panel.opened_surface() {
             let label = open.surface_id.clone();
             return Some(
                 row()
@@ -176,7 +176,7 @@ impl PanelView {
                     .into_any_element(),
             );
         }
-        let text = outcome_text(self.app_state.panel.last_outcome.as_ref()?)?;
+        let text = outcome_text(self.panel_state.panel.last_outcome.as_ref()?)?;
         Some(row().child(Label::new(text)).into_any_element())
     }
 }

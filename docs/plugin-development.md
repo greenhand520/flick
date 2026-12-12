@@ -1360,8 +1360,8 @@ init.host.set_hint(cx, Some(FooterSlot::info("回车 打开 · esc 关闭")));
 回调可以在 `render` 期间调用，宿主内部会把状态变更推迟到本轮 effect；三格全空时整条底栏不占高度。
 未在注册时声明 `footer` 的 Surface 调用这三个回调不会生效（宿主直接丢弃）。
 
-> 尺寸约定：`SurfacePosition` 里声明的宽高、`Cursor` 对齐的位置都描述**内容区**；独立窗口的顶栏、下内边距与底栏由宿主另算。
-> 两种形态**不保证内容区等高**：内嵌形态受「屏高 - 顶部留白 - 底部安全区」约束（要给下方搜索面板让位）；独立窗口是顶层窗口、上限取整屏高度，再压到内嵌的默认内容预算（默认主题下 520）。想要两种形态看起来一致，请声明不超过内嵌可用高度的尺寸。
+> 尺寸约定：`SurfacePosition` 里声明的宽高、`Cursor` 对齐的位置都描述**内容区**；独立窗口的顶栏、下内边距与底栏，以及面板内嵌时卡片自己的内边距，都由宿主另算。
+> 两种形态**不保证内容区等高**：内嵌形态受「屏高 - 顶部留白 - 底部安全区」约束（要给下方搜索面板让位）；独立窗口是顶层窗口、上限取整屏高度，再压到内嵌的默认内容预算（默认主题下 520）。想要两种形态看起来一致，请声明不超过内嵌可用高度的尺寸。有搜索框（`needs_search = true`）时，面板里那位搜索行就是面板自己的输入行，不会因为换形态多出第二条。
 
 **注册方式**：插件 crate 导出 `pub fn native_factories() -> Vec<(String, String, Arc<dyn NativeSurfaceFactory>)>`（`(plugin_id, surface_id, factory)` 三元组），并在 `plugins/plugins.toml` 里给该插件设 `native = true`；`cargo xtask plugins sync` 生成的桥接 crate 会调用它，把工厂注册进 `NativeSurfaceRegistry`。手写的聚合入口不会被保留——**不要手改 `plugin-bridges/`**。
 
@@ -1370,6 +1370,8 @@ init.host.set_hint(cx, Some(FooterSlot::info("回车 打开 · esc 关闭")));
 **主题热更新**：宿主切主题时会对已打开的原生视图调用 `apply_theme` / `apply_theme_snapshot` 回调。插件应把颜色收敛到一个可变状态里，在回调中整体替换再 `cx.notify()`；创建时读 `init.theme_snapshot` 作为初值，**不要**在别处另存一份主题快照。
 
 **独立窗口**：面板内的 Surface 可以被用户分离成独立窗口（面板快捷键）。分离后宿主用同一个工厂、同一份 `params` 重新 `create` 一次视图，插件不需要为「窗口模式」写分支；`host.close()` / `host.back()` 在独立窗口里同样有效（关闭窗口 = 关闭会话）。
+
+**同一份视图，两种外壳**：面板里嵌着的 Surface 与独立窗口用的是同一份渲染代码（`flick_plugin_ui_gpui::DetachedSurfaceView`），区别只在外面那一圈——独立窗口自带顶栏（图标 + 窗口控制），面板内嵌时顶栏就是面板自己那一行，内容区与底栏没有第二套实现。因此：插件写底栏、接管搜索框、请求尺寸，在两种形态下语义完全一致（`host.resize(...)` 描述的是内容区）。
 
 **与数据驱动 Surface 的取舍**：
 

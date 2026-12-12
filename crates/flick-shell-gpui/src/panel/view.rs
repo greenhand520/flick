@@ -24,10 +24,9 @@ use crate::panel::{Effect, UiEvent};
 use crate::view::{DetachSurface, HidePanel, SelectNext, SelectPrev, ToggleThemeAction};
 use crate::{Metrics, theme};
 use flick_domain::{HostToUi, InputSource, SearchInputSnapshot, UiInputKind, UiToHost};
-use flick_plugin_protocol::SurfaceStyle;
 use flick_plugin_ui_gpui::col;
 use flick_plugin_surface::NativeSurfaceRegistry;
-use flick_plugin_ui_gpui::{NativeSurface, SurfaceSearchEvent};
+use flick_plugin_ui_gpui::SurfaceSearchEvent;
 use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::label::Label;
@@ -55,9 +54,9 @@ pub(crate) use native_surface::native_slot_is_stale;
 
 /// 搜索面板视图，持有纯状态 + 输入实体 + 焦点 + 通道。
 pub struct PanelView {
-    pub(crate) app_state: AppState,
-    pub(crate) metrics: Metrics,
-    input: Entity<InputState>,
+    pub(crate) panel_state: AppState,
+    pub(crate) metrics_snapshot: Metrics,
+    search_input: Entity<InputState>,
     /// 当前搜索框占位文字；用于避免每帧重复 set_placeholder。
     search_placeholder: String,
     focus: FocusHandle,
@@ -67,6 +66,9 @@ pub struct PanelView {
     /// 请求应用级宿主泵销毁本窗口（隐藏时用；避免在窗口自身的焦点/更新帧内直接
     /// `remove_window`，否则会触发 "scheduling follow-up frame ... window not found"）。
     hide_tx: mpsc::UnboundedSender<()>,
+    /// 内嵌 Surface 的「请关掉我」：共享视图回调的是窗口句柄，这里把它转成
+    /// 上面那条隐藏请求（面板内嵌时窗口就是面板本身）。
+    surface_close_tx: mpsc::UnboundedSender<gpui_kit::AnyWindowHandle>,
     /// 请求应用级泵把 Surface 分离成独立窗口：携带内容快照、会话与当前主题。
     detach_tx: mpsc::UnboundedSender<(DetachPayload, flick_domain::theme::ThemeSnapshot)>,
     /// 主题变更广播：通知应用级泵同步所有独立窗口。
@@ -96,22 +98,14 @@ pub struct PanelView {
     paste_text_pending: Rc<Cell<bool>>,
     /// 原生 Surface 注册表（由宿主启动时注入）。
     native_surfaces: Arc<NativeSurfaceRegistry>,
-    /// 当前已创建的原生 Surface 与其会话（会话变化时重建）。
-    native: Option<(flick_domain::SurfaceSessionId, NativeSurface)>,
-    /// 上一次推送给原生 Surface 的搜索文本。
-    native_search: String,
-    /// 当前原生 Surface 是否用 `with_search` 接管了宿主搜索框。
-    native_search_handler: bool,
-    /// 插件经宿主发起的调用（关 / 导航 / 改尺寸 / 底栏写回……）。
+    /// 面板内正在显示的那张 Surface：由共享视图 `flick_plugin_ui_gpui::DetachedSurfaceView`
+    /// 渲染，这里只记住「是哪张会话、哪个实体」。
     ///
-    /// 插件在自身 `render` 里调用宿主时，本视图正被借用，`&mut App` 也拿不到；
-    /// 调用先排进这里，等渲染结束后由 [`super::view::native_surface`] 执行。
-    pub(crate) native_host: Option<Rc<crate::view::deferred_host::DeferredHost>>,
+    /// 面板与独立窗口用的是同一份 Surface 视图代码，所以这里不再另存原生视图、
+    /// 搜索同步状态或底栏内容——那些都在实体自己身上。
+    open_surface: Option<OpenSurfaceView>,
     /// 上一次记录过的面板高度，用于排查「Surface 打开后高度不对」。
     last_panel_h: f32,
-    /// Surface 模式底栏的三格内容；插件经 `NativeSurfaceHost` 推送。
-    /// 搜索模式不使用它（内容由 shell 现算）。切换 Surface 时清空。
-    pub(crate) footer: flick_plugin_protocol::footer::SurfaceFooter,
     /// 「正在执行…」占位是否已「解锁」显示。慢调用超过阈值才置真，避免每次
     /// 点击快速动作都闪一帧占位行。
     running_row_armed: bool,
@@ -121,12 +115,28 @@ pub struct PanelView {
     _running_task: Option<Task<()>>,
 }
 
+/// 面板里正在显示的那张 Surface。
+///
+/// 视图本身是共享库里的 `DetachedSurfaceView`——独立窗口用的也是它，所以
+/// 面板这边只记三件与「嵌在面板里」有关的事：是哪张会话、插件有没有接管
+/// 搜索框、上一次推给它的搜索词（避免同一段文本重复投递）。
+#[derive(Clone)]
+pub(crate) struct OpenSurfaceView {
+    pub(crate) session_id: flick_domain::SurfaceSessionId,
+    pub(crate) entity: gpui_kit::Entity<flick_plugin_ui_gpui::DetachedSurfaceView>,
+    /// 插件是否注册了搜索回调；决定面板搜索图标是「提交给插件」还是「回主页」。
+    pub(crate) search_taken_over: bool,
+    /// 上一次投递给插件的搜索文本。
+    pub(crate) last_search: String,
+}
+
 impl PanelView {
     /// 创建窗口内容。宿主事件不再由本视图订阅通道，而是由 `lib.rs` 的事件泵通过
     /// [`PanelView::on_host`] 转发（这样窗口销毁后事件泵仍存活，可再开新窗口）。
     pub(crate) fn new(
         host_tx: mpsc::UnboundedSender<UiToHost>,
         hide_tx: mpsc::UnboundedSender<()>,
+        surface_close_tx: mpsc::UnboundedSender<gpui_kit::AnyWindowHandle>,
         detach_tx: mpsc::UnboundedSender<(DetachPayload, flick_domain::theme::ThemeSnapshot)>,
         theme_tx: mpsc::UnboundedSender<flick_domain::theme::ThemeSnapshot>,
         home_tx: mpsc::UnboundedSender<crate::HomeOpenRequest>,
@@ -139,13 +149,13 @@ impl PanelView {
     ) -> Self {
         let weak_self = cx.entity().downgrade();
         let paste_text_pending = Rc::new(Cell::new(false));
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索"));
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索"));
         let focus = cx.focus_handle();
         // 输入框自身的焦点句柄：既用于「打开即聚焦」，也用于失焦隐藏（blur→hide）。
-        let input_focus = input.focus_handle(cx);
+        let input_focus = search_input.focus_handle(cx);
 
         let input_sub = cx.subscribe_in(
-            &input,
+            &search_input,
             window,
             |this, state, event, window, cx| match event {
                 InputEvent::Change => {
@@ -154,8 +164,8 @@ impl PanelView {
                     // 参与动作搜索（否则文件搜索的词会被同时拿去查动作）。
                     let taken_over = this
                         .dispatch_native_search(SurfaceSearchEvent::Changed { text: &text }, cx);
-                    let cleared = text.is_empty() && !this.app_state.panel.query.is_empty();
-                    if cleared && this.native_search_handler {
+                    let cleared = text.is_empty() && !this.panel_state.panel.query.is_empty();
+                    if cleared && this.surface_search_taken_over() {
                         this.dispatch_native_search(SurfaceSearchEvent::Cleared, cx);
                     }
                     if this.paste_text_pending.replace(false) {
@@ -179,7 +189,7 @@ impl PanelView {
                         // 插件消费了这次输入：仍同步一份到 `app_state.panel.query`，
                         // 供作用域身份区、Surface 重开时恢复文本等宿主侧逻辑使用，
                         // 但不再触发搜索。
-                        this.app_state.panel.query = text;
+                        this.panel_state.panel.query = text;
                     }
                 }
                 InputEvent::PressEnter { .. } => {
@@ -203,23 +213,21 @@ impl PanelView {
         app_state.show_recent = config.show_recent;
         app_state.auto_paste = config.autopaste;
         let mut view = Self {
-            app_state,
-            metrics: Metrics::default(),
-            input,
+            panel_state: app_state,
+            metrics_snapshot: Metrics::default(),
+            search_input,
             search_placeholder: "搜索".to_string(),
             focus,
             input_focus: input_focus.clone(),
             host_tx,
             hide_tx,
+            surface_close_tx,
             detach_tx,
             theme_tx,
             home_tx,
             _subscriptions: vec![input_sub],
-            native_search: String::new(),
-            native_search_handler: false,
-            native_host: None,
+            open_surface: None,
             last_panel_h: 0.0,
-            footer: flick_plugin_protocol::footer::SurfaceFooter::default(),
             running_row_armed: false,
             last_active_invocation: None,
             _running_task: None,
@@ -234,7 +242,6 @@ impl PanelView {
             weak_self,
             paste_text_pending,
             native_surfaces,
-            native: None,
         };
         // 打开即聚焦输入框，用户可直接输入。
         window.focus(&input_focus, cx);
@@ -254,12 +261,13 @@ impl PanelView {
 
     /// 主题广播入口：更新本地主题并重绘（由应用级泵调用）。
     pub fn set_theme(&mut self, theme: flick_domain::theme::ThemeSnapshot, cx: &mut Context<Self>) {
-        self.app_state.theme = theme;
-        if let Some((_, native)) = self.native.as_ref() {
-            let style = crate::detached::surface_style(&self.app_state.theme);
-            if let Some(apply) = native.apply_theme.as_ref() {
-                apply(cx, &self.app_state.theme, &style);
-            }
+        self.panel_state.theme = theme;
+        // 内嵌的 Surface 视图自己收主题：它和独立窗口是同一个实体类型，主题
+        // 写法只有一份（`DetachedSurfaceView::set_theme`）。
+        if let Some(surface) = self.open_surface.as_ref() {
+            let surface = surface.entity.clone();
+            let theme = self.panel_state.theme.clone();
+            surface.update(cx, |view, cx| view.set_theme(theme, cx));
         }
         cx.notify();
     }
@@ -267,7 +275,7 @@ impl PanelView {
     /// 接收一条宿主事件（由 `lib.rs` 的事件泵转发），进入正常 dispatch 流程。
     pub fn on_host(&mut self, event: HostToUi, window: &mut Window, cx: &mut Context<Self>) {
         let showing = matches!(&event, HostToUi::ShowSearchPanel { .. });
-        let was_visible = self.app_state.panel.visible;
+        let was_visible = self.panel_state.panel.visible;
         self.dispatch(UiEvent::Host(event), window, cx);
         // 每次从隐藏状态重新打开面板时都检查一次最近 5 秒剪贴板；
         // 不能只在 `AppView::new` 做，因为 demo/复用窗口可能保持同一视图实例。
@@ -312,7 +320,7 @@ impl PanelView {
 
     /// 同步受控输入框文本并全选；用于程序性带入（非用户键入），方便一键替换/删除。
     fn set_input_text(&self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.input.update(cx, |state, input_cx| {
+        self.search_input.update(cx, |state, input_cx| {
             state.set_value(text, window, input_cx);
             state.select_all(window, input_cx);
         });
@@ -326,13 +334,13 @@ impl PanelView {
         cx: &mut Context<Self>,
     ) {
         // 统一搜索框：不可搜索的 Surface 下不接受附件操作。
-        if search_disabled(&self.app_state) {
+        if search_disabled(&self.panel_state) {
             return;
         }
         let key = event.keystroke.key.as_str();
         if (key == "backspace" || key == "delete")
             && !self.attachments.is_empty()
-            && self.input.read(cx).value().is_empty()
+            && self.search_input.read(cx).value().is_empty()
         {
             self.attachments = Attachments::default();
             self.dispatch(UiEvent::InputChanged(String::new()), window, cx);
@@ -344,7 +352,7 @@ impl PanelView {
     ///
     /// `window` 为零表示用户关闭了自动粘贴：**完全不读剪贴板**。
     fn try_import_recent_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let autopaste = self.app_state.auto_paste;
+        let autopaste = self.panel_state.auto_paste;
         if autopaste.is_zero() {
             return false;
         }
@@ -379,7 +387,7 @@ impl PanelView {
         cx: &mut Context<Self>,
     ) {
         // 统一搜索框：不可搜索的 Surface 下不接受拖放附件。
-        if search_disabled(&self.app_state) {
+        if search_disabled(&self.panel_state) {
             return;
         }
         let Some(snapshot) = snapshot_from_paths(paths, InputSource::DragDrop) else {
@@ -398,24 +406,24 @@ impl PanelView {
             UiEvent::InputChanged(_) => self.attachments = Attachments::default(),
             _ => {}
         }
-        let effects = self.app_state.update(event);
+        let effects = self.panel_state.update(event);
         self.track_running_row(window, cx);
         // 搜索框占位文字：搜索模式的作用域提示优先，其次跟随已打开的 Surface 声明。
-        let desired = match self.app_state.panel.search_mode() {
+        let desired = match self.panel_state.panel.search_mode() {
             Some(mode) => mode.placeholder.clone(),
-            None => desired_placeholder(self.app_state.panel.opened_surface()),
+            None => desired_placeholder(self.panel_state.panel.opened_surface()),
         };
         if desired != self.search_placeholder {
-            self.input.update(cx, |state, cx| {
+            self.search_input.update(cx, |state, cx| {
                 state.set_placeholder(desired.clone(), window, cx);
             });
             self.search_placeholder = desired;
         }
         // 进入搜索模式会预填文本、退出会清空，两者都绕过了输入控件，这里补同步。
         if !from_input {
-            let desired_value = self.app_state.panel.query.clone();
-            if self.input.read(cx).value().as_ref() != desired_value {
-                self.input.update(cx, |state, cx| {
+            let desired_value = self.panel_state.panel.query.clone();
+            if self.search_input.read(cx).value().as_ref() != desired_value {
+                self.search_input.update(cx, |state, cx| {
                     state.set_value(desired_value, window, cx);
                 });
             }
@@ -424,7 +432,7 @@ impl PanelView {
         self.apply(effects, window, cx);
         // 面板已隐藏时窗口即将被应用级泵销毁，不再为它 resize/调度下一帧，
         // 避免对「已删除窗口」调度帧引发 "window not found"。
-        if self.app_state.panel.visible {
+        if self.panel_state.panel.visible {
             cx.notify();
         }
     }
@@ -434,7 +442,7 @@ impl PanelView {
     /// - 计时到点且该调用仍在进行：解锁显示占位并重绘。
     /// - 调用结束：立即复位并取消计时。
     fn track_running_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let active = self.app_state.panel.active_invocation;
+        let active = self.panel_state.panel.active_invocation;
         if active == self.last_active_invocation {
             return;
         }
@@ -449,7 +457,7 @@ impl PanelView {
                     .await;
                 let _ = this.update_in(cx, |this, _window, cx| {
                     // 到点时若仍是同一调用在进行，才解锁显示占位。
-                    if this.app_state.panel.active_invocation == Some(id) {
+                    if this.panel_state.panel.active_invocation == Some(id) {
                         this.running_row_armed = true;
                         cx.notify();
                     }
@@ -487,7 +495,7 @@ impl PanelView {
                     cx.quit();
                 }
                 Effect::Detach(payload) => {
-                    let _ = self.detach_tx.send((payload, self.app_state.theme.clone()));
+                    let _ = self.detach_tx.send((payload, self.panel_state.theme.clone()));
                 }
                 // Task 5：OpenHome 由应用泵创建/激活独立主页窗口。
                 Effect::OpenHome(tab) => {
@@ -499,7 +507,7 @@ impl PanelView {
         // 同步 `remove_window` 会让 gpui 继续为已删除窗口调度下一帧，报
         // "scheduling follow-up frame ... window not found"。因此这里只发一次“请销毁”信号，
         // 由应用级宿主泵在窗口更新之外统一销毁（与快捷键/esc 隐藏走同一条路径）。
-        let now_visible = self.app_state.panel.visible;
+        let now_visible = self.panel_state.panel.visible;
         if self.was_visible && !now_visible {
             // 面板隐藏时立即释放插件自绘视图，不等窗口销毁、也不依赖下一帧渲染。
             self.release_native_surface();
@@ -509,7 +517,7 @@ impl PanelView {
     }
 
     fn on_hide_panel(&mut self, _: &HidePanel, window: &mut Window, cx: &mut Context<Self>) {
-        let event = if self.app_state.panel.opened_surface().is_some() {
+        let event = if self.panel_state.panel.opened_surface().is_some() {
             UiEvent::SurfaceBack
         } else {
             UiEvent::EscapePressed
@@ -548,7 +556,7 @@ impl PanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let effects = self.app_state.update(UiEvent::DetachRequested);
+        let effects = self.panel_state.update(UiEvent::DetachRequested);
         let should_detach = effects.iter().any(|e| matches!(e, Effect::Detach(_)));
         self.apply(effects, window, cx);
         if should_detach {
@@ -560,27 +568,21 @@ impl PanelView {
         }
     }
 
-    /// 释放缓存的原生 Surface 视图。
+    /// 释放面板里正在显示的 Surface 视图。
     ///
-    /// Surface 会话结束、切换到其它 Surface 或面板隐藏时调用；否则插件自绘的实体树
-    /// 会一直挂在面板视图上，直到窗口销毁才释放。
+    /// Surface 会话结束、切换到其它 Surface 或面板隐藏时调用；否则插件自绘的
+    /// 实体树会一直挂在面板视图上，直到窗口销毁才释放。
     fn release_native_surface(&mut self) {
-        if self.native.is_some() {
-            self.native = None;
-            // 派发器随视图一起释放：插件手里若还攥着 `SurfaceHost`，调用会排队但
-            // 没人执行，不会写回已关闭的 Surface。
-            self.native_host = None;
-            self.native_search.clear();
-            self.native_search_handler = false;
-            // 底栏内容属于上一个 Surface，切走后一律清空，避免串面显示。
-            self.footer.clear();
+        if let Some(surface) = self.open_surface.take() {
+            // 底栏、搜索框接管状态都长在实体上，随实体一起走，这里没有要清的副本。
+            drop(surface.entity);
             crate::mem_trace("native_surface_released");
         }
     }
 
     /// 应用来自宿主的「结果条数上限」变更（设置热更新）。
     pub(crate) fn set_result_limit(&mut self, limit: usize, cx: &mut Context<Self>) {
-        self.app_state.panel.set_result_limit(limit);
+        self.panel_state.panel.set_result_limit(limit);
         cx.notify();
     }
 
@@ -592,11 +594,11 @@ impl PanelView {
     ) {
         self.dispatch(UiEvent::ToggleTheme, window, cx);
         // 同步切换 gpui-kit 组件的官方主题（Input 等颜色全取自该主题）。
-        theme::apply_component_theme(&self.app_state.theme, Some(window), cx);
-        let _ = self.theme_tx.send(self.app_state.theme.clone());
+        theme::apply_component_theme(&self.panel_state.theme, Some(window), cx);
+        let _ = self.theme_tx.send(self.panel_state.theme.clone());
         // 持久化到设置系统：宿主写库成功后会广播 `ThemeChanged` 给所有窗口。
         let _ = self.host_tx.send(UiToHost::SetTheme {
-            mode: self.app_state.theme.mode.into(),
+            mode: self.panel_state.theme.mode.into(),
         });
     }
 }
@@ -629,13 +631,13 @@ impl Render for PanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 隐藏态：不渲染任何东西（此时窗口通常已被 remove_window 销毁）。
         // 同时释放缓存的原生 Surface，避免其视图实体树随视图常驻内存。
-        if !self.app_state.panel.visible {
+        if !self.panel_state.panel.visible {
             self.release_native_surface();
             return self
                 .render_overlay_root(PanelLayout::EMPTY, window, cx)
                 .into_any_element();
         }
-        let (ui, metrics) = theme::resolve(&self.app_state.theme);
+        let (ui, metrics) = theme::resolve(&self.panel_state.theme);
         let viewport = window.viewport_size();
         let layout = self.layout_for_viewport(viewport, &metrics);
         let (mut panel, ui) = self.render_panel_frame(&layout, ui, cx);
@@ -662,7 +664,7 @@ impl Render for PanelView {
         }
 
         // 模式分发：打开 Surface 时渲染 Surface 内容区，否则渲染搜索结果（或空态）。
-        panel = if self.app_state.panel.opened_surface().is_some() {
+        panel = if self.panel_state.panel.opened_surface().is_some() {
             self.render_surface_mode(&layout, &ui, panel, window, cx)
         } else {
             self.render_search_mode(&layout, &ui, panel, cx)
@@ -722,28 +724,42 @@ impl PanelView {
     fn layout_for_viewport(
         &mut self,
         viewport: gpui_kit::Size<gpui_kit::Pixels>,
-        metrics: &Metrics,
+        metrics_snapshot: &Metrics,
     ) -> PanelLayout {
         let search_max = crate::panel::search_layout::search_max_height(f32::from(viewport.height));
-        // 插件可声明比搜索框更宽/更矮的内嵌面板；上限跟着真实屏幕走。
-        let (width, height) = desired_size_within(
-            &self.app_state,
-            metrics,
-            Some(ViewportLimit {
-                width: f32::from(viewport.width),
-                height: search_max,
-            }),
-        );
+        // 两种模式的尺寸说的是完全不同的东西：
+        // - 搜索模式：卡片本身就是整个界面，高度由内容决定（`desired_size_within`）；
+        // - Surface 模式：内容区是共享视图画的，尺寸口径只在那一份里
+        //   （`flick_plugin_ui_gpui::detached::detached_size`），这里按同一口径
+        //   量出内容区，再加上面板自己的搜索行与卡片内边距。自己另算一套的话，
+        //   同一张 Surface 嵌进来和拉出去会差几像素到几十像素。
+        let (width, height) = if let Some(open) = self.panel_state.panel.opened_surface() {
+            crate::panel::layout::embedded_surface_card_size(
+                open,
+                self.panel_state.current_surface_size(),
+                (f32::from(viewport.width), search_max + crate::PANEL_TOP_MARGIN),
+                metrics_snapshot,
+            )
+        } else {
+            desired_size_within(
+                &self.panel_state,
+                metrics_snapshot,
+                Some(ViewportLimit {
+                    width: f32::from(viewport.width),
+                    height: search_max,
+                }),
+            )
+        };
         // 窗口与面板等大（不再留 1px 透明边），避免出现一圈「透明边框」。
         if (height - self.last_panel_h).abs() > f32::EPSILON {
             let surface = self
-                .app_state
+                .panel_state
                 .panel
                 .opened_surface()
                 .map(|open| open.surface_id.as_str())
                 .unwrap_or("<none>");
             let declared = self
-                .app_state
+                .panel_state
                 .panel
                 .opened_surface()
                 .and_then(|open| open.geometry)
@@ -776,7 +792,7 @@ impl PanelView {
         if self.footer_visible() {
             0.0
         } else {
-            self.metrics.padding_bottom
+            self.metrics_snapshot.padding_bottom
         }
     }
 
@@ -787,7 +803,7 @@ impl PanelView {
     /// 距离始终是一个 `padding_bottom`。
     fn footer_gap(&self) -> f32 {
         if self.footer_visible() {
-            self.metrics.padding_bottom
+            self.metrics_snapshot.padding_bottom
         } else {
             0.0
         }
@@ -796,16 +812,16 @@ impl PanelView {
     /// 当前画面是否带底栏。
     ///
     /// 搜索模式看搜索是否已落地（[`crate::panel::search_footer_visible`]）；
-    /// Surface 模式看插件声明，但**还没有任何一格内容**时不画——那时窗口已经按
-    /// 声明留好了位置，画一条空底栏只会显得漏了东西，等插件写入状态再出现。
+    /// 底栏内容与是否画出来都归 Surface 自己（共享视图），这里只回答搜索模式。
     ///
     /// 判据必须与布局（`panel::layout`）的口径对得上，否则窗口高度会和实际
     /// 渲染高度差一条底栏。
     pub(crate) fn footer_visible(&self) -> bool {
-        match self.app_state.panel.opened_surface() {
-            Some(open) => open.footer && !self.footer.is_empty(),
-            None => crate::panel::search_footer_visible(&self.app_state.panel),
+        if self.panel_state.panel.opened_surface().is_some() {
+            // Surface 模式：底栏长在共享视图里，面板卡片不再叠一条。
+            return false;
         }
+        crate::panel::search_footer_visible(&self.panel_state.panel)
     }
 
     fn render_panel_frame(
@@ -817,7 +833,7 @@ impl PanelView {
         // 插件给的是窗口内绝对坐标（相对窗口左上角）；用户拖动偏移叠加其上。
         // 卡片用绝对定位：flex 居中与 `ml` 会互相影响，坐标会被放大/缩小。
         let drag = self.panel_offset;
-        let position = self.app_state.current_surface_position();
+        let position = self.panel_state.current_surface_position();
         let default_left = (layout.viewport_width - layout.width) / 2.0;
         let left = position.map_or(default_left, |(x, _)| x) + drag.0;
         let top = position.map_or(crate::PANEL_TOP_MARGIN, |(_, y)| y) + drag.1;
@@ -855,12 +871,12 @@ impl PanelView {
             // 搜索视图使用独立「搜索框」背景。
             .bg(col(ui.search_box_bg))
             .text_color(col(ui.text))
-            .rounded(px(self.metrics.radius_panel))
+            .rounded(px(self.metrics_snapshot.radius_panel))
             // 卡片四周内边距统一为 `padding_h`，让输入区、结果区与面板四条边的
             // 距离完全一致。底栏可见时它压在底沿上：底边那份留白让给底栏，
             // 见 `panel_padding_bottom`。
-            .px(px(self.metrics.padding_h))
-            .pt(px(self.metrics.padding_h))
+            .px(px(self.metrics_snapshot.padding_h))
+            .pt(px(self.metrics_snapshot.padding_h))
             .pb(px(self.panel_padding_bottom()))
             .border_1()
             .border_color(col(ui.search_box_border));
@@ -876,25 +892,24 @@ impl PanelView {
         ui: &theme::UiTheme,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let search_disabled = search_disabled(&self.app_state);
-        let surface_identity = surface_display(&self.app_state.panel);
+        let search_disabled = search_disabled(&self.panel_state);
+        let surface_identity = surface_display(&self.panel_state.panel);
         // 原生 Surface 接管了搜索框：点搜索图标改为向插件提交，不再回主页。
-        let native_takes_search =
-            self.native_search_handler && self.app_state.panel.surface_search();
+        let native_takes_search = self.surface_search_taken_over();
         // 搜索图标尺寸固定，按钮与输入框等高；搜索模式内兼作提交按钮
         // （点击 = 提交当前文本），其余情况打开主页。
         let search_icon_size = 32.0;
         // 独立实体句柄要在闭包里读搜索框文本（插件接手后点击 = 提交）。
-        let input_for_click = self.input.clone();
+        let input_for_click = self.search_input.clone();
         let search_icon_button = div()
             .id("flick-search-icon")
-            .h(px(self.metrics.input_height))
-            .w(px(self.metrics.input_height))
+            .h(px(self.metrics_snapshot.input_height))
+            .w(px(self.metrics_snapshot.input_height))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(self.metrics.radius_input))
+            .rounded(px(self.metrics_snapshot.radius_input))
             .cursor_pointer()
             .hover(|style| style.bg(col(ui.hover_bg)))
             .on_mouse_down(
@@ -906,7 +921,7 @@ impl PanelView {
                             SurfaceSearchEvent::Submitted { text: &text },
                             cx,
                         );
-                    } else if this.app_state.panel.search_mode().is_some() {
+                    } else if this.panel_state.panel.search_mode().is_some() {
                         this.dispatch(UiEvent::Submitted, window, cx);
                     } else {
                         this.dispatch(UiEvent::OpenHome, window, cx);
@@ -920,9 +935,9 @@ impl PanelView {
                 theme::color_to_hsla(ui.text_muted),
             ));
 
-        let input = Input::new(&self.input)
+        let search_input = Input::new(&self.search_input)
             .appearance(false)
-            .rounded(px(self.metrics.radius_input))
+            .rounded(px(self.metrics_snapshot.radius_input))
             .border_1()
             .border_color(col(ui.input_border))
             .bg(col(ui.input_bg))
@@ -932,7 +947,7 @@ impl PanelView {
             .with_size(component::Size::Large)
             .w_full()
             // 输入框左右内边距与面板 padding 使用同一 token。
-            .px(px(self.metrics.padding_h))
+            .px(px(self.metrics_snapshot.padding_h))
             .on_paste({
                 let weak = self.weak_self.clone();
                 let pending = Rc::clone(&self.paste_text_pending);
@@ -953,7 +968,7 @@ impl PanelView {
             });
 
         let mut row = div()
-            .h(px(self.metrics.input_height))
+            .h(px(self.metrics_snapshot.input_height))
             .w_full()
             .flex()
             .items_center()
@@ -963,7 +978,7 @@ impl PanelView {
         // 打开中的 Surface。图标都来自插件注册时声明的 `PluginManifest.icon`
         //（经 `icon_cache` 解析），没有图标就退化为文字。点击 = 退出当前作用域。
         let identity: Option<(String, Option<String>, UiEvent)> =
-            if let Some(mode) = self.app_state.panel.search_mode() {
+            if let Some(mode) = self.panel_state.panel.search_mode() {
                 Some((
                     mode.label.clone(),
                     mode.plugin_icon.clone(),
@@ -977,7 +992,7 @@ impl PanelView {
         if let Some((name, icon, exit_event)) = identity {
             let bytes = icon
                 .as_deref()
-                .and_then(|key| self.app_state.icon_cache.get(key).cloned().flatten());
+                .and_then(|key| self.panel_state.icon_cache.get(key).cloned().flatten());
             let mut identity_chip = div()
                 .id("flick-scope-identity")
                 .h(px(28.0))
@@ -1012,7 +1027,7 @@ impl PanelView {
             row = row.child(identity_chip);
             // 关闭按钮放在身份区与输入框之间：放在输入框右侧容易和输入框
             // 内置的清空「×」混淆；Surface 模式下也承担「返回上一级」。
-            let close_event = if self.app_state.panel.search_mode().is_some() {
+            let close_event = if self.panel_state.panel.search_mode().is_some() {
                 UiEvent::ExitSearchMode
             } else {
                 UiEvent::CloseSurface
@@ -1044,7 +1059,7 @@ impl PanelView {
             );
         }
         // 输入框占满剩余宽度（不再为居中留出对称空白），首页入口图标跟在它后面。
-        row = row.child(div().flex_1().min_w(px(0.0)).child(input));
+        row = row.child(div().flex_1().min_w(px(0.0)).child(search_input));
         row = row.child(search_icon_button);
         div()
             .w_full()
@@ -1057,24 +1072,19 @@ impl PanelView {
             .into_any_element()
     }
 
-    /// 由主题构造传给原生 Surface 的样式。
+    /// 内嵌 Surface 请求关闭自己：与连按 Esc / 返回是同一件事。
     ///
-    /// 仅覆盖主题颜色与行圆角；高度相关字段（pad/row_gap/line_height/section_gap）
-    /// 保持 `SurfaceStyle::default()`，与 `app.rs` 中
-    /// `estimate_height(..., &SurfaceStyle::default())` 的估算口径一致。
-    pub(crate) fn native_surface_style(&self, ui: &theme::UiTheme) -> SurfaceStyle {
-        SurfaceStyle {
-            panel_bg: ui.panel_bg.into(),
-            surface: ui.surface.into(),
-            text: ui.text.into(),
-            text_muted: ui.text_muted.into(),
-            border: ui.border.into(),
-            primary: ui.selected_bg.into(),
-            primary_fg: ui.selected_fg.into(),
-            radius_row: self.metrics.radius_row,
-            font_family: crate::ui_font_family().to_string(),
-            mono_font_family: crate::ui_mono_font_family().to_string(),
-            ..SurfaceStyle::default()
-        }
+    /// 走 `UiEvent::SurfaceBack` 而不是直接改状态，是为了让返回栈、协调器确认
+    /// 与 `SurfaceClosed` 消息都走原来那条路——插件关自己的窗口和用户按 Esc
+    /// 在外壳看来应该是同一件事。
+    #[allow(dead_code)]
+    pub(crate) fn dispatch_close_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dispatch(UiEvent::SurfaceBack, window, cx);
+    }
+
+    /// 当前 Surface 是否接管了面板的搜索框（决定图标按钮是「提交给插件」还是「回主页」）。
+    fn surface_search_taken_over(&self) -> bool {
+        self.panel_state.panel.surface_search()
+            && self.open_surface.as_ref().is_some_and(|s| s.search_taken_over)
     }
 }

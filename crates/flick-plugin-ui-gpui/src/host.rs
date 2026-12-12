@@ -13,6 +13,7 @@ use std::rc::Rc;
 use gpui_kit::App;
 
 use crate::registry::FooterSlotFn;
+use flick_plugin_protocol::FooterSlot;
 
 /// 原生 Surface 访问宿主的最小出口。
 #[derive(Clone)]
@@ -81,13 +82,20 @@ pub struct NativeSurfaceHost {
     pub set_status: FooterSlotFn,
     /// 写底栏中格（信息）：`(cx, 内容)`，`None` 清空该格。
     ///
-    /// 用 [`FooterSlot::warning`] / [`FooterSlot::error`] 决定染色，
-    /// [`FooterSlot::info`] 为默认色。其余同 [`Self::set_status`]。
+    /// 用 [`flick_plugin_protocol::FooterSlot::warning`] /
+    /// [`flick_plugin_protocol::FooterSlot::error`] 决定染色，
+    /// `info` 为默认色。其余同 [`Self::set_status`]。
     pub set_message: FooterSlotFn,
     /// 写底栏右格（快捷键 / 短帮助）：`(cx, 内容)`，`None` 清空该格。
     ///
     /// 该格渲染时忽略语气，恒用默认色。其余同 [`Self::set_status`]。
     pub set_hint: FooterSlotFn,
+    /// 写底栏某一格，格位直接给出来。
+    ///
+    /// 与上面三个并列存在，是给**跨帧**写回用的：[`Self::set_status`] 等三个
+    /// 回调只带值、格位藏在闭包里，进程外那条路（消息队列）需要把格位一起
+    /// 带过去。视图内部把前者翻成后者即可。
+    pub set_footer_slot: Rc<dyn Fn(&mut App, crate::FooterSlotKind, Option<FooterSlot>)>,
 }
 
 impl NativeSurfaceHost {
@@ -104,6 +112,7 @@ impl NativeSurfaceHost {
             set_status: Rc::new(|_, _| {}),
             set_message: Rc::new(|_, _| {}),
             set_hint: Rc::new(|_, _| {}),
+            set_footer_slot: Rc::new(|_, _, _| {}),
         }
     }
 }

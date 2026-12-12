@@ -2,9 +2,8 @@
 //!
 //! `flick_plugin_protocol::SurfaceHost` 是插件手里的宿主契约，其中「写底栏三格」
 //! 是纯数据写回：不碰窗口、不碰窗口里的其他实体，只改视图自己身上那一小份状态。
-//! 内嵌面板与独立窗口共用本模块的实现，差别只在「写哪一份底栏」：
-//! - 内嵌面板：`PanelView::footer`（搜索模式也往这里写，但只有 Surface 模式渲染它）；
-//! - 独立窗口：`DetachedSurfaceView::footer_content`。
+//! 内嵌面板与独立窗口共用的是 `DetachedSurfaceView` 本身，所以底栏只有一份
+//! 实现：`DetachedSurfaceView::footer_content`。
 //!
 //! 其余动作（关窗、导航、搜索框、通知、尺寸）仍走
 //! 宿主自己的 `Rc<dyn Fn>` 回调，因为它们要碰窗口与实体。
@@ -20,27 +19,32 @@ use gpui_kit::App;
 
 use crate::FooterSlotFn;
 
-/// 要改的那一格。
-///
-/// `pub(crate)`：两个视图各自用 `FooterSlots` 组装自己的三格回调时，
-/// 「写哪一格」是共享逻辑，视图只提供「怎么把值落到自己身上 + 重绘」。
-pub(crate) type SlotPicker = fn(&mut SurfaceFooter) -> &mut Option<FooterSlot>;
+/// 「写某一格」的动作：视图提供，`App` 里改自己的状态再重绘。
+pub type WriteSlot = Rc<dyn Fn(&mut App, crate::FooterSlotKind, Option<FooterSlot>)>;
+
+/// 从一份底栏里取出某一格。
+pub fn slot_mut(footer: &mut SurfaceFooter, slot: crate::FooterSlotKind) -> &mut Option<FooterSlot> {
+    match slot {
+        crate::FooterSlotKind::Status => &mut footer.status,
+        crate::FooterSlotKind::Message => &mut footer.message,
+        crate::FooterSlotKind::Hint => &mut footer.hint,
+    }
+}
 
 /// 三格写回的公共部分：一次写入 = 改状态 + 重绘，且只在声明了 `footer` 时发生。
+///
+/// 「写哪一格」用格位（[`crate::FooterSlotKind`]）而不是「取字段的函数」，因为
+/// 写回在有些路径上要跨帧（消息里带着格位），函数指针带不过去。
 pub struct FooterSlots {
     /// 真正的写入与重绘，由视图提供。
-    write: Rc<dyn Fn(&mut App, SlotPicker, Option<FooterSlot>)>,
+    write: WriteSlot,
 }
 
 impl FooterSlots {
     /// `enabled` 为 false（Surface 未声明 `footer`）时写入整条短路：不写状态、
     /// 不重绘、也不打日志——插件会在自己的 `render` 里推送，任何日志都会随
     /// 重绘刷屏。
-    pub fn new<W>(enabled: bool, write: W) -> Self
-    where
-        W: Fn(&mut App, SlotPicker, Option<FooterSlot>) + 'static,
-    {
-        let write: Rc<dyn Fn(&mut App, SlotPicker, Option<FooterSlot>)> = Rc::new(write);
+    pub fn new(enabled: bool, write: WriteSlot) -> Self {
         Self {
             write: if enabled {
                 write
@@ -52,13 +56,13 @@ impl FooterSlots {
 
     /// `NativeSurfaceHost` 需要的三个回调。
     pub fn into_fns(self) -> (FooterSlotFn, FooterSlotFn, FooterSlotFn) {
-        let status = self.slot(|footer| &mut footer.status);
-        let message = self.slot(|footer| &mut footer.message);
-        let hint = self.slot(|footer| &mut footer.hint);
+        let status = self.slot(crate::FooterSlotKind::Status);
+        let message = self.slot(crate::FooterSlotKind::Message);
+        let hint = self.slot(crate::FooterSlotKind::Hint);
         (status, message, hint)
     }
 
-    fn slot(&self, pick: SlotPicker) -> FooterSlotFn {
+    fn slot(&self, pick: crate::FooterSlotKind) -> FooterSlotFn {
         let write = self.write.clone();
         Rc::new(move |cx, value| (write)(cx, pick, value))
     }
@@ -91,8 +95,8 @@ impl SharedFooterHost {
         Self { footer, wake }
     }
 
-    fn write(&self, slot: Option<FooterSlot>, pick: SlotPicker) {
-        *pick(&mut lock(&self.footer)) = slot;
+    fn write(&self, slot: Option<FooterSlot>, pick: crate::FooterSlotKind) {
+        *slot_mut(&mut lock(&self.footer), pick) = slot;
         (self.wake)();
     }
 }
@@ -109,15 +113,15 @@ impl SurfaceHost for SharedFooterHost {
     fn notice(&self, _text: Option<String>) {}
 
     fn set_status(&self, slot: Option<FooterSlot>) {
-        self.write(slot, |footer| &mut footer.status);
+        self.write(slot, crate::FooterSlotKind::Status);
     }
 
     fn set_message(&self, slot: Option<FooterSlot>) {
-        self.write(slot, |footer| &mut footer.message);
+        self.write(slot, crate::FooterSlotKind::Message);
     }
 
     fn set_hint(&self, slot: Option<FooterSlot>) {
-        self.write(slot, |footer| &mut footer.hint);
+        self.write(slot, crate::FooterSlotKind::Hint);
     }
 
     fn call(&self, _call: HostCall) -> Result<(), String> {
@@ -157,9 +161,12 @@ mod tests {
     fn disabled_slots_discard_writes() {
         let writes = Rc::new(RefCell::new(0usize));
         let counter = writes.clone();
-        let (status, message, hint) = FooterSlots::new(false, move |_cx, _pick, _value| {
-            *counter.borrow_mut() += 1;
-        })
+        let (status, message, hint) = FooterSlots::new(
+            false,
+            Rc::new(move |_cx, _pick, _value| {
+                *counter.borrow_mut() += 1;
+            }),
+        )
         .into_fns();
         let _ = (status, message, hint);
         assert_eq!(*writes.borrow(), 0, "禁用时整条链都该被短路");
