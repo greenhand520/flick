@@ -1,9 +1,15 @@
-//! 插件进程的主循环：连宿主、收帧、维护打开的会话。
+//! 插件进程的主循环：连宿主、收帧、维护打开的会话、执行宿主投来的动作。
 
+use std::collections::HashMap;
 use std::sync::Arc;
-use flick_domain::SurfaceSessionId;
-use flick_plugin_ipc::{Connection, HostMessage, PluginMessage, WireError};
+
+use flick_domain::{
+    ActionId, ActionInput, ActionRequest, Deadline, InvocationId, PluginContext, PluginPaths,
+    SurfaceSessionId,
+};
+use flick_plugin::ActionSpec;
 use flick_plugin_protocol::SurfaceHost;
+use flick_plugin_ipc::{Connection, HostMessage, PluginMessage, WireError};
 use flick_plugin_surface::NativeSurfaceRegistry;
 
 use crate::IpcSurfaceHost;
@@ -40,7 +46,10 @@ impl std::fmt::Debug for PluginSession {
 /// （[`crate::ui_loop::UiLoop`]）。两者之间只有 channel，所以测试不需要
 /// 显示设备也能跑这一段。
 pub struct PluginRunner {
-    connection: Connection,
+    /// 连接本身。`None` 表示这个 `PluginRunner` 不持有连接，只能经
+    /// [`PluginRunner::send`] 往外投递——分帧收发交给别人做（见
+    /// [`PluginRunner::from_outgoing`]）。
+    connection: Option<Connection>,
     plugin_id: String,
     surfaces: NativeSurfaceRegistry,
     sessions: Vec<PluginSession>,
@@ -52,6 +61,11 @@ pub struct PluginRunner {
         tokio::sync::mpsc::UnboundedSender<PluginMessage>,
         tokio::sync::mpsc::UnboundedReceiver<PluginMessage>,
     ),
+    /// 宿主可调用的动作表。
+    ///
+    /// 宿主只知道动作 id（清单里报上去的那些），执行的是插件自己的处理器——
+    /// 所以动作的实现留在插件进程里，不走宿主。
+    actions: HashMap<String, ActionSpec>,
     /// 开窗指令送进 gpui 线程的入口。
     ///
     /// `None` 表示这个进程只跑协议循环、不开窗口（测试与 `--no-ui` 场景）。
@@ -66,13 +80,28 @@ impl PluginRunner {
         surfaces: NativeSurfaceRegistry,
     ) -> Self {
         Self {
-            connection,
+            connection: Some(connection),
             plugin_id,
             surfaces,
             sessions: Vec::new(),
+            actions: HashMap::new(),
             outbound: tokio::sync::mpsc::unbounded_channel(),
             windows: None,
         }
+    }
+
+    /// 登记宿主可以调用的动作。
+    ///
+    /// 与 [`PluginRunner::start`] 分开：动作表要等插件 crate 的 `actions()`
+    /// 准备好才能交进来，而 `start` 只负责握手。
+    pub fn with_actions(mut self, actions: Vec<ActionSpec>) -> Self {
+        self.set_actions(actions);
+        self
+    }
+
+    /// 已登记的动作 id，按字典序。
+    pub fn action_ids(&self) -> Vec<String> {
+        self.actions.keys().cloned().collect()
     }
 
     /// 接上 gpui 线程：此后宿主发来的 `OpenWindow` 会真的开出一扇窗。
@@ -82,6 +111,46 @@ impl PluginRunner {
     ) -> Self {
         self.windows = Some(windows);
         self
+    }
+
+    /// 不持连接、只凭一条出口构造。
+    ///
+    /// 进程里通常只有一条线程该碰连接：调用方已经把它交给
+    /// [`crate::window::spawn_transport`] 做分帧收发，这里只留写侧出口。
+    pub fn from_outgoing(
+        outgoing: tokio::sync::mpsc::UnboundedSender<PluginMessage>,
+        plugin_id: String,
+        surfaces: NativeSurfaceRegistry,
+    ) -> Self {
+        let (_, receiver) = tokio::sync::mpsc::unbounded_channel();
+        Self {
+            connection: None,
+            plugin_id,
+            surfaces,
+            sessions: Vec::new(),
+            actions: HashMap::new(),
+            outbound: (outgoing, receiver),
+            windows: None,
+        }
+    }
+
+    /// 直接往外投一帧。
+    ///
+    /// 不持连接时这是唯一的出路；持连接时与 `outbound` 等价，但**不会**立刻
+    /// 落到线上（要等 [`PluginRunner::flush_outbound`]）。
+    pub fn send(&mut self, message: PluginMessage) -> Result<(), WireError> {
+        self.outbound
+            .0
+            .send(message)
+            .map_err(|_| WireError::Closed)
+    }
+
+    /// 接上一张动作表：此后宿主的 `RunAction` 会在这里执行。
+    pub fn set_actions(&mut self, actions: Vec<ActionSpec>) {
+        for spec in actions {
+            self.actions
+                .insert(spec.descriptor.id.as_str().to_string(), spec);
+        }
     }
 
     /// 向宿主回话的出口（`IpcSurfaceHost` 与 UI 线程共用同一条通道）。
@@ -113,7 +182,7 @@ impl PluginRunner {
             plugin_id: runner.plugin_id.clone(),
             surfaces: metas,
         };
-        runner.connection.write_plugin(&hello).await?;
+        runner.write(&hello).await?;
         Ok(runner)
     }
 
@@ -172,15 +241,9 @@ impl PluginRunner {
                 }
             }
             HostMessage::Call { seq, call } => {
-                // 宿主调用插件的 action。真正的分派由拿到 `PluginSession`
-                // 的 UI 线程做；这一层还没有 action 表，先回一个「已收到」，
-                // 免得宿主一直等应答。
-                tracing::debug!(seq, ?call, "收到宿主调用，尚无 action 表可执行");
-                let result = PluginMessage::CallResult {
-                    seq,
-                    result: Ok(()),
-                };
-                self.connection.write_plugin(&result).await?;
+                let result = self.run_call(call).await;
+                let frame = PluginMessage::CallResult { seq, result };
+                self.write(&frame).await?;
             }
             HostMessage::Outcome { .. }
             | HostMessage::Query { .. }
@@ -191,14 +254,80 @@ impl PluginRunner {
         Ok(true)
     }
 
+    /// 执行宿主投来的一次调用。
+    ///
+    /// 宿主只会投「跑这个插件的动作」——动作的实现留在插件进程里，宿主只送
+    /// id。别的 [`HostCall`](flick_plugin_protocol::HostCall) 是插件**请宿主**
+    /// 代劳的方向，不该绕回来，回一句「不认识」比假装成功好。
+    async fn run_call(&mut self, call: flick_plugin_protocol::HostCall) -> Result<(), String> {
+        let flick_plugin_protocol::HostCall::RunAction { action } = call else {
+            return Err(format!("插件进程不代劳宿主调用：{call:?}"));
+        };
+        let Some(spec) = self.actions.get(&action).map(|spec| spec.handler.clone()) else {
+            return Err(format!("插件没有动作：{action}"));
+        };
+        let action_id = ActionId::new(action.clone()).map_err(|error| error.to_string())?;
+        let request = ActionRequest {
+            invocation_id: InvocationId::new(),
+            action_id,
+            input: ActionInput::none(),
+            source: flick_domain::ActionSource::Ui,
+            deadline: Deadline::from_secs(30),
+        };
+        let outcome = spec
+            .invoke(request, self.action_context())
+            .await
+            .map_err(|error| error.to_string())?;
+        tracing::debug!(action, ?outcome, "插件进程执行完动作");
+        Ok(())
+    }
+
+    /// 给动作处理器一份最小上下文。
+    ///
+    /// 插件进程拿不到宿主的设置与数据存储；需要它们的动作要在返回值里说明，
+    /// 而不是在这里假装拥有。
+    fn action_context(&self) -> PluginContext {
+        PluginContext::new(
+            Arc::new(flick_domain::Uncancelable),
+            flick_domain::ConfigSnapshot::empty(),
+            self.plugin_id.clone(),
+            Arc::new(NoopPaths),
+        )
+    }
+
+    /// 测试用：从连接上读一条宿主消息。
+    ///
+    /// 生产路径里收帧归 `spawn_transport`，`PluginRunner` 只在测试中亲自读。
+    #[cfg(test)]
+    async fn read_host_for_test(&mut self) -> Result<HostMessage, WireError> {
+        let Some(connection) = self.connection.as_mut() else {
+            return Err(WireError::Closed);
+        };
+        connection.read_host().await
+    }
+
     /// 主循环：收帧直到宿主断开或发来 `Shutdown`。
     ///
     /// 队列里还压着插件发往宿主的消息时不能只等读——否则底栏写入会一直
     /// 攒到下一次收到宿主消息才发出去。`select!` 让两个方向同时推进。
     pub async fn run(&mut self) -> Result<(), WireError> {
+        // 连接在整个循环里被借用：`select!` 的两个分支都要用到它，不能
+        // 中途再借一次 `self`。所以这里把它取出来，结束时放回去。
+        let Some(mut connection) = self.connection.take() else {
+            return Err(WireError::Rejected(
+                "这个 runner 不持连接：收帧交给 spawn_transport 了".into(),
+            ));
+        };
+        let outcome = self.run_with(&mut connection).await;
+        self.connection = Some(connection);
+        outcome
+    }
+
+    /// [`PluginRunner::run`] 的本体；连接借在外面。
+    async fn run_with(&mut self, connection: &mut Connection) -> Result<(), WireError> {
         loop {
             tokio::select! {
-                incoming = self.connection.read_host() => match incoming {
+                incoming = connection.read_host() => match incoming {
                     Ok(message) => {
                         if !self.handle(message).await? {
                             return Ok(());
@@ -212,7 +341,7 @@ impl PluginRunner {
                 },
                 queued = self.outbound.1.recv() => {
                     if let Some(message) = queued {
-                        match self.connection.write_plugin(&message).await {
+                        match connection.write_plugin(&message).await {
                             Ok(()) => {}
                             // 宿主先走了：在这之后再收到的帧也没人读。
                             Err(WireError::Closed) => return Ok(()),
@@ -224,10 +353,28 @@ impl PluginRunner {
         }
     }
 
-    /// 把插件 UI 线程入队的消息全部写回线上。
+    /// 回一帧给宿主。
+    ///
+    /// 有连接就直接写；不持连接（由 `spawn_transport` 代劳收发）就走队列，
+    /// 由调用方的 select 循环把队列接到线上。
+    async fn write(&mut self, message: &PluginMessage) -> Result<(), WireError> {
+        match self.connection.as_mut() {
+            Some(connection) => connection.write_plugin(message).await,
+            None => self
+                .outbound
+                .0
+                .send(message.clone())
+                .map_err(|_| WireError::Closed),
+        }
+    }
+
     async fn flush_outbound(&mut self) -> Result<(), WireError> {
+        let Some(connection) = self.connection.as_mut() else {
+            // 不持连接时没人需要从队列里取，队列另有出口。
+            return Ok(());
+        };
         while let Ok(message) = self.outbound.1.try_recv() {
-            match self.connection.write_plugin(&message).await {
+            match connection.write_plugin(&message).await {
                 Ok(()) => {}
                 Err(WireError::Closed) => return Ok(()),
                 Err(error) => return Err(error),
@@ -283,6 +430,84 @@ mod tests {
             style: SurfaceStyle::default(),
             window_controls: WindowControlStyle::Auto,
             footer: false,
+        }
+    }
+
+    /// 一个永远成功的动作处理器，用来验证「宿主送 id，插件自己跑」。
+    struct OpensSurface;
+
+    #[async_trait::async_trait]
+    impl flick_plugin::ActionHandler for OpensSurface {
+        async fn invoke(
+            &self,
+            _request: ActionRequest,
+            _ctx: PluginContext,
+        ) -> Result<flick_domain::ActionOutcome, flick_domain::ActionError> {
+            Ok(flick_domain::ActionOutcome::open_surface("page"))
+        }
+    }
+
+    fn action_spec(id: &'static str) -> ActionSpec {
+        ActionSpec {
+            descriptor: flick_domain::ActionDescriptor::new(
+                ActionId::from_static(id),
+                "demo",
+                Vec::new(),
+                flick_domain::ConcurrencyPolicy::Parallel,
+            ),
+            handler: Arc::new(OpensSurface),
+        }
+    }
+
+    /// 宿主投来的 `RunAction` 由插件自己执行，并原样回一个成功的应答。
+    #[tokio::test]
+    async fn host_call_runs_the_plugins_own_action() {
+        let (host_stream, plugin_stream) = UnixStream::pair().expect("建 socket 对");
+        let mut host = Connection::from_stream(host_stream);
+        let mut plugin = runner(plugin_stream).with_actions(vec![action_spec("demo.open")]);
+        // 宿主写、插件读、插件处理：`handle` 直接回一帧。
+        host.write_host(&HostMessage::Call {
+            seq: 9,
+            call: flick_plugin_protocol::HostCall::RunAction {
+                action: "demo.open".into(),
+            },
+        })
+        .await
+        .expect("宿主写");
+        let message = plugin.read_host_for_test().await.expect("插件读");
+        plugin.handle(message).await.expect("处理");
+        match host.read_plugin().await.expect("插件应答") {
+            PluginMessage::CallResult { seq, result } => {
+                assert_eq!(seq, 9);
+                assert!(result.is_ok(), "动作应当执行成功：{result:?}");
+            }
+            other => panic!("应当是 CallResult，实际 {other:?}"),
+        }
+    }
+
+    /// 动作 id 拼错时必须报错，而不是假装跑过了——宿主会据此把用户带到
+    /// 一个不存在的页面。
+    #[tokio::test]
+    async fn unknown_action_is_reported_as_an_error() {
+        let (host_stream, plugin_stream) = UnixStream::pair().expect("建 socket 对");
+        let mut host = Connection::from_stream(host_stream);
+        let mut plugin = runner(plugin_stream).with_actions(vec![action_spec("demo.open")]);
+        host.write_host(&HostMessage::Call {
+            seq: 3,
+            call: flick_plugin_protocol::HostCall::RunAction {
+                action: "demo.missing".into(),
+            },
+        })
+        .await
+        .expect("宿主写");
+        let message = plugin.read_host_for_test().await.expect("插件读");
+        plugin.handle(message).await.expect("处理");
+        match host.read_plugin().await.expect("插件应答") {
+            PluginMessage::CallResult { result, .. } => {
+                let error = result.expect_err("不该成功");
+                assert!(error.contains("demo.missing"), "错误里要点出 id：{error}");
+            }
+            other => panic!("应当是 CallResult，实际 {other:?}"),
         }
     }
 
@@ -397,5 +622,22 @@ mod tests {
             .await
             .expect("打开窗口");
         assert_eq!(plugin.sessions().len(), 1);
+    }
+}
+
+/// 没有路径可给的插件路径实现：插件进程里的动作不该写盘。
+struct NoopPaths;
+
+impl PluginPaths for NoopPaths {
+    fn data_dir(&self, _plugin_id: &str) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn cache_dir(&self, _plugin_id: &str) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn tmp_dir(&self, _plugin_id: &str) -> Option<std::path::PathBuf> {
+        None
     }
 }

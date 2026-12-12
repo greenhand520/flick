@@ -19,6 +19,8 @@ use crate::footer::FooterSlot;
 /// 决定，插件不该能拉宿主去跑别人的 action——需要插件间协作时走
 /// [`flick_domain::CapabilityInvoker`]，那条路径有权限校验。
 ///
+/// 反方向（宿主请插件跑它自己的 action）是 [`HostCall::RunAction`]。
+///
 /// **也没有关窗口 / 填搜索框 / 写底栏**：那几类在 [`SurfaceHost`] 上有专用方法，
 /// 因为它们在进程内是普通的同步写回，不该为此绕一圈消息队列。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +37,15 @@ pub enum HostCall {
     },
     /// 读插件私有数据（写入走 [`SurfaceHost::data_store`]）。
     PluginDataGet { plugin_id: String, key: String },
+    /// 请插件执行它自己的一个动作。
+    ///
+    /// 这是唯一一个「宿主请插件」的调用，所以它和其他几项方向相反：动作的实现
+    /// 在插件进程里，宿主只知道 id。插件用一个 `CallResult` 应答，宿主据此
+    /// 决定把用户带到哪——动作返回的 Surface 由宿主转成 `OpenWindow`。
+    RunAction {
+        /// 动作 id，必须是该插件自己注册的。
+        action: String,
+    },
 }
 
 /// 打开 Surface 时由谁发起（本期只作信息字段，不做权限区分）。

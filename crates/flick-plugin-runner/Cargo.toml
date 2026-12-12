@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 flick-domain = { path = "../flick-domain" }
+flick-plugin = { path = "../flick-plugin" }
 flick-plugin-ipc = { path = "../flick-plugin-ipc" }
 flick-plugin-protocol = { path = "../flick-plugin-protocol" }
 flick-plugin-surface = { path = "../flick-plugin-surface" }
@@ -15,4 +16,5 @@ tokio = { workspace = true, features = ["net", "sync"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
+async-trait = "0.1"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

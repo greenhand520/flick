@@ -207,6 +207,18 @@ mod tests {
         flick_ipc::codec::decode(&frame[4..]).expect("解码")
     }
 
+    /// 「宿主请插件跑动作」也要能过线，方向不能混进 `HostCall` 那组。
+    #[test]
+    fn run_action_survives_the_codec() {
+        let message = HostMessage::Call {
+            seq: 5,
+            call: HostCall::RunAction {
+                action: "flick.builtin.symbol.emoji.open".into(),
+            },
+        };
+        assert_eq!(round_trip::<HostMessage>(&message), message);
+    }
+
     /// 宿主调用经 codec 往返后仍是同一条调用。
     #[test]
     fn host_message_round_trips_through_the_codec() {

@@ -256,6 +256,8 @@ impl SurfaceHost for DeferredHost {
             HostCall::PluginDataGet { plugin_id, key } => {
                 Err(format!("插件 {plugin_id} 的 `{key}` 请通过 data_store 读取"))
             }
+            // 视图侧不会请宿主替它跑动作：动作本来就跑在这一侧。
+            HostCall::RunAction { action } => Err(format!("视图不能代跑动作：{action}")),
         }
     }
 
