@@ -1292,10 +1292,23 @@ pub async fn shutdown(mut handle: DaemonHandle) {
 
 // ─── 无头模式 ──────────────────────────────────────────────────────────
 
-/// 启动 headless 模式的事件泵：只记录日志，不驱动任何窗口。
+/// headless 下被问到尺寸时的回答。
 ///
-/// 主页与设置广播消息在 headless 下没有消费者，显式忽略即可，
-/// 但要列出来保持 match 穷尽（新增 `HostToUi` 变体时这里会编译失败提醒）。
+/// 外壳只对「窗口归插件进程」的 Surface 发问，所以这里只算这一种；其余返回
+/// `None`，表示「没有可给的尺寸」。headless 没有窗口，答出来的值只被记录，
+/// 真正改窗口要等外壳起来——但算法是同一个，外壳那边照抄即可。
+pub fn headless_window_size(open: &flick_domain::SurfaceOpen) -> Option<(f32, f32)> {
+    if !open.rendered_by_plugin {
+        return None;
+    }
+    let metrics = flick_shell_gpui::theme::Metrics::default();
+    Some(flick_shell_gpui::panel::plugin_window_size(
+        open.needs_search,
+        open.geometry,
+        &metrics,
+    ))
+}
+
 pub fn spawn_headless_event_worker(
     mut host_event_rx: mpsc::UnboundedReceiver<HostToUi>,
     cancel: CancellationToken,
@@ -1306,6 +1319,17 @@ pub fn spawn_headless_event_worker(
                 _ = cancel.cancelled() => break,
                 event = host_event_rx.recv() => match event {
                     Some(HostToUi::Shutdown) | None => break,
+                    Some(HostToUi::SurfaceOpened {
+                        from_session_id,
+                        surface_id,
+                        open,
+                    }) => {
+                        info!("UI: Surface {surface_id} opened from {from_session_id:?}");
+                        // 尺寸照答：headless 没窗口，但外壳起来后会照这个值建窗。
+                        if let Some(size) = headless_window_size(&open) {
+                            debug!(%surface_id, ?size, "插件进程自绘 Surface 的内容区尺寸");
+                        }
+                    }
                     Some(HostToUi::ShowSearchPanel { .. }) => info!("UI: Show search panel"),
                     Some(HostToUi::ShowHome { tab }) => info!("UI: Show home page {tab:?}"),
                     Some(HostToUi::HideSearchPanel) => info!("UI: Hide search panel"),
@@ -1322,18 +1346,16 @@ pub fn spawn_headless_event_worker(
                         info!("UI: Invocation {invocation_id} completed");
                     }
                     Some(HostToUi::RuntimeStatus(status)) => info!("UI: Runtime status: {status:?}"),
-                    Some(HostToUi::SurfaceOpened {
-                        from_session_id,
-                        surface_id,
-                        ..
-                    }) => info!(
-                        "UI: Surface {surface_id} opened from {from_session_id:?}"
-                    ),
                     Some(HostToUi::SurfaceBackRequested { from_session_id }) => {
                         info!("UI: Surface back requested from {from_session_id}")
                     }
                     Some(HostToUi::SurfaceResized { session_id, size }) => {
                         info!("UI: Surface {session_id} wants {size:?}")
+                    }
+                    // 只出现在「外壳问尺寸」的那条路上，headless 没有外壳，
+                    // 这个方向本来就不会有消息进来。
+                    Some(HostToUi::WindowSize { session_id, size }) => {
+                        debug!("ignoring window size for {session_id} in headless mode: {size:?}");
                     }
                     Some(HostToUi::ThemeChanged { theme }) => {
                         info!("UI: theme changed to {:?}", theme.mode)
@@ -2881,5 +2903,53 @@ mod eager_startup_tests {
                 .join("flick.plugin.emoji")
                 .join("flick.plugin.emoji")
         );
+    }
+}
+
+#[cfg(test)]
+mod headless_window_size_tests {
+    use super::headless_window_size;
+    use flick_domain::{SurfaceOpen, SurfacePosition};
+    use flick_shell_gpui::panel::plugin_window_size;
+    use flick_shell_gpui::theme::Metrics;
+
+    fn open(rendered_by_plugin: bool, geometry: Option<SurfacePosition>) -> SurfaceOpen {
+        SurfaceOpen {
+            surface_id: "page".into(),
+            session_id: flick_domain::SurfaceSessionId::new(),
+            needs_search: false,
+            plugin_id: Some("demo".into()),
+            params: Default::default(),
+            from_plugin_id: None,
+            from_surface_id: None,
+            search_placeholder: None,
+            rendered_by_plugin,
+            geometry,
+            footer: false,
+        }
+    }
+
+    /// 宿主画的 Surface 不归这里管：没有「按插件声明算尺寸」这回事。
+    #[test]
+    fn host_drawn_surfaces_get_no_answer() {
+        assert!(headless_window_size(&open(false, None)).is_none());
+    }
+
+    /// 插件画的 Surface：与守护进程用同一个算法、同一份默认度量。
+    #[test]
+    fn plugin_drawn_surfaces_match_the_shared_layout() {
+        let metrics = Metrics::default();
+        let answer = headless_window_size(&open(true, None)).expect("应当给出尺寸");
+        assert_eq!(answer, plugin_window_size(true, None, &metrics));
+    }
+
+    /// 插件声明了尺寸时必须照办，而不是回落到默认高度。
+    #[test]
+    fn declared_size_is_honoured() {
+        let geometry = Some(SurfacePosition::sized(520.0, 420.0));
+        let answer = headless_window_size(&open(true, geometry)).expect("应当给出尺寸");
+        assert_eq!(answer.0, 800.0, "宽度仍是面板宽度");
+        assert_eq!(answer.1, 420.0);
+        assert_eq!(answer, plugin_window_size(true, geometry, &Metrics::default()));
     }
 }

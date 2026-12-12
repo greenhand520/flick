@@ -329,6 +329,11 @@ impl ApplicationCoordinator {
             UiToHost::SurfaceResized { session_id, size } => {
                 self.sink.send(HostToUi::SurfaceResized { session_id, size });
             }
+            // 窗口是插件进程画的，尺寸也在那边；协调器手里没有插件的布局，
+            // 只把询问转出去，由守护进程用插件声明的尺寸算。
+            UiToHost::WindowSize { session_id, size } => {
+                self.sink.send(HostToUi::WindowSize { session_id, size });
+            }
             // 顶层打开一个 Surface（如设置页「打开设置界面」）：无来源会话。
             UiToHost::OpenSurface {
                 plugin_id,

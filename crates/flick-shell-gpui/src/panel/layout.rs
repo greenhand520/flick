@@ -208,6 +208,28 @@ fn content_size(state: &AppState, m: &Metrics, max_h: Option<f32>) -> (f32, f32)
     (m.width, clamp_window_height(height.max(minimum) + footer_h, window_h))
 }
 
+/// 进程外插件要的那扇窗有多大。
+///
+/// 插件在**自己的进程**里画 Surface，宿主的 `AppState` 里没有它的搜索框、
+/// 结果列表、底栏，所以面板那套高度推算用不上：能参考的只有插件声明的
+/// 尺寸（`geometry`）与内容上限 `panel_max_height`。
+///
+/// 声明了高度就按声明来（不缩、不撑）；没声明就给内容上限——这是进程内
+/// Surface 的同一个默认值，两种渲染方式在用户眼里应当一致。
+pub fn plugin_window_size(
+    needs_search: bool,
+    geometry: Option<flick_domain::SurfacePosition>,
+    m: &Metrics,
+) -> (f32, f32) {
+    let height = geometry
+        .and_then(flick_domain::SurfacePosition::size)
+        .map_or(m.panel_max_height, |size| size.height);
+    // 搜索框是插件那一侧的，但它的最小高度仍是宿主的约定：窗口矮于一行
+    // 搜索框就没法用了。
+    let minimum = if needs_search { m.input_height } else { 0.0 };
+    (m.width, height.max(minimum))
+}
+
 /// 兼容入口：只按高度上限收紧。
 pub fn desired_size_with_limit(
     state: &AppState,
@@ -287,6 +309,33 @@ mod tests {
             needs_search,
             Instant::now(),
         );
+    }
+
+    /// 插件没声明尺寸时，窗口与进程内 Surface 的默认值一致。
+    #[test]
+    fn plugin_window_defaults_to_the_content_cap() {
+        let m = Metrics::default();
+        let (w, h) = plugin_window_size(false, None, &m);
+        assert_eq!(w, m.width);
+        assert_eq!(h, m.panel_max_height);
+    }
+
+    /// 声明了尺寸就照声明来——插件自己知道自己要多大。
+    #[test]
+    fn plugin_window_honours_the_declared_size() {
+        let m = Metrics::default();
+        let geometry = Some(flick_domain::SurfacePosition::sized(420.0, 190.0));
+        let (_, h) = plugin_window_size(false, geometry, &m);
+        assert_eq!(h, 190.0);
+    }
+
+    /// 需要搜索框时窗口不能矮于一行搜索框。
+    #[test]
+    fn plugin_window_keeps_room_for_the_search_box() {
+        let m = Metrics::default();
+        let geometry = Some(flick_domain::SurfacePosition::sized(420.0, 10.0));
+        let (_, h) = plugin_window_size(true, geometry, &m);
+        assert_eq!(h, m.input_height);
     }
 
     #[test]
