@@ -59,16 +59,7 @@ impl Palette {
 /// 真实存在的族，并由 `txt()` 显式设置，避免走 `.SystemUIFont`。
 use flick_plugin_ui_gpui::ui_font_family;
 
-/// Emoji 彩色字体是否已成功加载。
-///
-/// GPUI 只把 postscript 名为 `NotoColorEmoji` 的字体当作 emoji 字体，并用
-/// `Source::ColorOutline(0)` / `ColorBitmap` 渲染彩色字形；但它的 `load_family`
-/// 又会跳过没有拉丁 `m` 字形的字体面。这里在首次打开 Emoji 页时给系统
-/// Noto Color Emoji 打一个只改 cmap 的补丁（把 `m` 映射到已有字形），再注入
-/// 字体系统，既保留彩色渲染又不触发字体匹配错误。
-pub(crate) static COLOR_EMOJI_READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-
-
+/// 普通文本标签。
 pub(crate) fn txt(s: impl Into<String>, size: f32, color: Rgba8) -> Label {
     Label::new(s.into())
         .font_family(ui_font_family())

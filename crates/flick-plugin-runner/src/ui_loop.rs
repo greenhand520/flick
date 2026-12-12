@@ -24,6 +24,9 @@ use gpui_kit::*;
 use crate::ipc_ui_host::{IpcHost, command_to_message, ui_event_to_message};
 
 /// 后台线程发给 UI 线程的一条窗口指令。
+///
+/// 走一个普通 `std::sync::mpsc`：收帧在 tokio 线程上，落地在 gpui 线程上，
+/// 两边都不是异步等待，用不着 `await`。
 pub enum WindowRequest {
     /// 宿主要求打开一扇窗。
     Open(OpenRequest),
@@ -122,6 +125,14 @@ impl UiLoop {
             self.apply(request, cx);
             true
         })
+    }
+
+    /// 在 gpui 主线程上同步执行：收帧线程攒下的请求由 gpui 侧的定时任务
+    /// 取空后直接调它。
+    ///
+    /// 调用方**必须**已经站在 UI 线程上——窗口句柄只在这一侧有意义。
+    pub fn apply_here(&mut self, request: WindowRequest, cx: &mut App) {
+        self.apply(request, cx);
     }
 
     /// 还有没有开着的窗。
