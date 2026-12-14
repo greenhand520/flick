@@ -213,6 +213,20 @@ plugins/
 即可；删掉目录就是卸载。清单里的 `kind` 必须是 `SubProcess` 或 `ExtProcess`，
 `startup = "Eager"` 的会在启动时立刻拉起。
 
+不装进宿主也能调：插件仓库自带 `plugin-open`，它自己拉起插件进程、走同一份 IPC
+握手、把开窗请求送过去，不经过守护进程。
+
+```bash
+cargo run -p flick-plugin-dev --bin plugin-open -- \
+  flick.builtin.symbol.emoji emoji --binary target/debug/flick-plugin-emoji
+```
+
+搜索框与底栏不用在命令行指定：插件在 `Hello` 里已经把每个 Surface 的
+`NativeSurfaceMeta` 报过来了（`needs_search`、`footer` 都在里面），调用方照它说的
+做即可。清单文件同理——它是 `PluginManifest` 的反序列化目标，字段以
+`flick_plugin/crates/flick-plugin/src/plugin.rs` 为准；注意 `[profile]` 这类表要写在
+文件末尾，否则后面的顶层键会落进表里。
+
 `<config>` 在 Linux 上是 `~/.config/flick`（遵守 `XDG_CONFIG_HOME`）。
 
 生成的桥接 crate 位于 `plugin-bridges/`（**不要手改**）：

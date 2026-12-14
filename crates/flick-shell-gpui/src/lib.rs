@@ -559,7 +559,7 @@ fn open_detached_window(
     let surface_tx = {
         let host_tx = host_tx.clone();
         let (surface_tx, mut surface_rx) =
-            mpsc::unbounded_channel::<flick_plugin::surface_event::SurfaceEvent>();
+            mpsc::unbounded_channel::<flick_plugin::SurfaceEvent>();
         std::thread::spawn(move || {
             while let Some(event) = surface_rx.blocking_recv() {
                 if host_tx.send(UiToHost::Surface(event)).is_err() {

@@ -280,8 +280,9 @@ async fn run_plugin_open(
     // 没有设置服务可用，用内建深色：调试时主题不是重点。
     let mut request = flick_cli::direct::DirectOpen::new(plugin_id.clone(), command, surface.clone());
     request.params = params;
-    request.needs_search = needs_search;
-    request.footer = footer;
+    // `--needs-search` / `--footer` 只用来强制打开；不写就听插件自己的声明。
+    request.needs_search = needs_search.then_some(true);
+    request.footer = footer.then_some(true);
     let runtime_dir = dirs.runtime_root().to_path_buf();
     let report = match flick_cli::direct::open_directly(request, &runtime_dir).await {
         Ok(report) => report,

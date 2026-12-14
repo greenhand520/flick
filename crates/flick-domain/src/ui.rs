@@ -8,7 +8,7 @@ use flick_plugin::id::{InvocationId, QueryGeneration, SurfaceSessionId};
 use crate::input::SearchInputSnapshot;
 use crate::search::SearchResult;
 use flick_plugin::settings::{SettingKey, SettingValue};
-use flick_plugin::surface_event::SurfaceEvent;
+use flick_plugin::SurfaceEvent;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 

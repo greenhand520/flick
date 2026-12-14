@@ -12,7 +12,7 @@
 
 use super::PanelView;
 use flick_domain::UiToHost;
-use flick_plugin::surface_event::SurfaceEvent;
+use flick_plugin::SurfaceEvent;
 use flick_plugin_ui_gpui::SurfaceSearchEvent;
 use gpui_kit::{AppContext as _, Context, Entity};
 use std::sync::Arc;
