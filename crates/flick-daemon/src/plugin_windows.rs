@@ -127,6 +127,7 @@ async fn reclaim_if_idle(
     // 先请它收尾，再从表里摘掉——顺序不能反：`shutdown` 会等进程退出。
     let message = HostMessage::Call {
         seq: 0,
+        session_id: None,
         call: flick_plugin_protocol::HostCall::Deactivate(()),
     };
     let _ = supervisor.send(&message).await;
@@ -325,6 +326,46 @@ impl PluginWindows {
         (supervisor.epoch() == epoch).then(|| Arc::clone(supervisor))
     }
 
+    /// 把主题与窗口控制风格推给所有进程外插件。
+    ///
+    /// 进程内插件的主题由运行时在本地传下去；进程外插件只有这条推送一条路。
+    /// 没在跑的插件直接跳过——它下次被拉起时 `Activate` 会带上最新的一份。
+    ///
+    /// 发完不等应答：主题不是命令，插件在帧循环上现取一次即可。真等会让用户
+    /// 切主题的界面卡在一个慢插件上。
+    pub async fn push_chrome(&self, theme: ThemeSnapshot, window_controls: WindowControlStyle) {
+        let supervisors: Vec<Arc<PluginSupervisor>> =
+            { self.supervisors.lock().await.values().cloned().collect() };
+        for supervisor in supervisors {
+            let message = HostMessage::SetTheme {
+                theme: theme.clone(),
+                window_controls,
+            };
+            if let Err(error) = supervisor.send(&message).await {
+                tracing::debug!(
+                    plugin_id = supervisor.plugin_id(),
+                    %error,
+                    "主题推送没送出去，插件可能已退出"
+                );
+            }
+        }
+    }
+
+    /// 按 epoch 反查是哪个插件的进程。
+    ///
+    /// 与 [`Self::supervisor_of_epoch`] 反过来用：那边知道 id 找进程，这边知道
+    /// 进程找 id。用在「插件问关于我自己的事、但调用参数里没有 id」的场合
+    /// （主题、宿主信息、分配到的目录）。
+    pub fn plugin_id_of_epoch(&self, epoch: u64) -> Option<String> {
+        // `supervisors` 是同步锁还是异步锁在这里无所谓：这条路径在插件发来的
+        // 帧里，本来就不在 `async` 上下文里。
+        let table = self.supervisors.try_lock().ok()?;
+        table
+            .iter()
+            .find(|(_, supervisor)| supervisor.epoch() == epoch)
+            .map(|(plugin_id, _)| plugin_id.clone())
+    }
+
     /// 已经连着、还活着的插件 id。
     ///
     /// 快照而不是引用：调用方拿它去遍历时不用一直握着表锁。
@@ -344,13 +385,14 @@ impl PluginWindows {
     ///
     /// 插件没在跑时静默成功——激活是对**进程**说的话，没有进程就没有要激活
     /// 的东西，这不是错误。
-    pub async fn activate(&self, plugin_id: &str, settings: flick_plugin::ConfigSnapshot) {
+    pub async fn activate(&self, plugin_id: &str, boot: flick_plugin_protocol::HostBoot) {
         let Some(supervisor) = self.supervisor(plugin_id).await else {
             return;
         };
         let message = HostMessage::Call {
             seq: 0,
-            call: flick_plugin_protocol::HostCall::Activate { settings },
+            session_id: None,
+            call: flick_plugin_protocol::HostCall::Activate { boot },
         };
         if let Err(error) = supervisor.send(&message).await {
             tracing::debug!(%plugin_id, %error, "激活请求没送出去，插件可能已退出");
@@ -367,6 +409,7 @@ impl PluginWindows {
         };
         let message = HostMessage::Call {
             seq: 0,
+            session_id: None,
             call: flick_plugin_protocol::HostCall::Deactivate(()),
         };
         if let Err(error) = supervisor.send(&message).await {

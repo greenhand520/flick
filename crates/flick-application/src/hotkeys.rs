@@ -126,6 +126,9 @@ mod tests {
 
     #[async_trait]
     impl crate::ports::RuntimePort for StubRuntime {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
         async fn route(&self, _query: &str, _input_kind: InputType) -> Vec<RouteItem> {
             Vec::new()
         }

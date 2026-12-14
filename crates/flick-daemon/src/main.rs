@@ -330,9 +330,19 @@ fn run_graphical(
                 if let Some(service) = settings.as_ref() {
                     use flick_plugin::SettingsProvider;
                     let adapter = bootstrap::SettingsAdapter::new(std::sync::Arc::clone(service));
+                    let chrome = crate::plugin_windows::HostChrome {
+                        theme: crate::theme::snapshot(&dirs, service),
+                        window_controls: crate::bootstrap::window_controls(service),
+                    };
                     for plugin_id in plugin_windows.supervisors().await {
-                        let snapshot = adapter.snapshot(&plugin_id);
-                        plugin_windows.activate(&plugin_id, snapshot).await;
+                        let boot = flick_plugin_protocol::HostBoot {
+                            settings: adapter.snapshot(&plugin_id),
+                            theme: chrome.theme.clone(),
+                            window_controls: chrome.window_controls,
+                            host_info: (*host_info).clone(),
+                            paths: bootstrap::plugin_paths_grant(&dirs, &plugin_id),
+                        };
+                        plugin_windows.activate(&plugin_id, boot).await;
                     }
                 }
                 let plugin_data_store = settings.as_ref().map(|service| {
@@ -403,6 +413,7 @@ fn run_graphical(
                         host_event_tx.clone(),
                         lifecycle.token(),
                         Arc::clone(&rebind_notify),
+                        Some(std::sync::Arc::clone(&plugin_windows)),
                     );
                 }
 

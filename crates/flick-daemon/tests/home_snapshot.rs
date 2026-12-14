@@ -559,6 +559,9 @@ struct StubPort(Arc<ActionRuntime>);
 
 #[async_trait]
 impl flick_application::RuntimePort for StubPort {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
     // `route` 是 trait 的必需方法（其余方法都有默认实现），这里直接转发。
     async fn route(&self, query: &str, input_kind: InputType) -> Vec<RouteItem> {
         self.0.route(query, input_kind).await

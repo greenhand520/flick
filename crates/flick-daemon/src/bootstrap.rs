@@ -34,8 +34,22 @@ pub struct RuntimeAdapter {
     pub runtime: Arc<ActionRuntime>,
 }
 
+impl RuntimeAdapter {
+    /// 读当前注入的插件数据存储。
+    ///
+    /// `RuntimePort` 上没有这个方法：进程内插件的上下文是运行时自己拼的，从不
+    /// 走端口。进程外插件经 IPC 来问，而调度器手里只有 `dyn RuntimePort`，
+    /// 所以从具体的适配器上取。
+    fn plugin_data_store(&self) -> Option<Arc<dyn flick_domain::plugin_data::PluginDataStore>> {
+        self.runtime.plugin_data_store()
+    }
+}
+
 #[async_trait::async_trait]
 impl RuntimePort for RuntimeAdapter {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
     async fn route(&self, query: &str, input_kind: InputType) -> Vec<RouteItem> {
         self.runtime.route(query, input_kind).await
     }
@@ -833,11 +847,139 @@ impl DaemonIpcDispatcher {
         }
     }
 
+    /// 这条调用是哪个插件发的。
+    ///
+    /// 设置与数据的调用参数里自带 `plugin_id`（插件要能读**别的**插件给自己
+    /// 开的口子）；主题/宿主信息/目录是「问宿主关于我自己的事」，参数里没有 id，
+    /// 只能按连接反查——那条连接是谁的就认谁。
+    fn plugin_id_of_call(&self, call: &flick_plugin_protocol::HostCall) -> Option<String> {
+        use flick_plugin_protocol::HostCall;
+        match call {
+            HostCall::PluginSettingsGet { plugin_id }
+            | HostCall::PluginSettingsSet { plugin_id, .. }
+            | HostCall::PluginSettingsReset { plugin_id, .. }
+            | HostCall::PluginSettingsSecret { plugin_id, .. }
+            | HostCall::PluginDataGet { plugin_id, .. }
+            | HostCall::PluginDataSet { plugin_id, .. }
+            | HostCall::PluginDataDelete { plugin_id, .. }
+            | HostCall::PluginDataList { plugin_id, .. }
+            | HostCall::PluginDataClear { plugin_id } => Some(plugin_id.clone()),
+            _ => None,
+        }
+    }
+
+    /// 这条连接是哪个插件开的。
+    ///
+    /// 调用号高 16 位记着 epoch（见 [`flick_plugin_ipc::epoch_of`]），所以要先
+    /// 找到**那一份**进程再问它是谁：同一个插件崩过重起，按 id 猜会猜错。
+    fn plugin_id_of_connection(&self, message: &flick_plugin_ipc::PluginMessage) -> Option<String> {
+        let windows = self.plugin_windows.as_ref()?;
+        let flick_plugin_ipc::PluginMessage::Request {
+            request: flick_plugin_ipc::PluginRequest::Call { request_id, .. },
+            ..
+        } = message
+        else {
+            return None;
+        };
+        let epoch = flick_plugin_ipc::epoch_of(*request_id);
+        windows.plugin_id_of_epoch(epoch)
+    }
+
+    /// 不依赖设置服务的那些调用：主题、宿主信息、目录。
+    ///
+    /// 分成一个单独的函数是因为它们的门槛不一样：设置读要有 `SettingsService`，
+    /// 这三样只要宿主起来了就有。混在一个 `let service = ...?` 后面会让「设置
+    /// 系统没起来」连带把主题也变成拿不到。
+    fn answer_without_settings(
+        &self,
+        call: &flick_plugin_protocol::HostCall,
+    ) -> Option<(Result<(), String>, Option<serde_json::Value>)> {
+        use flick_plugin_protocol::HostCall;
+        match call {
+            HostCall::HostThemeGet {} => {
+                let chrome = self.host_chrome();
+                Some((
+                    Ok(()),
+                    serde_json::to_value(chrome.theme).ok(),
+                ))
+            }
+            HostCall::HostInfoGet {} => {
+                // 宿主信息是启动时采一次的：本机 IP 会变，但插件拿到它的用途
+                // 是选文案与平台分支，一份够用。没有采集器时给默认值。
+                let info = flick_plugin::HostInfo::default();
+                Some((Ok(()), serde_json::to_value(info).ok()))
+            }
+            HostCall::HostPaths {} => None,
+            _ => None,
+        }
+    }
+
+    /// `HostPaths` 要问「是哪一份进程问的」：调用参数里没有插件 id。
+    fn answer_paths(
+        &self,
+        plugin_id: Option<&str>,
+    ) -> Option<(Result<(), String>, Option<serde_json::Value>)> {
+        let plugin_id = plugin_id?;
+        let dirs = self.dirs.as_ref()?;
+        let grant = plugin_paths_grant(dirs, plugin_id);
+        Some((Ok(()), serde_json::to_value(grant).ok()))
+    }
+
+    /// 插件数据五条（读/写/删/列/清空）。
+    ///
+    /// 与进程内插件走的是同一个 [`flick_domain::plugin_data::PluginDataStore`]，
+    /// 所以两种模式看到的是同一份数据——插件从进程内挪到进程外不用搬。
+    fn answer_data_call(
+        &self,
+        call: &flick_plugin_protocol::HostCall,
+    ) -> Option<(Result<(), String>, Option<serde_json::Value>)> {
+        use flick_plugin_protocol::HostCall;
+        // 调度器手里只有 `Arc<dyn RuntimePort>`，数据存储不在那个 trait 上：
+        // 进程内插件的上下文由运行时自己拼，从不走端口。进程外插件走 IPC
+        // 来问，只能从适配器的额外口子取。
+        let adapter = self.runtime.as_any().downcast_ref::<RuntimeAdapter>()?;
+        let store = adapter.plugin_data_store()?;
+        let answer = match call {
+            HostCall::PluginDataGet { plugin_id, key } => match store.get(plugin_id, key) {
+                Ok(value) => (Ok(()), value),
+                Err(error) => (Err(error.to_string()), None),
+            },
+            HostCall::PluginDataSet {
+                plugin_id,
+                key,
+                value,
+            } => match store.set(plugin_id, key, value) {
+                Ok(()) => (Ok(()), None),
+                Err(error) => (Err(error.to_string()), None),
+            },
+            HostCall::PluginDataDelete { plugin_id, key } => {
+                match store.delete(plugin_id, key) {
+                    // 「删掉没删掉」要让插件知道：它据此决定要不要重建索引。
+                    Ok(deleted) => (Ok(()), serde_json::to_value(deleted).ok()),
+                    Err(error) => (Err(error.to_string()), None),
+                }
+            }
+            HostCall::PluginDataList { plugin_id, prefix } => {
+                match store.list(plugin_id, prefix) {
+                    Ok(keys) => (Ok(()), serde_json::to_value(keys).ok()),
+                    Err(error) => (Err(error.to_string()), None),
+                }
+            }
+            HostCall::PluginDataClear { plugin_id } => match store.clear(plugin_id) {
+                Ok(count) => (Ok(()), serde_json::to_value(count).ok()),
+                Err(error) => (Err(error.to_string()), None),
+            },
+            _ => return None,
+        };
+        Some(answer)
+    }
+
     /// 把插件发来的「要答案」的调用就地办掉。
     ///
-    /// 现在只有设置读（快照与 secret）：这两样宿主手里就有，不必再绕一圈。
-    /// 存储调用由 `flick-plugin-dev` 那条路径处理，宿主这边的插件窗口暂时
-    /// 走进程内的 `SurfaceHost::data_store`，不经过这条循环。
+    /// 进程外插件问宿主要的一切都走这里：设置四条、插件数据五条、主题/宿主
+    /// 信息/目录三条。插件侧每一次都是**阻塞等待**（最长 10 秒），所以这里
+    /// 少答一条，插件那边就是一整个超时——宁可回一句明确的「办不了」，也
+    /// 不能装看不见溜掉。
     fn answer_plugin_call(
         &self,
         message: &flick_plugin_ipc::PluginMessage,
@@ -849,9 +991,31 @@ impl DaemonIpcDispatcher {
         else {
             return None;
         };
-        // 「这条调用是替哪个插件办的」只由调用参数自己说：设置类调用总是带
-        // `plugin_id`。不再按连接反查——一个插件可能有多份进程，按 id 猜归属
-        // 会猜错，而调用里已经写明了。
+        // 「这条调用是替哪个插件办的」优先由调用参数自己说：设置与数据类调用
+        // 都带 `plugin_id`（插件要能读写别的插件给自己开的口子）。主题、宿主
+        // 信息、目录三条参数里没有 id，那是「问关于我自己的事」，只能按连接
+        // 反查——`plugin_windows` 那边知道这条连接属于谁。
+        let from_connection = self.plugin_id_of_connection(message);
+        let plugin_id = self
+            .plugin_id_of_call(call)
+            .or_else(|| from_connection.clone())
+            .unwrap_or_default();
+        // 不需要设置服务的那些：主题、宿主信息、目录、插件数据。没有设置时
+        // 插件照样该拿到它们，否则「设置系统没起来」会连带把主题也变成拿不到。
+        if let Some(answer) = self
+            .answer_without_settings(call)
+            .or_else(|| self.answer_paths(from_connection.as_deref()))
+            .or_else(|| self.answer_data_call(call))
+        {
+            return Some((
+                flick_plugin_ipc::HostMessage::CallResult {
+                    seq: *request_id,
+                    result: answer.0,
+                    value: answer.1,
+                },
+                plugin_id,
+            ));
+        }
         let service = self.settings.as_ref()?;
         let plugin_id = match call {
             flick_plugin_protocol::HostCall::PluginSettingsGet { plugin_id }
@@ -1101,6 +1265,8 @@ pub fn spawn_settings_forwarder(
     cancel: CancellationToken,
     // 唤出快捷键变化时通知调用方重绑（`notify_one`，不阻塞）。
     rebind: Arc<tokio::sync::Notify>,
+    // 主题或窗口控制风格变了，把它们推给进程外的插件进程。
+    plugin_windows: Option<Arc<super::plugin_windows::PluginWindows>>,
 ) -> tokio::task::JoinHandle<()> {
     // 同步订阅：若在任务体内订阅，调用方在 spawn 之后立刻写设置可能先于订阅发布，
     // 变更会被广播丢弃（没有接收者）。
@@ -1126,12 +1292,14 @@ pub fn spawn_settings_forwarder(
                             continue;
                         }
                         let snapshot = crate::theme::snapshot(&dirs, &service);
+                        let mut chrome_changed = false;
                         if last_theme.as_ref() != Some(&snapshot) {
                             runtime.set_theme(snapshot.mode);
                             let _ = host_tx.send(HostToUi::ThemeChanged {
                                 theme: snapshot.clone(),
                             });
                             last_theme = Some(snapshot);
+                            chrome_changed = true;
                         }
                         let controls = window_controls(&service);
                         if controls != last_window_controls {
@@ -1139,6 +1307,17 @@ pub fn spawn_settings_forwarder(
                             let _ = host_tx.send(HostToUi::WindowControlsChanged {
                                 style: controls,
                             });
+                            chrome_changed = true;
+                        }
+                        // 进程内插件的主题由 `runtime.set_theme` 带过去；进程外
+                        // 插件只能靠这一条推送。不推的话它手里永远是激活时那份
+                        // 快照——用户切了主题，插件窗口还是旧配色。
+                        if chrome_changed {
+                            if let (Some(windows), Some(theme)) =
+                                (&plugin_windows, last_theme.clone())
+                            {
+                                windows.push_chrome(theme, controls).await;
+                            }
                         }
                         let limit = result_limit(&service);
                         if limit != last_limit {
@@ -1924,6 +2103,24 @@ pub(crate) async fn apply_toggle_shortcut(
     }
 }
 
+/// 宿主分给某个插件的三个目录。
+///
+/// 走的是与进程内插件同一个 `DataDirectories`，所以两种模式下插件看到的
+/// `data_dir()` 是同一个位置——插件从进程内挪到进程外不需要搬数据。
+///
+/// 目录不存在时给 `None` 而不是建一个：激活阶段就不该有副作用，插件拿到
+/// `None` 会自己决定是不是真要落盘。
+pub fn plugin_paths_grant(
+    dirs: &flick_data::DataDirectories,
+    plugin_id: &str,
+) -> flick_plugin_protocol::PluginPathsGrant {
+    flick_plugin_protocol::PluginPathsGrant {
+        data: dirs.plugin_dir(plugin_id).ok(),
+        cache: dirs.plugin_cache_dir(plugin_id).ok(),
+        temp: dirs.plugin_tmp_dir(plugin_id).ok(),
+    }
+}
+
 /// 从设置系统读取结果条数上限；未设置或取值非法时返回声明默认值。
 pub fn result_limit(service: &SettingsService) -> usize {
     let key = SettingKey::new(SettingNamespace::Core, "search.result_limit");
@@ -1989,6 +2186,7 @@ mod init_settings_tests {
             tx,
             cancel.clone(),
             Arc::new(tokio::sync::Notify::new()),
+            None,
         );
 
         // 主题变化 → SettingsChanged(core) 之后跟 ThemeChanged。
@@ -2221,6 +2419,7 @@ mod init_settings_tests {
             tx,
             cancel.clone(),
             Arc::new(tokio::sync::Notify::new()),
+            None,
         );
 
         let key = SettingKey::new(SettingNamespace::Plugin("demo".into()), "flag");
@@ -2318,6 +2517,7 @@ mod init_settings_tests {
             tx,
             cancel.clone(),
             Arc::new(tokio::sync::Notify::new()),
+            None,
         );
 
         let key = SettingKey::new(SettingNamespace::Core, "theme.window_controls");
@@ -2672,6 +2872,7 @@ mod init_settings_tests {
             tx,
             CancellationToken::new(),
             Arc::new(tokio::sync::Notify::new()),
+            None,
         );
         let key = SettingKey::new(SettingNamespace::Core, "theme.name");
         service

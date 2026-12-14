@@ -51,6 +51,9 @@ struct TestRuntimeAdapter {
 
 #[async_trait::async_trait]
 impl RuntimePort for TestRuntimeAdapter {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
     async fn route(&self, query: &str, input_kind: InputType) -> Vec<RouteItem> {
         self.runtime.route(query, input_kind).await
     }

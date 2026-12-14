@@ -91,6 +91,9 @@ impl FakeRuntime {
 
 #[async_trait]
 impl RuntimePort for FakeRuntime {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
     async fn route(&self, query: &str, _input_kind: InputType) -> Vec<RouteItem> {
         // 在休眠前将数据从锁中克隆出来。
         let result = {
@@ -977,6 +980,9 @@ impl ExecutionRuntime {
 
 #[async_trait]
 impl RuntimePort for ExecutionRuntime {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
     async fn route(&self, _query: &str, _input_kind: InputType) -> Vec<RouteItem> {
         vec![RouteItem::action(self.parent.clone(), "应用搜索", 1.0)]
     }
@@ -1234,6 +1240,9 @@ struct SlowSearchRuntime;
 
 #[async_trait]
 impl RuntimePort for SlowSearchRuntime {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
     async fn route(&self, _query: &str, _input_kind: InputType) -> Vec<RouteItem> {
         vec![make_route_item("id_slow", "Slow", 1.0)]
     }

@@ -139,6 +139,9 @@ mod tests {
 
     #[async_trait]
     impl RuntimePort for FakeRuntime {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
         async fn route(&self, _query: &str, _input_kind: flick_domain::InputType) -> Vec<RouteItem> {
             Vec::new()
         }

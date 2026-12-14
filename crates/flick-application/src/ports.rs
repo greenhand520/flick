@@ -17,6 +17,14 @@ use flick_domain::{
 /// 实现位于适配器 crate 中（例如 `flick-runtime`）。
 #[async_trait]
 pub trait RuntimePort: Send + Sync {
+    /// 退化成 `&dyn Any`，供需要具体实现的地方（比如读插件数据存储）做
+    /// 有意的向下转型。
+    ///
+    /// 有这一条是因为**端口不该为单个消费者加方法**：进程外插件经 IPC 来问
+    /// 数据，下游只有一个调用方；为此在端口上加一个 `plugin_data_store()`
+    /// 会让每个测试替身都得实现它。需要的人自己转型，转不成就是没有。
+    fn as_any(&self) -> &dyn std::any::Any;
+
     /// 将用户查询路由到候选动作。
     async fn route(&self, query: &str, input_kind: InputType) -> Vec<RouteItem>;
 
