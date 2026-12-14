@@ -19,6 +19,12 @@ use flick_plugin_ipc::{PluginRequest, PluginSupervisor, SpawnSpec};
 #[path = "../src/plugin_windows.rs"]
 mod plugin_windows;
 
+/// `plugin_windows` 靠它拉起进程：测试里只用到代号与常量，真拉起走的是
+/// `PluginSupervisor::spawn`。
+#[allow(dead_code)]
+#[path = "../src/epochs.rs"]
+mod epochs;
+
 use plugin_windows::{HostChrome, PluginWindows};
 
 fn fake_plugin() -> std::path::PathBuf {
@@ -38,9 +44,17 @@ fn fake_plugin() -> std::path::PathBuf {
     if candidate.exists() {
         return candidate;
     }
+    // 插件仓库是独立 workspace，它自己那份 target 目录才是最常见的落点。
+    let from_plugin_repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../flick_plugin/target")
+        .join(if cfg!(debug_assertions) { "debug" } else { "release" })
+        .join(name);
+    if from_plugin_repo.exists() {
+        return from_plugin_repo;
+    }
     panic!(
         "找不到假插件可执行文件：{}（先 `cargo build -p flick-plugin-ipc --features fake-plugin --bin fake-plugin`）",
-        candidate.display()
+        from_plugin_repo.display()
     )
 }
 
@@ -76,6 +90,8 @@ async fn open_reaches_the_plugin_and_its_reply_comes_back() {
             command: fake_plugin(),
             args: vec!["--echo-open".into()],
             env: Vec::new(),
+            epoch: 1,
+            reason: flick_plugin_protocol::SpawnReason::Startup,
         },
         dir.path(),
     )
@@ -120,6 +136,203 @@ async fn open_reaches_the_plugin_and_its_reply_comes_back() {
     ));
 
     // 测试结束时收进程：`shutdown_all` 要 `Arc`，这里显式共享一下。
+    Arc::new(windows).shutdown_all().await;
+}
+
+/// 两个进程、两个 epoch：回话要发给提问的那一份，不能按 id 现查。
+///
+/// 这是「插件崩了又被拉起来」的核心保证。按 id 现查拿到的是最新那份进程，
+/// 把上一份的答案塞给它，插件收到的值会和它问的对不上，而且不会报错。
+#[tokio::test]
+async fn a_reply_only_goes_to_the_process_that_asked() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let spawn = |epoch: u64| {
+        let dir = dir.path().to_path_buf();
+        async move {
+            PluginSupervisor::spawn(
+                SpawnSpec {
+                    plugin_id: "demo".into(),
+                    command: fake_plugin(),
+                    args: vec!["--echo-open".into()],
+                    env: Vec::new(),
+                    epoch,
+                    reason: flick_plugin_protocol::SpawnReason::Startup,
+                },
+                &dir,
+            )
+            .await
+            .expect("假插件应能启动")
+        }
+    };
+
+    // 先拉起一份，再拉起第二份顶替它：socket 路径按插件 id 命名，所以第二份
+    // 起来的时候第一份的连接还在，这正是要复现的局面。
+    let first = spawn(1).await;
+    let first_epoch = first.epoch();
+    let second = spawn(2).await;
+
+    let windows = Arc::new(PluginWindows::new());
+    windows.add(second).await;
+
+    // 表里只有 epoch 2 那份。拿 epoch 1 的号去问，应该落空而不是拿到新的那份。
+    assert!(
+        windows.supervisor_of_epoch("demo", first_epoch).await.is_none(),
+        "旧 epoch 的进程已经不在表里，不该再找到它"
+    );
+    assert!(
+        windows.supervisor_of_epoch("demo", 2).await.is_some(),
+        "当前 epoch 的进程应该在表里"
+    );
+
+    // 调用号里的 epoch 要和拼进去的一致。
+    assert_eq!(flick_plugin_ipc::epoch_of(flick_plugin_ipc::call_id(7, 3)), 7);
+    assert_eq!(
+        flick_plugin_ipc::epoch_of(flick_plugin_ipc::call_id(7, 3)),
+        7,
+        "序号不能污染 epoch 那几位"
+    );
+
+    drop(first);
+    Arc::new(windows).shutdown_all().await;
+}
+
+/// 进程没了要能从表里摘掉，不能留一个指向死进程的句柄。
+///
+/// 留着的话，下一次 `open` 会拿到「看着在跑」的 supervisor：写是失败、开窗是
+/// 超时，用户看到的是一段说不清的等待。
+#[tokio::test]
+async fn a_dead_process_leaves_the_table() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let supervisor = PluginSupervisor::spawn(
+        SpawnSpec {
+            plugin_id: "demo".into(),
+            command: fake_plugin(),
+            args: vec!["--exit-now".into()],
+            env: Vec::new(),
+            epoch: 1,
+            reason: flick_plugin_protocol::SpawnReason::Startup,
+        },
+        dir.path(),
+    )
+    .await
+    .expect("假插件应能启动");
+
+    let windows = Arc::new(PluginWindows::new());
+    let (frames_tx, _frames_rx) = tokio::sync::mpsc::unbounded_channel();
+    windows.subscribe(frames_tx).await;
+    windows.add(supervisor).await;
+    assert!(windows.supervisor("demo").await.is_some());
+
+    // 收帧循环读到 EOF 之后应当把这一份摘掉。
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        if windows.supervisor("demo").await.is_none() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("进程已经退出，表里却还留着它");
+}
+
+/// 闲置到期要真把进程收掉，而且只收「没有窗口开着」的那种。
+///
+/// 宿主收进程前要发一次 `Deactivate`：插件可能有要落的盘。这条测的是宿主
+/// 侧那一半——表里摘掉、进程真的退出。
+#[tokio::test]
+async fn an_idle_plugin_is_reclaimed_after_its_last_window_closes() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let supervisor = PluginSupervisor::spawn(
+        SpawnSpec {
+            plugin_id: "demo".into(),
+            command: fake_plugin(),
+            args: vec!["--idle-ms".into(), "200".into(), "--echo-open".into()],
+            env: Vec::new(),
+            epoch: 1,
+            reason: flick_plugin_protocol::SpawnReason::Startup,
+        },
+        dir.path(),
+    )
+    .await
+    .expect("假插件应能启动");
+    // Hello 里声明的闲置时长要真的落到表上，否则后面无从计时。
+    assert_eq!(
+        supervisor.idle_timeout(),
+        Some(Duration::from_millis(200)),
+        "宿主应当读到了插件自报的闲置时长"
+    );
+
+    let windows = Arc::new(PluginWindows::new());
+    let (frames_tx, _frames_rx) = tokio::sync::mpsc::unbounded_channel();
+    windows.subscribe(frames_tx).await;
+    windows.add(supervisor).await;
+    assert_eq!(
+        windows.idle_timeout("demo").await,
+        Some(Duration::from_millis(200))
+    );
+
+    let request = open("demo");
+    windows
+        .open(
+            &request,
+            &chrome(),
+            flick_plugin_protocol::SurfaceStyle::default(),
+        )
+        .await
+        .expect("开窗请求应送达");
+    windows.close(request.session_id).await;
+
+    // 关掉最后一个窗口之后才开始计闲置；超时过去，表里应当没有它了。
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        if windows.supervisor("demo").await.is_none() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("闲置到期了，插件进程却还在表里");
+}
+
+/// 窗口还开着就不该被收：用户正看着它，那不算闲置。
+#[tokio::test]
+async fn a_plugin_with_an_open_window_is_not_reclaimed() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let supervisor = PluginSupervisor::spawn(
+        SpawnSpec {
+            plugin_id: "demo".into(),
+            command: fake_plugin(),
+            args: vec!["--idle-ms".into(), "200".into(), "--echo-open".into()],
+            env: Vec::new(),
+            epoch: 1,
+            reason: flick_plugin_protocol::SpawnReason::Startup,
+        },
+        dir.path(),
+    )
+    .await
+    .expect("假插件应能启动");
+
+    let windows = Arc::new(PluginWindows::new());
+    let (frames_tx, _frames_rx) = tokio::sync::mpsc::unbounded_channel();
+    windows.subscribe(frames_tx).await;
+    windows.add(supervisor).await;
+
+    let request = open("demo");
+    windows
+        .open(
+            &request,
+            &chrome(),
+            flick_plugin_protocol::SurfaceStyle::default(),
+        )
+        .await
+        .expect("开窗请求应送达");
+
+    // 窗口开着，等着看它别被收掉。
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(
+        windows.supervisor("demo").await.is_some(),
+        "窗口还开着，不该按闲置收掉进程"
+    );
+
+    windows.close(request.session_id).await;
     Arc::new(windows).shutdown_all().await;
 }
 

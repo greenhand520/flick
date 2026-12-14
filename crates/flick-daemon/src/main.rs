@@ -1,6 +1,7 @@
 //! flick-daemon：组合根目录和入口点。
 
 mod bootstrap;
+mod epochs;
 mod headless;
 mod home;
 mod lifecycle;
@@ -245,21 +246,26 @@ fn run_graphical(
                 // 进程外插件：按清单的 startup 决定是否立刻拉起。启动失败只记录，
                 // 动作照旧留在运行时里——真去调用时还能再试一次。
                 let plugin_runtime_dir = bootstrap::plugin_runtime_dir(&dirs);
+                // 每次拉起一个新进程就换一个 epoch：插件自己看不出重启，得由
+                // 宿主告诉它；宿主的回话路由也靠它认人。拉起方和进程表共用同
+                // 一个计数器，后来按需拉起的进程才不会撞号。
+                let epochs = Arc::new(crate::epochs::EpochCounter::new());
+                let spawner = crate::plugin_windows::Spawner::new(
+                    Arc::new(dirs.clone()),
+                    plugin_runtime_dir.clone(),
+                    Arc::clone(&epochs),
+                );
                 let mut supervisors: Vec<flick_plugin_ipc::PluginSupervisor> = Vec::new();
                 for plugin_id in bootstrap::eager_plugins(&external) {
-                    // 安装位置由目录名决定：`plugins/sub_process/<plugin_id>/<plugin_id>`。
-                    let binary = bootstrap::sub_process_binary(&dirs, &plugin_id);
-                    if !binary.is_file() {
-                        tracing::warn!(%plugin_id, path = %binary.display(), "插件可执行文件不存在，跳过启动");
-                        continue;
-                    }
-                    let spec = flick_plugin_ipc::SpawnSpec {
-                        plugin_id: plugin_id.clone(),
-                        command: binary,
-                        args: Vec::new(),
-                        env: Vec::new(),
-                    };
-                    match flick_plugin_ipc::PluginSupervisor::spawn(spec, &plugin_runtime_dir).await {
+                    match crate::epochs::spawn_sub_process(
+                        &dirs,
+                        &plugin_runtime_dir,
+                        &plugin_id,
+                        epochs.next(),
+                        flick_plugin_ipc::SpawnReason::Startup,
+                    )
+                    .await
+                    {
                         Ok(supervisor) => supervisors.push(supervisor),
                         Err(error) => tracing::warn!(%plugin_id, %error, "插件进程启动失败"),
                     }
@@ -269,8 +275,9 @@ fn run_graphical(
                 }
                 // 窗口总管先建出来：插件的 Surface 要到 CLI / 面板调用时才开，
                 // 但进程此刻就到齐了。
-                let plugin_windows =
-                    std::sync::Arc::new(crate::plugin_windows::PluginWindows::new());
+                let plugin_windows = std::sync::Arc::new(
+                    crate::plugin_windows::PluginWindows::new().with_spawner(spawner),
+                );
                 // 插件回帧（尺寸请求、底栏、导航）由一条收帧任务投给订阅方，
                 // 这里登记谁接：改派表自己。
                 let (plugin_frame_tx, mut plugin_frame_rx) =
@@ -317,6 +324,17 @@ fn run_graphical(
                 let settings = bootstrap::init_settings(&runtime, Some(dirs.clone())).await;
 
                 // 插件私有数据与设置共用同一个 SQLite；没有设置存储时插件数据 API 返回不可用。
+                // 进程外插件此刻都起来了，但激活必须排在设置与数据存储注入之后
+                // （它们的 `activate` 一开始就要读自己的设置），所以放在这里：
+                // 密码保存的 `plugin_windows` 与 `settings` 都到手了。
+                if let Some(service) = settings.as_ref() {
+                    use flick_plugin::SettingsProvider;
+                    let adapter = bootstrap::SettingsAdapter::new(std::sync::Arc::clone(service));
+                    for plugin_id in plugin_windows.supervisors().await {
+                        let snapshot = adapter.snapshot(&plugin_id);
+                        plugin_windows.activate(&plugin_id, snapshot).await;
+                    }
+                }
                 let plugin_data_store = settings.as_ref().map(|service| {
                     std::sync::Arc::new(flick_data::SqlitePluginDataStore::new(
                         std::sync::Arc::clone(service.storage()),
@@ -852,6 +870,13 @@ fn run_graphical(
                     }
                 }
 
+                // 先让插件收尾（落盘、停索引），再收进程：`deactivate` 要给
+                // 插件时间处理完，而 `Shutdown` 之后它就没有执行上下文了。
+                for plugin_id in plugin_windows.supervisors().await {
+                    plugin_windows.deactivate(&plugin_id).await;
+                }
+                // 收进程本身也要给点时间：`deactivate` 是异步的，紧跟着的
+                // `Shutdown` 会排在它后面同一根连接上，所以这里不必额外等。
                 // 先收插件进程：它们的窗口还挂在界面上，宿主窗口先关的话，
                 // 插件那边会看到「宿主没了」而走异常路径。
                 plugin_windows.shutdown_all().await;

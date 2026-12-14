@@ -809,17 +809,23 @@ impl DaemonIpcDispatcher {
         // 要回话的调用（读设置、读 secret）不能只翻译成 UI 事件：插件那边正
         // 阻塞等答案。这条循环跑在 tokio 上，`send` 是异步的，就地回。
         if let Some((reply, plugin_id)) = self.answer_plugin_call(message) {
-            let session = match message {
-                flick_plugin_ipc::PluginMessage::Request { session_id, .. } => Some(*session_id),
-                _ => None,
+            // 回话必须发给**发出这条请求的那份进程**：同一个插件可能刚崩过又
+            // 被拉起来，按 id 现查拿到的是新进程，把旧进程的答案塞给它就是串话。
+            let epoch = match message {
+                flick_plugin_ipc::PluginMessage::Request {
+                    request: flick_plugin_ipc::PluginRequest::Call { request_id, .. },
+                    ..
+                } => flick_plugin_ipc::epoch_of(*request_id),
+                // 不是调用就没有「哪份进程问的」这回事；0 对不上任何 epoch。
+                _ => 0,
             };
             let windows = std::sync::Arc::clone(windows);
             let reply = reply.clone();
             tokio::spawn(async move {
-                let Some(supervisor) = windows.supervisor(&plugin_id).await else {
+                let Some(supervisor) = windows.supervisor_of_epoch(&plugin_id, epoch).await else {
+                    tracing::debug!(%plugin_id, epoch, "发请求的插件进程已经不在了，回话丢弃");
                     return;
                 };
-                let _ = session;
                 if let Err(error) = supervisor.send(&reply).await {
                     tracing::warn!(%error, "回插件调用失败");
                 }
@@ -843,8 +849,19 @@ impl DaemonIpcDispatcher {
         else {
             return None;
         };
-        let plugin_id = self.plugin_windows.as_ref()?.plugin_of_call(call)?;
+        // 「这条调用是替哪个插件办的」只由调用参数自己说：设置类调用总是带
+        // `plugin_id`。不再按连接反查——一个插件可能有多份进程，按 id 猜归属
+        // 会猜错，而调用里已经写明了。
         let service = self.settings.as_ref()?;
+        let plugin_id = match call {
+            flick_plugin_protocol::HostCall::PluginSettingsGet { plugin_id }
+            | flick_plugin_protocol::HostCall::PluginSettingsSet { plugin_id, .. }
+            | flick_plugin_protocol::HostCall::PluginSettingsReset { plugin_id, .. }
+            | flick_plugin_protocol::HostCall::PluginSettingsSecret { plugin_id, .. } => {
+                plugin_id.clone()
+            }
+            _ => return None,
+        };
         let answer = match call {
             flick_plugin_protocol::HostCall::PluginSettingsGet { plugin_id } => {
                 let adapter = SettingsAdapter::new(std::sync::Arc::clone(service));
@@ -2801,14 +2818,6 @@ pub fn sub_process_manifest(
     sub_process_dir(dirs, plugin_id).join("manifest.toml")
 }
 
-/// 某个进程外插件的可执行文件路径：目录里与插件 id 同名的那个文件。
-pub fn sub_process_binary(
-    dirs: &flick_data::DataDirectories,
-    plugin_id: &str,
-) -> std::path::PathBuf {
-    sub_process_dir(dirs, plugin_id).join(plugin_id)
-}
-
 /// 只带清单、不带动作的进程外插件。
 ///
 /// 它的动作、搜索来源、Surface 内容都在**另一个进程**里，宿主这一侧需要的
@@ -2956,7 +2965,7 @@ mod eager_startup_tests {
     // ---- 进程外插件的安装目录扫描 ----
 
     use super::{
-        installed_sub_process_plugins, sub_process_binary, sub_process_dir, sub_process_root,
+        installed_sub_process_plugins, sub_process_dir, sub_process_root,
     };
     use flick_data::DataDirectories;
     use std::path::Path;
@@ -2992,7 +3001,7 @@ mod eager_startup_tests {
             sub_process_root(&dirs).join("demo")
         );
         assert_eq!(
-            sub_process_binary(&dirs, "demo"),
+            sub_process_dir(&dirs, "demo").join("demo"),
             sub_process_dir(&dirs, "demo").join("demo")
         );
     }
@@ -3039,7 +3048,7 @@ mod eager_startup_tests {
     #[test]
     fn binary_path_points_inside_the_plugin_directory() {
         let dirs = temp_dirs("binary");
-        let binary = sub_process_binary(&dirs, "flick.plugin.emoji");
+        let binary = super::sub_process_dir(&dirs, "flick.plugin.emoji").join("flick.plugin.emoji");
         assert_eq!(
             binary,
             Path::new(dirs.config_root())

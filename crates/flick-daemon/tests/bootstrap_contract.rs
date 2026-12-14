@@ -42,6 +42,11 @@ mod theme;
 #[allow(dead_code)]
 #[path = "../src/bootstrap.rs"]
 mod bootstrap;
+
+/// 进程拉起与 epoch 计数。
+#[allow(dead_code)]
+#[path = "../src/epochs.rs"]
+mod epochs;
 #[allow(dead_code)]
 #[path = "../src/lifecycle.rs"]
 mod lifecycle;

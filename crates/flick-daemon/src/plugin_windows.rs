@@ -30,6 +30,7 @@ use tokio::sync::{Mutex, mpsc};
 /// 两条帧会互相截断。
 async fn read_frames(
     plugin_id: String,
+    epoch: u64,
     supervisor: Arc<PluginSupervisor>,
     mut listeners: Vec<mpsc::UnboundedSender<PluginMessage>>,
 ) {
@@ -43,11 +44,106 @@ async fn read_frames(
                 }
             }
             Err(error) => {
-                tracing::debug!(%plugin_id, %error, "插件连接结束，收帧循环退出");
+                // 连接断了就是进程没了：可能正常退出，也可能崩了。不管哪种，
+                // 表里那份句柄都指向一个死进程——留着它，后面 `open` 会拿到
+                // 一个「看着在跑」的 supervisor，写是失败、开窗是超时。
+                tracing::debug!(%plugin_id, epoch, %error, "插件连接结束，收帧循环退出");
                 break;
             }
         }
     }
+}
+
+/// 插件进程的拉起方。
+///
+/// [`PluginWindows`] 要能按需拉起（Lazy 插件第一次被用到、崩了以后重启），
+/// 但它自己不知道可执行文件在哪——那是 `bootstrap` 的知识。把这部分做成一个
+/// 可替换的钩子：守护进程注入真的拉起逻辑，测试注入一个什么都拉不起来的，
+/// 免得为了测一张进程表去准备一份真实的插件二进制。
+#[derive(Clone)]
+pub struct Spawner {
+    dirs: std::sync::Arc<flick_data::DataDirectories>,
+    runtime_dir: std::sync::Arc<std::path::PathBuf>,
+    epochs: std::sync::Arc<crate::epochs::EpochCounter>,
+}
+
+impl Spawner {
+    pub fn new(
+        dirs: std::sync::Arc<flick_data::DataDirectories>,
+        runtime_dir: std::path::PathBuf,
+        epochs: std::sync::Arc<crate::epochs::EpochCounter>,
+    ) -> Self {
+        Self {
+            dirs,
+            runtime_dir: std::sync::Arc::new(runtime_dir),
+            epochs,
+        }
+    }
+
+    /// 拉起一份新进程并等它握手。
+    pub async fn spawn(
+        &self,
+        plugin_id: &str,
+        reason: flick_plugin_ipc::SpawnReason,
+    ) -> Result<PluginSupervisor, String> {
+        let epoch = self.epochs.next();
+        let supervisor = crate::epochs::spawn_sub_process(
+            &self.dirs,
+            &self.runtime_dir,
+            plugin_id,
+            epoch,
+            reason,
+        )
+        .await?;
+        tracing::info!(%plugin_id, epoch, ?reason, "插件进程已拉起");
+        Ok(supervisor)
+    }
+}
+
+/// 睡醒了再看一眼：这段时间里没有新窗口、也没有新起见才算闲置。
+///
+/// 拆成自由函数只为一件事：`close` 拿到的是 `&self`，而任务要活过这次调用，
+/// 所以只能把真正要用的三张表按 `Arc` 带进去。
+async fn reclaim_if_idle(
+    owners: Arc<Mutex<HashMap<SurfaceSessionId, String>>>,
+    supervisors: Arc<Mutex<HashMap<String, Arc<PluginSupervisor>>>>,
+    idle_timeouts: Arc<Mutex<HashMap<String, std::time::Duration>>>,
+    plugin_id: String,
+) {
+    let still_open = owners
+        .lock()
+        .await
+        .values()
+        .filter(|owner| **owner == plugin_id)
+        .count();
+    if still_open > 0 {
+        return;
+    }
+    let supervisor = { supervisors.lock().await.get(&plugin_id).cloned() };
+    let Some(supervisor) = supervisor else {
+        return;
+    };
+    let epoch = supervisor.epoch();
+    // 先请它收尾，再从表里摘掉——顺序不能反：`shutdown` 会等进程退出。
+    let message = HostMessage::Call {
+        seq: 0,
+        call: flick_plugin_protocol::HostCall::Deactivate(()),
+    };
+    let _ = supervisor.send(&message).await;
+    {
+        let mut table = supervisors.lock().await;
+        if table
+            .get(&plugin_id)
+            .is_some_and(|current| current.epoch() == epoch)
+        {
+            table.remove(&plugin_id);
+        }
+    }
+    idle_timeouts.lock().await.remove(&plugin_id);
+    tracing::info!(%plugin_id, epoch, "插件闲置到期，收掉进程");
+    // 表里、收帧任务、调用方手里的 `Arc` 掉光时 `PluginSupervisor` 才被 drop，
+    // `kill_on_drop` 负责收掉子进程——这里只管把最后一份引用放掉。
+    drop(supervisor);
 }
 
 /// 谁在画这扇窗。
@@ -96,9 +192,9 @@ impl Default for HostChrome {
 /// 只持有**还活着**的那些插件进程；插件崩了会在下次投递时由 supervisor 报
 /// 断连，不用心跳。
 pub struct PluginWindows {
-    supervisors: Mutex<HashMap<String, Arc<PluginSupervisor>>>,
+    supervisors: Arc<Mutex<HashMap<String, Arc<PluginSupervisor>>>>,
     /// 每个会话归哪个插件，用来把「关窗」找回到正确的进程。
-    owners: Mutex<HashMap<SurfaceSessionId, String>>,
+    owners: Arc<Mutex<HashMap<SurfaceSessionId, String>>>,
     /// 想接插件回帧的一方排队登记；登记后由 [`Self::add`] 为每个进程开一条
     /// 收帧任务。
     listeners: Mutex<Vec<mpsc::UnboundedSender<PluginMessage>>>,
@@ -107,6 +203,14 @@ pub struct PluginWindows {
     /// 进程外插件的 Surface 清单只活在那个进程的注册表里，宿主手里没有代码可
     /// 问；不把它记下来，`--surface <plugin>/<surface>` 就解析不到任何条目。
     declared: Mutex<HashMap<String, Vec<(String, NativeSurfaceMeta)>>>,
+    /// 各插件在 `Hello` 里自报的闲置时长。
+    ///
+    /// 只记，不收：收进程还要「最后一个窗口什么时候关的」「有没有在跑动作」
+    /// 这些宿主侧状态，等到真做回收时再一起看。现在先把值收进表里，回收
+    /// 那一步实现时就有东西可依。
+    idle_timeouts: Arc<Mutex<HashMap<String, std::time::Duration>>>,
+    /// 怎么拉起进程；`None` = 这张表只接现成的进程（测试里就是这样）。
+    spawner: Option<Spawner>,
 }
 
 impl Default for PluginWindows {
@@ -120,11 +224,19 @@ impl PluginWindows {
     /// （守护进程里是 [`DaemonIpcDispatcher::on_plugin_message`]）。
     pub fn new() -> Self {
         Self {
-            supervisors: Mutex::new(HashMap::new()),
-            owners: Mutex::new(HashMap::new()),
+            supervisors: Arc::new(Mutex::new(HashMap::new())),
+            owners: Arc::new(Mutex::new(HashMap::new())),
             listeners: Mutex::new(Vec::new()),
             declared: Mutex::new(HashMap::new()),
+            idle_timeouts: Arc::new(Mutex::new(HashMap::new())),
+            spawner: None,
         }
+    }
+
+    /// 装上一个拉起方，之后 [`Self::ensure_running`] 才拉得动进程。
+    pub fn with_spawner(mut self, spawner: Spawner) -> Self {
+        self.spawner = Some(spawner);
+        self
     }
 
     /// 订阅所有插件进程发回来的消息。
@@ -143,6 +255,12 @@ impl PluginWindows {
         let plugin_id = supervisor.plugin_id().to_string();
         self.declare_surfaces(&plugin_id, supervisor.surfaces().to_vec())
             .await;
+        if let Some(timeout) = supervisor.idle_timeout() {
+            self.idle_timeouts
+                .lock()
+                .await
+                .insert(plugin_id.clone(), timeout);
+        }
         let supervisor = Arc::new(supervisor);
         self.supervisors
             .lock()
@@ -150,14 +268,110 @@ impl PluginWindows {
             .insert(plugin_id.clone(), Arc::clone(&supervisor));
         let listeners: Vec<mpsc::UnboundedSender<PluginMessage>> =
             self.listeners.lock().await.clone();
-        if !listeners.is_empty() {
-            tokio::spawn(read_frames(plugin_id, supervisor, listeners));
-        }
+        let epoch = supervisor.epoch();
+        let table = Arc::clone(&self.supervisors);
+        let forget_id = plugin_id.clone();
+        tokio::spawn(async move {
+            if !listeners.is_empty() {
+                read_frames(plugin_id, epoch, Arc::clone(&supervisor), listeners).await;
+            }
+            // 收帧循环退出 = 这条连接没了。表里若是**这一份**就摘掉；换成
+            // 了更新的进程（epoch 变了）就不动——那是别人刚接上去的。
+            let mut table = table.lock().await;
+            if table.get(&forget_id).is_some_and(|current| current.epoch() == epoch) {
+                table.remove(&forget_id);
+            }
+        });
     }
 
     /// 拿到某个插件的进程。
     pub async fn supervisor(&self, plugin_id: &str) -> Option<Arc<PluginSupervisor>> {
         self.supervisors.lock().await.get(plugin_id).cloned()
+    }
+
+    /// 确保插件有一个活着的进程：没有就拉起一个。
+    ///
+    /// 三种情况会走到这里：清单写了 `startup = Lazy` 而用户第一次用到它、进程
+    /// 崩了、进程被闲置收掉了。拉起失败原样返回原因：调用方要知道「打不开」
+    /// 是因为插件坏了，而不是因为它没在跑。
+    pub async fn ensure_running(&self, plugin_id: &str) -> Result<Arc<PluginSupervisor>, String> {
+        if let Some(supervisor) = self.supervisor(plugin_id).await {
+            return Ok(supervisor);
+        }
+        let Some(spawner) = self.spawner.clone() else {
+            return Err(format!("插件 {plugin_id} 没有在运行"));
+        };
+        let supervisor = spawner
+            .spawn(plugin_id, flick_plugin_ipc::SpawnReason::FirstUse)
+            .await?;
+        self.add(supervisor).await;
+        let Some(supervisor) = self.supervisor(plugin_id).await else {
+            return Err(format!("插件 {plugin_id} 拉起后立刻消失"));
+        };
+        Ok(supervisor)
+    }
+
+    /// 拿到发出某个调用号的那份进程。
+    ///
+    /// 回话要找的是**提问的人**：插件崩过又被拉起时，按 id 现查拿到的是新进程，
+    /// 把旧进程的答案塞给它就是串话。`epoch` 对不上就说明那份进程已经没了。
+    pub async fn supervisor_of_epoch(
+        &self,
+        plugin_id: &str,
+        epoch: u64,
+    ) -> Option<Arc<PluginSupervisor>> {
+        let table = self.supervisors.lock().await;
+        let supervisor = table.get(plugin_id)?;
+        (supervisor.epoch() == epoch).then(|| Arc::clone(supervisor))
+    }
+
+    /// 已经连着、还活着的插件 id。
+    ///
+    /// 快照而不是引用：调用方拿它去遍历时不用一直握着表锁。
+    pub async fn supervisors(&self) -> Vec<String> {
+        self.supervisors.lock().await.keys().cloned().collect()
+    }
+
+    /// 某个插件自报的闲置时长；`None` = 它没要求被回收。
+    pub async fn idle_timeout(&self, plugin_id: &str) -> Option<std::time::Duration> {
+        self.idle_timeouts.lock().await.get(plugin_id).copied()
+    }
+
+    /// 请插件进程激活自己。
+    ///
+    /// `settings` 由调用方从设置服务现取：激活的上下文里必须有该命名空间的
+    /// 快照，宿主这边知道去哪拿，插件那边不知道。
+    ///
+    /// 插件没在跑时静默成功——激活是对**进程**说的话，没有进程就没有要激活
+    /// 的东西，这不是错误。
+    pub async fn activate(&self, plugin_id: &str, settings: flick_plugin::ConfigSnapshot) {
+        let Some(supervisor) = self.supervisor(plugin_id).await else {
+            return;
+        };
+        let message = HostMessage::Call {
+            seq: 0,
+            call: flick_plugin_protocol::HostCall::Activate { settings },
+        };
+        if let Err(error) = supervisor.send(&message).await {
+            tracing::debug!(%plugin_id, %error, "激活请求没送出去，插件可能已退出");
+        }
+    }
+
+    /// 请插件进程停用自己（收尾、落盘）。
+    ///
+    /// 收进程之前调，两种原因都走这里：宿主退出、或者将来判定闲置回收。
+    /// 与 `activate` 一样，没在跑就静默成功。
+    pub async fn deactivate(&self, plugin_id: &str) {
+        let Some(supervisor) = self.supervisor(plugin_id).await else {
+            return;
+        };
+        let message = HostMessage::Call {
+            seq: 0,
+            call: flick_plugin_protocol::HostCall::Deactivate(()),
+        };
+        if let Err(error) = supervisor.send(&message).await {
+            tracing::debug!(%plugin_id, %error, "停用请求没送出去，插件可能已退出");
+        }
     }
 
     /// 记下某个插件在 `Hello` 里自报的 Surface 元数据。
@@ -233,10 +447,15 @@ impl PluginWindows {
         let Some(plugin_id) = open.plugin_id.clone() else {
             return Err("Surface 没有归属插件".into());
         };
-        let supervisor = self
-            .supervisor(&plugin_id)
-            .await
-            .ok_or_else(|| format!("插件 {plugin_id} 没有在运行"))?;
+        // 没在跑就拉起一个：用户点了一样东西，这时说「插件没在运行」等于让他
+        // 自己去重启守护进程。Lazy 插件、崩掉的、被闲置收掉的全走这条路。
+        let supervisor = self.ensure_running(&plugin_id).await?;
+        if self.spawner.is_some() {
+            // 新进程手里的 Surface 清单可能和上次不同（升级过），把它的自述
+            // 补进运行时——不然目录里还挂着旧标题。
+            self.declare_surfaces(&plugin_id, supervisor.surfaces().to_vec())
+                .await;
+        }
         let session_id = open.session_id;
         self.owners
             .lock()
@@ -273,15 +492,6 @@ impl PluginWindows {
     ///
     /// 设置这类调用由插件自己发起，消息里已经写了插件 id，直接用；将来若出现
     /// 不带 id 的调用，再按 `owners` 从会话反查。
-    pub fn plugin_of_call(&self, call: &flick_plugin_protocol::HostCall) -> Option<String> {
-        use flick_plugin_protocol::HostCall;
-        match call {
-            HostCall::PluginSettingsGet { plugin_id }
-            | HostCall::PluginSettingsSecret { plugin_id, .. } => Some(plugin_id.clone()),
-            _ => None,
-        }
-    }
-
     pub async fn close(&self, session_id: SurfaceSessionId) {
         let Some(plugin_id) = self.owners.lock().await.remove(&session_id) else {
             return;
@@ -289,7 +499,44 @@ impl PluginWindows {
         if let Some(supervisor) = self.supervisor(&plugin_id).await {
             supervisor.close_window(session_id);
         }
+        // 最后一个窗关了才开始计闲置：窗口开着说明用户正看着它，那不算闲置。
+        self.schedule_reclaim(&plugin_id, session_id).await;
     }
+
+    /// 这个插件还开着几扇窗。
+    async fn open_sessions(&self, plugin_id: &str) -> usize {
+        self.owners
+            .lock()
+            .await
+            .values()
+            .filter(|owner| *owner == plugin_id)
+            .count()
+    }
+
+    /// 关完最后一个窗之后排一次回收。
+    ///
+    /// `session` 是刚刚关掉的那个会话：`close` 先把所有权摘掉再调用，从表反查
+    /// 「还剩几扇」时它已经不在了，所以要把「还剩 0 扇」当成正常情况。
+    async fn schedule_reclaim(&self, plugin_id: &str, session: SurfaceSessionId) {
+        if self.open_sessions(plugin_id).await > 0 {
+            return;
+        }
+        let _ = session;
+        let Some(timeout) = self.idle_timeout(plugin_id).await else {
+            return;
+        };
+        let plugin_id = plugin_id.to_string();
+        let owners = Arc::clone(&self.owners);
+        let supervisors = Arc::clone(&self.supervisors);
+        let idle_timeouts = Arc::clone(&self.idle_timeouts);
+        tracing::debug!(%plugin_id, ?timeout, "关完最后一个窗口，开始计闲置");
+        tokio::spawn(async move {
+            tokio::time::sleep(timeout).await;
+            reclaim_if_idle(owners, supervisors, idle_timeouts, plugin_id).await;
+        });
+    }
+
+
 
     /// 插件从连接上发回来的一条消息。
     ///
