@@ -6,40 +6,17 @@
 //! 向下转型，不涉及 `Arc` 的再包装。
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use flick_domain::NativeSurfaceMeta;
-use flick_domain::plugin_data::PluginDataStore;
 use flick_domain::theme::ThemeSnapshot;
-use flick_plugin_protocol::{SurfaceHost, SurfaceStyle};
+use flick_plugin_protocol::SurfaceStyle;
 use flick_plugin_ui::{NativeSurfaceRegistry, SurfaceViewFactory};
-use gpui_kit::{AnyView, App};
 
-/// 创建 Surface 时的只读上下文。
-pub struct NativeSurfaceInit<'a> {
-    /// 所属插件 id。
-    pub plugin_id: &'a str,
-    /// Surface 声明的 id（如 `demo.surface`）。
-    pub surface_id: &'a str,
-    /// 打开 Surface 时携带的参数（与 `SurfaceSession.params` 一致）。
-    pub params: &'a BTreeMap<String, String>,
-    /// 宿主当前主题快照；新插件应优先使用它。
-    pub theme_snapshot: &'a ThemeSnapshot,
-    /// 宿主主题（只读快照）。
-    pub style: &'a SurfaceStyle,
-    /// 回到宿主的出口。
-    ///
-    /// 有意用 `Rc` 而非 `Arc`：进程内 Surface 只活在 UI 线程上，宿主侧的实现
-    /// 也全是不跨线程的闭包；强行 `Arc` 只会逼出一堆 `unsafe impl Send`。
-    pub host: Rc<dyn SurfaceHost>,
-    /// 插件私有数据存储（daemon 注入；独立 demo 为 None）。
-    pub data: Option<Arc<dyn PluginDataStore>>,
-    /// 来源 Surface 所属插件 id；顶层打开时为 `None`。
-    pub from_plugin_id: Option<&'a str>,
-    /// 来源 Surface id；顶层打开时为 `None`。
-    pub from_surface_id: Option<&'a str>,
-}
+// 创建视图的「输入」不含 gpui，放在纯逻辑层；这里只是转出来，免得插件同时
+// 依赖两个 crate 就为了拿一个结构体名。
+pub use flick_plugin_ui::NativeSurfaceInit;
+use gpui_kit::{AnyView, App};
 
 /// 宿主那套 `Rc<dyn Fn>` 回调的类型别名。
 ///

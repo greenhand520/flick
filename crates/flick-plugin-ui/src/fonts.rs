@@ -7,6 +7,9 @@
 //! 探测结果**不保证两个进程一致**（换机器、字体包不同、fontconfig 缓存状态不同），
 //! 所以宿主会把结论经 [`flick_plugin_protocol::SurfaceStyle::font_family`] 带给
 //! 插件进程，插件不自己再探一遍。
+//!
+//! 只有 `fc-match` 与环境变量，没有 gpui，所以放在本 crate：宿主与插件进程
+//! 都能直接调，不必各自复制一份候选表。
 
 /// 解析一个 fontconfig 族的首选名称（`fc-match` 输出的第一个族名）。
 fn fc_family(query: &str) -> Option<String> {

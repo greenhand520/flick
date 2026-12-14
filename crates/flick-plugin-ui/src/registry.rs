@@ -3,12 +3,58 @@
 //! 创建视图需要宿主的 `App`，所以工厂在这里只是一个不透明句柄：
 //! 纯逻辑层只负责「按 `(plugin_id, surface_id)` 存取」，真正能创建视图的工厂由
 //! `flick-plugin-ui-gpui` 的同名类型提供。
+//!
+//! 创建视图的**输入**（[`NativeSurfaceInit`]）倒不含 gpui：它是宿主交给插件的
+//! 一份只读描述（谁、哪一页、什么参数、什么主题、从哪来），因此放在本层——
+//! 进程外插件拿到的也是同一份数据，只是经 IPC 送过去。
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 use std::sync::Arc;
 
+use flick_domain::plugin_data::PluginDataStore;
+use flick_domain::theme::ThemeSnapshot;
 use flick_domain::{NativeSurfaceMeta, SurfaceDescriptor};
+use flick_plugin_protocol::{SurfaceHost, SurfaceStyle};
+
+/// 创建 Surface 时的只读上下文。
+pub struct NativeSurfaceInit<'a> {
+    /// 所属插件 id。
+    pub plugin_id: &'a str,
+    /// Surface 声明的 id（如 `demo.surface`）。
+    pub surface_id: &'a str,
+    /// 打开 Surface 时携带的参数（与 `SurfaceSession.params` 一致）。
+    pub params: &'a BTreeMap<String, String>,
+    /// 宿主当前主题快照；新插件应优先使用它。
+    pub theme_snapshot: &'a ThemeSnapshot,
+    /// 宿主主题（只读快照）。
+    pub style: &'a SurfaceStyle,
+    /// 回到宿主的出口。
+    ///
+    /// 有意用 `Rc` 而非 `Arc`：进程内 Surface 只活在 UI 线程上，宿主侧的实现
+    /// 也全是不跨线程的闭包；强行 `Arc` 只会逼出一堆 `unsafe impl Send`。
+    pub host: Rc<dyn SurfaceHost>,
+    /// 插件私有数据存储（daemon 注入；独立 demo 为 None）。
+    pub data: Option<Arc<dyn PluginDataStore>>,
+    /// 来源 Surface 所属插件 id；顶层打开时为 `None`。
+    pub from_plugin_id: Option<&'a str>,
+    /// 来源 Surface id；顶层打开时为 `None`。
+    pub from_surface_id: Option<&'a str>,
+}
+
+impl std::fmt::Debug for NativeSurfaceInit<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeSurfaceInit")
+            .field("plugin_id", &self.plugin_id)
+            .field("surface_id", &self.surface_id)
+            .field("params", &self.params)
+            .field("from_plugin_id", &self.from_plugin_id)
+            .field("from_surface_id", &self.from_surface_id)
+            .field("has_data", &self.data.is_some())
+            .finish_non_exhaustive()
+    }
+}
 
 /// 视图工厂的不透明句柄。
 ///

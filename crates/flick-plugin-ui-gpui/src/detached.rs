@@ -23,30 +23,12 @@ use gpui_kit::component::label::Label;
 // `FlickDetached` 的 Esc 上。
 actions!(flick_plugin_window, [CloseDetached]);
 
-use crate::icon::plugin_icon_bytes;
+use crate::plugin_icon_bytes;
 use crate::theme;
 use crate::title_bar::{SearchSlot, TitleBar, TitleBarActions, TitleIcon};
 use crate::window_controls;
 use gpui_kit::*;
 use tokio::sync::mpsc;
-
-/// 当前进程注入的显示器几何能力。
-///
-/// 由外壳在启动时注入；未注入时退回 no-op（探不到屏幕就按默认尺寸放窗口）。
-pub fn screen() -> std::sync::Arc<dyn flick_platform::ScreenGeometry> {
-    SCREEN
-        .get()
-        .cloned()
-        .unwrap_or_else(|| std::sync::Arc::new(flick_platform::NoopScreenGeometry))
-}
-
-static SCREEN: std::sync::OnceLock<std::sync::Arc<dyn flick_platform::ScreenGeometry>> =
-    std::sync::OnceLock::new();
-
-/// 安装显示器几何能力（宿主启动时调一次，重复调用以第一次为准）。
-pub fn install_screen(screen: std::sync::Arc<dyn flick_platform::ScreenGeometry>) {
-    let _ = SCREEN.set(screen);
-}
 
 /// 独立窗口可请求的最大边长：取**光标所在显示器**的逻辑尺寸。
 ///
@@ -104,6 +86,7 @@ pub fn surface_style(theme: &flick_domain::theme::ThemeSnapshot) -> SurfaceStyle
 
 // 尺寸口径（顶栏高度、窗口开销、级联位移、整窗尺寸与落点）统一在纯逻辑层，
 // 内嵌面板、独立窗口、宿主为插件进程开窗都吃同一份；旧路径照常可用。
+pub use flick_plugin_ui::screen::{install_screen, screen};
 pub use flick_plugin_ui::placement::{
     DETACHED_CASCADE_STEP, DETACHED_CASCADE_WRAP, DETACHED_MIN_SIDE, DETACHED_PAD_V,
     DETACHED_TITLEBAR_HEIGHT, DETACHED_WIDTH, cascade_offset, detached_bounds,

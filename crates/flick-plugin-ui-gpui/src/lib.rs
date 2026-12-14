@@ -8,8 +8,6 @@
 
 pub mod deferred_host;
 pub mod detached;
-pub mod fonts;
-pub mod icon;
 pub mod footer;
 pub mod registry;
 pub mod theme;
@@ -18,8 +16,8 @@ pub mod window;
 pub mod window_controls;
 
 pub use flick_plugin_protocol::SurfaceCommand;
-pub use fonts::{ui_font_family, ui_mono_font_family};
-pub use icon::{is_svg_bytes, plugin_icon_bytes};
+pub use flick_plugin_ui::fonts::{ui_font_family, ui_mono_font_family};
+pub use flick_plugin_ui::icon::{is_svg_bytes, plugin_icon_bytes};
 pub use deferred_host::{DeferredHost, ExecutorFn, NativeSurfaceHost};
 // 窗口框架的词汇统一从 `flick_plugin_ui` 来，这里只转出，方便插件侧只依赖本 crate。
 pub use flick_plugin_ui::window::{FooterSlotKind, SlotPicker, WindowCommand};

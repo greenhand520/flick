@@ -1,4 +1,7 @@
 //! 插件图标的字节来源：内联 SVG 或磁盘上的 SVG 文件。
+//!
+//! 这里只管「拿到的字节是不是 SVG、从哪儿读」，把字节变成 `Image` 是渲染层的
+//! 事（`flick-plugin-ui-gpui`）。
 
 use std::sync::Arc;
 

@@ -1278,9 +1278,9 @@ impl SurfaceHandler for MyPage {
 
 #### 6.12.2 原生 Surface（自带 GPUI 视图）
 
-数据驱动的 `SurfaceNode` 树适合「列表 + 表单」这类页面；需要**自绘、动画、自定义布局**时，可以让插件提供一个原生 GPUI 视图。原生视图只在带 gpui 的宿主里编译（daemon / headless 不碰 gpui）。
+数据驱动的 `SurfaceNode` 树适合「列表 + 表单」这类页面；需要**自绘、动画、自定义布局**时，可以让插件提供一个原生 GPUI 视图。界面库分两层：`flick-plugin-ui` 放**与渲染无关**的部分（创建输入、度量、主题取值、字体/图标/屏幕探测、窗口命令），`flick-plugin-ui-gpui` 只放渲染——`&mut App` 只出现在后者。进程外插件拿到的创建输入是同一份数据结构，只是经 IPC 送过去。
 
-宿主按 `(plugin_id, surface_id)` 查工厂；界面库分两层——`flick-plugin-ui` 放不含 gpui 的窗口词汇（命令、队列、主题、尺寸口径），`flick-plugin-ui-gpui` 放渲染。`NativeSurfaceFactory` 定义在 `crates/flick-plugin-ui-gpui/src/registry.rs`：
+宿主按 `(plugin_id, surface_id)` 查工厂，`NativeSurfaceFactory` 定义在 `crates/flick-plugin-ui-gpui/src/registry.rs`（同名文件在 `crates/flick-plugin-ui/src/registry.rs` 里放的是注册表与创建输入）：
 
 ```rust
 pub trait NativeSurfaceFactory: Send + Sync {
