@@ -32,6 +32,7 @@ async fn read_frames(
     plugin_id: String,
     epoch: u64,
     supervisor: Arc<PluginSupervisor>,
+    shared: SharedState,
     mut listeners: Vec<mpsc::UnboundedSender<PluginMessage>>,
 ) {
     loop {
@@ -41,11 +42,21 @@ async fn read_frames(
                 // 宿主某次调用（`Deactivate`）的回话不该再往下发：它是给
                 // 等在那张表上的人看的，转给外壳只会让下拉里的人看见一帧
                 // 没有意义的内部消息。
-                if let PluginMessage::CallResult { seq, result, .. } = &message {
+                if let PluginMessage::CallResult { seq, result, value } = &message {
                     if supervisor.has_pending_call(*seq).await {
                         supervisor.resolve_call(*seq, result.clone()).await;
                         continue;
                     }
+                    // 也可能是某次动作调用的回话：那一路的等待位在这张表里。
+                    if shared.resolve_action(*seq, result.clone(), value.clone()).await {
+                        continue;
+                    }
+                }
+                // 插件自己发起的动作（在它自己的窗口里点的）不走调用通道，
+                // 只有一条 `Outcome`。宿主照样要知道它跑完了，否则这笔账永远
+                // 挂在「正在跑」那一栏。
+                if let PluginMessage::Outcome { .. } = &message {
+                    shared.mark_busy(&plugin_id, -1).await;
                 }
                 listeners.retain(|sink| sink.send(message.clone()).is_ok());
                 if listeners.is_empty() {
@@ -57,9 +68,127 @@ async fn read_frames(
                 // 表里那份句柄都指向一个死进程——留着它，后面 `open` 会拿到
                 // 一个「看着在跑」的 supervisor，写是失败、开窗是超时。
                 tracing::debug!(%plugin_id, epoch, %error, "插件连接结束，收帧循环退出");
+                // 进程没了，它名下等着的动作调用再也不会有人答。
+                shared.fail_actions(&plugin_id, "插件进程已退出").await;
                 break;
             }
         }
+    }
+}
+
+/// 收帧任务要能碰的那几样东西。
+///
+/// 收帧是为每个进程单独开的一条任务，它要回头改进程表里的共享账本（谁在跑
+/// 什么、谁在等结果）。直接传整张 `PluginWindows` 会因为生命周期纠缠写不
+/// 干净，这里只交出真正要用的那几个 `Arc`。
+#[derive(Clone)]
+struct SharedState {
+    pending_actions: Arc<Mutex<HashMap<u64, PendingAction>>>,
+    busy: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+impl SharedState {
+    /// 某次动作调用回来了；没人等就返回 false。
+    async fn resolve_action(
+        &self,
+        seq: u64,
+        result: Result<(), String>,
+        value: Option<serde_json::Value>,
+    ) -> bool {
+        let Some(action) = self.pending_actions.lock().await.remove(&seq) else {
+            return false;
+        };
+        let plugin_id = action.plugin_id.clone();
+        match result {
+            // 调用本身失败了（没有这个动作、入参解不开）。这不算动作结果，
+            // 用户该看到的是一句报错，不是一个「成功地什么都没做」。
+            Err(message) => {
+                let _ = action.sender.send(Err(message));
+            }
+            Ok(()) => {
+                let outcome = value
+                    .map(|value| serde_json::from_value::<flick_plugin::ActionOutcome>(value));
+                let outcome = match outcome {
+                    Some(Ok(outcome)) => Ok(outcome),
+                    Some(Err(error)) => Err(format!("动作结果解不开：{error}")),
+                    // 插件答应成功了却没给结果：不假装它是 `Data(null)`。
+                    None => Err("插件没有送回动作结果".to_string()),
+                };
+                let _ = action.sender.send(outcome);
+            }
+        }
+        self.mark_busy(&plugin_id, -1).await;
+        true
+    }
+
+    async fn mark_busy(&self, plugin_id: &str, delta: isize) {
+        let mut busy = self.busy.lock().await;
+        let entry = busy.entry(plugin_id.to_string()).or_insert(0);
+        if delta > 0 {
+            *entry += delta as usize;
+        } else {
+            *entry = entry.saturating_sub(delta.unsigned_abs());
+            if *entry == 0 {
+                busy.remove(plugin_id);
+            }
+        }
+    }
+
+    async fn fail_actions(&self, plugin_id: &str, reason: &str) {
+        let mut pending = self.pending_actions.lock().await;
+        let doomed: Vec<u64> = pending
+            .iter()
+            .filter(|(_, action)| action.plugin_id == plugin_id)
+            .map(|(seq, _)| *seq)
+            .collect();
+        for seq in doomed {
+            if let Some(action) = pending.remove(&seq) {
+                let _ = action.sender.send(Err(reason.to_string()));
+            }
+        }
+        self.busy.lock().await.remove(plugin_id);
+    }
+}
+
+impl PluginWindows {
+    /// 把这张进程表接到运行时：之后清单里声明、本进程没实现的动作就能点了。
+    ///
+    /// 顺序有讲究——先注入转发器，再给每个进程外插件补注册它清单里的动作。
+    /// 宿主的动作调用是**按注册表**找过来的，注册表里没有这条动作，根本没有
+    /// 任何一条路能走到插件进程。
+    pub async fn attach_to_runtime(self: &Arc<Self>, runtime: &flick_runtime::ActionRuntime) {
+        runtime
+            .set_remote_action_forwarder(Arc::new(WindowsForwarder(Arc::clone(self))))
+            .await;
+        let ids = runtime.registered_plugin_ids().await;
+        let mut attached = 0;
+        for plugin_id in ids {
+            attached += runtime.attach_remote_actions(&plugin_id).await;
+        }
+        if attached > 0 {
+            tracing::info!(count = attached, "attached sub-process plugin actions");
+        }
+    }
+}
+
+/// 把注册表里的远端动作接到这张进程表上。
+///
+/// 注册表只知道自己有一批「实现在别处」的动作，具体怎么送出去是宿主的事：
+/// 拉起进程、发一帧、等回话、把结果翻回 `ActionOutcome`。
+struct WindowsForwarder(Arc<PluginWindows>);
+
+#[async_trait::async_trait]
+impl flick_runtime::registry::ActionForwarder for WindowsForwarder {
+    async fn forward(
+        &self,
+        plugin_id: &str,
+        action_id: flick_plugin::ActionId,
+        input: flick_plugin::ActionInput,
+        cancellation: Arc<dyn flick_plugin::Cancellation>,
+    ) -> Result<flick_plugin::ActionOutcome, flick_plugin::ActionError> {
+        self.0
+            .run_remote_action(plugin_id, action_id.as_str(), input, cancellation)
+            .await
     }
 }
 
@@ -117,6 +246,7 @@ async fn reclaim_if_idle(
     owners: Arc<Mutex<HashMap<SurfaceSessionId, String>>>,
     supervisors: Arc<Mutex<HashMap<String, Arc<PluginSupervisor>>>>,
     idle_timeouts: Arc<Mutex<HashMap<String, std::time::Duration>>>,
+    busy: Arc<Mutex<HashMap<String, usize>>>,
     plugin_id: String,
 ) {
     let still_open = owners
@@ -128,18 +258,21 @@ async fn reclaim_if_idle(
     if still_open > 0 {
         return;
     }
+    // 没有窗口，但也许正在跑一个动作：复制大文件、拉一份数据。这会儿把进程
+    // 收掉，用户看到的是「点了没反应」。这次不收，下次判定再看——动作总会完。
+    if busy.lock().await.get(&plugin_id).is_some_and(|count| *count > 0) {
+        tracing::debug!(%plugin_id, "插件还有动作在跑，这次不回收");
+        return;
+    }
     let supervisor = { supervisors.lock().await.get(&plugin_id).cloned() };
     let Some(supervisor) = supervisor else {
         return;
     };
     let epoch = supervisor.epoch();
     // 先请它收尾，再从表里摘掉——顺序不能反：`shutdown` 会等进程退出。
-    let message = HostMessage::Call {
-        seq: 0,
-        session_id: None,
-        call: flick_plugin_protocol::HostCall::Deactivate(()),
-    };
-    let _ = supervisor.send(&message).await;
+    let _ = supervisor
+        .call(flick_plugin_protocol::HostCall::Deactivate(()))
+        .await;
     {
         let mut table = supervisors.lock().await;
         if table
@@ -221,7 +354,32 @@ pub struct PluginWindows {
     idle_timeouts: Arc<Mutex<HashMap<String, std::time::Duration>>>,
     /// 怎么拉起进程；`None` = 这张表只接现成的进程（测试里就是这样）。
     spawner: Option<Spawner>,
+    /// 已经发出去、还在等结果的动作调用：调用号 → 结果去处。
+    ///
+    /// 进程外插件的动作跑在它自己的进程里，宿主这边只留一个等待位。插件退出、
+    /// 连接断开时要把表里给这个插件的等待位全部叫醒，否则发起调用的那一侧
+    /// 会一直挂到自己的截止时间。
+    pending_actions: Arc<Mutex<HashMap<u64, PendingAction>>>,
+    /// 正在跑动作的插件 id。
+    ///
+    /// 回收/关停之前要看一眼：一个正在干活的长动作被闲置回收截断，用户看到的是
+    /// 「点了没反应」。值是该插件在跑的动作数——同一个动作可以并发，`HashSet`
+    /// 在这里会漏记。
+    busy: Arc<Mutex<HashMap<String, usize>>>,
+    /// 新拉起一个插件进程时，`HostBoot` 怎么拼。
+    ///
+    /// 主题、设置快照、宿主信息都要等守护进程起来之后才有值，进程表却要更早
+    /// 建（宿主的动作调用随时可能进来）。所以这里存的是**将来才执行**的拼装
+    /// 逻辑，真正拉起那一刻才调。
+    boot_materials: Mutex<Option<Box<dyn Fn(&str) -> flick_plugin_protocol::HostBoot + Send + Sync>>>,
 }
+
+/// 一次远程动作调用正在等的东西。
+struct PendingAction {
+    plugin_id: String,
+    sender: tokio::sync::oneshot::Sender<Result<flick_plugin::ActionOutcome, String>>,
+}
+
 
 impl Default for PluginWindows {
     fn default() -> Self {
@@ -240,6 +398,9 @@ impl PluginWindows {
             declared: Mutex::new(HashMap::new()),
             idle_timeouts: Arc::new(Mutex::new(HashMap::new())),
             spawner: None,
+            pending_actions: Arc::new(Mutex::new(HashMap::new())),
+            busy: Arc::new(Mutex::new(HashMap::new())),
+            boot_materials: Mutex::new(None),
         }
     }
 
@@ -247,6 +408,143 @@ impl PluginWindows {
     pub fn with_spawner(mut self, spawner: Spawner) -> Self {
         self.spawner = Some(spawner);
         self
+    }
+
+    /// 登记「第一次拉起某个插件时，`HostBoot` 怎么拼」。
+    ///
+    /// 主题、设置快照、宿主信息都要等守护进程起来之后才有值，进程表却要更早
+    /// 建（宿主的动作调用随时可能进来）。所以这里存的是一段**将来才执行**的
+    /// 拼装逻辑，真正拉起那一刻才调它。
+    pub fn with_boot_materials<F>(mut self, build: F) -> Self
+    where
+        F: Fn(&str) -> flick_plugin_protocol::HostBoot + Send + Sync + 'static,
+    {
+        self.boot_materials = Mutex::new(Some(Box::new(build)));
+        self
+    }
+
+    /// 某个插件此刻有没有动作在跑。
+    pub async fn is_busy(&self, plugin_id: &str) -> bool {
+        self.busy
+            .lock()
+            .await
+            .get(plugin_id)
+            .is_some_and(|count| *count > 0)
+    }
+
+    /// 记一笔「这个插件开始/结束一段动作」。
+    async fn mark_busy(&self, plugin_id: &str, delta: isize) {
+        self.shared().mark_busy(plugin_id, delta).await;
+    }
+
+    /// 这张表里收帧任务与发起调用两侧共用的那几本账。
+    fn shared(&self) -> SharedState {
+        SharedState {
+            pending_actions: Arc::clone(&self.pending_actions),
+            busy: Arc::clone(&self.busy),
+        }
+    }
+
+    /// 把一次动作调用送到插件自己的进程里，等结果回来。
+    ///
+    /// 进程不在就先拉起来；拉起来的新进程还没激活，宿主趁这一次把 `HostBoot`
+    /// 交给它——不交的话插件拿不到设置与目录，动作一跑就会读空。
+    pub async fn run_remote_action(
+        &self,
+        plugin_id: &str,
+        action_id: &str,
+        input: flick_plugin::ActionInput,
+        cancellation: Arc<dyn flick_plugin::Cancellation>,
+    ) -> Result<flick_plugin::ActionOutcome, flick_plugin::ActionError> {
+        // 先看它本来在不在：不在就要拉起，而拉起来的进程没激活过，得补一份
+        // `HostBoot`（设置、主题、目录都在里面），否则动作一跑就读到空上下文。
+        let was_running = self.supervisor(plugin_id).await.is_some();
+        let supervisor = match self.ensure_running(plugin_id).await {
+            Ok(supervisor) => supervisor,
+            Err(message) => {
+                return Err(flick_plugin::ActionError::Unavailable { reason: message });
+            }
+        };
+        if !was_running {
+            self.boot_if_ready(plugin_id).await;
+        }
+
+        let input = serde_json::to_value(&input).map_err(|error| {
+            flick_plugin::ActionError::InvalidInput {
+                message: format!("动作输入转不成 JSON：{error}"),
+            }
+        })?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let seq = {
+            let mut pending = self.pending_actions.lock().await;
+            let seq = self.next_action_seq().await;
+            pending.insert(
+                seq,
+                PendingAction {
+                    plugin_id: plugin_id.to_string(),
+                    sender: tx,
+                },
+            );
+            seq
+        };
+        self.mark_busy(plugin_id, 1).await;
+        let message = HostMessage::Call {
+            seq,
+            session_id: None,
+            call: flick_plugin_protocol::HostCall::RunAction {
+                action: action_id.to_string(),
+                input: Some(input),
+            },
+        };
+        if let Err(error) = supervisor.send(&message).await {
+            self.pending_actions.lock().await.remove(&seq);
+            self.mark_busy(plugin_id, -1).await;
+            return Err(flick_plugin::ActionError::Unavailable {
+                reason: format!("动作请求没送出去：{error}"),
+            });
+        }
+
+        // 运行时已经把截止时间与取消包在外面了，这里只负责在「撤销」时放手：
+        // 结果晚到会被收帧发现没人要，丢掉就是。
+        let outcome = tokio::select! {
+            received = rx => received,
+            _ = cancellation.cancelled() => {
+                self.pending_actions.lock().await.remove(&seq);
+                self.mark_busy(plugin_id, -1).await;
+                return Err(flick_plugin::ActionError::Cancelled);
+            }
+        };
+        match outcome {
+            Ok(Ok(outcome)) => Ok(outcome),
+            Ok(Err(message)) => Err(flick_plugin::ActionError::Internal { message }),
+            // 等待位被丢弃：进程表那边已经明确说过了原因（进程退出等）。
+            Err(_) => Err(flick_plugin::ActionError::Unavailable {
+                reason: "插件进程没能给出结果".to_string(),
+            }),
+        }
+    }
+
+    /// 给一个刚拉起来的插件补一次 `HostBoot`。
+    ///
+    /// 拼不出来（守护进程还没到「设置就绪」那一步）就跳过：那时也不该有动作
+    /// 调用进来，真进来了插件会拿到一份空上下文，比阻塞住好排查。
+    async fn boot_if_ready(&self, plugin_id: &str) {
+        let build = {
+            let guard = self.boot_materials.lock().await;
+            guard.as_ref().map(|build| {
+                let plugin_id = plugin_id.to_string();
+                build(&plugin_id)
+            })
+        };
+        if let Some(boot) = build {
+            self.activate(plugin_id, boot).await;
+        }
+    }
+
+    /// 领一个动作调用号。
+    async fn next_action_seq(&self) -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
     /// 订阅所有插件进程发回来的消息。
@@ -281,9 +579,13 @@ impl PluginWindows {
         let epoch = supervisor.epoch();
         let table = Arc::clone(&self.supervisors);
         let forget_id = plugin_id.clone();
+        let shared = SharedState {
+            pending_actions: Arc::clone(&self.pending_actions),
+            busy: Arc::clone(&self.busy),
+        };
         tokio::spawn(async move {
             if !listeners.is_empty() {
-                read_frames(plugin_id, epoch, Arc::clone(&supervisor), listeners).await;
+                read_frames(plugin_id, epoch, Arc::clone(&supervisor), shared.clone(), listeners).await;
             }
             // 收帧循环退出 = 这条连接没了。表里若是**这一份**就摘掉；换成
             // 了更新的进程（epoch 变了）就不动——那是别人刚接上去的。
@@ -291,6 +593,9 @@ impl PluginWindows {
             if table.get(&forget_id).is_some_and(|current| current.epoch() == epoch) {
                 table.remove(&forget_id);
             }
+            drop(table);
+            // 没有订阅者时收帧循环根本没跑，这里的兜底不能省。
+            shared.fail_actions(&forget_id, "插件进程已退出").await;
         });
     }
 
@@ -479,6 +784,12 @@ impl PluginWindows {
             .map(|(_, s)| s)
             .collect();
         for supervisor in drained {
+            // 宽限期到了还有动作在跑也一样收：退出是用户的决定，一个卡住的长
+            // 动作不该让他盯着「退出中」。结果会随进程一起丢掉，记一笔日志。
+            let plugin_id = supervisor.plugin_id().to_string();
+            if self.is_busy(&plugin_id).await {
+                tracing::warn!(%plugin_id, "退出时仍有动作在跑，结果不会送达");
+            }
             // `PluginSupervisor::shutdown` 吃所有权，`Arc` 只剩这一份引用时才能拆出来。
             match Arc::try_unwrap(supervisor) {
                 Ok(owned) => {
@@ -586,10 +897,11 @@ impl PluginWindows {
         let owners = Arc::clone(&self.owners);
         let supervisors = Arc::clone(&self.supervisors);
         let idle_timeouts = Arc::clone(&self.idle_timeouts);
+        let busy = Arc::clone(&self.busy);
         tracing::debug!(%plugin_id, ?timeout, "关完最后一个窗口，开始计闲置");
         tokio::spawn(async move {
             tokio::time::sleep(timeout).await;
-            reclaim_if_idle(owners, supervisors, idle_timeouts, plugin_id).await;
+            reclaim_if_idle(owners, supervisors, idle_timeouts, busy, plugin_id).await;
         });
     }
 

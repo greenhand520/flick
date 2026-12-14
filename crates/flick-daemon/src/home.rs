@@ -538,6 +538,7 @@ mod tests {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         };
         let public = descriptor("demo.plugin.v1.pub", ActionVisibility::Public);
         let internal = descriptor("demo.plugin.v1.int", ActionVisibility::Internal);
@@ -627,6 +628,7 @@ mod tests {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         };
         let settings_surface = SurfaceDescriptor {
             id: "demo.plugin.settings".into(),

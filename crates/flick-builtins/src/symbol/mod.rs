@@ -87,11 +87,13 @@ impl Plugin for SymbolPlugin {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 
     fn actions(&self) -> Vec<ActionSpec> {
         vec![ActionSpec {
+            remote: false,
             descriptor: symbol_descriptor(),
             handler: Arc::new(SymbolHandler),
         }]

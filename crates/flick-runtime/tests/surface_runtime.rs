@@ -28,6 +28,7 @@ impl Plugin for SurfacePlugin {
     }
     fn actions(&self) -> Vec<ActionSpec> {
         vec![ActionSpec {
+            remote: false,
             descriptor: ActionDescriptor::new(
                 ActionId::new("demo.surface.open").unwrap(),
                 "Open",
@@ -57,6 +58,7 @@ fn manifest() -> PluginManifest {
         capabilities: vec![],
         capability_dependencies: vec![],
         startup: flick_domain::PluginStartup::default(),
+        actions: Vec::new(),
     }
 }
 

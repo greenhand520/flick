@@ -45,11 +45,13 @@ impl Plugin for TwoSurfacePlugin {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 
     fn actions(&self) -> Vec<ActionSpec> {
         vec![ActionSpec {
+            remote: false,
             descriptor: ActionDescriptor::new(
                 ActionId::from_static("test.two.v1.run"),
                 "Run",
@@ -144,11 +146,13 @@ impl Plugin for SharedPlugin {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 
     fn actions(&self) -> Vec<ActionSpec> {
         vec![ActionSpec {
+            remote: false,
             descriptor: ActionDescriptor::new(
                 ActionId::new(format!("{}.v1.run", self.id)).unwrap(),
                 "Run",

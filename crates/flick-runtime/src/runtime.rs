@@ -717,6 +717,31 @@ impl ActionRuntime {
         result
     }
 
+    /// 注入「把动作送进插件进程」的入口。
+    ///
+    /// 要在注册之前调：注册那一刻动作清单才会被展开成注册项。注册已经做过、
+    /// 入口才建好的场合（宿主先读清单建进程表，之后才拿得到拉起方），用
+    /// [`Self::attach_remote_actions`] 回来补。
+    pub async fn set_remote_action_forwarder(
+        &self,
+        forwarder: Arc<dyn crate::registry::ActionForwarder>,
+    ) {
+        let mut registry = self.registry.write().await;
+        registry.set_remote_handler(forwarder);
+    }
+
+    /// 补齐某个插件清单里声明、却还没注册的动作，返回补了几条。
+    ///
+    /// 只补缺的：`actions()` 在本进程交过的动作不动。
+    pub async fn attach_remote_actions(&self, plugin_id: &str) -> usize {
+        let mut registry = self.registry.write().await;
+        let added = registry.attach_remote_actions(plugin_id);
+        if added > 0 {
+            self.refresh_catalog(&registry);
+        }
+        added
+    }
+
     /// 返回当前 catalog 快照的共享句柄。
     ///
     /// catalog 在注册与依赖解析后由 [`ActionRuntime::refresh_catalog`] 重建，
@@ -1689,6 +1714,7 @@ mod active_guard_tests {
                 capabilities: vec![],
                 capability_dependencies: vec![],
                 startup: flick_domain::PluginStartup::default(),
+                actions: Vec::new(),
             }
         }
 
@@ -1701,6 +1727,7 @@ mod active_guard_tests {
             );
             descriptor.input_matchers = Vec::new();
             vec![ActionSpec {
+                remote: false,
                 descriptor,
                 handler: Arc::new(HangingHandler),
             }]
@@ -1788,6 +1815,7 @@ mod path_input_tests {
                 capabilities: vec![],
                 capability_dependencies: vec![],
                 startup: flick_domain::PluginStartup::default(),
+                actions: Vec::new(),
             }
         }
 
@@ -1809,6 +1837,7 @@ mod path_input_tests {
                 },
             ];
             vec![ActionSpec {
+                remote: false,
                 descriptor,
                 handler: Arc::new(CapturingHandler {
                     seen: self.seen.clone(),
@@ -1977,6 +2006,7 @@ mod concurrency_tests {
                 capabilities: vec![],
                 capability_dependencies: vec![],
                 startup: flick_domain::PluginStartup::default(),
+                actions: Vec::new(),
             }
         }
 
@@ -1989,6 +2019,7 @@ mod concurrency_tests {
             );
             descriptor.input_matchers = Vec::new();
             vec![ActionSpec {
+                remote: false,
                 descriptor,
                 handler: Arc::clone(&self.handler),
             }]
@@ -2431,11 +2462,13 @@ mod native_surface_meta_tests {
                     capabilities: vec![],
                     capability_dependencies: vec![],
                     startup: flick_domain::PluginStartup::default(),
+                    actions: Vec::new(),
                 }
             }
 
             fn actions(&self) -> Vec<ActionSpec> {
                 vec![ActionSpec {
+                    remote: false,
                     descriptor: flick_domain::ActionDescriptor::new(
                         flick_domain::ActionId::from_static("demo.plugin.run"),
                         "Run",

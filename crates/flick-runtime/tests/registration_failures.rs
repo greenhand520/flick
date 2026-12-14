@@ -36,6 +36,7 @@ impl Plugin for P {
         self.a
             .iter()
             .map(|spec| flick_runtime::ActionSpec {
+                remote: false,
                 descriptor: spec.descriptor.clone(),
                 handler: Arc::clone(&spec.handler),
             })
@@ -61,11 +62,13 @@ fn manifest(id: &str) -> PluginManifest {
         capabilities: vec![],
         capability_dependencies: vec![],
         startup: flick_domain::PluginStartup::default(),
+        actions: Vec::new(),
     }
 }
 
 fn spec(action_id: &str) -> flick_runtime::ActionSpec {
     flick_runtime::ActionSpec {
+        remote: false,
         descriptor: ActionDescriptor::new(
             ActionId::new(action_id).unwrap(),
             "T",

@@ -66,11 +66,13 @@ impl Plugin for FakeHostReportPlugin {
             }],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 
     fn actions(&self) -> Vec<flick_runtime::ActionSpec> {
         vec![flick_runtime::ActionSpec {
+            remote: false,
             descriptor: ActionDescriptor::new(
                 ActionId::from_static("test.host_report.v1.run"),
                 "Run",

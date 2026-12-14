@@ -63,11 +63,13 @@ fn manifest(id: &str) -> PluginManifest {
         capabilities: vec![],
         capability_dependencies: vec![],
         startup: flick_domain::PluginStartup::default(),
+        actions: Vec::new(),
     }
 }
 
 fn spec(id: &str) -> ActionSpec {
     ActionSpec {
+        remote: false,
         descriptor: ActionDescriptor::new(
             ActionId::new(id).unwrap(),
             "T",
@@ -90,6 +92,7 @@ impl Plugin for P {
         self.a
             .iter()
             .map(|s| ActionSpec {
+                remote: false,
                 descriptor: s.descriptor.clone(),
                 handler: s.handler.clone(),
             })

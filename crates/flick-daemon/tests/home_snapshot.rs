@@ -74,6 +74,7 @@ impl flick_runtime::Plugin for ActivationPlugin {
         self.actions
             .iter()
             .map(|descriptor| flick_runtime::ActionSpec {
+                remote: false,
                 descriptor: descriptor.clone(),
                 handler: Arc::new(ActivationHandler),
             })
@@ -100,6 +101,7 @@ fn activation_plugin(action_id: &str) -> ActivationPlugin {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         },
         actions: vec![ActionDescriptor::new(
             ActionId::new(action_id).unwrap(),
@@ -125,6 +127,7 @@ impl flick_runtime::Plugin for TestPlugin {
         self.actions
             .iter()
             .map(|descriptor| flick_runtime::ActionSpec {
+                remote: false,
                 descriptor: descriptor.clone(),
                 handler: Arc::new(NoopHandler),
             })
@@ -152,6 +155,7 @@ fn test_plugin(id: &str, name: &str, actions: &[(&str, &str)]) -> TestPlugin {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         },
         actions: actions
             .iter()
@@ -922,6 +926,7 @@ async fn dependency_failed_plugin_is_only_in_failure_section() {
         capabilities: vec![],
         capability_dependencies: vec![],
         startup: flick_domain::PluginStartup::default(),
+        actions: Vec::new(),
     };
     let plugin = TestPlugin {
         manifest,

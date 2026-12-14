@@ -126,6 +126,7 @@ impl Plugin for DemoPlugin {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
 
     }
@@ -133,6 +134,7 @@ impl Plugin for DemoPlugin {
     fn actions(&self) -> Vec<ActionSpec> {
         vec![
             ActionSpec {
+                remote: false,
                 descriptor: ActionDescriptor::new(
                     ActionId::new("demo.settings.act").unwrap(),
                     "Act",
@@ -144,6 +146,7 @@ impl Plugin for DemoPlugin {
                 }),
             },
             ActionSpec {
+                remote: false,
                 descriptor: ActionDescriptor::new(
                     ActionId::new("demo.settings.open").unwrap(),
                     "Open",
@@ -372,12 +375,14 @@ impl Plugin for HookPlugin {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 
     fn actions(&self) -> Vec<ActionSpec> {
         // 注册要求插件至少有一个动作；这里只关心生命周期钩子。
         vec![ActionSpec {
+            remote: false,
             descriptor: ActionDescriptor::new(
                 ActionId::new("demo.settings.hook").unwrap(),
                 "Hook",

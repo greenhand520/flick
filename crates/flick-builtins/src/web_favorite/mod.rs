@@ -116,24 +116,29 @@ impl Plugin for WebFavoritePlugin {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 
     fn actions(&self) -> Vec<ActionSpec> {
         vec![
             ActionSpec {
+                remote: false,
                 descriptor: action::search_descriptor(),
                 handler: Arc::new(action::WebSearchHandler::new(self.slot.clone())),
             },
             ActionSpec {
+                remote: false,
                 descriptor: action::site_descriptor(),
                 handler: Arc::new(action::WebSiteHandler::new(self.slot.clone())),
             },
             ActionSpec {
+                remote: false,
                 descriptor: action::category_descriptor(),
                 handler: Arc::new(action::WebCategoryHandler::new(self.slot.clone())),
             },
             ActionSpec {
+                remote: false,
                 descriptor: action::open_settings_descriptor(),
                 handler: Arc::new(action::OpenSettingsHandler),
             },

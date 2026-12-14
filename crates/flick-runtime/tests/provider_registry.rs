@@ -128,6 +128,7 @@ impl Plugin for TestPlugin {
 
     fn actions(&self) -> Vec<ActionSpec> {
         vec![ActionSpec {
+            remote: false,
             descriptor: ActionDescriptor::new(
                 ActionId::new(format!("{}.run", self.manifest.id)).expect("valid action id"),
                 "Run",
@@ -171,6 +172,7 @@ fn manifest(id: &str, dependencies: Vec<(&str, DependencyRequirement)>) -> Plugi
         capabilities: Vec::new(),
         capability_dependencies: Vec::new(),
         startup: flick_domain::PluginStartup::default(),
+        actions: Vec::new(),
     }
 }
 

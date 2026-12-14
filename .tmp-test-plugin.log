@@ -1,0 +1,354 @@
+
+running 85 tests
+test action::tests::action_outcome_data_serializes ... ok
+test action::tests::action_request_echo_has_unique_invocation ... ok
+test action::tests::action_request_echo_defaults_to_ui_source ... ok
+test action::tests::action_outcome_round_trips ... ok
+test action::tests::effective_permissions_inherit_plugin_permissions_and_dedupe ... ok
+test action::tests::clipboard_image_input_round_trips ... ok
+test action::tests::keyword_max_is_five ... ok
+test action::tests::normalize_allows_five_keywords ... ok
+test action::tests::normalize_keywords_accepts_one_to_five ... ok
+test action::tests::normalize_keywords_dedups_and_trims ... ok
+test action::tests::normalize_keywords_rejects_out_of_range ... ok
+test action::tests::normalize_rejects_six_keywords ... ok
+test action::tests::open_surface_helper_is_pure_request ... ok
+test action::tests::old_action_input_without_image_still_decodes ... ok
+test action::tests::open_surface_round_trips ... ok
+test action::tests::open_surface_with_params_keeps_params ... ok
+test capability::tests::capability_error_is_displayable ... ok
+test capability::tests::capability_id_rejects_invalid_shapes ... ok
+test capability::tests::capability_version_compatibility_is_major_equality ... ok
+test capability::tests::depth_exceeded_message_names_the_layer ... ok
+test contract::origin_tests::surface_session_exposes_origin_pair ... ok
+test contract::origin_tests::surface_session_without_origin_returns_none ... ok
+test contract::settings_provider_tests::provider_is_object_safe_and_reports_snapshot ... ok
+test dependency::tests::cycle_between_available_plugins_is_allowed ... ok
+test dependency::tests::dependency_order_does_not_matter ... ok
+test dependency::tests::optional_dependency_missing_keeps_available ... ok
+test dependency::tests::required_dependency_missing_marks_unavailable ... ok
+test dependency::tests::required_dependency_present_is_available ... ok
+test dependency::tests::transitive_required_failure_disables_dependents ... ok
+test error::tests::unknown_surface_has_stable_code ... ok
+test id::tests::action_id_rejects_blank ... ok
+test id::tests::invocation_ids_are_unique ... ok
+test id::tests::query_generation_is_monotonically_increasing ... ok
+test id::tests::round_trip_json ... ok
+test id::tests::surface_session_ids_are_unique_and_round_trip ... ok
+test invocation::tests::action_target_carries_id_and_input ... ok
+test invocation::tests::plugin_source_records_plugin_id ... ok
+test invocation::tests::needs_input_result_roundtrips_through_json ... ok
+test invocation::tests::invocation_request_roundtrips_through_json ... ok
+test invocation::tests::surface_open_carries_origin_surface ... ok
+test invocation::tests::surface_open_footer_defaults_to_false ... ok
+test invocation::tests::surface_target_carries_params ... ok
+test manifest::tests::action_id_equal_to_plugin_id_is_rejected_before_namespace_check ... ok
+test manifest::tests::action_outside_namespace_is_rejected ... ok
+test manifest::tests::duplicate_dependency_is_rejected ... ok
+test manifest::tests::empty_author_is_rejected ... ok
+test manifest::tests::empty_id_is_rejected ... ok
+test manifest::tests::five_action_keywords_allowed ... ok
+test manifest::tests::internal_action_without_keywords_allowed ... ok
+test manifest::tests::self_dependency_is_rejected ... ok
+test manifest::tests::six_action_keywords_rejected ... ok
+test manifest::tests::six_plugin_keywords_rejected ... ok
+test manifest::tests::zero_action_keywords_rejected ... ok
+test manifest::tests::zero_plugin_keywords_allowed ... ok
+test plugin::tests::icon_and_permissions_default_when_missing ... ok
+test plugin::tests::manifest_round_trips ... ok
+test plugin::tests::only_process_kinds_render_in_the_plugin_process ... ok
+test plugin::tests::manifest_without_startup_field_parses_as_lazy ... ok
+test plugin::tests::surface_position_exposes_size_and_reference ... ok
+test plugin::tests::startup_declaration_round_trips ... ok
+test plugin::tests::surface_position_round_trips_through_serde ... ok
+test plugin_data::tests::data_methods_require_injected_store_and_valid_keys ... ok
+test plugin_data::tests::plugin_context_data_round_trip_and_namespace_isolation ... ok
+test schema::tests::first_missing_reports_required_field_only ... ok
+test schema::tests::icon_ref_roundtrips_through_json ... ok
+test schema::tests::multiple_fields_are_not_search_mode ... ok
+test schema::tests::single_optional_text_field_is_not_search_mode ... ok
+test schema::tests::single_required_text_field_is_detected ... ok
+test settings::tests::accelerator_is_normalized ... ok
+test settings::tests::accelerator_requires_modifier ... ok
+test settings::tests::fingerprint_changes_when_step_changes ... ok
+test settings::tests::fingerprint_changes_when_unit_changes ... ok
+test settings::tests::integer_step_must_be_positive ... ok
+test settings::tests::fingerprint_is_stable_and_order_independent ... ok
+test settings::tests::integer_validation_rejects_out_of_range ... ok
+test settings::tests::integer_value_must_align_to_step ... ok
+test settings::tests::plugin_schema_rejects_dotted_and_core_keys ... ok
+test surface::tests::a_surface_event_round_trips ... ok
+test surface::tests::an_open_ended_resize_carries_no_size ... ok
+test surface::tests::native_surface_meta_roundtrips ... ok
+test surface::tests::surface_descriptor_roundtrips ... ok
+test theme::tests::accent_override_recomputes_accent_fg ... ok
+test theme::tests::builtin_gnome_has_nav_selected_equal_to_surface ... ok
+test theme::tests::snapshot_toggled_keeps_pack_and_override ... ok
+test theme::tests::theme_color_roundtrips_hex ... ok
+
+test result: ok. 85 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+
+running 1 test
+test host_info_is_reexported ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 3 tests
+test a_minimal_manifest_parses ... ok
+test the_example_manifest_parses ... ok
+test the_manifest_agrees_with_the_crate ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 11 tests
+test store::tests::a_missing_key_is_none_not_an_error ... ok
+test store::tests::escaping_is_injective ... ok
+test tests::a_fresh_request_carries_a_builtin_theme ... ok
+test store::tests::keys_cannot_escape_the_root ... ok
+test tests::binary_path_follows_the_install_convention ... ok
+test tests::a_parameter_without_a_name_is_rejected ... ok
+test store::tests::each_key_becomes_its_own_file ... ok
+test tests::parameters_split_on_the_first_equals ... ok
+test tests::plugin_data_sits_beside_the_installed_binaries ... ok
+test store::tests::plugins_do_not_see_each_other ... ok
+test store::tests::list_filters_by_prefix_and_clear_reports_the_count ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test deactivate_lets_the_plugin_wind_down ... ok
+test shutdown_still_works_when_winding_down_stalls ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+
+running 4 tests
+test a_plugin_can_read_its_settings_through_the_host ... ok
+test a_plugin_can_read_and_write_through_the_host ... ok
+test a_missing_store_answers_instead_of_hanging ... ok
+test the_boot_context_can_be_asked_again ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 7 tests
+test supervisor::tests::socket_path_lives_under_the_runtime_dir ... ok
+test supervisor::tests::spec_keeps_the_plugin_id_verbatim ... ok
+test connection::tests::peer_hangup_maps_to_closed ... ok
+test connection::tests::a_frame_goes_both_ways ... ok
+test supervisor::tests::a_missing_binary_is_an_io_error ... ok
+test connection::tests::large_message_survives_partial_reads ... ok
+test supervisor::tests::a_plugin_that_never_connects_fails_fast ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 7 tests
+test plugin_exit_surfaces_as_closed ... ok
+test a_plugin_reporting_another_id_is_rejected ... ok
+test a_plugin_answers_an_open_window_request ... ok
+test host_messages_reach_the_plugin ... ok
+test spawn_receives_hello_and_delivers_welcome ... ok
+test shutdown_kills_a_plugin_that_ignores_it ... ok
+test a_plugin_that_stays_silent_is_rejected ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.00s
+
+
+running 20 tests
+test command::tests::notice_distinguishes_empty_from_present ... ok
+test footer::tests::any_slot_makes_it_non_empty ... ok
+test command::tests::navigate_carries_target_and_params ... ok
+test footer::tests::default_is_empty ... ok
+test footer::tests::constructors_pick_tone ... ok
+test footer::tests::empty_footer_survives_a_wire_round_trip ... ok
+test host::tests::noop_host_accepts_every_call ... ok
+test footer::tests::footer_survives_a_wire_round_trip ... ok
+test host::tests::open_surface_carries_placement_and_caller ... ok
+test message::tests::call_result_failure_round_trips ... ok
+test message::tests::a_call_result_can_carry_data_back ... ok
+test message::tests::plugin_message_round_trips_through_the_codec ... ok
+test message::tests::host_message_round_trips_through_the_codec ... ok
+test message::tests::every_plugin_data_call_survives_the_codec ... ok
+test message::tests::plugin_request_round_trips ... ok
+test style::tests::defaults_name_fallback_families ... ok
+test message::tests::run_action_survives_the_codec ... ok
+test message::tests::plugin_window_request_round_trips ... ok
+test style::tests::from_theme_keeps_default_fonts ... ok
+test style::tests::fonts_survive_the_wire ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 32 tests
+test entry::tests::only_window_messages_reach_the_ui_thread ... ok
+test entry::tests::a_plugin_without_surfaces_still_greets ... ok
+test entry::tests::greeting_carries_the_declared_surfaces ... ok
+test ipc_ui_host::tests::a_queued_host_still_hands_out_a_data_store ... ok
+test ipc_ui_host::tests::direct_delivery_puts_the_frame_on_the_channel_at_once ... ok
+test ipc_ui_host::tests::close_becomes_a_close_window_request ... ok
+test ipc_ui_host::tests::footer_slots_become_footer_messages ... ok
+test ipc_ui_host::tests::resize_carries_position_and_size ... ok
+test ipc_ui_host::tests::ui_events_become_frames ... ok
+test runner::tests::open_window_reaches_the_ui_thread ... ok
+test runner::tests::close_window_reaches_the_ui_thread ... ok
+test runner::tests::open_window_without_ui_thread_only_registers_the_session ... ok
+test runner::tests::close_window_drops_the_session ... ok
+test window::tests::a_missing_socket_argument_is_an_error ... ok
+test runner::tests::session_host_writes_reach_the_wire ... ok
+test window::tests::clearing_a_notice_is_an_empty_notice ... ok
+test window::tests::close_carries_the_window_session ... ok
+test window::tests::cross_plugin_navigation_goes_through_host_call ... ok
+test runner::tests::shutdown_ends_the_loop ... ok
+test window::tests::bridge_forwards_both_directions ... ok
+test runner::tests::unknown_action_is_reported_as_an_error ... ok
+test window::tests::navigate_keeps_target_and_params ... ok
+test window::tests::dropping_the_bridge_closes_the_connection ... ok
+test window::tests::open_url_becomes_a_host_call ... ok
+test window::tests::permissioned_actions_become_host_calls ... ok
+test window::tests::resize_keeps_optional_edges ... ok
+test window::tests::no_greeting_means_no_frame ... ok
+test window::tests::socket_argument_does_not_swallow_a_flag ... ok
+test window::tests::socket_argument_is_found_anywhere ... ok
+test window::tests::window_host_sends_frames_without_blocking ... ok
+test window::tests::greeting_is_the_first_frame_on_the_wire ... ok
+test runner::tests::host_call_runs_the_plugins_own_action ... ok
+
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.00s
+
+
+running 36 tests
+test geometry::tests::default_size_is_content_budget_plus_chrome ... ok
+test geometry::tests::embedded_budget_matches_the_embedded_formula ... ok
+test icon::tests::inline_icon_is_taken_verbatim ... ok
+test icon::tests::missing_file_yields_nothing ... ok
+test icon::tests::inline_non_svg_yields_nothing ... ok
+test icon::tests::non_svg_is_rejected ... ok
+test icon::tests::inline_svg_is_recognised ... ok
+test metrics::tests::footer_height_is_added_to_panel_max_height ... ok
+test placement::tests::detached_max_side_falls_back_to_default ... ok
+test placement::tests::detached_size_always_includes_titlebar ... ok
+test placement::tests::detached_size_clamps_to_min_side_and_screen ... ok
+test registry::tests::descriptors_carry_the_owner_plugin_id ... ok
+test registry::tests::iter_walks_every_entry_with_its_key ... ok
+test registry::tests::metas_expose_search_requirement ... ok
+test registry::tests::register_then_lookup_returns_factory ... ok
+test registry::tests::same_key_registration_overwrites ... ok
+test screen::tests::screen_falls_back_to_noop ... ok
+test theme::tests::chart_colors_are_distinct_in_both_modes ... ok
+test theme::tests::dark_is_default_and_toggles ... ok
+test theme::tests::resolve_returns_snapshot_palette ... ok
+test window::tests::commands_are_queued_not_executed ... ok
+test window::tests::executor_runs_every_command_in_order ... ok
+test window::tests::footer_keeps_its_slot ... ok
+test window::tests::footer_writes_are_split_out_of_the_stream ... ok
+test window::tests::resize_helper_sets_only_the_size ... ok
+test window::tests::slot_picker_orders_status_message_hint ... ok
+test window_controls::tests::detect_auto_falls_back_to_gpui ... ok
+test window_controls::tests::detect_auto_maps_gnome_to_adwaita ... ok
+test window_controls::tests::detect_auto_maps_kde_to_breeze ... ok
+test window_controls::tests::detect_auto_maps_ubuntu_to_windwood ... ok
+test window_controls::tests::detect_auto_prefers_macos ... ok
+test window_controls::tests::every_style_resolves_to_three_icons ... ok
+test window_controls::tests::gpui_style_has_no_icon_set ... ok
+test window_controls::tests::themed_styles_switch_with_theme ... ok
+test fonts::tests::probing_is_cached ... ok
+test fonts::tests::resolved_families_are_never_empty ... ok
+
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+
+running 39 tests
+test deferred_host::tests::a_shared_queue_is_seen_by_both_sides ... ok
+test deferred_host::tests::host_calls_become_window_commands ... ok
+test deferred_host::tests::plugin_calls_are_queued_not_executed ... ok
+test detached::tests::cascade_offset_wraps ... ok
+test detached::tests::detached_bounds_centers_on_display_by_default ... ok
+test detached::tests::detached_bounds_falls_back_to_center_without_cursor ... ok
+test detached::tests::detached_bounds_search_row_replaces_titlebar_height ... ok
+test deferred_host::tests::footer_slots_keep_their_identity ... ok
+test detached::tests::detached_bounds_cascade_near_right_edge_clamps_x ... ok
+test deferred_host::tests::navigate_without_plugin_id_is_marked_empty ... ok
+test detached::tests::detached_bounds_follows_cursor_when_requested ... ok
+test detached::tests::detached_chrome_height_matches_default_size ... ok
+test detached::tests::detached_cursor_keeps_content_at_cursor_with_footer ... ok
+test detached::tests::detached_declared_size_adds_chrome_exactly ... ok
+test detached::tests::detached_declared_size_clamps_content_not_window ... ok
+test detached::tests::detached_declared_size_keeps_content_height ... ok
+test detached::tests::detached_size_adds_footer_height ... ok
+test detached::tests::detached_size_always_includes_titlebar ... ok
+test detached::tests::detached_size_clamps_to_min_side_and_screen ... ok
+test detached::tests::detached_size_honours_declared_geometry ... ok
+test detached::tests::detached_size_matches_embedded_content_height ... ok
+test detached::tests::detached_size_uses_defaults_without_geometry ... ok
+test detached::tests::detached_size_without_footer_fits_short_screen ... ok
+test detached::tests::window_size_adds_chrome_and_caps_to_budget ... ok
+test detached::tests::window_size_never_goes_below_min_side ... ok
+test footer::tests::empty_footer_renders_nothing ... ok
+test footer::tests::footer_height_is_thirty ... ok
+test footer::tests::any_slot_renders_the_bar ... ok
+test footer::tests::cells_keep_status_message_hint_order ... ok
+test footer::tests::status_takes_natural_width_and_tail_cells_fill ... ok
+test footer::tests::tone_maps_to_palette_colors ... ok
+test registry::tests::lookup_of_unknown_surface_is_none ... ok
+test footer::tests::missing_slots_emit_no_cell ... ok
+test registry::tests::registered_factory_comes_back_with_its_concrete_type ... ok
+test window::tests::fallback_panel_is_normal_but_not_resizable ... ok
+test window::tests::panel_spec_is_never_resizable ... ok
+test window::tests::window_options_are_transparent_with_own_decorations ... ok
+test window::tests::window_spec_keeps_resizable_flag ... ok
+test window_controls::tests::custom_icons_are_svg_images_with_stable_ids ... ok
+
+test result: ok. 39 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test crates/flick-plugin-ui-gpui/src/title_bar.rs - title_bar (line 9) ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.11s; merged doctests compilation took 0.11s

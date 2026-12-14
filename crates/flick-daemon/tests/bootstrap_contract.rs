@@ -289,6 +289,7 @@ impl flick_plugin::Plugin for EchoPlugin {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 
@@ -302,6 +303,7 @@ impl flick_plugin::Plugin for EchoPlugin {
         descriptor.input_matchers = Vec::new();
         descriptor.visibility = ActionVisibility::Public;
         vec![flick_plugin::ActionSpec {
+            remote: false,
             descriptor,
             handler: Arc::new(EchoHandler),
         }]
@@ -923,6 +925,7 @@ impl flick_plugin::Plugin for BusyPlugin {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 
@@ -935,6 +938,7 @@ impl flick_plugin::Plugin for BusyPlugin {
         );
         descriptor.input_matchers = Vec::new();
         vec![flick_plugin::ActionSpec {
+            remote: false,
             descriptor,
             handler: Arc::new(BusyHandler),
         }]

@@ -39,6 +39,7 @@ fn plugin_manifest_roundtrips_via_json() {
         capabilities: vec![],
         capability_dependencies: vec![],
         startup: PluginStartup::default(),
+        actions: Vec::new(),
     }
 ;
     let json = serde_json::to_string(&manifest).unwrap();
@@ -120,6 +121,7 @@ fn manifest_supports_platform_treats_empty_as_wildcard() {
         capabilities: vec![],
         capability_dependencies: vec![],
         startup: PluginStartup::default(),
+        actions: Vec::new(),
     }
 ;
     // 架构为空 = 全部架构。

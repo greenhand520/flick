@@ -126,16 +126,19 @@ impl Plugin for FileSearchPlugin {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 
     fn actions(&self) -> Vec<ActionSpec> {
         vec![
             ActionSpec {
+                remote: false,
                 descriptor: action::open_descriptor(),
                 handler: Arc::new(action::OpenSearchHandler),
             },
             ActionSpec {
+                remote: false,
                 descriptor: action::open_hit_descriptor(),
                 handler: Arc::new(action::OpenHitHandler),
             },

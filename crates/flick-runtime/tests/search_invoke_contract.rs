@@ -41,6 +41,7 @@ impl Plugin for AppSearchPlugin {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
 
     }
@@ -59,6 +60,7 @@ impl Plugin for AppSearchPlugin {
             max_length: None,
         }];
         vec![ActionSpec {
+            remote: false,
             descriptor: d,
             handler: Arc::new(AppSearchHandler),
         }]
@@ -147,6 +149,7 @@ impl Plugin for SurfacePlugin {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
 
     }
@@ -160,6 +163,7 @@ impl Plugin for SurfacePlugin {
         );
         d.search_invocable = true;
         vec![ActionSpec {
+            remote: false,
             descriptor: d,
             handler: Arc::new(SurfaceSearchHandler),
         }]
@@ -314,6 +318,7 @@ impl Plugin for SearchablePlugin {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
 
     }
@@ -331,6 +336,7 @@ impl Plugin for SearchablePlugin {
                 d.search_invocable = true;
                 d.input_matchers = inputs_to_matchers(inputs);
                 ActionSpec {
+                    remote: false,
                     descriptor: d,
                     handler: Arc::clone(handler),
                 }

@@ -135,11 +135,13 @@ impl Plugin for OcrPlugin {
             capabilities: vec![descriptor()],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 
     fn actions(&self) -> Vec<ActionSpec> {
         vec![ActionSpec {
+            remote: false,
             descriptor: {
                 let mut d = ActionDescriptor::new(
                     ActionId::from_static(OCR_ACTION_ID),

@@ -56,11 +56,13 @@ impl flick_runtime::Plugin for CallerPlugin {
             capabilities: vec![],
             capability_dependencies: self.dependency.clone().into_iter().collect(),
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 
     fn actions(&self) -> Vec<flick_runtime::ActionSpec> {
         vec![flick_runtime::ActionSpec {
+            remote: false,
             descriptor: ActionDescriptor::new(
                 ActionId::from_static("test.caller.v1.run"),
                 "Run",
@@ -122,11 +124,13 @@ impl flick_runtime::Plugin for ProviderPlugin {
             capabilities: vec![self.descriptor.clone()],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 
     fn actions(&self) -> Vec<flick_runtime::ActionSpec> {
         vec![flick_runtime::ActionSpec {
+            remote: false,
             descriptor: ActionDescriptor::new(
                 ActionId::from_static("test.provider.v1.run"),
                 "Run",
@@ -322,11 +326,13 @@ impl flick_runtime::Plugin for RecordingProviderPlugin {
             capabilities: vec![self.descriptor.clone()],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 
     fn actions(&self) -> Vec<flick_runtime::ActionSpec> {
         vec![flick_runtime::ActionSpec {
+            remote: false,
             descriptor: ActionDescriptor::new(
                 ActionId::from_static("test.recorder.v1.run"),
                 "Run",
@@ -369,11 +375,13 @@ impl flick_runtime::Plugin for InvokerCallerPlugin {
             capabilities: vec![],
             capability_dependencies: self.dependency.clone().into_iter().collect(),
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 
     fn actions(&self) -> Vec<flick_runtime::ActionSpec> {
         vec![flick_runtime::ActionSpec {
+            remote: false,
             descriptor: ActionDescriptor::new(
                 ActionId::from_static("test.invoker.v1.run"),
                 "Run",
@@ -544,6 +552,7 @@ impl flick_runtime::Plugin for RecursiveProviderPlugin {
             supported_architectures: vec![],
             capabilities: vec![descriptor("com.test.recursive", 1, true)],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
             capability_dependencies: vec![CapabilityDependency {
                 id: CapabilityId::new("com.test.recursive").unwrap(),
                 requirement: DependencyRequirement::Required,
@@ -554,6 +563,7 @@ impl flick_runtime::Plugin for RecursiveProviderPlugin {
 
     fn actions(&self) -> Vec<flick_runtime::ActionSpec> {
         vec![flick_runtime::ActionSpec {
+            remote: false,
             descriptor: ActionDescriptor::new(
                 ActionId::from_static("test.recursive.v1.run"),
                 "Run",

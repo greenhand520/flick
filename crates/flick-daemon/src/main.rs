@@ -275,9 +275,50 @@ fn run_graphical(
                 }
                 // 窗口总管先建出来：插件的 Surface 要到 CLI / 面板调用时才开，
                 // 但进程此刻就到齐了。
+                // 新拉起一个插件进程时 `HostBoot` 怎么拼：主题、设置快照、宿主
+                // 信息、目录全都是**那一刻**才有的值，所以存的是拼装逻辑而不是
+                // 拼好的结果。按需拉起的插件（第一次点它的动作）也走这里。
+                let boot_dirs = dirs.clone();
+                let boot_host_info = Arc::clone(&host_info);
                 let plugin_windows = std::sync::Arc::new(
-                    crate::plugin_windows::PluginWindows::new().with_spawner(spawner),
+                    crate::plugin_windows::PluginWindows::new()
+                        .with_spawner(spawner)
+                        .with_boot_materials(move |plugin_id: &str| {
+                            use flick_plugin::SettingsProvider;
+                            // 每个值都取**此刻**的真值：设置、主题、窗口控制风格
+                            // 都会在运行中被用户改掉，这份快照只描述拉起那一瞬间。
+                            // 拿不到设置服务就用空快照——插件至少能跑，比拉不起来强。
+                            let settings = bootstrap::build_settings_at(
+                                Vec::new(),
+                                boot_dirs.clone(),
+                                flick_data::default_master_key_source(),
+                            );
+                            let (settings, theme, window_controls) = match settings {
+                                Some(service) => (
+                                    bootstrap::SettingsAdapter::new(Arc::clone(&service))
+                                        .snapshot(plugin_id),
+                                    crate::theme::snapshot(&boot_dirs, &service),
+                                    crate::bootstrap::window_controls(&service),
+                                ),
+                                None => (
+                                    flick_plugin::ConfigSnapshot::default(),
+                                    flick_plugin::ThemeSnapshot::builtin(flick_plugin::ThemeMode::Dark),
+                                    flick_plugin::WindowControlStyle::Auto,
+                                ),
+                            };
+                            flick_plugin_protocol::HostBoot {
+                                settings,
+                                theme,
+                                window_controls,
+                                host_info: (*boot_host_info).clone(),
+                                paths: bootstrap::plugin_paths_grant(&boot_dirs, plugin_id),
+                            }
+                        }),
                 );
+                // 进程表一建好就挂到运行时上：清单里声明过动作的进程外插件，
+                // 到这里才在注册表里真正存在（之前只有一份清单，搜不到也点不动）。
+                // 动作第一次被调用时才拉起那台进程，不必等这里。
+                plugin_windows.attach_to_runtime(&runtime).await;
                 // 插件回帧（尺寸请求、底栏、导航）由一条收帧任务投给订阅方，
                 // 这里登记谁接：改派表自己。
                 let (plugin_frame_tx, mut plugin_frame_rx) =

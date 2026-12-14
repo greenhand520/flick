@@ -84,6 +84,7 @@ mod tests {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 

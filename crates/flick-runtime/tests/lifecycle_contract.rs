@@ -46,11 +46,13 @@ impl Plugin for CountingPlugin {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
 
     }
     fn actions(&self) -> Vec<ActionSpec> {
         vec![ActionSpec {
+            remote: false,
             descriptor: ActionDescriptor::new(
                 ActionId::from_static("test.counting.noop"),
                 "Noop",

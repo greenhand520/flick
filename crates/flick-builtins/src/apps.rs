@@ -525,6 +525,7 @@ impl Plugin for AppsPlugin {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 
@@ -548,6 +549,7 @@ impl Plugin for AppsPlugin {
         descriptor.search_invocable = false;
         descriptor.visibility = ActionVisibility::Internal;
         vec![ActionSpec {
+            remote: false,
             descriptor,
             handler: Arc::new(AppLaunchHandler::from_state(self.state.clone())),
         }]

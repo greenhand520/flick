@@ -1,0 +1,1367 @@
+
+running 68 tests
+test hotkeys::tests::set_replaces_same_id_and_rejects_conflicting_shortcut ... ok
+test hotkeys::tests::remove_reports_whether_binding_existed ... ok
+test hotkeys::tests::dispatch_unknown_shortcut_returns_none ... ok
+test invocation::tests::surface_open_carries_session_and_plugin ... ok
+test hotkeys::tests::dispatch_invokes_target_with_hotkey_source ... ok
+test invocation::tests::cli_source_maps_to_action_source_cli ... ok
+test presenter::tests::captured_input_cancels_active_invocation ... ok
+test invocation::tests::surface_target_without_handler_is_invalid ... ok
+test invocation::tests::action_target_invokes_runtime ... ok
+test presenter::tests::captured_file_snapshot_keeps_attachments_and_queries_host ... ok
+test presenter::tests::attachment_input_replaces_instead_of_accumulating ... ok
+test invocation::tests::surface_target_opens_session ... ok
+test presenter::tests::enter_after_move_uses_selected_item ... ok
+test presenter::tests::enter_defaults_to_first_keyword_group_item ... ok
+test presenter::tests::enter_non_keyword_row_uses_current_input ... ok
+test presenter::tests::enter_keyword_row_keeps_row_text_not_current_input ... ok
+test presenter::tests::enter_surface_records_session_and_restore_restores_previous_outcome ... ok
+test presenter::tests::enter_without_keyword_rows_executes_first_display_item ... ok
+test presenter::tests::escape_cancels_active_invocation ... ok
+test presenter::tests::escape_clears_query_and_results ... ok
+test presenter::tests::execution_item_inherits_parent_score ... ok
+test presenter::tests::execution_results_after_hide_are_dropped ... ok
+test presenter::tests::execution_results_insert_after_parent_action ... ok
+test presenter::tests::execution_results_respect_result_limit ... ok
+test presenter::tests::hidden_panel_keeps_input_within_autoclear_window ... ok
+test presenter::tests::hidden_panel_resets_input_after_autoclear_window ... ok
+test presenter::tests::hide_cancels_active_invocation ... ok
+test presenter::tests::hide_clears_results ... ok
+test presenter::tests::input_change_cancels_active_invocation ... ok
+test presenter::tests::late_old_generation_batch_is_dropped ... ok
+test presenter::tests::later_batch_replaces_duplicate_rows ... ok
+test presenter::tests::later_batch_replaces_previous_results ... ok
+test presenter::tests::manual_typing_clears_attachment_and_switches_to_manual ... ok
+test presenter::tests::manual_typing_updates_snapshot_text ... ok
+test presenter::tests::needs_input_enters_search_mode_and_submit_refills_target ... ok
+test presenter::tests::needs_input_enters_search_mode_with_label_and_prefill ... ok
+test presenter::tests::needs_input_search_mode_does_not_leave_hint_outcome ... ok
+test presenter::tests::next_routes_batch_replaces_execution_items ... ok
+test presenter::tests::no_cancel_without_active_invocation ... ok
+test presenter::tests::notice_completion_hides_panel_after_execution ... ok
+test presenter::tests::reopen_cancels_active_invocation ... ok
+test presenter::tests::restore_surface_records_session_and_search ... ok
+test presenter::tests::resume_within_window_invalidates_old_execution_results ... ok
+test presenter::tests::resume_within_window_requeries_and_clears_routes ... ok
+test presenter::tests::routes_after_hide_are_dropped ... ok
+test presenter::tests::routes_are_truncated_to_result_limit ... ok
+test presenter::tests::search_mode_submit_resubmits_with_retained_fields_and_new_text ... ok
+test presenter::tests::stale_execution_results_are_dropped ... ok
+test presenter::tests::submitted_execution_item_emits_unified_invoke ... ok
+test presenter::tests::surface_back_keeps_input_for_surface_with_search ... ok
+test presenter::tests::surface_back_restores_previous_results_before_autoclear ... ok
+test presenter::tests::surface_hide_emits_surface_closed_and_clears_state ... ok
+test presenter::tests::surface_input_keeps_results_and_flush_is_noop ... ok
+test presenter::tests::surface_submitted_is_noop_for_native_search ... ok
+test presenter::tests::surface_without_search_clears_query_and_routes ... ok
+test presenter::tests::text_completion_keeps_panel_visible ... ok
+test presenter::tests::zero_autoclear_never_resets ... ok
+test presenter::tests::zero_result_limit_is_clamped_to_one ... ok
+test query::tests::initial_tracker_has_no_generation ... ok
+test query::tests::newer_generation_invalidates_old ... ok
+test query::tests::set_current_and_check ... ok
+test usage::tests::boosts_are_per_action ... ok
+test usage::tests::items_recorded_separately_but_frecency_aggregates ... ok
+test usage::tests::recent_breaks_same_second_ties_deterministically ... ok
+test usage::tests::recent_returns_all_records_in_descending_order ... ok
+test usage::tests::recent_returns_latest_first_and_respects_limit ... ok
+test usage::tests::record_use_produces_boost ... ok
+test presenter::tests::surface_back_clears_after_autoclear_expired ... ok
+
+test result: ok. 68 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 26 tests
+test invoke_with_unknown_item_id_is_rejected ... ok
+test invoke_without_current_routes_is_rejected ... ok
+test invoke_with_future_generation_is_rejected ... ok
+test invoke_with_older_generation_candidate_is_rejected ... ok
+test open_surface_opens_top_level_and_returns_surface_opened_without_source ... ok
+test portal_show_search_emits_host_to_ui_without_invoking_runtime ... ok
+test show_home_intent_emits_host_event_without_invoking_runtime ... ok
+test surface_back_emits_back_requested ... ok
+test surface_closed_forwards_to_runtime_without_emitting ... ok
+test surface_navigate_opens_target_and_returns_surface_opened ... ok
+test toggle_emits_show_then_hide_without_stopping_runtime ... ok
+test coordinator_emits_routes_then_execution_results ... ok
+test execution_item_invokes_with_its_bound_attachment ... ok
+test internal_action_success_does_not_record_usage ... ok
+test invoke_action_opening_surface_emits_surface_opened ... ok
+test invoke_from_ui_uses_ui_caller_and_forwards_completion ... ok
+test stale_generation_execution_invoke_rejected ... ok
+test execution_item_records_item_with_handle_even_if_internal ... ok
+test invoke_after_surface_roundtrip_is_accepted ... ok
+test execution_item_invoked_through_unified_entry ... ok
+test needs_input_action_accepts_refilled_submission ... ok
+test presenter_after_surface_roundtrip_can_invoke_other_result ... ok
+test successful_invoke_records_usage_and_error_does_not ... ok
+test newer_generation_cancels_in_flight_search ... ok
+test newer_query_generation_wins_when_results_complete_out_of_order ... ok
+test slow_invoke_returns_before_completion_and_then_completes ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+
+
+running 93 tests
+test apps::tests::activation_command_appends_attachment_paths ... ok
+test apps::tests::activation_command_without_attachments_keeps_app_args ... ok
+test apps::tests::activation_command_skips_undecodable_attachment ... ok
+test apps::tests::icon_resolver_accepts_absolute_path ... ok
+test file_search::action::tests::descriptors_have_expected_visibility ... ok
+test apps::tests::icon_resolver_finds_icon_name_with_dots ... ok
+test apps::tests::icon_resolver_finds_theme_icon_by_name ... ok
+test apps::tests::skips_hidden_and_non_application ... ok
+test file_search::action::tests::open_hit_requires_path ... ok
+test file_search::backend::local_search::tests::ignores_relative_mtimes ... ok
+test file_search::action::tests::open_action_opens_surface ... ok
+test apps::tests::icon_resolver_prefers_scalable_svg_over_png ... ok
+test file_search::backend::local_search::tests::parses_all_complete_rows ... ok
+test file_search::backend::local_search::tests::parses_cursor_frames ... ok
+test file_search::action::tests::open_action_passes_query_param ... ok
+test file_search::action::tests::open_hit_rejects_missing_file ... ok
+test file_search::backend::local_search::tests::dedupes_by_path_and_scores ... ok
+test apps::tests::dedups_across_dirs_first_wins ... ok
+test file_search::backend::local_search::tests::sparql_escapes_and_filters ... ok
+test file_search::backend::local_search::tests::parses_synthetic_local_search_payload ... ok
+test apps::tests::scan_resolves_absolute_app_icon_path ... ok
+test file_search::backend::local_search::tests::trims_uri ... ok
+test file_search::backend::tests::query_exts_skips_folder_and_all ... ok
+test apps::tests::ignores_desktop_action_groups ... ok
+test file_search::backend::tests::slot_reuses_active_backend ... ok
+test file_search::provider::tests::builds_query_with_trailing_extension ... ok
+test file_search::provider::tests::ignores_keyword_only_input ... ok
+test file_search::provider::tests::sizes_are_human_readable ... ok
+test file_search::query::tests::parses_trailing_extension ... ok
+test file_search::query::tests::scores_prefer_exact_then_prefix ... ok
+test file_search::query::tests::sort_and_truncate ... ok
+test apps::tests::scans_visible_application_entries ... ok
+test file_search::query::tests::splits_keyword_with_space ... ok
+test file_search::query::tests::splits_keyword_without_space ... ok
+test file_search::types::tests::normalize_exts_accepts_loose_input ... ok
+test file_search::types::tests::reconcile_restores_folder_and_drops_duplicates ... ok
+test file_search::types::tests::detect_type_prefers_config ... ok
+test file_search::types::tests::type_inference_uses_extension ... ok
+test ocr::tests::manifest_declares_plugin_callable_capability ... ok
+test file_search::types::tests::builtin_table_matches_type_list ... ok
+test file_search::types::tests::store_add_edit_remove ... ok
+test ocr::tests::ocr_action_is_exclusive ... ok
+test probe::tests::manifest_declares_host_report_dependency ... ok
+test probe::tests::probe_action_is_not_input_driven ... ok
+test symbol::symbol_font_tests::family_for_known_characters ... ok
+test symbol::tests::action_ids_are_namespaced ... ok
+test symbol::tests::data_groups_are_non_empty ... ok
+test symbol::tests::manifest_declares_one_action ... ok
+test web_favorite::action::tests::descriptors_are_internal_and_open_is_visible ... ok
+test web_favorite::action::tests::empty_query_asks_for_input_with_engine_identity ... ok
+test web_favorite::action::tests::category_handler_unavailable_for_unknown_category ... ok
+test web_favorite::action::tests::missing_or_unknown_engine_falls_back_to_generic_prompt ... ok
+test symbol::symbol_font_tests::every_single_char_symbol_has_a_font_family ... ok
+test web_favorite::action::tests::open_settings_handler_returns_surface_outcome ... ok
+test web_favorite::action::tests::site_opens_home ... ok
+test web_favorite::action::tests::search_handler_invoke_with_stale_engine_is_unavailable ... ok
+test web_favorite::action::tests::typed_query_opens_engine_url ... ok
+test web_favorite::config::tests::encodes_spaces_and_keeps_unreserved ... ok
+test web_favorite::config::tests::missing_custom_icon_falls_back_to_template ... ok
+test web_favorite::config::tests::renders_query_placeholder ... ok
+test web_favorite::config::tests::template_icons_render_inline_svg ... ok
+test web_favorite::icon_store::tests::extension_check ... ok
+test web_favorite::icons::tests::engine_color_known_and_fallback ... ok
+test web_favorite::icon_store::tests::copy_and_remove_icon ... ok
+test web_favorite::icons::tests::templates_contain_no_text_elements ... ok
+test web_favorite::model::tests::default_data_seeds_builtins ... ok
+test web_favorite::model::tests::open_mode_label ... ok
+test web_favorite::icon_store::tests::stage_commit_and_discard ... ok
+test web_favorite::model::tests::appdata_roundtrips_through_json ... ok
+test file_search::provider::tests::accepts_trigger_words_only ... ok
+test web_favorite::provider::keyword_tests::keyword_plus_term_strips_to_remaining_term ... ok
+test web_favorite::provider::keyword_tests::keyword_only_strips_to_empty_so_action_asks ... ok
+test web_favorite::provider::keyword_tests::non_keyword_keeps_whole_query_as_search_term ... ok
+test web_favorite::provider::keyword_tests::keyword_hit_matches_alias_name_and_pinyin ... ok
+test web_favorite::provider::tests::engine_row_binds_engine_and_query_in_input ... ok
+test web_favorite::provider::tests::category_rows_open_all_sites_in_category ... ok
+test web_favorite::provider::tests::engine_row_carries_engine_field_and_current_text ... ok
+test apps::tests::app_search_matches_literal_and_pinyin ... ok
+test file_search::backend::tests::slot_activates_first_available_backend ... ok
+test web_favorite::provider::tests::engine_rows_are_pinned_by_default ... ok
+test web_favorite::provider::tests::engines_stay_resident_and_keyword_hit_still_rows ... ok
+test web_favorite::provider::tests::site_row_carries_site_field ... ok
+test web_favorite::provider::tests::query_narrows_sites_by_title_and_pinyin ... ok
+test web_favorite::store::tests::empty_sections_are_kept_as_is ... ok
+test web_favorite::store::tests::slot_falls_back_to_memory_defaults ... ok
+test web_favorite::store::tests::broken_section_falls_back_to_defaults_and_keeps_others ... ok
+test web_favorite::store::tests::update_mutates_memory_and_rejects_on_error ... ok
+test web_favorite::store::tests::init_seeds_builtins_when_keys_are_absent ... ok
+test web_favorite::tests::actions_wired_to_shared_slot ... ok
+test web_favorite::tests::manifest_has_no_settings_and_version_bumped ... ok
+test web_favorite::tests::registration_error_display_is_used_for_deps ... ok
+test web_favorite::store::tests::update_rewrites_only_changed_sections ... ok
+test web_favorite::store::tests::init_persists_each_section_under_its_own_key ... ok
+
+test result: ok. 93 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 4 tests
+test register_builtin_continues_after_one_failure ... ok
+test register_builtin_registers_apps_plugin ... ok
+test apps_are_exposed_as_search_provider_with_application_section ... ok
+test apps_provider_row_invokes_through_runtime ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 3 tests
+test probe_calls_host_report_capability ... ok
+test probe_reports_missing_provider ... ok
+test probe_is_registered_as_builtin ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 11 tests
+test internal_actions_are_not_searchable ... ok
+test providers_are_registered_through_plugin ... ok
+test unknown_engine_falls_back_to_generic_scope ... ok
+test engine_action_without_text_asks_for_input_with_engine_label ... ok
+test query_narrows_sites_and_carries_site_field ... ok
+test empty_query_returns_no_engine_or_site_rows ... ok
+test pinyin_keyword_hit_enters_search_mode ... ok
+test keyword_hit_engine_row_is_keyword_group ... ok
+test non_keyword_engine_row_carries_full_text ... ok
+test engines_stay_listed_and_carry_current_query ... ok
+test keyword_hit_engine_row_enters_search_mode_instead_of_opening ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 12 tests
+test file_search::tests::cache_keeps_insertion_order ... ok
+test file_search::tests::prefix_fallback_matches_previous_prefix ... ok
+test file_search::tests::footer_status_reports_hits ... ok
+test recent::tests::load_recent_handles_missing_and_invalid_payloads ... ok
+test recent::tests::push_recent_respects_limit ... ok
+test file_search::tests::spawn_blocking_reports_panic ... ok
+test file_search::tests::run_async_reports_task_errors ... ok
+test file_search::tests::open_local_path_accepts_filesystem_paths ... ok
+test recent::tests::push_recent_dedupes_and_moves_to_front ... ok
+test symbol::symbol_font_dispatch_tests::item_family_requires_single_char_and_installed_font ... ok
+test recent::tests::save_recent_round_trips_through_store ... ok
+test file_search::tests::spawn_blocking_works_without_runtime ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test setting_value_tests::parses_tagged_json ... ok
+test setting_value_tests::parses_literals_and_plain_text ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 40 tests
+test build_request_doctor_has_correct_command ... ok
+test build_request_ids_are_unique ... ok
+test action_invocation_rejects_invalid_id ... ok
+test build_request_shortcuts_reconnect ... ok
+test build_request_shortcuts_configure ... ok
+test action_invocation_builds_invoke_target ... ok
+test build_request_shutdown ... ok
+test build_request_status_has_correct_command ... ok
+test build_request_toggle_has_correct_command ... ok
+test build_request_trigger_has_action_and_text ... ok
+test default_socket_policy_requires_runtime_directory ... ok
+test format_connection_error_human_readable ... ok
+test default_socket_policy_uses_runtime_directory ... ok
+test format_result_daemon_unavailable_exit_code_2 ... ok
+test format_connection_error_json ... ok
+test format_result_error_human_readable ... ok
+test format_result_desktop_unavailable_is_a_nonzero_error ... ok
+test daemon_unreachable_returns_connect_error ... ok
+test format_result_error_json ... ok
+test format_result_ok_human_readable ... ok
+test format_result_ok_json ... ok
+test format_result_protocol_mismatch_exit_code_3 ... ok
+test format_transport_error_human_readable ... ok
+test format_transport_error_json ... ok
+test hotkey_set_command_roundtrips_through_build_request ... ok
+test hotkey_target_builds_action_with_input ... ok
+test hotkey_target_builds_surface ... ok
+test hotkey_target_requires_exactly_one_target ... ok
+test invoke_command_carries_schema_fields_and_flags ... ok
+test invoke_command_marks_data_only ... ok
+test parse_params_reads_repeated_key_value_pairs ... ok
+test search_command_builds_request ... ok
+test search_table_formats_rows_and_empty ... ok
+test shutdown_sends_correct_command ... ok
+test shortcuts_configure_sends_correct_command ... ok
+test unknown_action_returns_structured_error ... ok
+test status_returns_daemon_info ... ok
+test request_id_preserved_through_round_trip ... ok
+test toggle_sends_correct_command_to_server ... ok
+test trigger_echo_sends_correct_command_to_server ... ok
+
+test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+
+running 49 tests
+test bootstrap::eager_startup_tests::empty_list_yields_nothing ... ok
+test bootstrap::eager_startup_tests::binary_path_points_inside_the_plugin_directory ... ok
+test bootstrap::eager_startup_tests::a_missing_root_scans_as_empty ... ok
+test bootstrap::eager_startup_tests::only_eager_plugins_are_started ... ok
+test bootstrap::eager_startup_tests::sub_process_root_lives_under_the_config_root ... ok
+test bootstrap::eager_startup_tests::broken_installs_are_skipped_without_panicking ... ok
+test bootstrap::eager_startup_tests::only_directories_with_valid_ids_are_listed ... ok
+test bootstrap::init_settings_tests::recent_refreshing_sink_dedupes_identical_lists ... ok
+test bootstrap::init_settings_tests::adapter_snapshot_is_empty_for_unknown_plugin ... ok
+test bootstrap::ipc_mapping_tests::invalid_maps_to_invalid_input ... ok
+test bootstrap::ipc_mapping_tests::needs_input_maps_to_needs_input_code ... ok
+test bootstrap::ipc_mapping_tests::surface_not_found_message_names_both_ids ... ok
+test bootstrap::ipc_mapping_tests::target_not_found_maps_to_action_not_found ... ok
+test home::tests::collect_recent_excludes_internal_actions ... ok
+test bootstrap::init_settings_tests::adapter_snapshot_cache_tracks_revision_and_schema_generation ... ok
+test home::tests::plugin_settings_surface_picks_declared_settings_surface ... ok
+test home::tests::settings_page_entry_backfills_defaults_but_leaves_accelerator_empty ... ok
+test lifecycle::tests::explicit_socket_overrides_environment_requirements ... ok
+test lifecycle::tests::socket_resolution_requires_xdg_runtime_dir_in_every_mode ... ok
+test lifecycle::tests::first_shutdown_reason_wins_and_cancels_waiters ... ok
+test plugin_windows::tests::a_fresh_table_has_no_processes ... ok
+test plugin_windows::tests::a_second_hello_replaces_the_first ... ok
+test plugin_windows::tests::open_ended_resize_carries_no_size ... ok
+test bootstrap::init_settings_tests::adapter_snapshot_merges_defaults_and_skips_secret ... ok
+test plugin_windows::tests::opening_a_plugin_that_is_not_running_reports_it ... ok
+test plugin_windows::tests::owner_follows_the_rendering_flag ... ok
+test plugin_windows::tests::resize_is_forwarded ... ok
+test plugin_windows::tests::unrelated_requests_are_left_alone ... ok
+test theme::tests::gnome_accent_maps_nine_names ... ok
+test theme::tests::gnome_desktop_detection ... ok
+test tray_tests::about_menu_opens_about_page ... ok
+test tray_tests::activate_shows_panel ... ok
+test tray_tests::home_menu_opens_overview_page ... ok
+test tray_tests::quit_requests_shutdown ... ok
+test tray_tests::settings_menu_opens_preferences_page ... ok
+test plugin_windows::tests::declared_surfaces_are_handed_out_flat ... ok
+test bootstrap::init_settings_tests::window_controls_defaults_to_auto ... ok
+test bootstrap::init_settings_tests::stored_toggle_shortcut_reads_setting ... ok
+test bootstrap::init_settings_tests::build_settings_at_registers_manifests_without_runtime ... ok
+test bootstrap::init_settings_tests::window_controls_parses_known_values ... ok
+test bootstrap::init_settings_tests::build_settings_registers_theme_name_and_creates_example ... ok
+test bootstrap::init_settings_tests::mirror_toggle_shortcut_writes_actual_value ... ok
+test bootstrap::init_settings_tests::plugin_namespace_change_broadcasts_settings_changed_only ... ok
+test bootstrap::init_settings_tests::settings_forwarder_emits_theme_snapshot ... ok
+test bootstrap::init_settings_tests::shell_config_reads_window_controls_from_settings ... ok
+test bootstrap::init_settings_tests::settings_forwarder_emits_window_controls_changed ... ok
+test bootstrap::init_settings_tests::shell_config_reads_result_limit_from_settings ... ok
+test bootstrap::init_settings_tests::registers_core_and_plugin_settings ... ok
+test bootstrap::init_settings_tests::settings_changes_are_forwarded_to_ui ... ok
+
+test result: ok. 49 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+
+running 65 tests
+test bootstrap::eager_startup_tests::empty_list_yields_nothing ... ok
+test bootstrap::eager_startup_tests::binary_path_points_inside_the_plugin_directory ... ok
+test bootstrap::eager_startup_tests::a_missing_root_scans_as_empty ... ok
+test bootstrap::eager_startup_tests::only_eager_plugins_are_started ... ok
+test bootstrap::eager_startup_tests::sub_process_root_lives_under_the_config_root ... ok
+test bootstrap::eager_startup_tests::only_directories_with_valid_ids_are_listed ... ok
+test bootstrap::eager_startup_tests::broken_installs_are_skipped_without_panicking ... ok
+test bootstrap::init_settings_tests::recent_refreshing_sink_dedupes_identical_lists ... ok
+test bootstrap::init_settings_tests::adapter_snapshot_is_empty_for_unknown_plugin ... ok
+test bootstrap::ipc_mapping_tests::invalid_maps_to_invalid_input ... ok
+test bootstrap::init_settings_tests::adapter_snapshot_cache_tracks_revision_and_schema_generation ... ok
+test bootstrap::ipc_mapping_tests::needs_input_maps_to_needs_input_code ... ok
+test bootstrap::ipc_mapping_tests::surface_not_found_message_names_both_ids ... ok
+test bootstrap::ipc_mapping_tests::target_not_found_maps_to_action_not_found ... ok
+test bootstrap::init_settings_tests::adapter_snapshot_merges_defaults_and_skips_secret ... ok
+test bootstrap::init_settings_tests::build_settings_registers_theme_name_and_creates_example ... ok
+test bootstrap::init_settings_tests::window_controls_parses_known_values ... ok
+test bootstrap::init_settings_tests::window_controls_defaults_to_auto ... ok
+test bootstrap::init_settings_tests::build_settings_at_registers_manifests_without_runtime ... ok
+test bootstrap::init_settings_tests::stored_toggle_shortcut_reads_setting ... ok
+test bootstrap::init_settings_tests::mirror_toggle_shortcut_writes_actual_value ... ok
+test headless_event_worker_tolerates_home_messages ... ok
+test bootstrap::init_settings_tests::settings_forwarder_emits_window_controls_changed ... ok
+test home::tests::collect_recent_excludes_internal_actions ... ok
+test home::tests::plugin_settings_surface_picks_declared_settings_surface ... ok
+test home::tests::settings_page_entry_backfills_defaults_but_leaves_accelerator_empty ... ok
+test bootstrap::init_settings_tests::settings_forwarder_emits_theme_snapshot ... ok
+test bootstrap::init_settings_tests::plugin_namespace_change_broadcasts_settings_changed_only ... ok
+test bootstrap::init_settings_tests::shell_config_reads_window_controls_from_settings ... ok
+test lifecycle::tests::explicit_socket_overrides_environment_requirements ... ok
+test lifecycle::tests::first_shutdown_reason_wins_and_cancels_waiters ... ok
+test lifecycle::tests::socket_resolution_requires_xdg_runtime_dir_in_every_mode ... ok
+test plugin_windows::tests::a_fresh_table_has_no_processes ... ok
+test bootstrap::init_settings_tests::shell_config_reads_result_limit_from_settings ... ok
+test plugin_windows::tests::a_second_hello_replaces_the_first ... ok
+test plugin_windows::tests::declared_surfaces_are_handed_out_flat ... ok
+test plugin_windows::tests::open_ended_resize_carries_no_size ... ok
+test plugin_windows::tests::opening_a_plugin_that_is_not_running_reports_it ... ok
+test plugin_windows::tests::owner_follows_the_rendering_flag ... ok
+test plugin_windows::tests::unrelated_requests_are_left_alone ... ok
+test plugin_windows::tests::resize_is_forwarded ... ok
+test bootstrap::init_settings_tests::registers_core_and_plugin_settings ... ok
+test coordinator_invoke_from_ui_returns_completion ... ok
+test doctor_merges_session_portal_and_ipc_facts ... ok
+test doctor_reports_plugin_dependency_status ... ok
+test coordinator_query_changed_returns_routes ... ok
+test socket_cleanup_on_shutdown ... ok
+test shutdown_removes_only_the_socket_and_preserves_its_parent_directory ... ok
+test theme::tests::gnome_accent_maps_nine_names ... ok
+test theme::tests::gnome_desktop_detection ... ok
+test headless_runtime_registers_apps_search ... ok
+test headless_apps_invoke_returns_data ... ok
+test coordinator_portal_intent_does_not_invoke_runtime ... ok
+test coordinator_toggle_emits_show_hide ... ok
+test hotkey_commands_manage_and_persist_bindings ... ok
+test ipc_trigger_command_is_equivalent_to_invoke ... ok
+test bootstrap::init_settings_tests::settings_changes_are_forwarded_to_ui ... ok
+test ipc_invoke_command_returns_data ... ok
+test search_command_returns_results ... ok
+test shortcuts_configure_awaits_portal_and_returns_bound_state_without_showing_panel ... ok
+test shortcuts_reconnect_recreates_and_lists_without_binding_or_showing_panel ... ok
+test busy_action_maps_to_busy_ipc_code ... ok
+test unknown_action_returns_structured_error ... ok
+test shutdown_response_is_successful_before_lifecycle_is_cancelled ... ok
+test shortcuts_configure_returns_safe_errors_without_a_portal_or_after_cancellation ... ok
+
+test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+
+running 53 tests
+test bootstrap::eager_startup_tests::binary_path_points_inside_the_plugin_directory ... ok
+test bootstrap::eager_startup_tests::a_missing_root_scans_as_empty ... ok
+test bootstrap::eager_startup_tests::empty_list_yields_nothing ... ok
+test bootstrap::eager_startup_tests::only_eager_plugins_are_started ... ok
+test bootstrap::eager_startup_tests::sub_process_root_lives_under_the_config_root ... ok
+test bootstrap::eager_startup_tests::broken_installs_are_skipped_without_panicking ... ok
+test bootstrap::eager_startup_tests::only_directories_with_valid_ids_are_listed ... ok
+test bootstrap::init_settings_tests::recent_refreshing_sink_dedupes_identical_lists ... ok
+test bootstrap::init_settings_tests::adapter_snapshot_is_empty_for_unknown_plugin ... ok
+test bootstrap::ipc_mapping_tests::invalid_maps_to_invalid_input ... ok
+test bootstrap::ipc_mapping_tests::needs_input_maps_to_needs_input_code ... ok
+test bootstrap::init_settings_tests::adapter_snapshot_merges_defaults_and_skips_secret ... ok
+test bootstrap::ipc_mapping_tests::surface_not_found_message_names_both_ids ... ok
+test bootstrap::init_settings_tests::adapter_snapshot_cache_tracks_revision_and_schema_generation ... ok
+test bootstrap::ipc_mapping_tests::target_not_found_maps_to_action_not_found ... ok
+test bootstrap::init_settings_tests::plugin_namespace_change_broadcasts_settings_changed_only ... ok
+test bootstrap::init_settings_tests::window_controls_parses_known_values ... ok
+test bootstrap::init_settings_tests::build_settings_at_registers_manifests_without_runtime ... ok
+test bootstrap::init_settings_tests::window_controls_defaults_to_auto ... ok
+test bootstrap::init_settings_tests::stored_toggle_shortcut_reads_setting ... ok
+test bootstrap::init_settings_tests::mirror_toggle_shortcut_writes_actual_value ... ok
+test bootstrap::init_settings_tests::build_settings_registers_theme_name_and_creates_example ... ok
+test e2e_socket_removed_after_server_drop ... ok
+test home::tests::collect_recent_excludes_internal_actions ... ok
+test home::tests::plugin_settings_surface_picks_declared_settings_surface ... ok
+test home::tests::settings_page_entry_backfills_defaults_but_leaves_accelerator_empty ... ok
+test lifecycle::tests::explicit_socket_overrides_environment_requirements ... ok
+test lifecycle::tests::first_shutdown_reason_wins_and_cancels_waiters ... ok
+test lifecycle::tests::socket_resolution_requires_xdg_runtime_dir_in_every_mode ... ok
+test plugin_windows::tests::a_fresh_table_has_no_processes ... ok
+test plugin_windows::tests::a_second_hello_replaces_the_first ... ok
+test plugin_windows::tests::open_ended_resize_carries_no_size ... ok
+test plugin_windows::tests::declared_surfaces_are_handed_out_flat ... ok
+test plugin_windows::tests::owner_follows_the_rendering_flag ... ok
+test plugin_windows::tests::opening_a_plugin_that_is_not_running_reports_it ... ok
+test plugin_windows::tests::resize_is_forwarded ... ok
+test plugin_windows::tests::unrelated_requests_are_left_alone ... ok
+test theme::tests::gnome_accent_maps_nine_names ... ok
+test theme::tests::gnome_desktop_detection ... ok
+test bootstrap::init_settings_tests::settings_forwarder_emits_theme_snapshot ... ok
+test bootstrap::init_settings_tests::shell_config_reads_window_controls_from_settings ... ok
+test bootstrap::init_settings_tests::settings_forwarder_emits_window_controls_changed ... ok
+test bootstrap::init_settings_tests::shell_config_reads_result_limit_from_settings ... ok
+test bootstrap::init_settings_tests::registers_core_and_plugin_settings ... ok
+test bootstrap::init_settings_tests::settings_changes_are_forwarded_to_ui ... ok
+test e2e_real_headless_daemon_stops_and_removes_socket_after_shutdown ... ok
+test e2e_request_id_preserved ... ok
+test e2e_doctor_returns_session_info ... ok
+test e2e_show_and_hide_emit_panel_events ... ok
+test e2e_toggle_returns_ok ... ok
+test e2e_shutdown_returns_ok ... ok
+test e2e_status_reports_running ... ok
+test e2e_unknown_action_returns_error ... ok
+
+test result: ok. 53 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+
+running 14 tests
+test home::tests::plugin_settings_surface_picks_declared_settings_surface ... ok
+test home::tests::settings_page_entry_backfills_defaults_but_leaves_accelerator_empty ... ok
+test home::tests::collect_recent_excludes_internal_actions ... ok
+test settings_page_entry_strips_secret_values ... ok
+test set_setting_without_service_is_error ... ok
+test recent_entries_carry_provider_handle ... ok
+test invoke_entry_forgets_record_when_item_is_gone ... ok
+test invoke_entry_reactivates_item_with_handle ... ok
+test invoke_action_returns_completion ... ok
+test dependency_failed_plugin_is_only_in_failure_section ... ok
+test recent_entries_limit_is_ten ... ok
+test set_and_reset_setting_write_through_service ... ok
+test snapshot_includes_gnome_and_example_themes ... ok
+test snapshot_pins_ordering_contracts ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 1 test
+test daemon_reuses_host_info_for_runtime_and_platform_facade ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 10 tests
+test hotkeys::tests::missing_file_loads_empty ... ok
+test hotkeys::tests::corrupt_file_is_reported_not_ignored ... ok
+test hotkeys::tests::save_then_load_roundtrips ... ok
+test size::tests::dir_size_accumulates_nested_files ... ok
+test schema::tests::migration_adds_step_and_unit_columns ... ok
+test plugin_data::tests::sqlite_store_round_trips_json ... ok
+test schema::tests::migration_creates_action_usage_table ... ok
+test usage::tests::sqlite_store_records_display_and_forgets ... ok
+test usage::tests::usage_store_records_and_reads_back ... ok
+test usage::tests::usage_store_recent_matches_in_memory_order ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 5 tests
+test discover_yields_four_non_empty_roots ... ok
+test invalid_plugin_ids_are_rejected ... ok
+test symlinked_plugin_dir_is_rejected ... ok
+test plugin_paths_trait_exposes_all_three_roots ... ok
+test plugin_dirs_are_created_with_0700 ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 15 tests
+test upsert_decl_roundtrips_step_and_unit ... ok
+test reset_operations_bump_revision ... ok
+test migrates_and_sets_pragmas ... ok
+test plain_values_round_trip_and_bump_revision ... ok
+test rotate_master_key_reencrypts_existing_secrets ... ok
+test unavailable_key_source_refuses_secret_io ... ok
+test forget_usage_removes_only_that_item ... ok
+test usage_store_survives_reopen ... ok
+test record_with_display_upserts_by_item_and_lists_rows ... ok
+test plugin_kv_round_trip_and_prefix_list ... ok
+test decl_diff_marks_added_removed_and_renamed ... ok
+test secret_values_never_land_in_plain_table ... ok
+test purge_removes_soft_uninstalled_after_retention ... ok
+test wrong_master_key_cannot_decrypt ... ok
+test concurrent_revision_increments_do_not_lose_updates ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 47 tests
+test catalog::tests::empty_catalog_has_no_plugins ... ok
+test descriptor::tests::action_metadata_carries_visibility ... ok
+test descriptor::tests::action_metadata_roundtrips_and_matches_alias ... ok
+test descriptor::tests::provider_enabled_by_default_defaults_true_when_missing ... ok
+test descriptor::tests::provider_enabled_by_default_true_and_roundtrips ... ok
+test descriptor::tests::provider_ignores_legacy_trigger_field ... ok
+test descriptor::tests::provider_result_view_defaults_to_grid ... ok
+test home::tests::empty_plugin_size_has_zero_total ... ok
+test home::tests::plugin_size_total_sums_all_parts ... ok
+test home::tests::recent_entry_carries_optional_item ... ok
+test hotkey::tests::binding_id_rejects_blank ... ok
+test hotkey::tests::binding_new_normalizes_shortcut ... ok
+test hotkey::tests::duplicate_or_unknown_modifiers_are_rejected ... ok
+test hotkey::tests::modifiers_are_canonicalized_and_ordered ... ok
+test hotkey::tests::shortcut_requires_a_key ... ok
+test input::tests::clipboard_image_snapshot_preserves_image ... ok
+test input::tests::files_snapshot_generates_file_and_path_like_facets ... ok
+test input::tests::files_snapshot_maps_multiple_to_files ... ok
+test input::tests::files_snapshot_maps_single_to_path_candidate ... ok
+test input::tests::path_shapes_are_detected ... ok
+test input::tests::text_snapshot_detects_path_and_math_together ... ok
+test provider::tests::provider_is_object_safe ... ok
+test input::tests::text_snapshot_has_plain_text_and_url_facet ... ok
+test route::tests::action_item_key_is_action_id ... ok
+test provider::tests::search_can_be_awaited ... ok
+test route::tests::execution_item_key_uses_parent_and_item_id ... ok
+test route::tests::same_execution_item_across_invocations_has_same_key ... ok
+test search::tests::plain_action_input_type_still_match_section ... ok
+test search::tests::plain_action_keyword_still_search_section ... ok
+test search::tests::provider_grid_result_lands_in_search_section ... ok
+test search::tests::provider_list_result_lands_in_list_section ... ok
+test search::tests::search_request_carries_generation_and_scope ... ok
+test search::tests::result_without_optional_fields_roundtrips ... ok
+test search::tests::search_scope_variants_roundtrip ... ok
+test search::tests::search_result_roundtrips_through_json ... ok
+test search::tests::search_source_roundtrips_and_view_defaults_to_grid ... ok
+test ui::window_control_style_tests::window_control_style_default_is_auto ... ok
+test ui::window_control_style_tests::window_control_style_rejects_unknown_value ... ok
+test ui::window_control_style_tests::window_control_style_round_trips_all_values ... ok
+test usage::tests::default_display_and_forget_are_noops ... ok
+test usage::tests::default_recent_is_empty ... ok
+test usage::tests::frequent_use_caps_at_180 ... ok
+test usage::tests::fresh_use_gets_recency_plus_frequency ... ok
+test usage::tests::stale_use_decays ... ok
+test usage::tests::unused_action_has_no_boost ... ok
+test usage::tests::usage_display_action_only_has_empty_item ... ok
+test usage::tests::usage_record_carries_item_and_overrides ... ok
+
+test result: ok. 47 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 17 tests
+test action_id_accepts_valid_values ... ok
+test action_id_rejects_blank_values ... ok
+test action_error_serializes_with_code ... ok
+test action_outcome_data_serializes_stably ... ok
+test busy_error_has_stable_code_and_message ... ok
+test echo_request_has_correct_action_id ... ok
+test action_request_defaults_to_ui_source_and_unique_invocation ... ok
+test hide_intent_is_not_an_action_request ... ok
+test invocation_source_covers_system_event_and_mcp ... ok
+test portal_intent_is_not_an_action_request ... ok
+test query_generation_default_is_initial ... ok
+test execution_results_event_carries_generation_and_items ... ok
+test query_generation_is_monotonically_increasing ... ok
+test show_home_intent_is_not_an_action_request ... ok
+test surface_opened_without_footer_defaults_to_false ... ok
+test ui_to_host_round_trips ... ok
+test host_to_ui_round_trips ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 4 tests
+test action_source_default_is_ui ... ok
+test descriptor_defaults_version_and_search_invocable ... ok
+test execution_event_kind_serde ... ok
+test execution_item_round_trips_and_route_helper_marks_action ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 3 tests
+test descriptor_defaults_to_empty_input_matchers ... ok
+test files_match_field_renames_to_match_in_json ... ok
+test input_matcher_serde_tags_by_type ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test plugin_platform_contract_is_callable_through_trait_object ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 7 tests
+test category_is_closed_enum ... ok
+test action_descriptor_new_fills_phase1_defaults ... ok
+test operating_system_and_architecture_serde_names ... ok
+test manifest_supports_platform_treats_empty_as_wildcard ... ok
+test action_outcome_new_variants_roundtrip ... ok
+test dependency_status_serializes_with_requirement_and_availability ... ok
+test plugin_manifest_roundtrips_via_json ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 11 tests
+test config_snapshot_typed_getters ... ok
+test declaration_rejects_default_of_wrong_kind ... ok
+test empty_enum_and_bad_range_are_rejected ... ok
+test empty_snapshot_is_degraded_default ... ok
+test fallback_values_follow_design_table ... ok
+test parse_rejects_bad_prefixed_and_injected_keys ... ok
+test plugin_context_has_no_secret_reader_by_default ... ok
+test plugin_id_rules_block_path_escapes ... ok
+test qualified_key_round_trips ... ok
+test schema_validation_rules ... ok
+test validate_covers_every_kind ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 17 tests
+test busy_error_code_serializes_snake_case ... ok
+test binary_payload_roundtrips ... ok
+test envelope_roundtrips_over_msgpack ... ok
+test hotkey_commands_roundtrip_over_msgpack ... ok
+test invoke_surface_target_roundtrips ... ok
+test invoke_action_target_roundtrips ... ok
+test needs_input_error_code_string_is_stable ... ok
+test max_frame_size_is_one_mib ... ok
+test ipc_result_ok_value_roundtrips ... ok
+test overlong_frame_rejected_on_read ... ok
+test protocol_version_is_eight ... ok
+test overlong_payload_rejected_on_decode ... ok
+test search_command_roundtrips_over_msgpack ... ok
+test settings_commands_roundtrip_over_msgpack ... ok
+test tagged_nested_value_roundtrips_over_msgpack ... ok
+test frame_too_large_rejected ... ok
+test frame_exactly_max_size_accepted ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 5 tests
+test cancellation_interrupts_an_in_flight_dispatch_and_awaits_client_tasks ... ok
+test stale_socket_is_removed_only_after_single_instance_probe_fails ... ok
+test server_rejects_unknown_protocol_version ... ok
+test response_keeps_request_id_for_trigger ... ok
+test slow_client_does_not_block_healthy_client_and_is_timed_out ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.00s
+
+
+running 12 tests
+test shortcut::binding_tests::portal_trigger_round_trips_through_accelerator ... ok
+test shortcut::state::tests::recovery_backoff_follows_schedule ... ok
+test shortcut::binding_tests::accelerator_converts_to_portal_trigger ... ok
+test shortcut::state::tests::denied_and_error_are_distinct_operator_states ... ok
+test shortcut::binding_tests::portal_trigger_converts_to_accelerator ... ok
+test url::tests::open_command_targets_current_platform ... ok
+test url::tests::open_url_rejects_unknown_scheme_without_spawning ... ok
+test url::tests::scheme_check_runs_before_the_opener ... ok
+test shortcut::tests::adapter_tests::bind_all_registers_multiple_shortcuts ... ok
+test shortcut::tests::adapter_tests::buffered_b_close_before_event_activation_cannot_publish_bound ... ok
+test shortcut::tests::adapter_tests::stale_session_events_after_b_reconnect_cannot_schedule_recovery ... ok
+test shortcut::tests::adapter_tests::custom_shortcut_activation_is_forwarded_to_sink ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 2 tests
+test facade_delegates_notify_to_host_notifier ... ok
+test facade_rejects_unknown_url_scheme ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 17 tests
+test reconnect_opens_and_lists_but_never_binds ... ok
+test bind_response_without_show_search_becomes_a_protocol_error ... ok
+test listed_show_search_enters_bound ... ok
+test a_later_explicit_configure_after_denial_uses_a_fresh_session ... ok
+test shutdown_closes_a_pending_opened_session_exactly_once ... ok
+test toggle_search_trigger_reflects_listed_binding ... ok
+test explicit_configure_opens_a_fresh_session_after_any_prior_bind_attempt ... ok
+test denied_bind_enters_denied ... ok
+test diagnostics_retain_last_error_category_and_message ... ok
+test session_close_while_bind_is_in_flight_cannot_publish_bound ... ok
+test show_search_activation_creates_exactly_one_show_intent ... ok
+test manual_reconnect_invalidates_pending_recovery_before_it_can_overwrite_state ... ok
+test release_session_unbinds_and_stays_usable ... ok
+test session_closed_schedules_recovery_without_binding ... ok
+test shutdown_cancels_a_blocked_bind_without_resurrecting_live_state ... ok
+test shutdown_after_recovery_scheduling_prevents_later_open_and_is_idempotent ... ok
+test activation_of_another_id_is_ignored ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+
+running 33 tests
+test gpu::tests::explicit_disable ... ok
+test gpu::tests::override_vendor_wins ... ok
+test gpu::tests::integrated_intel_is_preferred ... ok
+test gpu::tests::amd_discrete_uses_boot_vga_as_display ... ok
+test gpu::tests::internal_display_used_when_no_integrated ... ok
+test gpu::tests::missing_vulkan_listing_falls_back ... ok
+test gpu::tests::amd_apu_detected_as_integrated ... ok
+test portal_client::mapping::tests::bind_cancelled_response_is_user_cancelled ... ok
+test portal_client::mapping::tests::bind_response_without_toggle_search_is_request_ended ... ok
+test portal_client::mapping::tests::bind_other_response_is_a_session_failure ... ok
+test portal_identity::tests::default_app_id_is_reverse_dns ... ok
+test portal_identity::tests::desktop_entry_is_visible_in_app_lists ... ok
+test gpu::tests::single_gpu_is_not_restricted ... ok
+test gpu::tests::plan_sets_vulkan_and_glx_for_amd ... ok
+test gpu::tests::single_gpu_produces_no_env ... ok
+test screen::tests::finds_monitor_containing_pointer_with_negative_origin ... ok
+test screen::tests::logical_size_divides_by_scale_and_swaps_on_rotation ... ok
+test screen::tests::matches_monitor_by_origin_within_tolerance ... ok
+test tray::tests::about_label_carries_version ... ok
+test tray::tests::activate_sends_event_through_channel ... ok
+test tray::tests::argb_from_rgba_rejects_mismatched_length ... ok
+test tray::tests::argb_from_rgba_swaps_channels ... ok
+test tray::tests::disabled_env_switch_blocks_spawn ... ok
+test tray::tests::map_menu_click_ignores_unknown_id ... ok
+test tray::tests::map_menu_click_maps_known_ids ... ok
+test tray::tests::menu_items_carry_labels_and_dispatch_events ... ok
+test tray::tests::menu_spec_matches_design ... ok
+test portal_identity::tests::embedded_icon_parses ... ok
+test tray::tests::render_tray_icon_is_deterministic ... ok
+test tray::tests::render_tray_icon_produces_argb_pixels ... ok
+test tray::tests::tray_icon_content_fills_most_of_canvas ... ok
+test portal_identity::tests::ensure_icons_writes_pngs_for_all_sizes ... ok
+test portal_identity::tests::ensure_icons_drops_stale_icon_cache ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+
+
+running 2 tests
+test probe_detects_session_type ... ok
+test probe_reports_environment_variables ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 21 tests
+test capability::tests::capability_descriptor_matches_declaration ... ok
+test ip::tests::address_flag_uses_api_country_fields ... ok
+test ip::tests::classify_interface_recognises_common_kind ... ok
+test ip::tests::ip_only_strips_prefix_len ... ok
+test native::nav_visibility_tests::hides_button_when_navigated_from_target ... ok
+test native::nav_visibility_tests::palette_maps_snapshot_semantic_colors ... ok
+test native::nav_visibility_tests::shows_button_for_top_level_or_other_origin ... ok
+test platform::linux::ip::public_geo_regression_tests::bare_ip_endpoint_is_fallback_only ... ok
+test ip::tests::sample_report_keeps_neutral_fields ... ok
+test platform::linux::ip::tests::parses_plain_chinese_ip_response ... ok
+test platform::linux::ip::tests::parses_data_wrapped_json_response ... ok
+test tests::manifest_declares_namespaced_action_and_surface ... ok
+test tests::pending_flag_survives_token_snapshot ... ok
+test tests::ip_action_id_is_namespaced ... ok
+test tests::quick_collect_with_zero_budget_marks_pending ... ok
+test report::tests::collect_does_not_panic ... ok
+test capability::tests::system_report_capability_returns_json ... ok
+test tests::quick_collect_respects_budget ... ok
+test platform::linux::ip::public_geo_regression_tests::public_geo_is_available ... ok
+test ip::tests::collect_ip_does_not_panic ... ok
+test tests::full_collect_returns_non_pending_report ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 33 tests
+test catalog::tests::catalog_surfaces_come_from_native_registry ... ok
+test catalog::tests::providers_are_dispatched_to_their_owner ... ok
+test registry::tests::find_by_id_returns_none_for_unknown ... ok
+test registry::tests::find_by_id_returns_registered_action ... ok
+test registry::tests::empty_query_returns_empty ... ok
+test registry::tests::keyword_match_works ... ok
+test registry::tests::keyword_matches_query_tokens ... ok
+test registry::tests::provider_enabled_key_sanitizes_dots ... ok
+test registry::tests::own_keyword_outranks_plugin_keyword ... ok
+test registry::tests::input_type_outranks_plugin_keyword_expansion ... ok
+test registry::tests::frecency_boost_affects_ordering ... ok
+test registry::tests::provider_registration_declares_enabled_setting ... ok
+test registry::tests::resolve_dependencies_removes_actions_of_unavailable_plugin ... ok
+test registry::tests::resolve_dependencies_is_idempotent ... ok
+test registry::tests::search_input_filters_file_extensions ... ok
+test registry::tests::search_input_orders_equal_scores_by_action_id ... ok
+test registry::tests::search_input_plugin_keyword_expands_public_actions ... ok
+test registry::tests::search_input_uses_title_match_and_reports_field ... ok
+test registry::tests::plugin_expansion_is_capped_at_eight_actions ... ok
+test runtime::path_input_tests::uri_to_path_strips_prefix_and_decodes ... ok
+test runtime::native_surface_meta_tests::native_surface_metadata_is_stored ... ok
+test runtime::plugin_data_store_tests::injected_plugin_data_store_is_readable ... ok
+test runtime::concurrency_tests::exclusive_action_allows_sequential_invocations ... ok
+test runtime::concurrency_tests::no_input_normalization_keeps_schema_fields ... ok
+test runtime::native_surface_meta_tests::settings_surface_flag_reaches_catalog_descriptor ... ok
+test runtime::path_input_tests::missing_path_stays_path_candidate ... ok
+test runtime::path_input_tests::existing_path_is_upgraded_to_file ... ok
+test registry::tests::search_input_filters_internal_and_supported_inputs ... ok
+test runtime::active_guard_tests::dropped_invoke_removes_active_entry ... ok
+test runtime::concurrency_tests::exclusive_action_rejects_concurrent_invocation ... ok
+test runtime::concurrency_tests::busy_rejection_does_not_leak_active_entry ... ok
+test runtime::concurrency_tests::exclusive_gate_skips_search_route ... ok
+test runtime::concurrency_tests::parallel_action_allows_concurrent_invocations ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+
+running 10 tests
+test declared_and_available_capability_runs ... ok
+test capability_invoker_is_bound_to_caller_identity ... ok
+test action_context_carries_capability_invoker ... ok
+test surface_kind_import_guard ... ok
+test not_callable_capability_is_rejected ... ok
+test version_mismatch_is_rejected ... ok
+test nested_capability_depth_is_bounded ... ok
+test unknown_capability_is_rejected ... ok
+test undeclared_dependency_is_rejected ... ok
+test provider_context_belongs_to_provider ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test catalog_snapshot_reflects_registered_actions ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test activate_all_plugins_runs_registered_lifecycles ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test invoke_sees_paths_scoped_to_current_plugin ... ok
+test invoke_with_noop_paths_gets_no_dirs ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test injected_platform_reaches_plugin_context ... ok
+test default_platform_carries_host_info_snapshot ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 11 tests
+test plugin_traits_exist ... ok
+test register_plugin_rejects_empty_author ... ok
+test register_plugin_rejects_duplicate_setting_key ... ok
+test register_plugin_rejects_duplicate_plugin_id ... ok
+test register_plugin_keeps_manifest_kind ... ok
+test register_external_plugin_overrides_kind_to_ext_rust ... ok
+test register_plugin_rejects_id_collision ... ok
+test register_plugin_rejects_namespace_violation ... ok
+test register_plugin_rejects_no_actions ... ok
+test register_plugin_success ... ok
+test runtime_register_plugin_routes_and_invokes ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 9 tests
+test provider_of_unavailable_plugin_is_unregistered ... ok
+test disabled_by_default_provider_is_skipped ... ok
+test duplicate_provider_id_rejects_second_plugin ... ok
+test plugin_providers_are_registered_and_searchable ... ok
+test provider_results_carry_source_and_grid_comes_before_list ... ok
+test provider_results_are_truncated_to_max_results ... ok
+test panicking_provider_does_not_break_others ... ok
+test provider_results_keep_provider_order_not_completion_order ... ok
+test slow_provider_does_not_block_others ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+
+running 5 tests
+test action_id_equal_to_plugin_id_is_recorded_and_skipped ... ok
+test resolve_dependencies_does_not_duplicate_failures ... ok
+test duplicate_plugin_id_is_recorded ... ok
+test missing_required_dependency_is_recorded ... ok
+test successful_re_registration_clears_failure ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 4 tests
+test unknown_action_is_structured_not_a_panic ... ok
+test echo_keyword_routes_and_action_receives_full_query ... ok
+test runtime_routes_echo_for_plain_text_and_executes_for_ui_and_cli ... ok
+test cancelling_an_invocation_returns_cancelled_outcome_or_stops_work ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+
+running 8 tests
+test non_search_invocable_actions_are_not_executed ... ok
+test search_route_open_surface_has_no_side_effects ... ok
+test execution_item_carries_real_invocation_id ... ok
+test new_generation_cancels_previous_search ... ok
+test search_invoke_truncates_to_twenty_items_per_action ... ok
+test search_invoke_passes_files_and_image_to_handler ... ok
+test search_invoke_expands_data_to_execution_route_items ... ok
+test search_invoke_runs_actions_in_parallel ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+
+running 1 test
+test search_input_truncates_action_candidates ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test watch_settings_pushes_provider_updates ... ok
+test watch_settings_without_provider_stays_empty ... ok
+test invoke_without_provider_gets_empty_snapshot ... ok
+test plugin_context_uses_runtime_theme ... ok
+test lifecycle_activate_sees_snapshot ... ok
+test invoke_sees_fixed_snapshot_plugin_id_and_secret ... ok
+test settings_change_notifies_lifecycle ... ok
+test deactivate_all_plugins_stops_settings_watchers ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+
+running 3 tests
+test each_surface_uses_its_own_metadata ... ok
+test metadata_lookup_is_keyed_by_plugin_and_surface ... ok
+test same_surface_id_across_plugins_resolves_by_plugin_id ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 10 tests
+test open_surface_reports_whether_the_plugin_draws_it ... ok
+test open_surface_backfills_plugin_icon_when_present ... ok
+test open_surface_backfills_surface_title ... ok
+test invoke_open_surface_creates_session_with_needs_search ... ok
+test open_surface_outcome_carries_provider_plugin_id ... ok
+test open_surface_carries_footer_flag ... ok
+test open_surface_from_records_origin ... ok
+test surface_closed_is_idempotent_and_removes_session ... ok
+test open_surface_uses_native_search_metadata ... ok
+test footer_and_needs_search_are_independent ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 71 tests
+test merge::tests::merge_execution_batch_inherits_parent_score_and_dedups ... ok
+test merge::tests::merge_execution_batch_keeps_sibling_order ... ok
+test merge::tests::merge_execution_batch_inserts_after_parent ... ok
+test merge::tests::merge_execution_batch_updates_content_of_existing_item ... ok
+test plugin_index::tests::insert_replaces_and_get_reads_back ... ok
+test plugin_index::tests::keys_and_as_map_are_sorted_by_plugin_id ... ok
+test plugin_index::tests::remove_drops_the_manifest ... ok
+test provider::tests::descriptors_report_owner ... ok
+test provider::tests::duplicate_provider_id_is_rejected ... ok
+test provider::tests::for_query_returns_all_providers_for_nonempty ... ok
+test provider::tests::for_query_returns_empty_for_blank ... ok
+test provider::tests::unregister_plugin_removes_only_that_owner ... ok
+test merge::tests::over_limit_keeps_highest_scores_in_original_order ... ok
+test rank::tests::entry_kind_rank_orders_own_then_input_type_then_plugin ... ok
+test rank::tests::exact_title_outranks_prefix ... ok
+test rank::tests::frecency_boost_promotes_candidate ... ok
+test rank::tests::full_ties_keep_input_order ... ok
+test rank::tests::non_public_actions_are_filtered_out ... ok
+test rank::tests::unmatched_candidates_are_dropped ... ok
+test result::tests::merge_dedupes_same_execution_item ... ok
+test result::tests::merge_inserts_execution_after_parent ... ok
+test result::tests::project_sets_input_type_group_by_default ... ok
+test result::tests::project_sets_keyword_group_when_entry_is_keyword ... ok
+test result::tests::projection_carries_action_target_and_score ... ok
+test result::tests::projection_entry_is_action_variant ... ok
+test result::tests::projection_carries_execution_item ... ok
+test result::tests::projection_keeps_route_identity ... ok
+test result::tests::projection_maps_range_to_highlight ... ok
+test score::tests::description_is_fallback_tier ... ok
+test score::tests::empty_matchers_match_nothing ... ok
+test score::tests::exact_beats_prefix_beats_inner ... ok
+test score::tests::expand_underscore_keeps_chinese_intact ... ok
+test score::tests::expand_underscore_keeps_plain_word ... ok
+test score::tests::expand_underscore_splits_ascii_words ... ok
+test score::tests::files_matcher_extension_filter ... ok
+test score::tests::files_matcher_file_type_and_count_constraints ... ok
+test score::tests::files_matches_by_extension_and_max_length ... ok
+test score::tests::img_matches_clipboard_image ... ok
+test score::tests::keyword_entry_takes_priority_over_matcher ... ok
+test score::tests::keywords_hit_matches_subword_of_underscore_token ... ok
+test score::tests::multi_term_matches_only_when_all_terms_match ... ok
+test score::tests::no_plugin_none_behaves_like_match_input ... ok
+test score::tests::over_matches_non_keyword_text ... ok
+test score::tests::own_keyword_wins_over_plugin_keyword ... ok
+test score::tests::over_matches_plain_text_with_label ... ok
+test score::tests::pinyin_tier_scores_rank_between_literal_tiers ... ok
+test score::tests::prefix_beats_scattered_subsequence ... ok
+test score::tests::plugin_keyword_recalls_actions_as_plugin_keyword_entry ... ok
+test score::tests::scattered_subsequence_no_longer_matches ... ok
+test score::tests::subsequence_requires_order ... ok
+test score::tests::title_match_yields_keyword_entry ... ok
+test score::tests::word_acronym_matches_camel_and_space ... ok
+test score::tests::word_acronym_helper_extraction ... ok
+test score::tests::word_acronym_rejects_non_prefix ... ok
+test score::tests::word_start_subsequence_still_matches ... ok
+test score::tests::word_subsequence_range_helper ... ok
+test searcher::tests::score_fields_picks_best_tier_across_fields ... ok
+test searcher::tests::trigger_matches_only_first_word ... ok
+test searcher::tests::private_cache_is_isolated_but_computes_same_values ... ok
+test score::tests::invalid_regex_does_not_panic_and_skips_to_next_matcher ... ok
+test score::tests::plugin_keyword_precedes_matcher ... ok
+test score::tests::plugin_keyword_match_yields_plugin_keyword_entry ... ok
+test searcher::tests::any_field_matches_substring_and_pinyin ... ok
+test score::tests::window_never_matches ... ok
+test score::tests::pinyin_full_prefix_and_acronym_match_chinese_text ... ok
+test score::tests::keyword_entry_matches_first_word_only ... ok
+test score::tests::over_exclude_blocks ... ok
+test score::tests::plugin_name_matches_via_underscore_split ... ok
+test score::tests::universal_regex_is_ignored ... ok
+test score::tests::regex_url_matcher_rejects_mismatch ... ok
+test score::tests::regex_matches_and_respects_length ... ok
+
+test result: ok. 71 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 9 tests
+test core_schema::tests::core_schema_declares_eight_keys ... ok
+test core_schema::tests::core_schema_defaults_pass_validation ... ok
+test core_schema::tests::core_schema_with_themes_uses_dynamic_variants ... ok
+test theme::tests::load_gnome_returns_builtin_even_if_file_exists ... ok
+test theme::tests::ensure_example_writes_once_and_never_writes_gnome ... ok
+test theme::tests::load_old_theme_uses_defaults_for_new_search_fields ... ok
+test theme::tests::import_cannot_take_reserved_gnome_id ... ok
+test theme::tests::import_appends_suffix_and_rejects_wrong_extension ... ok
+test theme::tests::options_lists_builtin_first_and_skips_gnome_file ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 9 tests
+test reset_namespace_clears_values_but_keeps_declarations ... ok
+test plugin_registration_records_meta_and_short_circuits_on_same_fingerprint ... ok
+test renamed_declaration_migrates_existing_value ... ok
+test invalid_plugin_namespace_is_rejected_at_registration ... ok
+test set_get_and_list_round_trip ... ok
+test secret_settings_use_secret_table_and_round_trip ... ok
+test core_defaults_resolve_without_rows ... ok
+test revisions_and_change_events_follow_writes ... ok
+test rejects_unknown_namespace_key_and_invalid_value ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 112 tests
+test home::bounds::tests::home_window_bounds_centers_and_clamps_to_display ... ok
+test home::bounds::tests::home_window_bounds_shrinks_when_display_is_small ... ok
+test home::page::tests::bar_segments_skip_zero_parts_and_normalize ... ok
+test home::page::tests::enum_index_finds_current_variant ... ok
+test home::page::tests::format_size_switches_units ... ok
+test home::page::tests::overview_counters_handle_empty_snapshot ... ok
+test home::page::tests::overview_counters_sum_snapshot ... ok
+test home::page::tests::pages_are_in_navigation_order ... ok
+test home::page::tests::json_value_parses_only_valid_json ... ok
+test home::page::tests::relative_time_buckets ... ok
+test home::page::tests::secret_hint_reports_configured_state ... ok
+test home::state_tests::invoke_action_tracks_invocation_and_needs_input_keeps_action_id ... ok
+test home::state_tests::needs_input_prompt_renders_label_and_submit_action ... ok
+test home::state_tests::open_emits_home_request_and_selects_tab_page ... ok
+test home::state_tests::invoke_recent_item_restores_item_id_and_bound_input ... ok
+test home::state_tests::select_page_resets_scroll_without_protocol ... ok
+test home::state_tests::settings_changed_throttles_refresh_and_emits_request ... ok
+test home::state_tests::stale_snapshot_is_ignored ... ok
+test home::widgets::tests::accelerator_requires_modifier_key ... ok
+test home::widgets::tests::accelerator_text_requires_modifier ... ok
+test home::widgets::tests::integer_setting_rejects_out_of_range_and_garbage ... ok
+test home::widgets::tests::json_setting_requires_parseable_text ... ok
+test home::widgets::tests::setting_variant_label_displays_default_for_gpui ... ok
+test home::widgets::tests::stepped_value_stops_at_bounds ... ok
+test home::widgets::tests::text_channel_ignores_bool_and_enum ... ok
+test panel::clipboard_watch::tests::missing_startup_baseline_does_not_import_old_clipboard ... ok
+test panel::clipboard_watch::tests::observe_tracks_change_and_recent_window ... ok
+test panel::clipboard_watch::tests::zero_autopaste_disables_clipboard_import ... ok
+test panel::events::tests::captured_snapshot_dispatches_input_captured_event ... ok
+test panel::events::tests::detach_effect_only_with_surface ... ok
+test panel::events::tests::escape_sends_search_panel_closed ... ok
+test panel::events::tests::home_icon_emits_open_home_effect ... ok
+test panel::events::tests::recent_used_event_replaces_chip_row ... ok
+test panel::events::tests::shell_config_events_update_state ... ok
+test panel::events::tests::obsolete_debounce_does_not_send_query ... ok
+test panel::events::tests::theme_and_result_limit_events_update_state ... ok
+test panel::events::tests::toggle_theme_flips ... ok
+test panel::input_capture::tests::clipboard_text_becomes_text_snapshot ... ok
+test panel::input_capture::tests::absolute_path_builds_file_input ... ok
+test panel::input_capture::tests::clipboard_text_file_path_becomes_files_snapshot ... ok
+test panel::input_capture::tests::clipboard_text_folder_path_is_kept_as_directory ... ok
+test panel::input_capture::tests::clipboard_text_nonexistent_path_remains_text ... ok
+test panel::input_capture::tests::display_label_truncates_folder_without_extension ... ok
+test panel::input_capture::tests::display_label_truncates_stem_and_keeps_extension ... ok
+test panel::input_capture::tests::file_uri_is_decoded_to_local_path ... ok
+test panel::input_capture::tests::fingerprint_changes_with_content ... ok
+test panel::layout::tests::attachment_row_adds_height ... ok
+test panel::layout::tests::embedded_surface_honours_declared_size ... ok
+test panel::layout::tests::embedded_surface_size_is_clamped_to_floor_and_screen ... ok
+test panel::layout::tests::empty_panel_is_input_only_height ... ok
+test panel::layout::tests::footer_adds_height_to_surface_window ... ok
+test panel::layout::tests::footer_appears_only_after_a_search ... ok
+test panel::layout::tests::footer_never_changes_search_window ... ok
+test panel::layout::tests::footer_never_pushes_surface_past_viewport ... ok
+test panel::layout::tests::image_attachment_uses_preview_height ... ok
+test panel::layout::tests::pending_query_does_not_reserve_footer_height ... ok
+test panel::layout::tests::recent_section_hidden_in_needs_input_search_mode ... ok
+test panel::layout::tests::recent_section_visible_follows_panel_state_only ... ok
+test panel::layout::tests::removing_footer_shrinks_the_window_by_one_footer ... ok
+test panel::layout::tests::runtime_surface_size_overrides_declared_and_resets_on_close ... ok
+test panel::layout::tests::surface_card_height_does_not_depend_on_needs_search ... ok
+test panel::layout::tests::tiny_viewport_still_caps_window_height ... ok
+test panel::layout::tests::desired_size_clamps_to_max_height ... ok
+test panel::layout::tests::undeclared_surface_falls_back_to_panel_max_height ... ok
+test panel::search_layout::tests::block_heights_use_tile_size_and_gap ... ok
+test panel::search_layout::tests::columns_fit_content_width_with_gap ... ok
+test panel::search_layout::tests::eight_columns_span_exact_width_with_equal_side_margins ... ok
+test panel::search_layout::tests::empty_provider_title_falls_back_to_provider_id ... ok
+test panel::search_layout::tests::grid_sources_merge_into_search_list_split_by_provider ... ok
+test panel::search_layout::tests::list_results_descend_below_all_grids_regardless_of_source ... ok
+test panel::search_layout::tests::narrower_width_keeps_grid_edges_symmetric ... ok
+test panel::layout::tests::search_viewport_limit_clamps_window_height ... ok
+test panel::search_layout::tests::only_recent_keeps_bottom_padding ... ok
+test panel::search_layout::tests::plain_results_become_match_section ... ok
+test panel::search_layout::tests::provider_results_group_by_provider_and_keep_first_seen_order ... ok
+test panel::search_layout::tests::recent_section_adds_one_tile_row_with_header ... ok
+test panel::search_layout::tests::search_max_height_reserves_top_margin_and_bottom_safe_area ... ok
+test panel::search_layout::tests::results_are_laid_out_as_grid_rows ... ok
+test panel::search_layout::tests::sections_height_adds_header_gap_and_between_gap ... ok
+test panel::search_layout::tests::sections_keep_original_route_positions_after_reordering ... ok
+test panel::search_layout::tests::sourced_keyword_row_goes_to_search_section_not_provider ... ok
+test panel::search_layout::tests::splits_actions_into_search_and_match_sections ... ok
+test panel::state::tests::close_surface_closes_every_session_and_returns_to_search ... ok
+test panel::state::tests::close_surface_restores_query_and_routes ... ok
+test panel::state::tests::push_surface_frame_keeps_previous_surface_for_back ... ok
+test panel::state::tests::search_disabled_only_for_non_searchable_surface ... ok
+test panel::tests::detach_payload_carries_surface_identity ... ok
+test panel::tests::native_slot_staleness_tracks_session_lifecycle ... ok
+test panel::tests::theme_tokens_expose_nav_and_accent ... ok
+test panel::tests::tray_show_home_intent_is_unchanged_protocol ... ok
+test panel::view::search_mode::tests::error_outcome_no_longer_renders_a_row ... ok
+test panel::view::search_mode::tests::footer_shows_error_in_message_slot ... ok
+test panel::view::search_mode::tests::footer_shows_result_count_in_status ... ok
+test panel::view::search_mode::tests::non_error_outcome_keeps_message_empty ... ok
+test panel::view::surface_mode::tests::footer_state_starts_empty_and_clears ... ok
+test panel::view::surface_mode::tests::footer_visibility_follows_declaration ... ok
+test panel::widgets::tests::desired_placeholder_uses_opened_surface_or_default ... ok
+test panel::widgets::tests::estimated_label_width_treats_cjk_as_double_width ... ok
+test panel::widgets::tests::raster_image_path_recognizes_common_bitmap_extensions ... ok
+test panel::widgets::tests::recent_tile_uses_action_title ... ok
+test panel::widgets::tests::running_row_only_when_invocation_active ... ok
+test panel::widgets::tests::split_tile_title_keeps_short_name_on_one_line ... ok
+test panel::widgets::tests::split_tile_title_splits_long_name_on_first_space ... ok
+test panel::widgets::tests::split_tile_title_without_space_stays_on_first_line ... ok
+test panel::widgets::tests::split_title_by_range_handles_prefix_and_suffix ... ok
+test panel::widgets::tests::split_title_by_range_rejects_invalid_ranges ... ok
+test panel::widgets::tests::split_title_by_range_splits_middle ... ok
+test panel::widgets::tests::tile_icon_size_leaves_equal_padding_and_layer_gaps ... ok
+test panel::widgets::tests::visible_file_count_keeps_first_and_reports_overflow ... ok
+test panel::widgets::tests::visible_file_count_shows_all_when_width_allows ... ok
+test tests::detach_payload_from_surface_keeps_origin_and_placeholder ... ok
+test tests::home_active_result_target_matches_only_active_invocation ... ok
+
+test result: ok. 112 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 11 tests
+test tests::bridge_dir_name_sanitizes_separators ... ok
+test tests::bridge_lib_exports_native_factories_when_native ... ok
+test tests::bridge_lib_references_dependency_identifier ... ok
+test tests::bridge_manifest_adds_surface_gpui_when_native ... ok
+test tests::bridge_manifest_points_at_plugin_crate ... ok
+test tests::parses_default_branch_from_symref_output ... ok
+test tests::pull_target_prefers_rev_then_branch_then_default ... ok
+test tests::parses_branch_field ... ok
+test tests::parses_table_style_conf ... ok
+test tests::replace_marked_is_idempotent ... ok
+test tests::sync_entry_uses_declared_crate_dir ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test crates/flick-testkit/src/fake_host.rs - fake_host::FakeHostEventSink (line 15) ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.09s; merged doctests compilation took 0.09s

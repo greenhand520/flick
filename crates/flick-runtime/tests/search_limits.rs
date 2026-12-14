@@ -45,6 +45,7 @@ impl Plugin for ManyActionsPlugin {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
 
     }
@@ -60,6 +61,7 @@ impl Plugin for ManyActionsPlugin {
                 );
                 d.search_invocable = false;
                 ActionSpec {
+                    remote: false,
                     descriptor: d,
                     handler: Arc::new(NoopHandler),
                 }

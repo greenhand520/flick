@@ -103,6 +103,7 @@ impl Plugin for ProbePlugin {
             supported_architectures: vec![],
             capabilities: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
             capability_dependencies: vec![CapabilityDependency {
                 id: CapabilityId::from_static(HOST_REPORT_CAPABILITY),
                 requirement: DependencyRequirement::Required,
@@ -113,6 +114,7 @@ impl Plugin for ProbePlugin {
 
     fn actions(&self) -> Vec<ActionSpec> {
         vec![ActionSpec {
+            remote: false,
             descriptor: host_report_descriptor(),
             handler: Arc::new(HostReportProbe),
         }]

@@ -5,7 +5,7 @@ use flick_domain::{
     PluginManifest, PluginProfile, RouteItem, SettingDecl, SettingKind, SettingValue,
 };
 use flick_plugin::{
-    ActionHandler, Plugin, PluginLifecycle, PluginRegistrationError, validate_manifest,
+    ActionHandler, ActionSpec, Plugin, PluginLifecycle, PluginRegistrationError, validate_manifest,
 };
 use flick_search::PluginIndex;
 use flick_search::ProviderRegistry;
@@ -36,6 +36,11 @@ struct Entry {
     handler: Arc<dyn ActionHandler>,
     /// 所有动作都必须归属某个插件。
     plugin_id: String,
+    /// 这个动作的实现在插件自己的进程里，宿主手里只有一个转发器。
+    ///
+    /// 注册表里存 `true` 而不是转发器本身：怎么把调用送过去（socket、序号、
+    /// 超时）是宿主进程之间的事，`flick-runtime` 不该知道，也依赖不到。
+    remote: bool,
 }
 
 /// 将 [`ActionId`] 映射到（[`ActionDescriptor`]，[`ActionHandler`]）。
@@ -66,6 +71,57 @@ pub struct ActionRegistry {
     capabilities: HashMap<flick_domain::CapabilityId, CapabilityEntry>,
     /// 使用频率存储；未注入时所有动作 frecency 加成为 0。
     usage: Option<Arc<dyn flick_domain::UsageStore>>,
+    /// 把动作调用转发给插件进程的入口（进程外插件的实现不在本进程）。
+    ///
+    /// `None` 表示这个运行时没有可拉起的插件进程（测试、嵌入场景），此时清单里
+    /// 声明了却没在本进程实现的动作不予注册——注册了也只会每次都报「不认识」。
+    remote_handler: Option<Arc<dyn ActionForwarder>>,
+}
+
+/// 把一次动作调用送到插件自己的进程里。
+///
+/// 注册表不关心怎么送（socket、序号、超时都归宿主），只把这几个数交出去：
+/// 哪个插件、哪个动作、输入是什么、结果往回写在哪儿。
+#[async_trait::async_trait]
+pub trait ActionForwarder: Send + Sync {
+    /// 执行一次远端动作。
+    ///
+    /// 实现应当**等**插件把结果送回来再返回；调用方（运行时）已经用截止时间
+    /// 和取消令牌包住了这次 await，不必自己再加一层超时。
+    async fn forward(
+        &self,
+        plugin_id: &str,
+        action_id: ActionId,
+        input: flick_plugin::ActionInput,
+        cancellation: Arc<dyn flick_plugin::Cancellation>,
+    ) -> Result<flick_plugin::ActionOutcome, flick_plugin::ActionError>;
+}
+
+/// 注册表里「转发项」的处理器：把调用原样交给 [`ActionForwarder`]。
+struct RemoteAction {
+    plugin_id: String,
+    action_id: ActionId,
+    forwarder: Arc<dyn ActionForwarder>,
+}
+
+#[async_trait::async_trait]
+impl ActionHandler for RemoteAction {
+    async fn invoke(
+        &self,
+        request: flick_plugin::ActionRequest,
+        ctx: flick_plugin::PluginContext,
+    ) -> Result<flick_plugin::ActionOutcome, flick_plugin::ActionError> {
+        self.forwarder
+            .forward(
+                &self.plugin_id,
+                self.action_id.clone(),
+                // 输入已经按 `input_matchers` 归一化过了，这里原样送过去：
+                // 插件那边的处理器看到的就是这个进程里的处理器本该看到的。
+                request.input,
+                ctx.cancellation.clone(),
+            )
+            .await
+    }
 }
 
 /// 一条能力注册记录。
@@ -91,7 +147,16 @@ impl ActionRegistry {
             unavailable: HashSet::new(),
             capabilities: HashMap::new(),
             usage: None,
+            remote_handler: None,
         }
+    }
+
+    /// 注入「把调用送进插件进程」的入口。
+    ///
+    /// 必须在注册进程外插件**之前**调用：动作清单在这一刻被展开成注册项，
+    /// 之后再换转发器也不会回头补。
+    pub fn set_remote_handler(&mut self, forwarder: Arc<dyn ActionForwarder>) {
+        self.remote_handler = Some(forwarder);
     }
 
     /// 注入使用频率存储（由 Application 层提供）。
@@ -119,6 +184,7 @@ impl ActionRegistry {
                 descriptor,
                 handler,
                 plugin_id,
+                remote: false,
             },
         );
     }
@@ -152,7 +218,7 @@ impl ActionRegistry {
         // 内置插件统一标记为 `BuiltInRust`，外部插件由宿主强制标记为 `ExtRust`。
         manifest.kind = kind;
         let lifecycle = plugin.lifecycle();
-        let actions = plugin.actions();
+        let actions = self.actions_for(plugin, &manifest.actions);
 
         // 为每个 provider 注入一条启用的设置声明（供设置页展示与 ConfigSnapshot 读取）。
         for provider in &providers {
@@ -216,6 +282,7 @@ impl ActionRegistry {
                     descriptor: spec.descriptor,
                     handler: spec.handler,
                     plugin_id: manifest.id.clone(),
+                    remote: spec.remote,
                 },
             );
         }
@@ -234,6 +301,74 @@ impl ActionRegistry {
         }
         self.plugins.insert(manifest);
         Ok(())
+    }
+
+    /// 这次注册该收哪些动作。
+    ///
+    /// 进程内插件的动作由 `Plugin::actions` 交出（处理器能在本进程调）；进程外
+    /// 插件住自己的进程里，`actions()` 往往返回空，实现只写在随包分发的
+    /// `manifest.toml` 里。两者合并：清单里有、`actions()` 没给的，补一个转发项
+    /// —— 不补的话它在注册表里根本不存在，搜索框搜不到、快捷键也绑不上。
+    fn actions_for(&self, plugin: &dyn Plugin, declared: &[ActionDescriptor]) -> Vec<ActionSpec> {
+        let mut specs = plugin.actions();
+        for declared in declared {
+            if specs.iter().any(|spec| spec.descriptor.id == declared.id) {
+                continue;
+            }
+            let Some(forwarder) = self.remote_handler.clone() else {
+                continue;
+            };
+            specs.push(ActionSpec::remote(
+                declared.clone(),
+                Arc::new(RemoteAction {
+                    plugin_id: plugin.manifest().id,
+                    action_id: declared.id.clone(),
+                    forwarder,
+                }) as Arc<dyn ActionHandler>,
+            ));
+        }
+        specs
+    }
+
+    /// 补注册清单里声明、却在本进程没有实现的动作。
+    ///
+    /// 拉进程的入口往往比注册晚：`register_sub_process_plugins` 只读清单，那时
+    /// 还不知道拿什么去发 IPC。等入口就绪后再回来补齐——只补缺的，`actions()`
+    /// 已经在注册时交过的动作一律不碰（它们的实现在本进程，转发过去反而慢）。
+    ///
+    /// 返回补了几条。调用方据此知道「这个插件的动作现在能点了」。
+    pub fn attach_remote_actions(&mut self, plugin_id: &str) -> usize {
+        let Some(forwarder) = self.remote_handler.clone() else {
+            return 0;
+        };
+        let Some(manifest) = self.plugins.get(plugin_id) else {
+            return 0;
+        };
+        let declared: Vec<ActionDescriptor> = manifest
+            .actions
+            .iter()
+            .filter(|declared| !self.entries.contains_key(&declared.id))
+            .cloned()
+            .collect();
+        let mut added = 0;
+        for declared in declared {
+            let id = declared.id.clone();
+            self.entries.insert(
+                id,
+                Entry {
+                    descriptor: declared.clone(),
+                    handler: Arc::new(RemoteAction {
+                        plugin_id: plugin_id.to_string(),
+                        action_id: declared.id,
+                        forwarder: Arc::clone(&forwarder),
+                    }),
+                    plugin_id: plugin_id.to_string(),
+                    remote: true,
+                },
+            );
+            added += 1;
+        }
+        added
     }
 
     /// 注册内置插件：统一标记为 `BuiltInRust`。
@@ -364,6 +499,14 @@ impl ActionRegistry {
     /// 返回给定动作所属插件的 id；所有动作都有归属。
     pub fn plugin_id_for_action(&self, id: &ActionId) -> Option<&str> {
         self.entries.get(id).map(|entry| entry.plugin_id.as_str())
+    }
+
+    /// 这个动作的实现在插件自己的进程里吗。
+    ///
+    /// 宿主据此决定 `ctx` 里放什么：数据存储、设置快照、主题都是**那个进程**
+    /// 的事，在这里填一份本地的只会让插件拿到错的东西。
+    pub fn is_remote_action(&self, id: &ActionId) -> bool {
+        self.entries.get(id).is_some_and(|entry| entry.remote)
     }
 
     /// 返回持有给定动作的插件 manifest。
@@ -563,6 +706,7 @@ fn minimal_manifest(plugin_id: &str) -> PluginManifest {
         capabilities: vec![],
         capability_dependencies: vec![],
         startup: flick_domain::PluginStartup::default(),
+        actions: Vec::new(),
     }
 }
 
@@ -849,6 +993,7 @@ mod tests {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         };
         let mk = |id: &'static str, title: &str| {
             let mut d = ActionDescriptor::new(
@@ -876,6 +1021,7 @@ mod tests {
                     descriptor: d,
                     handler: Arc::new(NoopHandler),
                     plugin_id: "demo.plugin".into(),
+                    remote: false,
                 },
             );
         }
@@ -887,6 +1033,7 @@ mod tests {
                 descriptor: other,
                 handler: Arc::new(NoopHandler),
                 plugin_id: "other.plugin".into(),
+                remote: false,
             },
         );
         let mut plugins = PluginIndex::new();
@@ -900,6 +1047,7 @@ mod tests {
             unavailable: HashSet::new(),
             capabilities: HashMap::new(),
             usage: None,
+            remote_handler: None,
         };
 
         let results = reg.search_input(&text_context("demo"));
@@ -932,6 +1080,7 @@ mod tests {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         };
         let dir = |id: &'static str, title: &str, keywords: Vec<&str>| {
             let mut d = ActionDescriptor::new(
@@ -959,6 +1108,7 @@ mod tests {
                     descriptor: d,
                     handler: Arc::new(NoopHandler),
                     plugin_id: "demo.plugin".into(),
+                    remote: false,
                 },
             );
         }
@@ -973,6 +1123,7 @@ mod tests {
             unavailable: HashSet::new(),
             capabilities: HashMap::new(),
             usage: None,
+            remote_handler: None,
         };
         let results = reg.search_input(&text_context("demo"));
         assert_eq!(results.len(), 2);
@@ -999,6 +1150,7 @@ mod tests {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 
@@ -1046,6 +1198,7 @@ mod tests {
                     descriptor: d,
                     handler: Arc::new(NoopHandler),
                     plugin_id: "demo.plugin".into(),
+                    remote: false,
                 },
             );
         }
@@ -1060,6 +1213,7 @@ mod tests {
             unavailable: HashSet::new(),
             capabilities: HashMap::new(),
             usage: None,
+            remote_handler: None,
         };
         let results = reg.search_input(&text_context("demo"));
         assert_eq!(
@@ -1089,6 +1243,7 @@ mod tests {
                 descriptor: expanded,
                 handler: Arc::new(NoopHandler),
                 plugin_id: "demo.plugin".into(),
+                remote: false,
             },
         );
         entries.insert(
@@ -1097,6 +1252,7 @@ mod tests {
                 descriptor: typed,
                 handler: Arc::new(NoopHandler),
                 plugin_id: "other.plugin".into(),
+                remote: false,
             },
         );
         let mut plugins = PluginIndex::new();
@@ -1111,6 +1267,7 @@ mod tests {
             unavailable: HashSet::new(),
             capabilities: HashMap::new(),
             usage: None,
+            remote_handler: None,
         };
         let results = reg.search_input(&text_context("demo"));
         let typed = results.iter().find(|r| r.title == "Typed").unwrap();
@@ -1162,6 +1319,7 @@ mod tests {
             capabilities: vec![],
             capability_dependencies: vec![],
             startup: flick_domain::PluginStartup::default(),
+            actions: Vec::new(),
         }
     }
 
@@ -1180,6 +1338,7 @@ mod tests {
             self.actions
                 .iter()
                 .map(|spec| ActionSpec {
+                    remote: false,
                     descriptor: spec.descriptor.clone(),
                     handler: spec.handler.clone(),
                 })
@@ -1218,6 +1377,7 @@ mod tests {
         let plugin = TestPlugin {
             manifest: plugin_manifest("demo.withprovider", Vec::new()),
             actions: vec![ActionSpec {
+                remote: false,
                 descriptor: ActionDescriptor::new(
                     ActionId::from_static("demo.withprovider.v1.run"),
                     "Run",
@@ -1293,6 +1453,7 @@ mod tests {
                 )],
             ),
             actions: vec![ActionSpec {
+                remote: false,
                 descriptor: ActionDescriptor::new(
                     ActionId::from_static("demo.dependent.v1.run"),
                     "Run",
@@ -1331,6 +1492,7 @@ mod tests {
                 )],
             ),
             actions: vec![ActionSpec {
+                remote: false,
                 descriptor: ActionDescriptor::new(
                     ActionId::from_static("demo.dependent.v1.run"),
                     "Run",
