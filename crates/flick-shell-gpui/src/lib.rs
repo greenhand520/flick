@@ -1040,6 +1040,23 @@ pub fn run_with_config(
                                         mem_trace("panel_surface_opened");
                                     }
                                 }
+                                // 插件请宿主开它自己的另一个 Surface：先在运行时开
+                                // 新会话，再按下面那条 `SurfaceOpened` 的路走一遍，
+                                // 于是面板与独立窗的分流规则只有一处。
+                                HostToUi::SelfSurfaceRequested {
+                                    session_id: from_session_id,
+                                    surface_id,
+                                    params,
+                                } => {
+                                    let _ = host_tx_open.send(UiToHost::Surface(
+                                        flick_plugin::SurfaceEvent::Navigate {
+                                            from_session_id,
+                                            plugin_id: String::new(),
+                                            surface_id,
+                                            params,
+                                        },
+                                    ));
+                                }
                                 other => {
                                     if let Some(h) = handle {
                                         dispatch_panel_event(cx, h, other);

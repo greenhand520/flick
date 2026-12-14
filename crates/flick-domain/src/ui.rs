@@ -226,6 +226,18 @@ pub enum HostToUi {
         /// 发起返回的当前 Surface 会话。
         from_session_id: SurfaceSessionId,
     },
+    /// 插件请宿主在**它自己的**两个 Surface 之间切换（`HostCall::SelfSurface`）。
+    ///
+    /// 与 [`Self::SurfaceOpened`] 分开是因为发起方不同：那个是协调器走完导航
+    /// 或调用后自己发的，这个还要先让守护进程去运行时开新会话、收旧会话。
+    SelfSurfaceRequested {
+        /// 发起请求的 Surface 会话；宿主据此找到插件与来源 Surface。
+        session_id: SurfaceSessionId,
+        /// 目标 Surface id。
+        surface_id: String,
+        /// 目标 Surface 的参数。
+        params: std::collections::BTreeMap<String, String>,
+    },
     /// 进程外插件请求改变自己的窗口尺寸；UI 去改对应那扇窗。
     ///
     /// 进程内插件的视图片就活在外壳里，改窗口是它自己的事，不会经过这条消息。

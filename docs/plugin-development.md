@@ -22,7 +22,8 @@
 | **surfaces**（可选） | `Plugin::surface_handler()` / `surface_handlers()` | 数据驱动的面板/弹层 UI；可返回导航请求。原生 GPUI 视图的工厂不在这层，内置的放 `flick-builtins-gui`、外部的放插件桥接层 |
 | **capabilities**（可选） | `Plugin::capabilities()` | 供宿主或其它插件调用的稳定能力 |
 
-调用期还能从 `PluginContext` 拿到宿主注入的东西：**协作式取消句柄**（`ctx.cancellation`）、**当前主题**（`ctx.theme()`）和**插件私有键值存储**（`ctx.data_get/set/delete/list/clear`）。主题与存储在每次调用前由宿主刷新，插件不需要订阅事件。
+调用期还能从 `PluginContext` 拿到宿主注入的东西：**协作式取消句柄**（`ctx.cancellation`）、**当前主题**（`ctx.theme()`）和**插件私有键值存储**（`ctx.data_get/set/delete/list/clear`）。主题与存储在每次调用前由宿主刷新，插件不需要订阅事件。进程外插件拿到的仍是同一批句柄——
+存储与设置走 IPC 代理，宿主那边怎么落盘插件看不到也管不着（见 6.6.2、6.8）。
 
 运行时把插件注册进 `ActionRuntime`（内部 `ActionRegistry`），随后：
 
@@ -912,6 +913,22 @@ let cleared = ctx.data_clear()?;
 
 `ctx.data_dir()` 仍然是文件系统路径入口；结构化的小数据用 `data_*`，大文件/自定义格式用 `data_dir()` 自己管。
 
+**进程外插件**（`SurfaceHost::data_store()`）拿到的是同一份存储，只是换成一条代理：
+每次读写变成一条 `HostCall::PluginData{Get,Set,Delete,List,Clear}` 发给宿主，宿主执行后
+把值回填到 `HostMessage::CallResult`。插件看不出差别，`PluginDataStore` 的五个方法签名
+完全一样。
+
+存储位置由**宿主**决定，插件无权指定——`OpenWindow` 里没有 `data_dir` 参数，插件也不该
+自己挑路径：
+
+| 场景 | 位置 | 后端 |
+| --- | --- | --- |
+| 正常宿主 | 宿主自己的存储 | SQLite（`SqlitePluginDataStore`） |
+| 直连开发（`plugin-open` / `flick --plugin-open`） | `<配置根>/plugins/data/<plugin_id>/<key>.json` | 一键一文件（`flick_plugin_dev::store::JsonStore`） |
+
+两个后端对插件不可见：一个是键一个 SQLite 行、另一个是一个键一个文件，而插件手里只有
+`get / set / delete / list / clear`。开发工具的目录结构不保证与宿主一致，插件别去读它。
+
 #### 6.6.3 `ctx.cancellation`：协作式取消
 
 领域层不再暴露 tokio 类型，`PluginContext.cancellation` 是纯契约 trait（`crates/flick-plugin/src/cancellation.rs`）：
@@ -1071,6 +1088,29 @@ snapshot.revision() -> u64
 
 > **secret 值不进快照**。需要时用 `ctx.secret("key")`（实时解密，返回值 `Option<String>`）。
 
+#### 进程外插件：设置同样能读写
+
+进程外插件没有宿主的设置服务，但**插件自己的设置 Surface**（用户在那里改本插件
+的选项）必须能把选择写回去。这条走 IPC，而不是让插件自己找地方存：
+
+| 调用 | 方向 | 说明 |
+|---|---|---|
+| `HostCall::PluginSettingsGet { plugin_id }` | 插件 → 宿主 | 读快照（不含 secret）。宿主回 `ConfigSnapshot` 的 JSON。 |
+| `HostCall::PluginSettingsSet { plugin_id, key, value }` | 插件 → 宿主 | 写一个值。宿主校验声明与类型后落盘，回新 revision。 |
+| `HostCall::PluginSettingsReset { plugin_id, key }` | 插件 → 宿主 | 恢复成声明默认值，回新 revision。 |
+| `HostCall::PluginSettingsSecret { plugin_id, key }` | 插件 → 宿主 | 取 secret 明文。 |
+| `HostMessage::Settings { snapshot }` | 宿主 → 插件 | 值变了。插件按需重取重绘，不必应答。 |
+
+要点：
+
+- **写入权限在宿主**。落盘、校验（键是否存在、类型对不对、secret 加密）全在
+  宿主侧；插件只是替用户递一句话，存哪、怎么存与它无关。
+- 动作执行前，插件进程会先取一次快照塞进 `ctx.settings()`，所以动作里读设置与
+  进程内插件写法完全一样。
+- 设置不该走 `data_store`：那是插件自己的键值数据，用户不会在设置界面里看到它。
+- 开发工具（`plugin-open`、`flick --plugin-open`）没有设置服务：读回空快照，
+  写入如实失败。插件据此走声明默认值，不要因此判断「用户从没改过」。
+
 ### 6.9 依赖（C3）
 
 ```rust
@@ -1212,6 +1252,9 @@ pub struct ExecutionItem {
 表达「跳到另一个 Surface」，返回栈由宿主维护，插件不持有栈。
 
 - 跨插件跳转只有宿主能裁决，会走审批通道；同插件内跳转直接生效。
+- 插件在自己的两个 Surface 之间切换（用户点了自己页面上的下一级）用
+  `HostCall::SelfSurface { surface_id, params }`：宿主仍然分配新会话、收掉旧会话，
+  但不必裁决「能不能开」。它和跨插件跳转是两件事，别混着写。
 - 导航参数里宿主会自动注入 `__flick.surface_title` / `__flick.plugin_icon`，
   插件自带参数不要以 `"__flick."` 开头。
 - 插件侧没有「返回事件」（视图里发 `back()` 即可）；`on_close` 只在会话真正销毁时触发。
@@ -1250,6 +1293,7 @@ pub enum WindowCommand {
     Close,
     Navigate { plugin_id: String, surface_id: String, params: BTreeMap<String, String> },
     Back,
+    SelfSurface { surface_id: String, params: BTreeMap<String, String> }, // 本插件内部的下一级
     Resize { position: Option<(f32, f32)>, size: Option<(f32, f32)> }, // 内容区
     Notice(Option<String>),
     Footer { slot: FooterSlotKind, value: Option<FooterSlot> },

@@ -804,7 +804,99 @@ impl DaemonIpcDispatcher {
         };
         if let Some(event) = windows.translate(message) {
             let _ = self.host_event_tx.send(event);
+            return;
         }
+        // 要回话的调用（读设置、读 secret）不能只翻译成 UI 事件：插件那边正
+        // 阻塞等答案。这条循环跑在 tokio 上，`send` 是异步的，就地回。
+        if let Some((reply, plugin_id)) = self.answer_plugin_call(message) {
+            let session = match message {
+                flick_plugin_ipc::PluginMessage::Request { session_id, .. } => Some(*session_id),
+                _ => None,
+            };
+            let windows = std::sync::Arc::clone(windows);
+            let reply = reply.clone();
+            tokio::spawn(async move {
+                let Some(supervisor) = windows.supervisor(&plugin_id).await else {
+                    return;
+                };
+                let _ = session;
+                if let Err(error) = supervisor.send(&reply).await {
+                    tracing::warn!(%error, "回插件调用失败");
+                }
+            });
+        }
+    }
+
+    /// 把插件发来的「要答案」的调用就地办掉。
+    ///
+    /// 现在只有设置读（快照与 secret）：这两样宿主手里就有，不必再绕一圈。
+    /// 存储调用由 `flick-plugin-dev` 那条路径处理，宿主这边的插件窗口暂时
+    /// 走进程内的 `SurfaceHost::data_store`，不经过这条循环。
+    fn answer_plugin_call(
+        &self,
+        message: &flick_plugin_ipc::PluginMessage,
+    ) -> Option<(flick_plugin_ipc::HostMessage, String)> {
+        let flick_plugin_ipc::PluginMessage::Request {
+            request: flick_plugin_ipc::PluginRequest::Call { request_id, call },
+            ..
+        } = message
+        else {
+            return None;
+        };
+        let plugin_id = self.plugin_windows.as_ref()?.plugin_of_call(call)?;
+        let service = self.settings.as_ref()?;
+        let answer = match call {
+            flick_plugin_protocol::HostCall::PluginSettingsGet { plugin_id } => {
+                let adapter = SettingsAdapter::new(std::sync::Arc::clone(service));
+                use flick_plugin::SettingsProvider;
+                let snapshot = adapter.snapshot(plugin_id);
+                (Ok(()), serde_json::to_value(snapshot).ok())
+            }
+            flick_plugin_protocol::HostCall::PluginSettingsSet {
+                plugin_id,
+                key,
+                value,
+            } => {
+                let key = flick_domain::settings::SettingKey::new(
+                    flick_domain::settings::SettingNamespace::Plugin(plugin_id.clone()),
+                    key.clone(),
+                );
+                match service.set(&key, value.clone()) {
+                    Ok(revision) => (Ok(()), Some(serde_json::Value::from(revision))),
+                    // 校验失败（没这个键、类型不对）要原样告诉插件：那张设置页
+                    // 得把原因显示给用户。
+                    Err(error) => (Err(error.to_string()), None),
+                }
+            }
+            flick_plugin_protocol::HostCall::PluginSettingsReset { plugin_id, key } => {
+                let key = flick_domain::settings::SettingKey::new(
+                    flick_domain::settings::SettingNamespace::Plugin(plugin_id.clone()),
+                    key.clone(),
+                );
+                match service.reset_key(&key) {
+                    Ok(revision) => (Ok(()), Some(serde_json::Value::from(revision))),
+                    Err(error) => (Err(error.to_string()), None),
+                }
+            }
+            flick_plugin_protocol::HostCall::PluginSettingsSecret { plugin_id, key } => {
+                use flick_plugin::SettingSecretReader;
+                let adapter = SettingsAdapter::new(std::sync::Arc::clone(service));
+                let value = adapter.secret(plugin_id, key);
+                (
+                    Ok(()),
+                    serde_json::to_value(flick_plugin_protocol::PluginSecret { value }).ok(),
+                )
+            }
+            _ => return None,
+        };
+        Some((
+            flick_plugin_ipc::HostMessage::CallResult {
+                seq: *request_id,
+                result: answer.0,
+                value: answer.1,
+            },
+            plugin_id,
+        ))
     }
 
     /// 汇总所有已注册插件的依赖状态，供 `flick doctor` 输出。
@@ -1404,6 +1496,11 @@ pub fn spawn_headless_event_worker(
                     Some(HostToUi::SurfaceResized { session_id, size }) => {
                         info!("UI: Surface {session_id} wants {size:?}")
                     }
+                    Some(HostToUi::SelfSurfaceRequested {
+                        session_id,
+                        surface_id,
+                        ..
+                    }) => info!("UI: Surface {session_id} wants to switch to {surface_id}"),
                     Some(HostToUi::ThemeChanged { theme }) => {
                         info!("UI: theme changed to {:?}", theme.mode)
                     }

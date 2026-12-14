@@ -269,6 +269,19 @@ impl PluginWindows {
     ///
     /// 会话已经结束，窗口留着没有意义——用户关掉面板后屏幕上还剩一个插件
     /// 窗口，比什么都难解释。
+    /// 这条插件调用该由谁来答。
+    ///
+    /// 设置这类调用由插件自己发起，消息里已经写了插件 id，直接用；将来若出现
+    /// 不带 id 的调用，再按 `owners` 从会话反查。
+    pub fn plugin_of_call(&self, call: &flick_plugin_protocol::HostCall) -> Option<String> {
+        use flick_plugin_protocol::HostCall;
+        match call {
+            HostCall::PluginSettingsGet { plugin_id }
+            | HostCall::PluginSettingsSecret { plugin_id, .. } => Some(plugin_id.clone()),
+            _ => None,
+        }
+    }
+
     pub async fn close(&self, session_id: SurfaceSessionId) {
         let Some(plugin_id) = self.owners.lock().await.remove(&session_id) else {
             return;
@@ -290,6 +303,7 @@ impl PluginWindows {
         else {
             return None;
         };
+        use flick_plugin_protocol::HostCall;
         match request {
             PluginRequest::Resize { min, max } => {
                 // 两个方向都得声明才有确定尺寸；只给一侧时交给外壳自己夹。
@@ -302,6 +316,16 @@ impl PluginWindows {
                     size,
                 })
             }
+            // 插件在自己的 Surface 之间切换：宿主这边要开新会话、收旧会话，
+            // 交给 UI 泵去办（`UiToHost::Surface` 那条路太窄，走不动）。
+            PluginRequest::Call {
+                call: HostCall::SelfSurface { surface_id, params },
+                ..
+            } => Some(HostToUi::SelfSurfaceRequested {
+                session_id: *session_id,
+                surface_id: surface_id.clone(),
+                params: params.clone(),
+            }),
             _ => None,
         }
     }

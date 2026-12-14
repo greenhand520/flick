@@ -225,6 +225,9 @@ impl AppState {
                     }
                     // 进程外插件的尺寸请求：窗口不归面板管，由应用泵去改。
                     HostToUi::SurfaceResized { .. } => return Vec::new(),
+                    // 插件请宿主开它自己的另一个 Surface：开新会话归宿主，泵在
+                    // `lib.rs` 里直接转给守护进程，面板层不参与。
+                    HostToUi::SelfSurfaceRequested { .. } => return Vec::new(),
                     HostToUi::RuntimeStatus(status) => PanelEvent::RuntimeStatus(status),
                     // 主题/上限变更由 lib.rs 的窗口泵统一应用；这里仅同步本地状态，
                     // 保证单独驱动 `AppState::update` 时行为一致。
