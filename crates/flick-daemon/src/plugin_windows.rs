@@ -38,6 +38,15 @@ async fn read_frames(
         let message = supervisor.recv().await;
         match message {
             Ok(message) => {
+                // 宿主某次调用（`Deactivate`）的回话不该再往下发：它是给
+                // 等在那张表上的人看的，转给外壳只会让下拉里的人看见一帧
+                // 没有意义的内部消息。
+                if let PluginMessage::CallResult { seq, result, .. } = &message {
+                    if supervisor.has_pending_call(*seq).await {
+                        supervisor.resolve_call(*seq, result.clone()).await;
+                        continue;
+                    }
+                }
                 listeners.retain(|sink| sink.send(message.clone()).is_ok());
                 if listeners.is_empty() {
                     break;
@@ -403,17 +412,22 @@ impl PluginWindows {
     ///
     /// 收进程之前调，两种原因都走这里：宿主退出、或者将来判定闲置回收。
     /// 与 `activate` 一样，没在跑就静默成功。
+    ///
+    /// 等插件的回话：那条回话就是「我已经收好尾了」。等不到（超时、断连）
+    /// 就直接往下走——用户点了退出，不能一直等一个卡住的插件。
     pub async fn deactivate(&self, plugin_id: &str) {
         let Some(supervisor) = self.supervisor(plugin_id).await else {
             return;
         };
-        let message = HostMessage::Call {
-            seq: 0,
-            session_id: None,
-            call: flick_plugin_protocol::HostCall::Deactivate(()),
-        };
-        if let Err(error) = supervisor.send(&message).await {
-            tracing::debug!(%plugin_id, %error, "停用请求没送出去，插件可能已退出");
+        match supervisor
+            .call(flick_plugin_protocol::HostCall::Deactivate(()))
+            .await
+        {
+            Some(Ok(())) => tracing::debug!(%plugin_id, "插件已确认收尾"),
+            Some(Err(error)) => {
+                tracing::warn!(%plugin_id, %error, "插件报告收尾失败，仍然继续关停")
+            }
+            None => tracing::warn!(%plugin_id, "插件没有在时限内确认收尾，继续关停"),
         }
     }
 

@@ -903,6 +903,12 @@ impl DaemonIpcDispatcher {
                     serde_json::to_value(chrome.theme).ok(),
                 ))
             }
+            // 这两条也不该有开关：插件点「打开链接」「发个通知」在两种执行模式下
+            // 是同一件事。只认不需要回话的那几条——带被调值的走真正的调用通道。
+            HostCall::OpenUrl { url } => Some((self.platform_open_url(url), None)),
+            HostCall::Notify { title, body } => Some((Ok(()), Some(
+                serde_json::Value::from(self.platform_notify(title, body)),
+            ))),
             HostCall::HostInfoGet {} => {
                 // 宿主信息是启动时采一次的：本机 IP 会变，但插件拿到它的用途
                 // 是选文案与平台分支，一份够用。没有采集器时给默认值。
@@ -912,6 +918,39 @@ impl DaemonIpcDispatcher {
             HostCall::HostPaths {} => None,
             _ => None,
         }
+    }
+
+    /// 用系统默认程序打开链接，返回失败原因。
+    ///
+    /// 插件进程自己起不了浏览器（它可能根本没有 X 连接），这件事只能宿主做；
+    /// 但插件得知道成没成——失败了它要改口说「打不开」，而不是静默无反应。
+    fn platform(&self) -> Option<Arc<dyn flick_plugin::PluginPlatform>> {
+        let adapter = self.runtime.as_any().downcast_ref::<RuntimeAdapter>()?;
+        adapter.runtime.platform()
+    }
+
+    fn platform_open_url(&self, url: &str) -> Result<(), String> {
+        let platform = self.platform();
+        match platform {
+            Some(platform) => platform.open_url(url),
+            // 平台门面还没装上：插件照样跑着，只是这件事办不了。
+            None => Err("宿主没有可用的平台门面".to_string()),
+        }
+    }
+
+    /// 发一条桌面通知，返回是否送出去了。
+    fn platform_notify(&self, title: &str, body: &str) -> bool {
+        let Some(platform) = self.platform() else {
+            return false;
+        };
+        // `PluginPlatform::notify` 只有正文，标题由宿主决定（统一成应用名），
+        // 插件给的空标题照样能用；带了标题就先拼进正文，别把它丢了。
+        let text = match (title.is_empty(), body.is_empty()) {
+            (true, _) => body.to_string(),
+            (false, true) => title.to_string(),
+            (false, false) => format!("{title}\n{body}"),
+        };
+        platform.notify(&text)
     }
 
     /// `HostPaths` 要问「是哪一份进程问的」：调用参数里没有插件 id。

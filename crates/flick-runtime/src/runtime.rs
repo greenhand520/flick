@@ -465,7 +465,7 @@ impl ActionRuntime {
     }
 
     /// 读取宿主平台能力快照。
-    fn platform(&self) -> Option<Arc<dyn PluginPlatform>> {
+    pub fn platform(&self) -> Option<Arc<dyn PluginPlatform>> {
         self.platform
             .read()
             .map(|guard| guard.clone())
