@@ -16,7 +16,7 @@ use std::sync::Arc;
 use flick_domain::SurfaceSessionId;
 use flick_domain::UiToHost;
 use flick_plugin_ipc::{HostMessage, PluginMessage};
-use flick_plugin_surface::NativeSurfaceRegistry;
+use flick_plugin_ui::NativeSurfaceRegistry;
 use flick_plugin_ui_gpui::detached::DetachedSurfaceView;
 use flick_plugin_ui_gpui::window;
 use gpui_kit::*;

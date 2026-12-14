@@ -10,7 +10,7 @@ use flick_domain::{
 use flick_plugin::ActionSpec;
 use flick_plugin_protocol::SurfaceHost;
 use flick_plugin_ipc::{Connection, HostMessage, PluginMessage, WireError};
-use flick_plugin_surface::NativeSurfaceRegistry;
+use flick_plugin_ui::NativeSurfaceRegistry;
 
 use crate::IpcSurfaceHost;
 

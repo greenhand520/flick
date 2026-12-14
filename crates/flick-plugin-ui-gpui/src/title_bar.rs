@@ -113,8 +113,8 @@ impl TitleBar {
             title: None,
             search: SearchSlot::None,
             // 与独立窗口面板保持一致：标题栏内容不额外贴边。
-            pad_left: flick_plugin_surface::geometry::DETACHED_PAD_V,
-            pad_right: flick_plugin_surface::geometry::DETACHED_PAD_V,
+            pad_left: flick_plugin_ui::geometry::DETACHED_PAD_V,
+            pad_right: flick_plugin_ui::geometry::DETACHED_PAD_V,
         }
     }
 

@@ -1,5 +1,5 @@
 [package]
-name = "flick-plugin-surface"
+name = "flick-plugin-ui"
 version.workspace = true
 edition.workspace = true
 

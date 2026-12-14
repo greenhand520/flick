@@ -1,10 +1,10 @@
 //! 主题（纯数据，不依赖 gpui）。
 //!
 //! 尺寸口径（`Metrics` 与几个圆角常量）已经搬到
-//! `flick_plugin_surface::metrics`，这里只做转出，旧路径照常可用。
+//! `flick_plugin_ui::metrics`，这里只做转出，旧路径照常可用。
 
-pub use flick_plugin_surface::metrics::{BUTTON_RADIUS, CARD_RADIUS, PANEL_WIDTH};
-pub use flick_plugin_surface::Metrics;
+pub use flick_plugin_ui::metrics::{BUTTON_RADIUS, CARD_RADIUS, PANEL_WIDTH};
+pub use flick_plugin_ui::Metrics;
 
 /// 暗/亮主题。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

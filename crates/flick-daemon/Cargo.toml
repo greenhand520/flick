@@ -24,7 +24,7 @@ flick-ipc = { path = "../flick-ipc" }
 flick-platform = { path = "../flick-platform" }
 flick-platform-linux = { path = "../flick-platform-linux" }
 flick-shell-gpui = { path = "../flick-shell-gpui" }
-flick-plugin-surface = { path = "../flick-plugin-surface" }
+flick-plugin-ui = { path = "../flick-plugin-ui" }
 toml = "0.8"
 tokio = { workspace = true }
 tokio-util = { workspace = true }

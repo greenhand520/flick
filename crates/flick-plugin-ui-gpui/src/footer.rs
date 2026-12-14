@@ -11,7 +11,7 @@
 //! 高度不随内容变化，布局（`panel::layout`）才能把它当成常量扣除。
 
 use flick_plugin_protocol::{FooterSlot, FooterTone, SurfaceFooter};
-use flick_plugin_surface::Metrics;
+use flick_plugin_ui::Metrics;
 use gpui_kit::component::label::Label;
 use gpui_kit::*;
 
@@ -193,7 +193,7 @@ mod tests {
     use super::{CellWidth, Length, build_cells, cell_layout, px, render_footer, tone_color};
     use flick_domain::theme::ThemePalette;
     use flick_plugin_protocol::{FooterSlot, FooterTone, SurfaceFooter};
-    use flick_plugin_surface::Metrics;
+    use flick_plugin_ui::Metrics;
 
     fn dark() -> ThemePalette {
         flick_domain::theme::ThemeSnapshot::builtin(flick_domain::ThemeMode::Dark).palette()

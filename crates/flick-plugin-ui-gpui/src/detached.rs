@@ -12,7 +12,7 @@ use flick_domain::{SurfaceSessionId, UiToHost, WindowControlStyle};
 use flick_plugin_protocol::FooterSlot;
 use crate::FooterSlotKind;
 use crate::col;
-use flick_plugin_surface::NativeSurfaceRegistry;
+use flick_plugin_ui::NativeSurfaceRegistry;
 use crate::{NativeSurface, NativeSurfaceInit, SurfaceSearchEvent};
 use crate::NativeSurfaceHost;
 use flick_plugin_protocol::SurfaceStyle;
@@ -51,13 +51,13 @@ pub fn install_screen(screen: std::sync::Arc<dyn flick_platform::ScreenGeometry>
 /// 独立窗口可请求的最大边长：取**光标所在显示器**的逻辑尺寸。
 ///
 /// 探屏要碰 gpui 的 `Screen`，所以这里只负责问屏幕，算术在
-/// `flick_plugin_surface::placement::detached_max_side`（探测失败退回 1920×1080）。
+/// `flick_plugin_ui::placement::detached_max_side`（探测失败退回 1920×1080）。
 pub(crate) fn max_surface_side() -> (f32, f32) {
     let screen = screen();
     let monitor = screen
         .pointer_monitor()
         .or_else(|| screen.primary_monitor());
-    flick_plugin_surface::placement::detached_max_side(
+    flick_plugin_ui::placement::detached_max_side(
         monitor.map(|monitor| (monitor.width as f32, monitor.height as f32)),
     )
 }
@@ -104,11 +104,11 @@ pub fn surface_style(theme: &flick_domain::theme::ThemeSnapshot) -> SurfaceStyle
 
 // 尺寸口径（顶栏高度、窗口开销、级联位移、整窗尺寸与落点）统一在纯逻辑层，
 // 内嵌面板、独立窗口、宿主为插件进程开窗都吃同一份；旧路径照常可用。
-pub use flick_plugin_surface::geometry::{
+pub use flick_plugin_ui::geometry::{
     DETACHED_CASCADE_STEP, DETACHED_CASCADE_WRAP, DETACHED_MIN_SIDE, DETACHED_PAD_V,
     DETACHED_TITLEBAR_HEIGHT, DETACHED_WIDTH,
 };
-pub use flick_plugin_surface::placement::{
+pub use flick_plugin_ui::placement::{
     cascade_offset, detached_bounds, detached_chrome_height, detached_size,
     embedded_content_budget, footer_reserve_height, title_bar_height,
 };
@@ -739,7 +739,7 @@ impl Render for DetachedSurfaceView {
 
         // 常驻顶栏：图标（插件 SVG / 插件名）+ 可选搜索框 + 窗口控制。
         let title_bar_h = if self.needs_search {
-            flick_plugin_surface::geometry::PANEL_INPUT_HEIGHT
+            flick_plugin_ui::geometry::PANEL_INPUT_HEIGHT
         } else {
             DETACHED_TITLEBAR_HEIGHT
         };
@@ -975,7 +975,7 @@ mod tests {
         let (_, without_search) = detached_size(false, None, false, 1366.0, 768.0);
         assert_eq!(
             with_search,
-            without_search + flick_plugin_surface::geometry::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT
+            without_search + flick_plugin_ui::geometry::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT
         );
     }
 
@@ -1005,7 +1005,7 @@ mod tests {
         let (_, h) = detached_size(true, Some(geometry), true, 1366.0, 768.0);
         assert_eq!(
             h,
-            flick_plugin_surface::geometry::PANEL_INPUT_HEIGHT + 300.0 + 16.0 + footer_reserve_height(true)
+            flick_plugin_ui::geometry::PANEL_INPUT_HEIGHT + 300.0 + 16.0 + footer_reserve_height(true)
         );
     }
 
@@ -1178,7 +1178,7 @@ mod tests {
         let with = detached_bounds(DISPLAY_1366X768, None, 0, true, None, false);
         assert_eq!(
             with.3,
-            without.3 + flick_plugin_surface::geometry::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT
+            without.3 + flick_plugin_ui::geometry::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT
         );
         assert_eq!(with.2, DETACHED_WIDTH);
     }

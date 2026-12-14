@@ -123,7 +123,7 @@ pub struct UiBridge {
 /// 不是静默退出：从终端手动跑它的人得知道哪儿错了。
 pub async fn serve(
     plugin_id: String,
-    surfaces: flick_plugin_surface::NativeSurfaceRegistry,
+    surfaces: flick_plugin_ui::NativeSurfaceRegistry,
 ) -> Result<(), WireError> {
     let socket = socket_from_args(std::env::args().skip(1))?;
     let mut runner = PluginRunner::start(&socket, plugin_id, surfaces).await?;

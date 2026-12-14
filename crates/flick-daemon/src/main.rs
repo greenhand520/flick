@@ -281,7 +281,7 @@ fn run_graphical(
                 }
                 // 原生 Surface 元数据只用于插件目录；在后台线程同步到运行时，
                 // UI 线程的注册表继续负责创建视图。
-                let mut metadata_registry = flick_plugin_surface::NativeSurfaceRegistry::new();
+                let mut metadata_registry = flick_plugin_ui::NativeSurfaceRegistry::new();
                 flick_builtins_gui::register_native(&mut metadata_registry);
                 flick_plugin_register::register_native(&mut metadata_registry);
                 runtime.set_native_surface_metadata(metadata_registry.metas());
@@ -875,7 +875,7 @@ fn run_graphical(
         .ok()
         .flatten();
     let shell_config = bootstrap::load_shell_config();
-    let mut native_registry = flick_plugin_surface::NativeSurfaceRegistry::new();
+    let mut native_registry = flick_plugin_ui::NativeSurfaceRegistry::new();
     flick_builtins_gui::register_native(&mut native_registry);
     // 外部插件的原生 Surface 工厂（由 `cargo xtask plugins sync` 生成）。
     flick_plugin_register::register_native(&mut native_registry);

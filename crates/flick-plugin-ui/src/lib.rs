@@ -1,7 +1,9 @@
-//! Surface 的注册信息与窗口尺寸口径（纯逻辑，**不依赖 gpui**）。
+//! 插件界面的**与渲染无关的那一半**：Surface 的注册信息、度量与窗口尺寸口径、
+//! 主题取值、窗口控制风格推断，以及插件向宿主提出的窗口请求
+//! （[`window::WindowCommand`]）。**不依赖任何 gpui crate**。
 //!
-//! daemon 只需要知道「有哪些 Surface、该开多大窗」；渲染在 `flick-plugin-ui-gpui`。
-//! 两者拆开是为了让 daemon 的依赖图里不出现 gpui。
+//! 另一半是 `flick-plugin-ui-gpui`：它只负责把这些抽象画到屏幕上。daemon 只需要
+//! 知道「有哪些 Surface、该开多大窗」，所以它的依赖图里只需要本 crate。
 
 pub mod geometry;
 pub mod metrics;

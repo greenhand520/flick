@@ -64,7 +64,7 @@ impl NativeSurfaceFactory for ManagerFactory {
 }
 
 /// 注册管理界面（`settings_surface: true`，设置页会出现「打开设置界面」）。
-pub fn register(registry: &mut flick_plugin_surface::NativeSurfaceRegistry) {
+pub fn register(registry: &mut flick_plugin_ui::NativeSurfaceRegistry) {
     registry.register(
         PLUGIN_ID,
         SETTINGS_SURFACE_ID,

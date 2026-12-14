@@ -96,7 +96,7 @@ pub fn desired_size_within(
 /// 内嵌 Surface 卡片里内容区之外的高度：卡片上下内边距。
 ///
 /// 有搜索框的 Surface 顶栏本身就是搜索行，用的还是面板这一行的尺寸
-/// （[`flick_plugin_surface::geometry::PANEL_INPUT_HEIGHT`] = `m.input_height`），
+/// （[`flick_plugin_ui::geometry::PANEL_INPUT_HEIGHT`] = `m.input_height`），
 /// 所以那一行只算一次——不能在这里再补一条，否则搜两次、界面多出 48。
 fn surface_content_chrome(_open: &flick_domain::SurfaceOpen, m: &Metrics) -> f32 {
     m.padding_h * 2.0

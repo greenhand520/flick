@@ -8,7 +8,7 @@ pub mod symbol;
 pub(crate) mod symbol_shared;
 pub mod web_favorite;
 
-use flick_plugin_surface::NativeSurfaceRegistry;
+use flick_plugin_ui::NativeSurfaceRegistry;
 
 /// 注册全部内置原生工厂；由宿主在启动时调用。
 pub fn register_native(registry: &mut NativeSurfaceRegistry) {

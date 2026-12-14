@@ -8,7 +8,7 @@ flick-domain = { path = "../flick-domain" }
 flick-plugin = { path = "../flick-plugin" }
 flick-plugin-ipc = { path = "../flick-plugin-ipc" }
 flick-plugin-protocol = { path = "../flick-plugin-protocol" }
-flick-plugin-surface = { path = "../flick-plugin-surface" }
+flick-plugin-ui = { path = "../flick-plugin-ui" }
 flick-plugin-ui-gpui = { path = "../flick-plugin-ui-gpui" }
 gpui-kit = "0.11"
 anyhow = "1"

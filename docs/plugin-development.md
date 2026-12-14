@@ -380,7 +380,7 @@ let external = flick_plugin_register::register_all(&runtime).await; // 注册全
 
 ### 4.2 依赖与入口
 
-插件 crate 需要 `flick-plugin-runner`（进程侧装配）与 `flick-plugin-surface`：
+插件 crate 需要 `flick-plugin-runner`（进程侧装配）与 `flick-plugin-ui`：
 
 ```toml
 [[bin]]
@@ -390,7 +390,7 @@ path = "src/main.rs"
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 flick-plugin-runner = { path = ".../crates/flick-plugin-runner" }
-flick-plugin-surface = { path = ".../crates/flick-plugin-surface" }
+flick-plugin-ui = { path = ".../crates/flick-plugin-ui" }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }
 ```
 
@@ -399,7 +399,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }
 ```rust
 use clap::Parser;
 use flick_plugin_runner::PluginRunner;
-use flick_plugin_surface::NativeSurfaceRegistry;
+use flick_plugin_ui::NativeSurfaceRegistry;
 
 #[derive(Parser)]
 struct Args {

@@ -1,6 +1,6 @@
 //! 注册表里那份「不透明工厂」的 gpui 侧真身：`(plugin_id, surface_id)` → 工厂。
 //!
-//! 纯逻辑层（`flick_plugin_surface::NativeSurfaceRegistry`）只管存取句柄，能不能
+//! 纯逻辑层（`flick_plugin_ui::NativeSurfaceRegistry`）只管存取句柄，能不能
 //! 创建视图由这里的 [`NativeSurfaceFactory`] 说了算。注册时把工厂包进一个具体
 //! 类型再塞进注册表，取用时按同一个具体类型还原——中间只经过一次 `dyn Any` 的
 //! 向下转型，不涉及 `Arc` 的再包装。
@@ -13,7 +13,7 @@ use flick_domain::NativeSurfaceMeta;
 use flick_domain::plugin_data::PluginDataStore;
 use flick_domain::theme::ThemeSnapshot;
 use flick_plugin_protocol::{FooterSlot, SurfaceHost, SurfaceStyle};
-use flick_plugin_surface::{NativeSurfaceRegistry, SurfaceViewFactory};
+use flick_plugin_ui::{NativeSurfaceRegistry, SurfaceViewFactory};
 use gpui_kit::{AnyView, App};
 
 /// 创建 Surface 时的只读上下文。
@@ -157,7 +157,7 @@ mod tests {
         NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, lookup_factory, register_factory,
     };
     use flick_domain::{NativeSurfaceMeta, SurfaceKind, SurfacePlacement};
-    use flick_plugin_surface::NativeSurfaceRegistry;
+    use flick_plugin_ui::NativeSurfaceRegistry;
     use gpui_kit::App;
     use std::sync::Arc;
 
