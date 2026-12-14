@@ -148,6 +148,9 @@ impl UiLoop {
     }
 
     fn open(&mut self, open: OpenRequest, cx: &mut App) {
+        // 宿主的主题快照在开窗消息里：插件进程不自己拍脑袋定颜色，先把它落到
+        // gpui-kit 的全局主题上，视图里任何组件取色都对得上宿主那一侧。
+        flick_plugin_ui_gpui::theme::apply_component_theme(&open.theme, None, cx);
         // 同一会话重复开窗：激活已有的那扇，不叠第二扇。
         if let Some(existing) = self.windows.get(&open.session_id) {
             let _ = existing.update(cx, |_, window, _| window.activate_window());

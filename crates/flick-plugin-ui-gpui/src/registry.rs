@@ -79,6 +79,17 @@ struct FactoryHandle {
     factory: Arc<dyn NativeSurfaceFactory>,
 }
 
+/// 把 gpui 侧工厂包成注册表能存的不透明句柄。
+///
+/// 这是**唯一**的正确包装方式：`NativeSurfaceRegistry::register` 存的是
+/// `Arc<dyn SurfaceViewFactory>`，而那个 trait 对任何 `T: Any` 都有 blanket
+/// impl，所以直接塞 `Arc::new(SomeFactory)` 时 `as_any()` 指向的是
+/// `SomeFactory` 自己，`lookup_factory` 按 `FactoryHandle` 转型就永远落空。
+/// 宁可让下面两处都只走这一个函数，也不再给「裸注册」留口子。
+fn handle_of(factory: Arc<dyn NativeSurfaceFactory>) -> Arc<dyn SurfaceViewFactory> {
+    Arc::new(FactoryHandle { factory })
+}
+
 /// 把工厂装进注册表。
 pub fn register_factory(
     registry: &mut NativeSurfaceRegistry,
@@ -87,11 +98,7 @@ pub fn register_factory(
     meta: NativeSurfaceMeta,
     factory: Arc<dyn NativeSurfaceFactory>,
 ) {
-    // 入参已是 trait 对象：不透明句柄包一层 `FactoryHandle` 就能进注册表，
-    // 取用时再按同一个具体类型还原。
-    let factory = factory;
-    let handle: Arc<dyn SurfaceViewFactory> = Arc::new(FactoryHandle { factory });
-    registry.register(plugin_id, surface_id, meta, handle);
+    registry.register(plugin_id, surface_id, meta, handle_of(factory));
 }
 
 /// 取出可调用的工厂；没注册时 `None`。

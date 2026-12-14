@@ -1792,7 +1792,8 @@ impl NativeSurfaceFactory for FileSearchFactory {
 
 /// 注册「文件搜索」界面。
 pub fn register(registry: &mut flick_plugin_ui::NativeSurfaceRegistry) {
-    registry.register(
+    flick_plugin_ui_gpui::register_factory(
+        registry,
         FILE_SEARCH_PLUGIN_ID,
         SURFACE_ID,
         flick_domain::NativeSurfaceMeta {

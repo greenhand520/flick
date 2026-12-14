@@ -380,7 +380,8 @@ impl NativeSurfaceFactory for SymbolFactory {
 
 /// 向宿主注册本插件的原生视图工厂。
 pub fn register(registry: &mut flick_plugin_ui::NativeSurfaceRegistry) {
-    registry.register(
+    flick_plugin_ui_gpui::register_factory(
+        registry,
         PLUGIN_ID,
         SYMBOL_SURFACE_ID,
         flick_domain::NativeSurfaceMeta {
