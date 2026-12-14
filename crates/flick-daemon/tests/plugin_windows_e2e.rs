@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use flick_domain::theme::ThemeSnapshot;
 use flick_domain::{SurfaceOpen, SurfaceSessionId, ThemeMode, WindowControlStyle};
-use flick_plugin_ipc::{PluginRequest, PluginSupervisor, SpawnSpec};
+use flick_plugin_ipc::{PluginMessage, PluginRequest, PluginSupervisor, SpawnSpec};
 
 /// 把源码里的模块拉进来：`plugin_windows` 是二进制 crate 的模块。
 #[allow(dead_code)]
@@ -143,6 +143,72 @@ async fn open_reaches_the_plugin_and_its_reply_comes_back() {
 ///
 /// 这是「插件崩了又被拉起来」的核心保证。按 id 现查拿到的是最新那份进程，
 /// 把上一份的答案塞给它，插件收到的值会和它问的对不上，而且不会报错。
+/// 进程拉起时还没有订阅方，它的回帧也得有人读。
+///
+/// 这是真出过的事故：宿主的启动流程先把进程拉起来、后登记订阅方，而收帧
+/// 循环那时要求「有订阅方才开」。于是这段时间里插件写回的每一帧都躺在
+/// socket 缓冲区里没人收——动作调用的回话正是这样丢的，界面一直停在
+/// 「正在执行…」。这里连订阅方都不登记，只验连接被持续读着。
+#[tokio::test]
+async fn frames_are_read_even_before_anyone_subscribes() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let supervisor = PluginSupervisor::spawn(
+        SpawnSpec {
+            plugin_id: "demo".into(),
+            command: fake_plugin(),
+            args: vec!["--echo-open".into()],
+            env: Vec::new(),
+            epoch: 1,
+            reason: flick_plugin_protocol::SpawnReason::Startup,
+        },
+        dir.path(),
+    )
+    .await
+    .expect("假插件应能启动");
+
+    let windows = Arc::new(PluginWindows::new());
+    // 故意不 subscribe：这之前的产物正是要证明的部分。
+    windows.add(supervisor).await;
+
+    let request = open("demo");
+    windows
+        .open(
+            &request,
+            &chrome(),
+            flick_plugin_protocol::SurfaceStyle::default(),
+        )
+        .await
+        .expect("开窗请求应送达");
+
+    // 插件的回帧已被收帧循环读掉、没有卡在缓冲区里：再起一条订阅通道，
+    // 让插件回第二帧，两帧都要到。
+    let (frames_tx, mut frames_rx) = tokio::sync::mpsc::unbounded_channel();
+    windows.subscribe(frames_tx).await;
+    windows
+        .open(
+            &request,
+            &chrome(),
+            flick_plugin_protocol::SurfaceStyle::default(),
+        )
+        .await
+        .expect("第二次开窗请求应送达");
+
+    let frame = tokio::time::timeout(Duration::from_secs(2), frames_rx.recv())
+        .await
+        .expect("订阅之后插件回的话应当送到")
+        .expect("订阅通道还在");
+    assert!(
+        matches!(
+            frame,
+            PluginMessage::Request {
+                request: PluginRequest::Resize { .. },
+                ..
+            }
+        ),
+        "期望尺寸请求，实际：{frame:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_reply_only_goes_to_the_process_that_asked() {
     let dir = tempfile::tempdir().expect("临时目录");

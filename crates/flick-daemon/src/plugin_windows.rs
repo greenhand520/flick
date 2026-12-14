@@ -33,7 +33,7 @@ async fn read_frames(
     epoch: u64,
     supervisor: Arc<PluginSupervisor>,
     shared: SharedState,
-    mut listeners: Vec<mpsc::UnboundedSender<PluginMessage>>,
+    listeners: Arc<Mutex<Vec<mpsc::UnboundedSender<PluginMessage>>>>,
 ) {
     loop {
         let message = supervisor.recv().await;
@@ -58,10 +58,9 @@ async fn read_frames(
                 if let PluginMessage::Outcome { .. } = &message {
                     shared.mark_busy(&plugin_id, -1).await;
                 }
-                listeners.retain(|sink| sink.send(message.clone()).is_ok());
-                if listeners.is_empty() {
-                    break;
-                }
+                // 每个订阅方截至当下都该收到：投递失败说明那一端关了，就地摘掉。
+                let mut sinks = listeners.lock().await;
+                sinks.retain(|sink| sink.send(message.clone()).is_ok());
             }
             Err(error) => {
                 // 连接断了就是进程没了：可能正常退出，也可能崩了。不管哪种，
@@ -338,9 +337,11 @@ pub struct PluginWindows {
     supervisors: Arc<Mutex<HashMap<String, Arc<PluginSupervisor>>>>,
     /// 每个会话归哪个插件，用来把「关窗」找回到正确的进程。
     owners: Arc<Mutex<HashMap<SurfaceSessionId, String>>>,
-    /// 想接插件回帧的一方排队登记；登记后由 [`Self::add`] 为每个进程开一条
-    /// 收帧任务。
-    listeners: Mutex<Vec<mpsc::UnboundedSender<PluginMessage>>>,
+    /// 想接插件回帧的一方排队登记；收帧任务每读一帧就现取一次。
+    ///
+    /// 按 `Arc` 共享而不是让任务拷一份快照：`add` 与 `subscribe` 的先后由
+    /// 启动流程决定，拷快照的话后登记的那一方永远收不到帧。
+    listeners: Arc<Mutex<Vec<mpsc::UnboundedSender<PluginMessage>>>>,
     /// 各插件在 `Hello` 里自报的 Surface 元数据。
     ///
     /// 进程外插件的 Surface 清单只活在那个进程的注册表里，宿主手里没有代码可
@@ -394,7 +395,7 @@ impl PluginWindows {
         Self {
             supervisors: Arc::new(Mutex::new(HashMap::new())),
             owners: Arc::new(Mutex::new(HashMap::new())),
-            listeners: Mutex::new(Vec::new()),
+            listeners: Arc::new(Mutex::new(Vec::new())),
             declared: Mutex::new(HashMap::new()),
             idle_timeouts: Arc::new(Mutex::new(HashMap::new())),
             spawner: None,
@@ -459,6 +460,7 @@ impl PluginWindows {
         // 先看它本来在不在：不在就要拉起，而拉起来的进程没激活过，得补一份
         // `HostBoot`（设置、主题、目录都在里面），否则动作一跑就读到空上下文。
         let was_running = self.supervisor(plugin_id).await.is_some();
+        tracing::info!(%plugin_id, %action_id, was_running, "把动作送进插件进程");
         let supervisor = match self.ensure_running(plugin_id).await {
             Ok(supervisor) => supervisor,
             Err(message) => {
@@ -503,6 +505,7 @@ impl PluginWindows {
                 reason: format!("动作请求没送出去：{error}"),
             });
         }
+        tracing::info!(%plugin_id, %action_id, seq, "动作请求已写进连接，等回话");
 
         // 运行时已经把截止时间与取消包在外面了，这里只负责在「撤销」时放手：
         // 结果晚到会被收帧发现没人要，丢掉就是。
@@ -515,7 +518,10 @@ impl PluginWindows {
             }
         };
         match outcome {
-            Ok(Ok(outcome)) => Ok(outcome),
+            Ok(Ok(outcome)) => {
+                tracing::info!(%plugin_id, %action_id, seq, ?outcome, "插件进程回了动作结果");
+                Ok(outcome)
+            }
             Ok(Err(message)) => Err(flick_plugin::ActionError::Internal { message }),
             // 等待位被丢弃：进程表那边已经明确说过了原因（进程退出等）。
             Err(_) => Err(flick_plugin::ActionError::Unavailable {
@@ -574,19 +580,37 @@ impl PluginWindows {
             .lock()
             .await
             .insert(plugin_id.clone(), Arc::clone(&supervisor));
-        let listeners: Vec<mpsc::UnboundedSender<PluginMessage>> =
-            self.listeners.lock().await.clone();
         let epoch = supervisor.epoch();
         let table = Arc::clone(&self.supervisors);
+        let listeners = Arc::clone(&self.listeners);
         let forget_id = plugin_id.clone();
         let shared = SharedState {
             pending_actions: Arc::clone(&self.pending_actions),
             busy: Arc::clone(&self.busy),
         };
         tokio::spawn(async move {
-            if !listeners.is_empty() {
-                read_frames(plugin_id, epoch, Arc::clone(&supervisor), shared.clone(), listeners).await;
-            }
+            // 收帧循环必须无条件开着，哪怕这一刻还没有订阅方。
+            //
+            // 订阅方是在启动流程后面才登记的（`subscribe`），而进程可能更早
+            // 拉起；原先是「没有订阅方就不读」，于是这段时间里插件发的一切
+            // 都躺在 socket 缓冲区里没人收——动作调用正是这样：`ensure_running`
+            // 起的进程收帧循环立刻退出，宿主却已经把请求写进了连接，回话永远
+            // 没人读，界面就一直停在「正在执行…」直到截止。
+            //
+            // 没有订阅方时读到的东西没有人要，投递出去自然被丢弃；
+            // `pending_actions` 与 `calls` 两张表在 `listeners` 之前处理，
+            // 所以「回话」永远不会因为「暂时没人订阅」而丢。
+            //
+            // 订阅方要现取而不是开机时拷一份快照：`add` 与 `subscribe` 谁先
+            // 谁后取决于启动流程，拷一份的话后登记的那条出口永远收不到帧。
+            read_frames(
+                plugin_id,
+                epoch,
+                Arc::clone(&supervisor),
+                shared.clone(),
+                Arc::clone(&listeners),
+            )
+            .await;
             // 收帧循环退出 = 这条连接没了。表里若是**这一份**就摘掉；换成
             // 了更新的进程（epoch 变了）就不动——那是别人刚接上去的。
             let mut table = table.lock().await;

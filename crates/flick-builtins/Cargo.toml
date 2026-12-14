@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-flick-plugin-emoji = { path = "../../flick_plugin/plugins/flick-plugin-emoji/crates/flick-plugin-emoji" }
 flick-domain = { path = "../flick-domain" }
 flick-platform = { path = "../flick-platform" }
 flick-runtime = { path = "../flick-runtime" }

@@ -16,7 +16,6 @@ use crate::file_search::FileSearchPlugin;
 use crate::ocr::OcrPlugin;
 use crate::probe::ProbePlugin;
 use crate::symbol::SymbolPlugin;
-use flick_plugin_emoji::EmojiPlugin;
 use flick_domain::SearchProviderPlugin;
 use flick_runtime::{ActionRuntime, Plugin, PluginRegistrationError};
 
@@ -79,9 +78,10 @@ pub async fn register_builtin(runtime: &ActionRuntime) {
         }};
     }
     register!(AppsPlugin::default());
-    register!(SymbolPlugin);
-    // Emoji 现在跑在独立进程里，搜索来源不跨进程，进程内这一份没有。
-    register!(EmojiPlugin, Vec::new());
+    // register!(SymbolPlugin);
+    // Emoji 不在这里：它已经独立成进程外插件，由 `~/.config/flick/plugins/
+    // sub_process/` 下那份清单注册。进程内再注册一份会撞 id——宿主先注册
+    // 这里，扫描时那份就报 `PluginIdCollision`，插件永远出不来。
     register!(WebFavoritePlugin::default());
     register!(OcrPlugin);
     register!(ProbePlugin);

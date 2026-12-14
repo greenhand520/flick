@@ -13,7 +13,7 @@ use flick_plugin_ui::NativeSurfaceRegistry;
 /// 注册全部内置原生工厂；由宿主在启动时调用。
 pub fn register_native(registry: &mut NativeSurfaceRegistry) {
     // Emoji 是进程外插件，视图在它自己的进程里注册。
-    symbol::register(registry);
+    // symbol::register(registry);
     web_favorite::register(registry);
     file_search::register(registry);
 }
