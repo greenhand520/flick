@@ -304,8 +304,12 @@ async fn run_plugin_open(
         println!("窗口由插件自己画；保持本终端开着，按 Ctrl-C 结束。");
     }
     // 插件进程的句柄在 `report` 里：丢掉它窗口就没了，所以一路拿到最后。
+    // 数据目录同样由工具定（`<配置根>/plugins/data`），插件只该知道「有地方存」。
+    let store = flick_plugin_dev::store::JsonStore::shared(flick_plugin_dev::data_root(
+        dirs.config_root(),
+    ));
     let supervisor = &report.supervisor;
-    flick_cli::direct::pump_until_closed(supervisor, |message| {
+    flick_cli::direct::pump_until_closed(supervisor, Some(store), |message| {
         println!("{message:?}");
     })
     .await;
