@@ -8,6 +8,7 @@ use flick_plugin::id::{InvocationId, QueryGeneration, SurfaceSessionId};
 use crate::input::SearchInputSnapshot;
 use crate::search::SearchResult;
 use flick_plugin::settings::{SettingKey, SettingValue};
+use flick_plugin::surface_event::SurfaceEvent;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -95,34 +96,12 @@ pub enum UiToHost {
     Cancel { invocation_id: InvocationId },
     /// 搜索面板被用户关闭。
     SearchPanelClosed,
-    /// 用户关闭了某个 Surface 会话。
-    SurfaceClosed { session_id: SurfaceSessionId },
-    /// 从当前 Surface 导航到另一个 Surface。
-    SurfaceNavigate {
-        /// 发起导航的当前 Surface 会话。
-        from_session_id: SurfaceSessionId,
-        /// 目标 Surface 所属插件 id（必填）：宿主按 `(plugin_id, surface_id)` 精确解析。
-        plugin_id: String,
-        /// 目标 Surface id。
-        surface_id: String,
-        /// 目标 Surface 参数。
-        params: std::collections::BTreeMap<String, String>,
-    },
-    /// 当前 Surface 请求改变自身窗口尺寸（逻辑像素，描述**内容区**）。
+    /// 插件自绘视图发出的 Surface 事件：关窗、导航、返回、改尺寸、通知。
     ///
-    /// 进程内插件直接调 gpui 改窗口，不走这里；只有**进程外插件**的尺寸请求
-    /// 需要回到宿主这一侧，由外壳去改它那扇窗。
-    SurfaceResized {
-        /// 发起请求的 Surface 会话。
-        session_id: SurfaceSessionId,
-        /// 请求的宽高；`None` 表示沿用当前值。
-        size: Option<(f32, f32)>,
-    },
-    /// 从当前 Surface 返回上一级。
-    SurfaceBack {
-        /// 发起返回的当前 Surface 会话。
-        from_session_id: SurfaceSessionId,
-    },
+    /// 这五个变体是**插件侧唯一需要跨进程的那一小撮**，因此定义在契约层
+    /// （`flick_plugin::SurfaceEvent`），插件进程不必为了发一条关窗消息去依赖
+    /// 整个宿主消息模型。宿主侧把它收拢成一个变体，匹配处多一层转发即可。
+    Surface(SurfaceEvent),
     /// 打开一个 Surface（无来源会话），供设置页「打开设置界面」等入口使用。
     ///
     /// 与 [`UiToHost::SurfaceNavigate`] 的区别：本消息没有来源 Surface 会话，
@@ -175,14 +154,6 @@ pub enum UiToHost {
     SuspendShortcuts {
         /// `true` = 释放全部全局绑定；`false` = 按当前配置重新绑定。
         suspended: bool,
-    },
-    /// 插件在 Surface 运行期请求发一条桌面通知。
-    ///
-    /// 由守护进程转成 `org.freedesktop.Notifications` 的 `Notify`；外壳自己
-    /// 不画通知条。
-    Notice {
-        /// 通知正文。
-        message: String,
     },
     /// 外壳发现某个 Surface 没有注册工厂，无法渲染出内容。
     ///

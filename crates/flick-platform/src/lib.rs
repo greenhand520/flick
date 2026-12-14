@@ -31,7 +31,7 @@ pub use tray::{
     tray_enabled,
 };
 
-pub use flick_domain::PluginPlatform;
+pub use flick_plugin::PluginPlatform;
 
 /// 消费方注入的能力集合。
 #[derive(Clone)]

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use flick_domain::{
     ActionError, ActionId, ActionOutcome, Deadline, Entry, HostToUi, InputContext,
     InvocationId, InvocationRequest, InvocationResult, InvocationSource, InvocationTarget,
-    QueryGeneration, UiIntent, UiToHost,
+    QueryGeneration, SurfaceEvent, UiIntent, UiToHost,
 };
 
 use flick_search::project_route_item;
@@ -302,33 +302,54 @@ impl ApplicationCoordinator {
                 }
             }
 
-            UiToHost::SurfaceNavigate {
-                from_session_id,
-                plugin_id,
-                surface_id,
-                params,
-            } => {
-                match self
-                    .runtime
-                    .open_surface_from(Some(from_session_id), plugin_id.as_str(), &surface_id, &params)
-                    .await
-                {
-                    Ok(open) => self.sink.send(HostToUi::SurfaceOpened {
-                        from_session_id: Some(from_session_id),
-                        surface_id,
-                        open,
-                    }),
-                    // 打开失败由运行时发桌面通知；这里只记日志，界面保持当前帧。
-                    Err(error) => tracing::warn!(%error, plugin_id, %surface_id, "surface navigation failed"),
+            // 插件自绘视图的五个事件收拢在一个变体里，这里逐个转发。
+            UiToHost::Surface(event) => match event {
+                SurfaceEvent::Navigate {
+                    from_session_id,
+                    plugin_id,
+                    surface_id,
+                    params,
+                } => {
+                    match self
+                        .runtime
+                        .open_surface_from(
+                            Some(from_session_id),
+                            plugin_id.as_str(),
+                            &surface_id,
+                            &params,
+                        )
+                        .await
+                    {
+                        Ok(open) => self.sink.send(HostToUi::SurfaceOpened {
+                            from_session_id: Some(from_session_id),
+                            surface_id: surface_id.clone(),
+                            open,
+                        }),
+                        // 打开失败由运行时发桌面通知；这里只记日志，界面保持当前帧。
+                        Err(error) => {
+                            tracing::warn!(%error, plugin_id, %surface_id, "surface navigation failed")
+                        }
+                    }
                 }
-            }
-            UiToHost::SurfaceBack { from_session_id } => {
-                self.sink.send(HostToUi::SurfaceBackRequested { from_session_id });
-            }
-            // 进程外插件的尺寸请求：改窗口是外壳的事，协调器只转发。
-            UiToHost::SurfaceResized { session_id, size } => {
-                self.sink.send(HostToUi::SurfaceResized { session_id, size });
-            }
+                SurfaceEvent::Back { from_session_id } => {
+                    self.sink.send(HostToUi::SurfaceBackRequested {
+                        from_session_id: from_session_id,
+                    });
+                }
+                // 进程外插件的尺寸请求：改窗口是外壳的事，协调器只转发。
+                SurfaceEvent::Resized { session_id, size } => {
+                    self.sink.send(HostToUi::SurfaceResized {
+                        session_id: session_id,
+                        size: size,
+                    });
+                }
+                // Surface 关闭：通知运行时清理会话，无需回送 UI。
+                SurfaceEvent::Closed { session_id } => {
+                    self.runtime.surface_closed(session_id).await;
+                }
+                // 桌面通知由守护进程的 ui_worker 直接转交系统通知服务。
+                SurfaceEvent::Notice { .. } => {}
+            },
             // 顶层打开一个 Surface（如设置页「打开设置界面」）：无来源会话。
             UiToHost::OpenSurface {
                 plugin_id,
@@ -349,15 +370,8 @@ impl ApplicationCoordinator {
                     Err(error) => tracing::warn!(%error, plugin_id, %surface_id, "surface open failed"),
                 }
             }
-            // Surface 关闭：通知运行时清理会话，无需回送 UI。
-            UiToHost::SurfaceClosed { session_id } => {
-                self.runtime.surface_closed(session_id).await;
-            }
             // 主题持久化由宿主外壳在投递到协调器之前拦截；协调器不关心主题。
             UiToHost::SetTheme { .. } => {}
-
-            // 桌面通知由守护进程的 ui_worker 直接转交系统通知服务。
-            UiToHost::Notice { .. } => {}
 
             // 「Surface 找不到」同样由守护进程 ui_worker 转成桌面通知。
             UiToHost::SurfaceNotFound { .. } => {}

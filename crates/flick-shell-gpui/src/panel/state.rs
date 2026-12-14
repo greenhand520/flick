@@ -2,7 +2,7 @@ use crate::panel::{DetachPayload, SurfaceFrameInfo, plugin_icon_bytes};
 use crate::panel::{Effect, UiEvent};
 use flick_application::{PanelAction, PanelEvent, PanelState};
 use flick_domain::plugin_data::PluginDataStore;
-use flick_domain::{ActionOutcome, HostToUi, UiToHost};
+use flick_domain::{ActionOutcome, HostToUi, SurfaceEvent, UiToHost};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -215,9 +215,9 @@ impl AppState {
                             let child = self.panel.surface_session();
                             if self.pop_surface_frame() {
                                 if let Some(child) = child {
-                                    return vec![Effect::Send(UiToHost::SurfaceClosed {
-                                        session_id: child,
-                                    })];
+                                    return vec![Effect::Send(UiToHost::Surface(
+                                        SurfaceEvent::Closed { session_id: child }
+                                    ))];
                                 }
                             }
                         }
@@ -286,9 +286,9 @@ impl AppState {
                     self.apply_panel_event(PanelEvent::SurfaceBack)
                 } else if let Some(session_id) = self.panel.surface_session() {
                     // 非顶层：交给协调器确认后回到上一帧，由 HostToUi::SurfaceBackRequested 执行弹栈。
-                    vec![Effect::Send(UiToHost::SurfaceBack {
+                    vec![Effect::Send(UiToHost::Surface(SurfaceEvent::Back {
                         from_session_id: session_id,
-                    })]
+                    }))]
                 } else {
                     Vec::new()
                 }
@@ -301,9 +301,9 @@ impl AppState {
             UiEvent::CloseSurface => {
                 let mut effects = Vec::new();
                 for frame in self.surface_stack.drain(..) {
-                    effects.push(Effect::Send(UiToHost::SurfaceClosed {
+                    effects.push(Effect::Send(UiToHost::Surface(SurfaceEvent::Closed {
                         session_id: frame.session_id,
-                    }));
+                    })));
                 }
                 effects.extend(self.apply_panel_event(PanelEvent::SurfaceBack));
                 effects
@@ -423,7 +423,9 @@ mod tests {
         let closed: Vec<_> = effects
             .iter()
             .filter_map(|effect| match effect {
-                Effect::Send(UiToHost::SurfaceClosed { session_id }) => Some(*session_id),
+                Effect::Send(UiToHost::Surface(SurfaceEvent::Closed { session_id })) => {
+                    Some(*session_id)
+                }
                 _ => None,
             })
             .collect();

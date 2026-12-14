@@ -23,7 +23,7 @@ use crate::panel::{
 use crate::panel::{Effect, UiEvent};
 use crate::view::{DetachSurface, HidePanel, SelectNext, SelectPrev, ToggleThemeAction};
 use crate::{Metrics, theme};
-use flick_domain::{HostToUi, InputSource, SearchInputSnapshot, UiInputKind, UiToHost};
+use flick_domain::{HostToUi, InputSource, SearchInputSnapshot, SurfaceEvent, UiInputKind, UiToHost};
 use flick_plugin_ui_gpui::col;
 use flick_plugin_ui::NativeSurfaceRegistry;
 use flick_plugin_ui_gpui::SurfaceSearchEvent;
@@ -474,7 +474,7 @@ impl PanelView {
                     // 分离时面板隐藏会由 presenter 追加 SurfaceClosed；但会话已转交
                     // 独立窗口，这里抑制该消息，避免运行时误关会话。
                     if self.suppress_surface_closed
-                        && matches!(&message, UiToHost::SurfaceClosed { .. })
+                        && matches!(&message, UiToHost::Surface(SurfaceEvent::Closed { .. }))
                     {
                         continue;
                     }

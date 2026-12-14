@@ -18,9 +18,10 @@ flick-application = { path = "../flick-application" }
 flick-runtime = { path = "../flick-runtime" }
 flick-builtins = { path = "../flick-builtins" }
 flick-platform = { path = "../flick-platform" }
-flick-plugin-protocol = { path = "../flick-plugin-protocol" }
-flick-plugin-ui = { path = "../flick-plugin-ui" }
-flick-plugin-ui-gpui = { path = "../flick-plugin-ui-gpui" }
+flick-plugin = { path = "../../flick_plugin/crates/flick-plugin" }
+flick-plugin-protocol = { path = "../../flick_plugin/crates/flick-plugin-protocol" }
+flick-plugin-ui = { path = "../../flick_plugin/crates/flick-plugin-ui" }
+flick-plugin-ui-gpui = { path = "../../flick_plugin/crates/flick-plugin-ui-gpui" }
 gpui-kit = "0.11"
 tokio = { workspace = true }
 tracing = { workspace = true }

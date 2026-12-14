@@ -1,4 +1,6 @@
 [workspace]
+# 插件契约层与示例插件住在独立仓库，宿主只按路径引用，不并进本 workspace。
+exclude = ["flick_plugin"]
 resolver = "3"
 members = [
     "crates/flick-domain",
@@ -6,7 +8,6 @@ members = [
     "crates/flick-settings",
     "crates/flick-application",
     "crates/flick-runtime",
-    "crates/flick-plugin",
     "plugin-bridges/flick-plugin-register",
     "crates/flick-search",
     "crates/flick-builtins",
@@ -18,11 +19,6 @@ members = [
     "crates/flick-cli",
     "crates/flick-testkit",
     "crates/flick-shell-gpui",
-    "crates/flick-plugin-ipc",
-    "crates/flick-plugin-protocol",
-    "crates/flick-plugin-runner",
-    "crates/flick-plugin-ui",
-    "crates/flick-plugin-ui-gpui",
     "xtask",
 ]
 
@@ -71,5 +67,5 @@ lto = "thin"
 # 外部插件以 git 依赖引用本仓库时，统一指回本地路径，避免同一 crate 出现两份实例
 # （否则插件实现的 trait 与宿主按 `dyn Plugin` 注册时的类型不一致）。
 [patch."https://github.com/greenhand520/flick.git"]
-flick-plugin = { path = "crates/flick-plugin" }
+flick-plugin = { path = "flick_plugin/crates/flick-plugin" }
 flick-domain = { path = "crates/flick-domain" }

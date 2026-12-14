@@ -11,6 +11,8 @@
 //! 宿主这边不再有第二套。
 
 use super::PanelView;
+use flick_domain::UiToHost;
+use flick_plugin::surface_event::SurfaceEvent;
 use flick_plugin_ui_gpui::SurfaceSearchEvent;
 use gpui_kit::{AppContext as _, Context, Entity};
 use std::sync::Arc;
@@ -88,6 +90,22 @@ impl PanelView {
     ) -> Entity<flick_plugin_ui_gpui::DetachedSurfaceView> {
         // 下面这些都要 `move` 进 `cx.new` 的回调，先在借用外面克隆好。
         let host_tx = self.host_tx.clone();
+        // 共享视图只认识 `SurfaceEvent`（它同时服务插件进程与独立窗口，不该看见
+        // 宿主内部的消息枚举）。往宿主投递时在这里套一层。
+        let surface_tx = {
+            let host_tx = host_tx.clone();
+            let (surface_tx, mut surface_rx) =
+                tokio::sync::mpsc::unbounded_channel::<SurfaceEvent>();
+            cx.spawn(async move |_, _| {
+                while let Some(event) = surface_rx.recv().await {
+                    if host_tx.send(UiToHost::Surface(event)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            surface_tx
+        };
         // 共享视图的「关闭窗口」回调：内嵌形态下窗口就是面板自己，交给
         // `hide_tx` 走同一套「隐藏即销毁」。句柄照实传，不另造一个。
         let close_tx = self.surface_close_tx.clone();
@@ -109,7 +127,7 @@ impl PanelView {
                 open.from_plugin_id.clone(),
                 open.from_surface_id.clone(),
                 close_tx,
-                host_tx,
+                surface_tx,
                 plugin_data.clone(),
                 open.footer,
                 window,

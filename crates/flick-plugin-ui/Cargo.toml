@@ -1,9 +1,0 @@
-[package]
-name = "flick-plugin-ui"
-version.workspace = true
-edition.workspace = true
-
-[dependencies]
-flick-domain = { path = "../flick-domain" }
-flick-platform = { path = "../flick-platform" }
-flick-plugin-protocol = { path = "../flick-plugin-protocol" }

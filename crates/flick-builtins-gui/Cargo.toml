@@ -5,12 +5,12 @@ edition.workspace = true
 
 [dependencies]
 flick-builtins = { path = "../flick-builtins" }
-flick-plugin-emoji = { path = "../../plugins/flick-plugin-emoji/crates/flick-plugin-emoji" }
+flick-plugin-emoji = { path = "../../flick_plugin/plugins/flick-plugin-emoji/crates/flick-plugin-emoji" }
 flick-domain = { path = "../flick-domain" }
 flick-platform = { path = "../flick-platform" }
-flick-plugin-protocol = { path = "../flick-plugin-protocol" }
-flick-plugin-ui = { path = "../flick-plugin-ui" }
-flick-plugin-ui-gpui = { path = "../flick-plugin-ui-gpui" }
+flick-plugin-protocol = { path = "../../flick_plugin/crates/flick-plugin-protocol" }
+flick-plugin-ui = { path = "../../flick_plugin/crates/flick-plugin-ui" }
+flick-plugin-ui-gpui = { path = "../../flick_plugin/crates/flick-plugin-ui-gpui" }
 gpui-kit = "0.11"
 serde_json = { workspace = true }
 tokio = { workspace = true }

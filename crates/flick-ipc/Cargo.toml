@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 flick-domain = { path = "../flick-domain" }
+flick-plugin-protocol = { path = "../../flick_plugin/crates/flick-plugin-protocol" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 rmp-serde = { workspace = true }

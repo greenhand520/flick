@@ -846,12 +846,12 @@ async fn surface_navigate_opens_target_and_returns_surface_opened() {
     let coordinator = ApplicationCoordinator::new(runtime.clone(), Arc::new(sink));
     let source = SurfaceSessionId::new();
     coordinator
-        .handle_ui(UiToHost::SurfaceNavigate {
+        .handle_ui(UiToHost::Surface(SurfaceEvent::Navigate {
             from_session_id: source,
             plugin_id: "demo.plugin".into(),
             surface_id: "detail".into(),
             params: [("id".into(), "42".into())].into_iter().collect(),
-        })
+        }))
         .await;
     let emitted = events.lock().unwrap();
     assert_eq!(emitted.len(), 1);
@@ -910,9 +910,9 @@ async fn surface_back_emits_back_requested() {
     let coordinator = ApplicationCoordinator::new(runtime, Arc::new(sink));
     let from = SurfaceSessionId::new();
     coordinator
-        .handle_ui(UiToHost::SurfaceBack {
+        .handle_ui(UiToHost::Surface(SurfaceEvent::Back {
             from_session_id: from,
-        })
+        }))
         .await;
     let emitted = events.lock().unwrap();
     assert_eq!(emitted.len(), 1);
@@ -931,9 +931,9 @@ async fn surface_closed_forwards_to_runtime_without_emitting() {
     let coord = ApplicationCoordinator::new(runtime, Arc::new(sink));
 
     coord
-        .handle_ui(UiToHost::SurfaceClosed {
+        .handle_ui(UiToHost::Surface(SurfaceEvent::Closed {
             session_id: session,
-        })
+        }))
         .await;
 
     assert_eq!(*closed.lock().unwrap(), vec![session]);
@@ -1436,9 +1436,9 @@ async fn invoke_after_surface_roundtrip_is_accepted() {
     // presenter 的 on_exit_surface 会 RESTORE 到进入前的代次（不推进）。
     // 因此不重新查询，直接点击另一条 ip 结果——代次仍是 gen1。
     coord
-        .handle_ui(UiToHost::SurfaceClosed {
+        .handle_ui(UiToHost::Surface(SurfaceEvent::Closed {
             session_id: SurfaceSessionId::new(),
-        })
+        }))
         .await;
 
     // 点击另一条结果 ip：必须被接受。

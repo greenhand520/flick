@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use flick_domain::{HostInfo, PluginPlatform};
+use flick_plugin::{HostInfo, PluginPlatform};
 
 use crate::notification::Notifier;
 use crate::url::{SystemUrlOpener, UrlOpener};

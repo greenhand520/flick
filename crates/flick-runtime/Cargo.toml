@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 flick-search = { path = "../flick-search" }
 flick-domain = { path = "../flick-domain" }
-flick-plugin = { path = "../flick-plugin" }
+flick-plugin = { path = "../../flick_plugin/crates/flick-plugin" }
 flick-platform = { path = "../flick-platform" }
 tokio = { workspace = true }
 tokio-util = { workspace = true }

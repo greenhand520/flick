@@ -63,9 +63,9 @@ fn surface_hide_emits_surface_closed_and_clears_state() {
 
     let actions = st.update(PanelEvent::Hide);
     assert!(
-        actions.contains(&PanelAction::SendToHost(UiToHost::SurfaceClosed {
+        actions.contains(&PanelAction::SendToHost(UiToHost::Surface(SurfaceEvent::Closed {
             session_id: session,
-        }))
+        })))
     );
     assert!(actions.contains(&PanelAction::SendToHost(UiToHost::SearchPanelClosed)));
     assert_eq!(st.surface_session(), None);
@@ -495,9 +495,9 @@ fn surface_back_restores_previous_results_before_autoclear() {
     assert!(st.visible, "退出插件页不隐藏面板");
     assert_eq!(st.routes.len(), 1, "窗口期内应恢复进入前的结果");
     assert_eq!(st.query, "abc");
-    assert!(actions.contains(&PanelAction::SendToHost(UiToHost::SurfaceClosed {
-        session_id: session,
-    })));
+    assert!(actions.contains(&PanelAction::SendToHost(UiToHost::Surface(
+        SurfaceEvent::Closed { session_id: session }
+    ))));
     assert_eq!(st.surface_session(), None);
 }
 
@@ -533,9 +533,9 @@ fn surface_back_keeps_input_for_surface_with_search() {
     st.set_autoclear(Duration::from_millis(1));
     let actions = st.update_at(PanelEvent::SurfaceBack, Instant::now());
     assert_eq!(st.query, "kept", "needs_search=true 的 Surface 退出保留输入");
-    assert!(actions.contains(&PanelAction::SendToHost(UiToHost::SurfaceClosed {
-        session_id: session,
-    })));
+    assert!(actions.contains(&PanelAction::SendToHost(UiToHost::Surface(
+        SurfaceEvent::Closed { session_id: session }
+    ))));
 }
 
 /// 构造一个「面板可见且有进行中调用」的状态。

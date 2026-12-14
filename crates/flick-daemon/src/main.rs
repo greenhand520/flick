@@ -564,14 +564,18 @@ fn run_graphical(
                                     );
                                 }
                                 // 插件在 Surface 运行期请求的通知：统一走系统通知。
-                                Some(UiToHost::Notice { message }) => {
+                                Some(UiToHost::Surface(SurfaceEvent::Notice { message })) => {
                                     crate::bootstrap::notify_message(&message, &ui_notifier);
                                 }
                                 // 会话结束：协调器清运行时记录，窗口这边也得跟着关，
                                 // 否则插件进程里的窗口会比宿主的面板活得久。
-                                Some(UiToHost::SurfaceClosed { session_id }) => {
+                                Some(UiToHost::Surface(event @ SurfaceEvent::Closed { .. })) => {
+                                    let session_id = match &event {
+                                        SurfaceEvent::Closed { session_id } => *session_id,
+                                        _ => unreachable!("分支已限定为 Closed"),
+                                    };
                                     ui_coordinator
-                                        .handle_ui(UiToHost::SurfaceClosed { session_id })
+                                        .handle_ui(UiToHost::Surface(event))
                                         .await;
                                     ui_plugin_windows.close(session_id).await;
                                 }

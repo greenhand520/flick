@@ -555,6 +555,20 @@ fn open_detached_window(
     let Some(session_id) = session_id else {
         return Err("detached surface requires a session".to_string());
     };
+    // 共享视图只认识 `SurfaceEvent`；独立窗口这条路上同样在这里套成宿主消息。
+    let surface_tx = {
+        let host_tx = host_tx.clone();
+        let (surface_tx, mut surface_rx) =
+            mpsc::unbounded_channel::<flick_plugin::surface_event::SurfaceEvent>();
+        std::thread::spawn(move || {
+            while let Some(event) = surface_rx.blocking_recv() {
+                if host_tx.send(UiToHost::Surface(event)).is_err() {
+                    break;
+                }
+            }
+        });
+        surface_tx
+    };
     // 位置与尺寸统一由纯函数 `detached_bounds` 计算：先按插件声明的
     // `SurfacePosition` 选显示器，再在屏内定位（`Cursor` 贴光标、其余居中 + 级联），
     // 最后逐轴夹进显示器，保证窗口完整可见。
@@ -610,7 +624,7 @@ fn open_detached_window(
                     from_plugin_id,
                     from_surface_id,
                     close_tx,
-                    host_tx,
+                    surface_tx,
                     crate::plugin_data(),
                     footer,
                     window,

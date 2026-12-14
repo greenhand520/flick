@@ -134,15 +134,15 @@ fn ui_to_host_round_trips() {
                 ActionInput::plain_text("hello"),
             ),
         },
-        UiToHost::SurfaceNavigate {
+        UiToHost::Surface(SurfaceEvent::Navigate {
             from_session_id: SurfaceSessionId::new(),
             plugin_id: "demo.plugin".into(),
             surface_id: "detail".into(),
             params: [("id".to_string(), "42".to_string())].into_iter().collect(),
-        },
-        UiToHost::SurfaceBack {
+        }),
+        UiToHost::Surface(SurfaceEvent::Back {
             from_session_id: SurfaceSessionId::new(),
-        },
+        }),
         UiToHost::Cancel {
             invocation_id: InvocationId::new(),
         },
@@ -194,9 +194,9 @@ fn ui_to_host_round_trips() {
         UiToHost::ImportTheme {
             path: "/tmp/x.flick_theme".into(),
         },
-        UiToHost::Notice {
+        UiToHost::Surface(SurfaceEvent::Notice {
             message: "已复制".into(),
-        },
+        }),
     ];
     for msg in messages {
         let json = serde_json::to_string(&msg).unwrap();

@@ -19,10 +19,8 @@ pub mod search;
 pub mod ui;
 pub mod usage;
 
-pub const APP_NAME: &str = "Flick";
-/// 应用在桌面环境中的反向 DNS 标识；同时用作 portal app id、`.desktop`
-/// 文件名与 GPUI 窗口的 `app_id`，三者必须一致，否则 GNOME 会显示 "null"。
-pub const APP_ID: &str = "io.github.flick";
+/// 应用名与反向 DNS 标识已随开窗代码下沉到契约层。
+pub use flick_plugin::{APP_ID, APP_NAME};
 
 // 契约层词汇转出：宿主侧几十处 `use flick_domain::X` 不必逐个改成
 // `flick_plugin::X`，两边的类型本来就是同一个。

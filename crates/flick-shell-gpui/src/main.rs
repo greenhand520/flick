@@ -107,13 +107,12 @@ async fn fake_host(
             UiToHost::SearchPanelClosed => {
                 eprintln!("[demo] search panel closed");
             }
-            UiToHost::SurfaceClosed { session_id } => {
+            UiToHost::Surface(SurfaceEvent::Closed { session_id }) => {
                 runtime.surface_closed(session_id).await;
             }
-            // demo 不维护 Surface 返回栈。
-            UiToHost::SurfaceNavigate { .. } | UiToHost::SurfaceBack { .. } => {}
-            // demo 不替插件改窗口尺寸。
-            UiToHost::SurfaceResized { .. } => {}
+            // demo 不维护 Surface 返回栈，也不替插件改窗口尺寸。
+            UiToHost::Surface(SurfaceEvent::Navigate { .. } | SurfaceEvent::Back { .. }) => {}
+            UiToHost::Surface(SurfaceEvent::Resized { .. }) => {}
             // demo 顶层打开 Surface：直接调 runtime.open_surface 并回送事件。
             UiToHost::OpenSurface {
                 plugin_id,
@@ -137,7 +136,7 @@ async fn fake_host(
             // demo 不持久化主题。
             UiToHost::SetTheme { .. } => {}
             // demo 不实现桌面通知。
-            UiToHost::Notice { .. } => {}
+            UiToHost::Surface(SurfaceEvent::Notice { .. }) => {}
             // demo 不处理「Surface 找不到」。
             UiToHost::SurfaceNotFound { .. } => {}
             // demo 不实现主页。

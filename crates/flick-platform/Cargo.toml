@@ -8,6 +8,7 @@ tokio = { workspace = true, features = ["test-util"] }
 
 [dependencies]
 flick-domain = { path = "../flick-domain" }
+flick-plugin = { path = "../../flick_plugin/crates/flick-plugin" }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 async-trait = { workspace = true }

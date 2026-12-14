@@ -373,9 +373,9 @@ impl PanelState {
         // Surface 会话随面板隐藏而关闭；清空本地会话状态。
         if let Some(session) = self.surface_session.take() {
             self.surface_search = false;
-            actions.push(PanelAction::SendToHost(UiToHost::SurfaceClosed {
-                session_id: session,
-            }));
+            actions.push(PanelAction::SendToHost(UiToHost::Surface(
+                SurfaceEvent::Closed { session_id: session },
+            )));
         }
         self.surface_entered_at = None;
         self.pre_surface = None;
@@ -412,9 +412,9 @@ impl PanelState {
         self.surface_search = false;
         let entered_at = self.surface_entered_at.take();
         self.opened_surface = None;
-        let actions = vec![PanelAction::SendToHost(UiToHost::SurfaceClosed {
-            session_id: session,
-        })];
+        let actions = vec![PanelAction::SendToHost(UiToHost::Surface(
+            SurfaceEvent::Closed { session_id: session },
+        ))];
 
         if had_search {
             return actions;
