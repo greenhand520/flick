@@ -445,6 +445,12 @@ fn main() {
 
 socket 放在 daemon 的 runtime 目录下，随会话结束收回。
 
+这条握手是**宿主侧与插件侧都必须**兑现的约定，代价不对称：插件漏发 `Hello`
+不是「少了点信息」，而是宿主等不到首帧、直接把进程判死。所以插件侧不要自己
+拼收帧循环——用 `PluginRunner::hello()` 构造、交给
+`spawn_transport_greeting`，由传输线程在收帧循环起来之前写出去。想单独调试
+这条链路，见 [6.5](#65-不经宿主调试插件进程flick-plugin-open)。
+
 ### 4.4 界面里必须遵守的两条
 
 - **`render` 不得阻塞**：它是 gpui 的绘制帧，任何同步等待都会让整个窗口卡住。
@@ -524,6 +530,40 @@ let ctx = PluginContext::new(
     std::sync::Arc::new(flick_domain::NoopPaths),
 );
 ```
+
+---
+
+## 6.5 不经宿主调试插件进程（`flick plugin-open`）
+
+平时插件由守护进程拉起。调插件时这条便利会挡路：你想验证刚改过的二进制，
+守护进程却还挂着上一版；或者你想在插件进程里下断点，却发现它是被守护进程
+spawn 出去的，不在你的终端下。
+
+`flick plugin-open` 把 CLI 自己当作宿主：
+
+```bash
+flick plugin-open <PLUGIN_ID> <SURFACE_ID> [--binary PATH] [--param k=v] [--needs-search] [--footer]
+```
+
+它会自己 bind socket、自己拉起插件、自己发 `HostMessage::OpenWindow`。走的
+是与守护进程**同一份** `flick-plugin-ipc`，所以插件侧一行都不用改，也没有
+第二套协议。
+
+- `--binary` 缺省按安装约定找 `<配置根>/plugins/sub_process/<id>/<id>`。
+- 该子命令在解析守护进程 socket 之前就分流，所以**没跑守护进程也能用**。
+- 窗口仍由插件进程自己画；CLI 只负责握手与开窗，并一直挂着直到插件退出。
+  反过来，CLI 一退出插件就被收掉（`kill_on_drop`），窗口随之消失——调试时
+  别急着按 Ctrl-C。
+
+两个前提值得记住，它们决定了这套调试能不能看到效果：
+
+1. **首帧必须是 `Hello`**。宿主拿它当握手，超时就判启动失败。所以别自己拼
+   收帧循环——用 `PluginRunner::hello()` 构造，再交给
+   `spawn_transport_greeting`，由传输线程在收帧循环起来之前写出去。
+2. **插件自绘窗口需要图形环境**。在没显示服务的机器（纯 SSH、CI）上，gpui
+   初始化会先卡住，连 `Hello` 都发不出来。要验协议本身，改用
+   `cargo build -p flick-plugin-ipc --features fake-plugin` 得到的
+   `fake-plugin` 当靶子。
 
 ---
 
