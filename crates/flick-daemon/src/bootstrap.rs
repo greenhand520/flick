@@ -141,7 +141,7 @@ impl HostEventSink for ChannelEventSink {
 /// `HostToUi::ShowSearchPanel` 或 `HostToUi::InvocationCompleted` 其中一条。
 pub struct RecentRefreshingSink {
     /// 真正的下游 sink。
-    inner: Arc<ChannelEventSink>,
+    inner: Arc<dyn HostEventSink>,
     /// 主页服务；用它算「最近使用」。
     home: Arc<crate::home::HomeService>,
     /// 直接发给外壳的通道（绕过本 sink，避免自己触发自己）。
@@ -155,7 +155,7 @@ pub struct RecentRefreshingSink {
 impl RecentRefreshingSink {
     /// 构造。
     pub fn new(
-        inner: Arc<ChannelEventSink>,
+        inner: Arc<dyn HostEventSink>,
         home: Arc<crate::home::HomeService>,
         host_tx: mpsc::UnboundedSender<HostToUi>,
     ) -> Self {
@@ -270,6 +270,88 @@ impl HostEventSink for NotifyingSink {
     fn send(&self, event: HostToUi) {
         notify_outcome(&event, &self.notifier);
         self.inner.send(event);
+    }
+}
+
+/// 现取插件窗口要用的主题与窗口控制风格。
+///
+/// 主题每时每刻都可能被用户改（切明暗、换主题包），所以开窗那一刻才读，
+/// 不缓存。设置系统不可用时退回内建深色——插件照样能开窗，只是配色朴素。
+///
+/// 做成自由函数是因为装「开窗 sink」的地方手里只有目录与设置服务，还没有
+/// 装配完整的调度器。
+pub fn host_chrome(
+    dirs: Option<&flick_data::DataDirectories>,
+    settings: Option<&SettingsService>,
+) -> super::plugin_windows::HostChrome {
+    match (dirs, settings) {
+        (Some(dirs), Some(service)) => super::plugin_windows::HostChrome {
+            theme: crate::theme::snapshot(dirs, service),
+            window_controls: window_controls(service),
+        },
+        _ => super::plugin_windows::HostChrome::default(),
+    }
+}
+
+/// 在外壳看见一扇新 Surface **之前**，先请插件进程把它开出来。
+///
+/// 进程外插件的窗口归它自己画，宿主手里没有那段视图代码。事件要是先一步
+/// 到了外壳，面板会按「厂商没注册」去渲染，于是用户看到「页面不可用」——
+/// 而真正该发生的是插件弹出一扇自己的窗。开窗是异步的（要等插件确认），
+/// 事件投递是同步的，所以这里起一个任务：先开窗，再把事件放过去。
+///
+/// 只有 [`WindowOwner::PluginProcess`] 的 Surface 才需要这么做；宿主自己渲染
+/// 的走原路，不必多绕一跳。
+pub struct PluginWindowOpeningSink {
+    inner: Arc<dyn HostEventSink>,
+    windows: Arc<super::plugin_windows::PluginWindows>,
+    chrome: super::plugin_windows::HostChrome,
+}
+
+impl PluginWindowOpeningSink {
+    /// 构造。`chrome` 是开窗那一刻要用的主题与窗口控制风格。
+    pub fn new(
+        inner: Arc<dyn HostEventSink>,
+        windows: Arc<super::plugin_windows::PluginWindows>,
+        chrome: super::plugin_windows::HostChrome,
+    ) -> Self {
+        Self {
+            inner,
+            windows,
+            chrome,
+        }
+    }
+}
+
+impl HostEventSink for PluginWindowOpeningSink {
+    fn send(&self, event: HostToUi) {
+        let HostToUi::SurfaceOpened { open, .. } = &event else {
+            self.inner.send(event);
+            return;
+        };
+        if super::plugin_windows::WindowOwner::of(open)
+            != super::plugin_windows::WindowOwner::PluginProcess
+        {
+            self.inner.send(event);
+            return;
+        }
+        let inner = Arc::clone(&self.inner);
+        let windows = Arc::clone(&self.windows);
+        let chrome = self.chrome.clone();
+        let open = open.clone();
+        tokio::spawn(async move {
+            let style = flick_plugin_protocol::SurfaceStyle::from_theme(&chrome.theme);
+            if let Err(reason) = windows.open(&open, &chrome, style).await {
+                tracing::warn!(
+                    plugin_id = ?open.plugin_id,
+                    surface_id = %open.surface_id,
+                    %reason,
+                    "插件窗口没能打开"
+                );
+            }
+            // 开窗成败都要把事件放过去：外壳要靠它切到 Surface、记一次使用。
+            inner.send(event);
+        });
     }
 }
 
@@ -749,6 +831,12 @@ impl DaemonIpcDispatcher {
         // 一律走完整调用：动作要开窗口时运行时会建会话，`data_only` 只是决定
         // 要不要把窗口投递给外壳，会话标识照样随结果返回。
         let result = self.invocation.invoke(request).await;
+        // 动作开了窗口时，窗口要由插件进程自己开出来——这条对 CLI 与 UI 两条
+        // 路径都一样，所以在分派给谁之前先办掉。`data_only` 例外：脚本取数
+        // 不该在屏幕上弹东西。
+        if !data_only && let InvocationResult::SurfaceOpened(open) = &result {
+            self.open_plugin_window(open).await;
+        }
         // CLI 结果直接走 IPC 响应，不经过 sink，通知在这里补。
         if let InvocationResult::Completed(ActionOutcome::Notice { message }) = &result {
             notify_message(message, &self.notifier);
@@ -757,9 +845,7 @@ impl DaemonIpcDispatcher {
             let _ = self.host_event_tx.send(HostToUi::ShowSearchPanel {
                 activation_token: None,
             });
-            // 进程外插件的窗口只能由它自己开：先请它开，再把事件照常交给外壳
-            // （外壳那边没有它的视图，收到后会转成「页面不可用」或忽略）。
-            self.open_plugin_window(open).await;
+            // 窗口上面已经请插件开过了，这里只管把事件交给外壳。
             let _ = self.host_event_tx.send(HostToUi::SurfaceOpened {
                 from_session_id: None,
                 surface_id: open.surface_id.clone(),
@@ -774,13 +860,7 @@ impl DaemonIpcDispatcher {
     /// 主题每时每刻都可能被用户改（切明暗、换主题包），所以开窗那一刻才读，
     /// 不缓存。设置系统不可用时退回内建深色——插件照样能开窗，只是配色朴素。
     pub fn host_chrome(&self) -> super::plugin_windows::HostChrome {
-        match (&self.dirs, self.settings.as_deref()) {
-            (Some(dirs), Some(service)) => super::plugin_windows::HostChrome {
-                theme: crate::theme::snapshot(dirs, service),
-                window_controls: window_controls(service),
-            },
-            _ => super::plugin_windows::HostChrome::default(),
-        }
+        host_chrome(self.dirs.as_ref(), self.settings.as_deref())
     }
 
     /// 请插件进程把它自己的窗口开出来。
@@ -840,7 +920,17 @@ impl DaemonIpcDispatcher {
                     tracing::debug!(%plugin_id, epoch, "发请求的插件进程已经不在了，回话丢弃");
                     return;
                 };
-                if let Err(error) = supervisor.send(&reply).await {
+                // 别走 `send` 之后又让它绕回收帧循环：那一帧的编号属于插件，
+                // 宿主这张等待表里没有它，转一圈只会被当成没人要的回话丢掉。
+                let (seq, result, value) = match reply {
+                    flick_plugin_ipc::HostMessage::CallResult {
+                        seq,
+                        result,
+                        value,
+                    } => (seq, result, value),
+                    _ => unreachable!("answer_plugin_call 只造 CallResult"),
+                };
+                if let Err(error) = supervisor.answer(seq, result, value).await {
                     tracing::warn!(%error, "回插件调用失败");
                 }
             });

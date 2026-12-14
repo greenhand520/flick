@@ -429,12 +429,21 @@ fn run_graphical(
 
                 // 观察型 sink：每次面板唤出 / 调用完成都刷新「最近使用」一行；
                 // 最外层把动作结果里的 `Notice` 转成桌面通知。
+                // 进程外插件的窗口得由插件自己开，而外壳收到 `SurfaceOpened`
+                // 就会去渲染——它没有那段视图代码，只能画「页面不可用」。所以
+                // 在事件放过去之前先请插件开窗。
+                let chrome =
+                    bootstrap::host_chrome(Some(&dirs), settings.as_deref());
                 let sink: Arc<dyn flick_application::HostEventSink> =
                     Arc::new(bootstrap::NotifyingSink::new(
                         Arc::new(bootstrap::RecentRefreshingSink::new(
-                            Arc::new(bootstrap::ChannelEventSink {
-                                tx: host_event_tx.clone(),
-                            }),
+                            Arc::new(bootstrap::PluginWindowOpeningSink::new(
+                                Arc::new(bootstrap::ChannelEventSink {
+                                    tx: host_event_tx.clone(),
+                                }),
+                                std::sync::Arc::clone(&plugin_windows),
+                                chrome,
+                            )),
                             Arc::clone(&home_service),
                             host_event_tx.clone(),
                         )),
