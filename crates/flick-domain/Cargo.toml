@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+flick-plugin = { path = "../flick-plugin" }
 serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true }
 uuid = { workspace = true }

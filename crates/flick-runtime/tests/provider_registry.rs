@@ -7,7 +7,8 @@ use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionOutcome, ActionRequest, ConcurrencyPolicy,
     DependencyRequirement, InputContext, InputSource, PluginCatalog, PluginContext,
     PluginDependency, PluginKind, PluginManifest, PluginProfile, QueryGeneration,
-    SearchInputSnapshot, SearchProvider, SearchProviderDescriptor, SearchResult,
+    SearchInputSnapshot, SearchProvider, SearchProviderDescriptor, SearchProviderPlugin,
+    SearchResult,
     SearchResultView,
 };
 use flick_runtime::{ActionHandler, ActionRuntime, ActionSpec, Plugin};
@@ -137,6 +138,9 @@ impl Plugin for TestPlugin {
         }]
     }
 
+}
+
+impl SearchProviderPlugin for TestPlugin {
     fn search_providers(&self) -> Vec<Arc<dyn SearchProvider>> {
         self.providers.clone()
     }
@@ -186,7 +190,7 @@ fn context(text: &str) -> InputContext {
 async fn plugin_providers_are_registered_and_searchable() {
     let runtime = ActionRuntime::default();
     runtime
-        .register_plugin(&plugin(
+        .register_plugin_with_search(&plugin(
             "demo.plugin",
             vec![Arc::new(TestProvider::new("demo.provider", 2))],
         ))
@@ -203,7 +207,7 @@ async fn disabled_by_default_provider_is_skipped() {
     // enabled_by_default=false 且无设置覆盖 → 该 provider 不参与搜索。
     let runtime = ActionRuntime::default();
     runtime
-        .register_plugin(&plugin(
+        .register_plugin_with_search(&plugin(
             "demo.plugin",
             vec![Arc::new(
                 TestProvider::new("off.provider", 2).with_enabled_by_default(false),
@@ -227,7 +231,7 @@ async fn disabled_by_default_provider_is_skipped() {
 async fn duplicate_provider_id_rejects_second_plugin() {
     let runtime = ActionRuntime::default();
     runtime
-        .register_plugin(&plugin(
+        .register_plugin_with_search(&plugin(
             "first.plugin",
             vec![Arc::new(TestProvider::new("shared.provider", 1))],
         ))
@@ -235,7 +239,7 @@ async fn duplicate_provider_id_rejects_second_plugin() {
         .expect("first plugin");
 
     let error = runtime
-        .register_plugin(&plugin(
+        .register_plugin_with_search(&plugin(
             "second.plugin",
             vec![Arc::new(TestProvider::new("shared.provider", 1))],
         ))
@@ -285,7 +289,7 @@ async fn provider_of_unavailable_plugin_is_unregistered() {
 async fn slow_provider_does_not_block_others() {
     let runtime = ActionRuntime::default();
     runtime
-        .register_plugin(&plugin(
+        .register_plugin_with_search(&plugin(
             "demo.plugin",
             vec![
                 Arc::new(TestProvider::new("fast.provider", 1)),
@@ -317,7 +321,7 @@ async fn slow_provider_does_not_block_others() {
 async fn panicking_provider_does_not_break_others() {
     let runtime = ActionRuntime::default();
     runtime
-        .register_plugin(&plugin(
+        .register_plugin_with_search(&plugin(
             "demo.plugin",
             vec![
                 Arc::new(TestProvider::new("good.provider", 1)),
@@ -337,7 +341,7 @@ async fn panicking_provider_does_not_break_others() {
 async fn provider_results_are_truncated_to_max_results() {
     let runtime = ActionRuntime::default();
     runtime
-        .register_plugin(&plugin(
+        .register_plugin_with_search(&plugin(
             "demo.plugin",
             vec![Arc::new(
                 TestProvider::new("many.provider", 20).with_max_results(3),
@@ -358,7 +362,7 @@ async fn provider_results_are_truncated_to_max_results() {
 async fn provider_results_carry_source_and_grid_comes_before_list() {
     let runtime = ActionRuntime::default();
     runtime
-        .register_plugin(&plugin(
+        .register_plugin_with_search(&plugin(
             "demo.plugin",
             vec![
                 Arc::new(TestProvider::new("z.grid.provider", 1)),
@@ -399,7 +403,7 @@ async fn provider_results_carry_source_and_grid_comes_before_list() {
 async fn provider_results_keep_provider_order_not_completion_order() {
     let runtime = ActionRuntime::default();
     runtime
-        .register_plugin(&plugin(
+        .register_plugin_with_search(&plugin(
             "demo.plugin",
             vec![
                 Arc::new(

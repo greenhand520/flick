@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use flick_domain::{ActionVisibility, PluginManifest, KEYWORDS_MAX, KEYWORDS_MIN};
+use crate::{ActionVisibility, PluginManifest, KEYWORDS_MAX, KEYWORDS_MIN};
 
 use crate::contract::{ActionSpec, PluginRegistrationError};
 
@@ -115,7 +115,7 @@ pub fn validate_manifest(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flick_domain::{
+    use crate::{
         ActionDescriptor, ActionId, ConcurrencyPolicy, DependencyRequirement, PluginDependency,
         PluginKind, PluginProfile, PluginStartup,
     };
@@ -128,10 +128,10 @@ mod tests {
     impl crate::ActionHandler for NoopHandler {
         async fn invoke(
             &self,
-            _req: flick_domain::ActionRequest,
-            _ctx: flick_domain::PluginContext,
-        ) -> Result<flick_domain::ActionOutcome, flick_domain::ActionError> {
-            Ok(flick_domain::ActionOutcome::Data(serde_json::json!({})))
+            _req: crate::ActionRequest,
+            _ctx: crate::PluginContext,
+        ) -> Result<crate::ActionOutcome, crate::ActionError> {
+            Ok(crate::ActionOutcome::Data(serde_json::json!({})))
         }
     }
 

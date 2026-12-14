@@ -1,4 +1,4 @@
-//! 调用、动作和查询代次的标识符类型。
+//! 插件侧需要认识的标识符。
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -128,6 +128,16 @@ mod tests {
     }
 
     #[test]
+    fn surface_session_ids_are_unique_and_round_trip() {
+        let a = SurfaceSessionId::new();
+        let b = SurfaceSessionId::new();
+        assert_ne!(a, b);
+        let json = serde_json::to_string(&a).unwrap();
+        let back: SurfaceSessionId = serde_json::from_str(&json).unwrap();
+        assert_eq!(a, back);
+    }
+
+    #[test]
     fn query_generation_is_monotonically_increasing() {
         let g1 = QueryGeneration::INITIAL;
         let g2 = g1.next();
@@ -141,16 +151,6 @@ mod tests {
         let a = InvocationId::new();
         let b = InvocationId::new();
         assert_ne!(a, b);
-    }
-
-    #[test]
-    fn surface_session_ids_are_unique_and_round_trip() {
-        let a = SurfaceSessionId::new();
-        let b = SurfaceSessionId::new();
-        assert_ne!(a, b);
-        let json = serde_json::to_string(&a).unwrap();
-        let back: SurfaceSessionId = serde_json::from_str(&json).unwrap();
-        assert_eq!(a, back);
     }
 
     #[test]

@@ -2,28 +2,12 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::action::ActionInput;
-use crate::id::{ActionId, InvocationId};
-use crate::invocation::InvocationTarget;
-use crate::schema::IconRef;
+use flick_plugin::action::ActionInput;
+use flick_plugin::id::{ActionId, InvocationId};
+use flick_plugin::invocation::InvocationTarget;
+use flick_plugin::IconRef;
 
-/// 一次 ActionRequest 是由哪个阶段发起的。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum ActionSource {
-    /// 由 UI 搜索面板直接发起。
-    #[default]
-    Ui,
-    /// 由搜索路由阶段发起。
-    SearchRoute,
-    /// 由 CLI 发起。
-    Cli,
-    /// 由插件内部发起。
-    Plugin,
-    /// 由系统事件触发。
-    SystemEvent,
-    /// 由 MCP 接口发起。
-    Mcp,
-}
+pub use flick_plugin::ActionSource;
 
 /// 用户对 Execution 项的操作类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

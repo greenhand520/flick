@@ -37,3 +37,5 @@ task_plan.md
 /Cargo.lock
 
 .scratch
+# 插件开发侧独立仓库（契约层 + 插件示例），单独发布
+/flick_plugin

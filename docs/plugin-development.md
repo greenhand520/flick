@@ -29,7 +29,7 @@
 - **搜索**：`route_input` / `search_invoke` 汇总各动作与各 Provider 的候选；
 - **执行**：用户选中后 `invoke` 调用 `ActionHandler::invoke`；
 - **执行结果行**：`search_invocable` 动作返回 `ActionOutcome::Data` 会被归一化为可点击的执行项，用户点击时走 `ActionHandler::execution_event`；
-- **Surface**：动作返回 `ActionOutcome::OpenSurface { surface_id, params }`（**纯跳转请求，不带内容**）；运行时按 `(plugin_id, surface_id)` 找到目标处理器，调用 `SurfaceHandler::render` 生成首帧并创建会话。交互事件回到 `on_event`（或 `on_event_reply`，后者还能请求跳转到另一个 Surface，返回栈由宿主维护）。
+- **Surface**：动作返回 `ActionOutcome::OpenSurface { surface_id, params }`（**纯跳转请求，不带内容**）；运行时按 `(plugin_id, surface_id)` 查原生工厂并创建会话，窗口内容由插件自己的 GPUI 视图画。导航请求由视图里的 `navigate()` 发出，返回栈由宿主维护。
 
 ```
 用户输入 ─▶ InputContext ─▶ route_input/search_invoke ─▶ RouteItem 列表 ─▶ 选中
@@ -51,7 +51,7 @@
 - **插件 id 规则**：非空、不等于 `core`，首字符为 ASCII 字母/数字，其余只允许 ASCII 字母/数字、`.`、`_`、`-`。
 - **作者必填**（`manifest.author` 不能为空）。
 - **同一插件内** `settings[].key` 与 `surfaces[].id` 各自不得重复；`plugin_dependencies` 不得重复、不得依赖自身。
-- **Surface id 只在所属插件内唯一**（跨插件可重名）。打开或导航 Surface 时必须同时给出 `plugin_id` 与 `surface_id`，宿主按 `(plugin_id, surface_id)` 精确解析；`SurfaceReply::Navigate` 的 `plugin_id` 是必填字段。
+- **Surface id 只在所属插件内唯一**（跨插件可重名）。打开或导航 Surface 时必须同时给出 `plugin_id` 与 `surface_id`，宿主按 `(plugin_id, surface_id)` 精确解析。
 - **C3 隔离**：插件**不能**获取宿主已安装的插件列表，插件上下文不提供任何 catalog API。需要别的插件时只能在 `manifest.plugin_dependencies` 里声明，由宿主检查。
 - **慢初始化不要放在 `search_providers()` / `manifest()` / 构造函数**：注册期持写锁，会拖慢启动。一次性初始化放 `PluginLifecycle::activate`。
 - **日志/异常信息用英文**，用户可见文案可用中文。
@@ -262,11 +262,12 @@ edition = "2021"
 async-trait = "0.1"
 # 发布/独立仓库用 git 依赖；在本仓库内联开发时也可用 path 依赖
 flick-plugin = { git = "https://github.com/greenhand520/flick.git", branch = "main" }
-flick-domain = { git = "https://github.com/greenhand520/flick.git", branch = "main" }
 serde_json = "1"
 ```
 
-> 只需依赖 `flick-plugin`（它已 re-export 插件作者需要的全部 domain 类型）。`flick-domain` 按需引入即可。
+> **只依赖 `flick-plugin` 就够了，不要引入 `flick-domain`。** 后者是宿主内部
+> crate（搜索路由、主页快照、设置 schema、使用记录），它反过来依赖
+> `flick-plugin`，插件引它只会把一大堆用不上的宿主类型拉进依赖树。
 >
 > `flick-plugin` 是**纯契约层，不依赖 tokio**；取消通过 `ctx.cancellation`（`Cancellation` trait）暴露，插件不需要引入 `tokio-util`。
 
@@ -493,7 +494,7 @@ socket 放在 daemon 的 runtime 目录下，随会话结束收回。
    - 缺参数时返回 `ActionOutcome::NeedsInput { … }` 让面板收集。
 4. **（可选）实现 `PluginLifecycle`**：把扫描目录、建索引等一次性 I/O 放 `activate`。
 5. **（可选）实现 `SearchProvider`**：`descriptor()` 返回静态描述，`search()` 按 `InputContext` 返回 `SearchResult`（每行自带 `InvocationTarget`）。
-6. **（可选）实现 `SurfaceHandler`**：在 manifest 声明 `UiSurfaceDecl`，`surface_handler()` 返回处理器；动作返回 `ActionOutcome::open_surface("surface.id")`（纯跳转请求），首帧由处理器的 `render` 生成。若要自绘，另在候选插件/`flick-builtins-gui` 提供原生工厂。
+6. **（可选）提供 Surface**：在 `NativeSurfaceRegistry` 里按 `(插件 id, surface id)` 注册元数据与 `NativeSurfaceFactory`；动作返回 `ActionOutcome::open_surface("surface.id")`（纯跳转请求），窗口内容由你的工厂产出的 GPUI 视图画。
 7. **（可选）实现能力**：manifest.capabilities 声明 `CapabilityDescriptor`，`capabilities()` 返回 `CapabilitySpec`。
 8. **注册**：内置 → `register_builtin`；外部 → `plugins.toml` + `cargo xtask plugins sync`；进程外 → 另加 `src/main.rs` 与清单 `startup = "Eager"`（见第 4 节）。
 9. **测试**：`cargo test -p <crate>`；外部 `cargo xtask plugins test`；整体 `cargo check --workspace --all-targets`。
@@ -579,7 +580,11 @@ flick plugin-open <PLUGIN_ID> <SURFACE_ID> [--binary PATH] [--param k=v] [--need
 
 ## 7. API 参考（全量）
 
-> 权威来源：`crates/flick-plugin/src/contract.rs`、`crates/flick-domain/src/*.rs`。下面列出插件作者会接触到的全部公共 API。
+> 权威来源：`crates/flick-plugin/src/*.rs`。下面列出插件作者会接触到的全部公共 API。
+>
+> 契约类型（动作、清单、Surface、主题、设置声明、能力）全部住在
+> `flick-plugin`；`flick-domain` 里的同名转出只是宿主内部为了少改 import 而留的
+> 通道，插件不该依赖它。
 
 ### 6.1 `Plugin` trait（`flick-plugin`，位于 `contract.rs`）
 
@@ -591,12 +596,14 @@ pub trait Plugin: Send + Sync {
     // 以下均带默认实现，按需覆盖
     fn lifecycle(&self) -> Option<Arc<dyn PluginLifecycle>> { None }
     fn ui(&self) -> Option<&dyn PluginUiFactory> { None }          // 占位 trait（签名稳定）
-    fn surface_handler(&self) -> Option<Arc<dyn SurfaceHandler>> { None }
     fn capabilities(&self) -> Vec<CapabilitySpec> { Vec::new() }
-    fn surface_handlers(&self) -> Vec<(String, Arc<dyn SurfaceHandler>)> { /* 默认把 surface_handler 应用到所有 surfaces */ }
-    fn search_providers(&self) -> Vec<Arc<dyn SearchProvider>> { Vec::new() }
 }
 ```
+
+> **`Plugin` 刻意没有 `search_providers()`。** 动态搜索来源走宿主侧的
+> `SearchProviderPlugin` 扩展 trait——它的签名带 `InputContext` 与 `SearchResult`，
+> 那是宿主内部的输入解析与搜索聚合模型，放不进契约层。
+> 注册时用 `register_plugin_with_search` 而不是 `register_plugin`。
 
 ### 6.2 `ActionHandler` trait
 
@@ -719,7 +726,7 @@ pub enum InputType {
 }
 ```
 
-`InputContext`（Provider 的入参，`crates/flick-domain/src/input.rs`）：
+`InputContext`（Provider 的入参，`crates/flick-domain/src/input.rs`——动态搜索来源仍在宿主侧）：
 
 ```rust
 pub struct InputContext {
@@ -755,7 +762,7 @@ pub enum ActionOutcome {
 //   ActionOutcome::open_surface_with_params("surface.id", params)
 ```
 
-> **`OpenSurface` 只表达「打开哪个 Surface、带什么参数」。** 运行时按 `(动作所属 plugin_id, surface_id)` 找到处理器，调用 `SurfaceHandler::render` 生成首帧，再创建会话；成功后对外返回 `InvokeOutcome::SurfaceOpened(SurfaceOpen { surface_id, session_id, content, needs_search, plugin_id, params })`。若目标没有注册处理器，返回 `ActionError::UnknownSurface { plugin_id, surface_id }`（code `UNKNOWN_SURFACE`）。因此想让动作直接打开一个 Surface，必须为该 Surface 实现 `render`；只想「打开插件页」这类通用页面时，页面处理器已经实现好了。
+> **`OpenSurface` 只表达「打开哪个 Surface、带什么参数」。** 运行时按 `(动作所属 plugin_id, surface_id)` 查到原生工厂元数据并创建会话；成功后对外返回 `InvokeOutcome::SurfaceOpened(SurfaceOpen { surface_id, session_id, needs_search, plugin_id, params, human_description, from_plugin_id, search_placeholder, geometry, footer })`。若该 `(plugin_id, surface_id)` 没有注册工厂，返回 `ActionError::UnknownSurface { plugin_id, surface_id }`（code `UNKNOWN_SURFACE`）。
 
 > **`NeedsInput` 就是「借搜索输入框补参」的正式契约——不需要自建 Surface。** 动作的 `invoke` 返回 `ActionOutcome::NeedsInput { field, label, placeholder, prefill }` 时，面板进入**搜索模式**：输入框左侧显示 `label`（可配 `plugin_icon`），占位符显示 `placeholder`，并预填 `prefill`。用户在输入框补完并回车后，面板会**用保留的 `fields`（引擎/站点 id 等）+ 新文本重新调用同一个动作**，动作再根据 `field` 是否已填决定继续或产出结果。
 > - 典型用法（网页收藏的搜索引擎）：动作首次被调用时引擎已定、查询为空 → 返回 `NeedsInput`；用户在搜索框里打出搜索词回车 → 动作带齐 `engine` + `query` 再次被调用 → 直接 `Url` 打开浏览器。
@@ -847,7 +854,7 @@ async fn invoke(&self, request: ActionRequest, ctx: PluginContext)
 要点：
 
 - **不要在插件里缓存主题**。主题热更新时宿主只会更新下发的 `PluginContext`，插件自己缓存的旧值不会有人来改。
-- 数据驱动的 `SurfaceNode` 不需要它——宿主渲染时自己套主题。它只用于插件**自己生成颜色/样式字符串**的场景（例如往 `SurfaceNode::Text` 里塞带色内容，或原生视图）。
+- 原生视图从 `NativeSurfaceInit.theme_snapshot` 一次性拿到主题取值；颜色自己算，宿主不代劳。
 - 原生视图另有更细的入口：`NativeSurfaceInit.theme_snapshot` 与 `NativeSurface::apply_theme` / `apply_theme_snapshot`，见 6.12.2。
 
 #### 6.6.2 `ctx.data_*`：插件私有键值存储
@@ -878,7 +885,7 @@ let cleared = ctx.data_clear()?;
 - 建议用 `前缀/名称` 的形式（如 `stats/counter`），`data_list` 才能按前缀批量取。
 - 值必须是可 JSON 序列化的类型；反序列化失败 → `PluginDataError::Decode`。
 
-错误类型 `PluginDataError`（`flick-domain/src/plugin_data.rs`）：
+错误类型 `PluginDataError`（`flick-plugin/src/plugin_data.rs`）：
 
 | 变体 | 含义 |
 | --- | --- |
@@ -893,7 +900,7 @@ let cleared = ctx.data_clear()?;
 
 #### 6.6.3 `ctx.cancellation`：协作式取消
 
-领域层不再暴露 tokio 类型，`PluginContext.cancellation` 是纯契约 trait（`crates/flick-domain/src/cancellation.rs`）：
+领域层不再暴露 tokio 类型，`PluginContext.cancellation` 是纯契约 trait（`crates/flick-plugin/src/cancellation.rs`）：
 
 ```rust
 pub trait Cancellation: Send + Sync {
@@ -960,7 +967,7 @@ async fn invoke(&self, _request: ActionRequest, ctx: PluginContext)
 - `open_url` 只接受 `http://` / `https://` / `mailto:`，实现位于 `crates/flick-platform/src/url.rs`。
 - 插件不应 `#![cfg(target_os)]` 自己拼 OS 命令；跨平台适配由宿主实现统一承担。
 
-### 6.7 `PluginManifest`（元数据，`flick-domain/src/plugin.rs`）
+### 6.7 `PluginManifest`（元数据，`flick-plugin/src/plugin.rs`）
 
 ```rust
 pub struct PluginManifest {
@@ -975,10 +982,8 @@ pub struct PluginManifest {
     pub permissions: Vec<String>,             // 仅声明，鉴权由宿主执行
     pub plugin_dependencies: Vec<PluginDependency>,
     pub settings: Vec<SettingDecl>,
-    pub surfaces: Vec<UiSurfaceDecl>,
     pub supported_os: Vec<OperatingSystem>,   // 空 = 全部平台
     pub supported_architectures: Vec<Architecture>, // 空 = 全部架构
-    pub needs_search: bool,                   // 该插件 Surface 是否需宿主搜索框（默认 false）
     pub capabilities: Vec<CapabilityDescriptor>,
     pub capability_dependencies: Vec<CapabilityDependency>,
 }
@@ -1004,18 +1009,10 @@ impl PluginManifest {
 }
 ```
 
-**Surface 声明：**
-
-```rust
-pub struct UiSurfaceDecl {
-    pub id: String,                          // 在本插件内唯一；跨插件可重名
-    pub title: String,
-    pub kind: SurfaceKind,                   // Panel | Overlay | Dialog
-    pub default_placement: SurfacePlacement, // BelowSearchBox | DetachedWindow
-}
-```
-
-> `surface_id` 的作用域是**单个插件**。注册表与运行时一律用 `(plugin_id, surface_id)` 定位处理器与工厂，因此不同插件可以用同一个 `id`（如都以 `flick.plugin.page` 作页面），不会互相覆盖。
+**Surface 在哪声明：** 不在 manifest 里。Surface 由 `NativeSurfaceMeta` 描述元数据
+（标题、形态、位置、尺寸声明、是否需要搜索框、是否要底栏），随
+`NativeSurfaceRegistry` 注册时给出，键是 `(plugin_id, surface_id)`。同一个 `surface_id`
+在不同插件间可以重名，互不影响。
 
 ### 6.8 设置（Settings）
 
@@ -1098,15 +1095,26 @@ let ids: Vec<String> = runtime.registered_plugin_ids().await;
 ```
 
 > 解析必须在**全部 `register_plugin` 之后**调用一次（`flick-builtins::register_builtin` 已在末尾做这件事）；解析是幂等的，重复调用不会重复移除动作。
+>
+> 注册入口分三种：`register_plugin`（没有动态搜索来源）、
+> `register_plugin_with_search`（插件实现了 `SearchProviderPlugin`，来源随注册一并收编）、
+> `register_plugin_with_providers`（调用方已经拿到来源，显式传入）。
 
 ### 6.10 动态搜索 Provider
 
 ```rust
-// flick-plugin re-export 自 flick-domain::provider
+// 住在宿主侧（flick-domain/src/provider.rs）：它的签名带 InputContext 与
+// SearchResult，都是宿主内部的输入解析与搜索聚合模型，不进契约层。
 #[async_trait]
 pub trait SearchProvider: Send + Sync {
     fn descriptor(&self) -> &SearchProviderDescriptor;
     async fn search(&self, context: &InputContext) -> Vec<SearchResult>;
+}
+
+// 插件通过这个扩展 trait 自报来源（flick-domain/src/provider.rs）。
+// flick-plugin 的 Plugin 刻意不声明 search_providers()，理由同上。
+pub trait SearchProviderPlugin {
+    fn search_providers(&self) -> Vec<Arc<dyn SearchProvider>>;
 }
 
 pub struct SearchProviderDescriptor {
@@ -1169,166 +1177,35 @@ pub struct ExecutionItem {
 
 `execution_event` 的 `item_id` 对应 Data 元素里的 `id`；`input` 是产生该结果的原始查询输入（可据此拿到附件文件）。参考 `crates/flick-builtins/src/apps.rs`。
 
-### 6.12 Surface（数据驱动 UI）
+### 6.12 Surface（原生自绘）
 
-Surface 只产出**数据**，渲染由宿主（`flick-plugin-ui-gpui` + `flick-shell-gpui`）负责；进程内强类型、零序列化，跨 IPC 用 MessagePack。
+**Surface 只有一种形态：插件提供原生 GPUI 视图。** 早期的数据驱动节点树
+（`SurfaceContent` / `SurfaceNode` / `SurfaceHandler` / `SurfaceReply`）已经删除——
+它要求插件描述一棵可序列化的 UI 树，再由宿主翻译成视图，结果是「同一个界面写两遍、
+主题与尺寸由两边各自解释」。现在插件直接画自己的窗口内容，宿主只负责开窗、给主题、
+管返回栈。
 
-> **为什么以数据驱动为主**：节点树可序列化、能跨 IPC，主题/密度/尺寸由宿主统一保证，插件不必依赖任何 UI 栈；而原生 GPUI 视图只支持进程内。`Plugin::ui()` 是早期 Plan 留下的占位 trait，**不要实现**，新 UI 请用 `SurfaceNode` 或（必要时）原生工厂。
+插件在注册表里声明 Surface 的元数据（`NativeSurfaceMeta`），并提供一个
+`NativeSurfaceFactory` 产出视图：
 
-```rust
-pub struct SurfaceContent {
-    pub schema_version: u32,       // 默认 SURFACE_SCHEMA_VERSION = 1
-    pub title: Option<String>,
-    pub body: Vec<SurfaceNode>,
-}
-
-pub enum SurfaceNode {
-    Section { id: Option<String>, title: Option<String>, children: Vec<SurfaceNode> },
-    Row     { id: Option<String>, children: Vec<SurfaceNode> },
-    Column  { id: Option<String>, children: Vec<SurfaceNode> },
-    Heading { id: Option<String>, text: String },
-    Text    { id: Option<String>, text: String, muted: bool },
-    KeyValue{ id: Option<String>, key: String, value: String },
-    Badge   { id: Option<String>, text: String, tone: BadgeTone },
-    List    { id: Option<String>, items: Vec<ListItem> },
-    Divider { id: Option<String> },
-    Spacer  { id: Option<String>, size: SpacerSize },
-    Input   { id: String, value: String, placeholder: Option<String> },
-    TextArea{ id: String, value: String, placeholder: Option<String>, rows: Option<u16> },
-    Button  { id: String, label: String, tone: ButtonTone },
-    Checkbox{ id: String, checked: bool, label: String },
-}
-
-pub enum BadgeTone { Neutral, Info, Success, Warning, Danger }
-pub enum SpacerSize { Sm, Md, Lg }
-pub enum ButtonTone { Neutral, Primary, Danger }
-
-pub struct ListItem {
-    pub id: Option<String>, pub title: String, pub subtitle: Option<String>,
-    pub value: Option<String>, pub badge: Option<String>,
-}
-```
-
-交互事件（UI → 插件）：
-
-```rust
-pub enum SurfaceEventKind {
-    SearchChanged { text: String },            // needs_search 插件的宿主搜索框变化
-    TextChanged { node_id: String, text: String },
-    Submitted { node_id: String, text: String }, // 输入框回车
-    Click { node_id: String },
-    Toggled { node_id: String, checked: bool },
-    ContextMenu { node_id: String, x: f32, y: f32 }, // 预留，v1 不发送
-}
-```
-
-`SurfaceHandler`：
-
-```rust
-#[async_trait]
-pub trait SurfaceHandler: Send + Sync {
-    /// 交互事件入口。必须实现。
-    async fn on_event(&self, session: &SurfaceSession, event: SurfaceEventKind, ctx: PluginContext)
-        -> Result<SurfaceContent, SurfaceError>;
-
-    /// 交互事件入口（可返回导航请求）。默认实现把 `on_event` 的结果包成
-    /// `SurfaceReply::Content`，所以既有的 `on_event` 实现无需改动。
-    async fn on_event_reply(&self, session: &SurfaceSession, event: SurfaceEventKind,
-                            ctx: PluginContext) -> Result<SurfaceReply, SurfaceError> {
-        self.on_event(session, event, ctx).await.map(SurfaceReply::Content)
-    }
-
-    async fn render(&self, session: &SurfaceSession,
-                    params: &BTreeMap<String, String>, ctx: PluginContext)
-        -> Result<SurfaceContent, SurfaceError>; // 默认“不支持直接打开”
-    async fn on_open(&self, session: &SurfaceSession) {}
-    async fn on_close(&self, session: &SurfaceSession) {}
-}
-
-pub struct SurfaceSession {
-    pub id: SurfaceSessionId,
-    pub plugin_id: String,
-    pub surface_id: String,
-    pub params: BTreeMap<String, String>,
-}
-impl SurfaceSession { pub fn param(&self, key: &str) -> Option<&str>; }
-
-pub struct SurfaceError { pub message: String }
-```
-
-**`on_event` 与 `on_event_reply` 实现哪个？** 只需要就地更新内容时实现 `on_event`；需要**从当前 Surface 跳到另一个 Surface**时实现 `on_event_reply`。两者都实现时宿主只调 `on_event_reply`（默认实现会转发给 `on_event`，等于二选一）。不要同时实现再互相调用。
-
-#### 6.12.1 导航与返回（`SurfaceReply`）
-
-`SurfaceReply` 让插件表达「跳到另一个 Surface」，而**返回栈由宿主维护**，插件不持有栈：
-
-```rust
-// 定义在 flick-domain/src/surface.rs，flick-plugin 目前没有 re-export，
-// 需要 `use flick_domain::SurfaceReply;`
-pub enum SurfaceReply {
-    /// 就地更新当前 Surface。
-    Content(SurfaceContent),
-    /// 请求宿主打开另一个 Surface（宿主负责压栈）。
-    Navigate {
-        /// 目标 Surface 所属插件 id（必填）。
-        plugin_id: String,
-        /// 目标 Surface id（在该插件内唯一）。
-        surface_id: String,
-        params: BTreeMap<String, String>,
-    },
-}
-
-impl From<SurfaceContent> for SurfaceReply { /* Content */ }
-```
-
-```rust
-#[async_trait::async_trait]
-impl SurfaceHandler for MyPage {
-    async fn on_event(&self, _s: &SurfaceSession, _e: SurfaceEventKind, _ctx: PluginContext)
-        -> Result<SurfaceContent, SurfaceError>
-    {
-        Err(SurfaceError { message: "use on_event_reply".into() })
-    }
-
-    async fn on_event_reply(&self, session: &SurfaceSession, event: SurfaceEventKind,
-                            ctx: PluginContext) -> Result<SurfaceReply, SurfaceError>
-    {
-        match event {
-            // 点列表项 → 打开详情页，把 id 作为参数带过去
-            SurfaceEventKind::Click { node_id } => {
-                let mut params = BTreeMap::new();
-                params.insert("item_id".into(), node_id);
-                Ok(SurfaceReply::Navigate {
-                    plugin_id: session.plugin_id.clone(),
-                    surface_id: format!("{}.detail", session.plugin_id),
-                    params,
-                })
-            }
-            // 其余事件仍然就地更新
-            _ => Ok(SurfaceReply::Content(self.render_body(&ctx))),
-        }
-    }
-}
-```
-
-链路行为（宿主侧）：
-
-| 插件返回 | 宿主行为 |
+| 位置 | 负责什么 |
 | --- | --- |
-| `SurfaceReply::Content(c)` | 发 `HostToUi::SurfaceUpdated { session_id, content }`，当前 Surface 就地重绘 |
-| `SurfaceReply::Navigate { plugin_id, surface_id, params }` | 调运行时 `open_surface(plugin_id, surface_id, params)` → 发 `HostToUi::SurfaceOpened { from_session_id, surface_id, open }`；失败发 `SurfaceFailed`。**新 Surface 成为当前帧，旧帧留在返回栈** |
+| `flick-plugin` | `NativeSurfaceMeta`：标题、形态、位置、尺寸声明、是否需要搜索框、是否要底栏 |
+| `flick-plugin-ui` | 与渲染无关的那一半：创建输入、度量、主题取值、窗口命令 |
+| `flick-plugin-ui-gpui` | GPUI 视图本身：`NativeSurfaceFactory` / `NativeSurfaceInit` |
 
-要点：
+**导航与返回**：视图里调 `NativeSurfaceHost::navigate(plugin_id, surface_id, params)`
+表达「跳到另一个 Surface」，返回栈由宿主维护，插件不持有栈。
 
-- **不要自己维护返回栈**。插件不知道栈深度，也不该知道。
-- 目标 Surface 必须在 `plugin_id` 对应插件的 `manifest.surfaces` 里声明，否则宿主找不到 handler；通常是本插件，跨插件导航需确保目标插件已注册。
-- 导航参数里宿主会自动注入 `__flick.surface_title`（Surface 注册时声明的标题）/ `__flick.plugin_icon`，插件无需自己传；宿主侧统一用 `flick_domain::SURFACE_TITLE_PARAM` / `flick_domain::PLUGIN_ICON_PARAM` 读写，插件自带参数不要以 `"__flick."` 开头。
-- 用户按返回时，宿主弹栈并调用目标帧的 `render` 重建内容；插件侧没有「返回事件」，`on_close` 只在会话真正销毁时触发。
-- 面板内可用快捷键把当前 Surface 分离成独立窗口，插件无感知、无 API 变化（见 6.12.2）。
+- 跨插件跳转只有宿主能裁决，会走审批通道；同插件内跳转直接生效。
+- 导航参数里宿主会自动注入 `__flick.surface_title` / `__flick.plugin_icon`，
+  插件自带参数不要以 `"__flick."` 开头。
+- 插件侧没有「返回事件」（视图里发 `back()` 即可）；`on_close` 只在会话真正销毁时触发。
+- 面板内可把当前 Surface 分离成独立窗口，插件无感知、无 API 变化（见 6.12.2）。
 
 #### 6.12.2 原生 Surface（自带 GPUI 视图）
 
-数据驱动的 `SurfaceNode` 树适合「列表 + 表单」这类页面；需要**自绘、动画、自定义布局**时，可以让插件提供一个原生 GPUI 视图。界面库分两层：`flick-plugin-ui` 放**与渲染无关**的部分（创建输入、度量、主题取值、字体/图标/屏幕探测、窗口命令），`flick-plugin-ui-gpui` 只放渲染——`&mut App` 只出现在后者。进程外插件拿到的创建输入是同一份数据结构，只是经 IPC 送过去。
+插件自己写 GPUI 视图，宿主只给它主题、尺寸声明和一个宿主句柄。界面库分两层：`flick-plugin-ui` 放**与渲染无关**的部分（创建输入、度量、主题取值、字体/图标/屏幕探测、窗口命令），`flick-plugin-ui-gpui` 只放渲染——`&mut App` 只出现在后者。进程外插件拿到的创建输入是同一份数据结构，只是经 IPC 送过去。
 
 宿主按 `(plugin_id, surface_id)` 查工厂，`NativeSurfaceFactory` 定义在 `crates/flick-plugin-ui-gpui/src/registry.rs`（同名文件在 `crates/flick-plugin-ui/src/registry.rs` 里放的是注册表与创建输入）：
 
@@ -1443,18 +1320,9 @@ init.host.set_hint(cx, Some(FooterSlot::info("回车 打开 · esc 关闭")));
 
 **同一份视图，两种外壳**：面板里嵌着的 Surface 与独立窗口用的是同一份渲染代码（`flick_plugin_ui_gpui::DetachedSurfaceView`），区别只在外面那一圈——独立窗口自带顶栏（图标 + 窗口控制），面板内嵌时顶栏就是面板自己那一行，内容区与底栏没有第二套实现。因此：插件写底栏、接管搜索框、请求尺寸，在两种形态下语义完全一致（`host.resize(...)` 描述的是内容区）。
 
-**与数据驱动 Surface 的取舍**：
+**进程外插件怎么画**：视图代码本身跑在插件进程里（插件自己有一条 GPUI 线程），宿主那边只发一份 `HostMessage::OpenWindow`（主题、尺寸声明、搜索框、底栏开关），插件画好后经 IPC 回报尺寸与关窗请求。所以原生视图**可以跨进程**，前提是插件进程自带 GPUI。
 
-| | 数据驱动（`SurfaceContent`） | 原生（`NativeSurface`） |
-| --- | --- | --- |
-| 实现成本 | 低，只拼节点树 | 高，要写 GPUI 视图 |
-| 渲染一致性 | 宿主保证，自动跟随主题/密度 | 插件自负 |
-| 跨 IPC | 可序列化（MessagePack） | 仅进程内，**不能跨 IPC** |
-| 适用 | 列表、表单、详情、设置页 | 图表、自绘、动画、复杂交互 |
-
-默认选数据驱动；只有在节点树表达不了时才用原生。
-
-参考实现：`crates/flick-builtins/src/plugin_page.rs`（`impl SurfaceHandler`）、`plugins/flick-plugin-host_info/crates/flick-plugin-host_info/src/native.rs`（`impl NativeSurfaceFactory` + `native_factories()`）。
+参考实现：`plugins/flick-plugin-host_info/crates/flick-plugin-host_info/src/native.rs`（`impl NativeSurfaceFactory` + `native_factories()`）、`plugins/flick-plugin-emoji`（进程外，自带 GPUI 与窗口）。
 
 ### 6.13 能力（Capability，插件间稳定接口）
 
@@ -1583,19 +1451,20 @@ pub enum PluginRuntimeError {
 
 插件作者只需 `use flick_plugin::…`。它转出：
 
-- 契约：`ActionHandler`, `ActionSpec`, `CapabilityHandler`, `CapabilitySpec`, `Plugin`, `PluginLifecycle`, `PluginRegistrationError`, `PluginRuntimeError`, `PluginUiFactory`, `SettingsProvider`, `SurfaceError`, `SurfaceHandler`, `SurfaceSession`
+- 契约：`ActionHandler`, `ActionSpec`, `CapabilityHandler`, `CapabilitySpec`, `Plugin`, `PluginLifecycle`, `PluginRegistrationError`, `PluginRuntimeError`, `PluginUiFactory`, `SettingsProvider`, `SurfaceSession`
 - 依赖解析：`DependencyResolution`, `resolve_dependencies`, `validate_manifest`
-- 领域类型：`ActionDescriptor`, `ActionError`, `ActionId`, `ActionOutcome`, `ActionRequest`, `ActionVisibility`, `Architecture`, `Capability*`, `Category`, `DependencyRequirement`, `ExecutionEventKind`, `ExecutionMode`, `HostInfo`, `InputType`, `OperatingSystem`, `PluginContext`, `PluginDependency`, `PluginKind`, `PluginManifest`, `PluginPaths`, `PluginPlatform`, `SearchProvider`, `SettingDecl`, `SettingKind`, `SurfaceContent`, `SurfaceEventKind`, `SurfaceKind`, `SurfacePlacement`, `SurfaceSessionId`, `UiSurfaceDecl` 等。
+- 领域类型：`ActionDescriptor`, `ActionError`, `ActionId`, `ActionOutcome`, `ActionRequest`, `ActionVisibility`, `Architecture`, `Capability*`, `Category`, `DependencyRequirement`, `ExecutionEventKind`, `ExecutionMode`, `HostInfo`, `InputType`, `OperatingSystem`, `PluginContext`, `PluginDependency`, `PluginKind`, `PluginManifest`, `PluginPaths`, `PluginPlatform`, `SettingDecl`, `SettingKind`, `SurfaceEvent`, `SurfaceKind`, `SurfacePlacement`, `SurfaceSessionId` 等。
 
 **没有 re-export、需要直接从 `flick_domain` 引入的类型**：
 
 | 类型 | 用途 | 引入方式 |
 | --- | --- | --- |
-| `SurfaceReply` | `on_event_reply` 的返回类型（导航请求） | `use flick_domain::SurfaceReply;` |
-| `ThemeMode` | `ctx.theme()` 的返回类型 | `use flick_domain::ThemeMode;` |
-| `Cancellation` / `uncancelable()` | `ctx.cancellation` 的类型；测试构造永不取消句柄 | `use flick_domain::{Cancellation, uncancelable};` |
-| `DependencyStatus` / `InvokeOutcome` / `SurfaceOpen` | 宿主/诊断与运行时返回值，插件通常用不到 | `use flick_domain::{…};` |
-| `PluginDataStore` | 只在宿主侧实现；插件通常用不到 | `use flick_domain::PluginDataStore;` |
+| `InputContext` / `SearchResult` | 动态搜索来源的参数与结果（`SearchProvider` 住在宿主侧） | `use flick_domain::{InputContext, SearchResult};` |
+| `SearchProvider` / `SearchProviderPlugin` | 实现动态搜索来源时要成对实现的宿主侧 trait | `use flick_domain::{SearchProvider, SearchProviderPlugin};` |
+| `SearchProviderDescriptor` | `SearchProvider::descriptor()` 的返回类型 | `use flick_domain::SearchProviderDescriptor;` |
+
+> `ThemeMode`、`Cancellation`、`DependencyStatus`、`PluginDataStore`、`SurfaceOpen`、
+> `InvokeOutcome` 等**已经**在 `flick_plugin` 里，不必再依赖 domain。
 | `PluginDataError` | `ctx.data_*` 的错误类型 | `use flick_domain::PluginDataError;` |
 
 原生 Surface 的类型来自 `flick-plugin-ui-gpui`：`use flick_plugin_ui_gpui::{NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, register_factory};`，注册表 `NativeSurfaceRegistry` 与窗口词汇在 `flick-plugin-ui`。
@@ -1629,13 +1498,14 @@ pub enum PluginRuntimeError {
 - **secret 值当普通设置读** → 不在快照里，需 `ctx.secret(key)`。
 - **在插件里缓存主题** → 主题热更新时宿主只改下发给 `PluginContext` 的值，插件缓存的旧值不会更新；每次调用期读 `ctx.theme()`。
 - **`on_event` 与 `on_event_reply` 都实现且互相调用** → 无限递归；只需就地更新就实现 `on_event`，需要跳转才实现 `on_event_reply`。
-- **插件自己维护 Surface 返回栈** → 栈由宿主维护，插件只需返回 `SurfaceReply::Navigate`。
+- **插件自己维护 Surface 返回栈** → 栈由宿主维护，视图里调 `host.navigate(…)` / `host.back()` 即可。
 - **把 `PluginDataError::Unavailable` 当致命错误** → headless/测试环境没有注入存储，应降级为「本次不持久化」。
 - **`ctx.platform()` 为 `None` 时直接 unwrap** → 宿主未注入平台能力（如单元测试）应降级；通过 `ctx.platform()?` 或 `if let Some(...)` 使用。
 - **插件自己 `#![cfg(target_os)]` 拼 OS 命令打开链接** → 跨平台适配由宿主统一承担；外部插件用 `ctx.platform().open_url()`，内置插件用 `flick_platform::open_url`。
 - **`data_*` 的键不带前缀** → `data_list` 无法批量取；用 `前缀/名称` 形式。
-- **原生 Surface 想跨 IPC** → 原生视图只在进程内可用，跨 IPC 只能用数据驱动的 `SurfaceContent`。
+- **以为进程外插件画不了界面** → 插件进程可以自带一条 GPUI 线程（参考 `plugins/flick-plugin-emoji`），线协议只传开窗参数与尺寸回报。
 - **`native = true` 但没导出 `native_factories()`** → sync 生成的桥接 crate 编译失败。
-- **`ActionOutcome::OpenSurface` 里还塞 `content`/`session_id`** → 已收窄为纯跳转请求，内容由目标 Surface 的 `render` 生成；旧写法编译不过。
-- **以为 `surface_id` 全局唯一** → 它只在插件内唯一；打开/导航时必须带 `plugin_id`，`SurfaceReply::Navigate` 的 `plugin_id` 必填。
-- **实现了 `Plugin::ui()`** → 它只是早期占位 trait；请用数据驱动 `SurfaceNode`，必要时才写原生工厂。
+- **`ActionOutcome::OpenSurface` 里还塞 `content`/`session_id`** → 已收窄为纯跳转请求，内容由插件自己的视图画；旧写法编译不过。
+- **以为 `surface_id` 全局唯一** → 它只在插件内唯一；打开/导航时必须带 `plugin_id`。
+- **实现了 `Plugin::ui()`** → 它只是早期占位 trait，别实现；Surface 走 `NativeSurfaceRegistry` 注册原生工厂。
+- **在 `impl Plugin` 里写 `search_providers()`** → 它已移到宿主侧的 `SearchProviderPlugin`，在 `impl Plugin` 里写会编译不过。

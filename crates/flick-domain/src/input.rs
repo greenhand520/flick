@@ -1,7 +1,7 @@
 //! 搜索输入类型：UI 采集快照，以及 Runtime 解析后的输入上下文（facet）。
 
-use crate::action::{ActionInput, FileInput, ImageData, InputType};
-use crate::id::QueryGeneration;
+use flick_plugin::action::{ActionInput, FileInput, ImageData, InputType};
+use flick_plugin::id::QueryGeneration;
 use serde::{Deserialize, Serialize};
 
 /// 用户提交的搜索查询。

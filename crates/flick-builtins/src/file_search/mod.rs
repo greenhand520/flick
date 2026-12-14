@@ -25,7 +25,7 @@ pub mod types;
 
 use std::sync::{Arc, OnceLock};
 
-use flick_domain::{PluginContext, PluginKind, PluginManifest, PluginProfile};
+use flick_domain::{PluginContext, PluginKind, PluginManifest, PluginProfile, SearchProviderPlugin};
 use flick_runtime::{ActionSpec, Plugin, PluginLifecycle, PluginRuntimeError};
 use flick_search::SearchProvider;
 
@@ -148,12 +148,15 @@ impl Plugin for FileSearchPlugin {
         }))
     }
 
+}
+impl SearchProviderPlugin for FileSearchPlugin {
     fn search_providers(&self) -> Vec<Arc<dyn SearchProvider>> {
         vec![Arc::new(provider::FileSearchProvider::new(
             self.state.clone(),
         ))]
     }
 }
+
 
 /// 生命周期：激活时装载文件类型配置并探测搜索后端。
 pub struct FileSearchLifecycle {

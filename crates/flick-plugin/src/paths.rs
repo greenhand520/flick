@@ -2,8 +2,8 @@
 //!
 //! 这里只定义能力契约，不解析任何平台路径：具体逻辑根、目录创建与
 //! 校验由 `flick-data::DataDirectories` 实现，宿主在启动时注入。
-//! 与 [`crate::settings::SettingSecretReader`] 一样放在 domain，
-//! 是为了让 [`crate::PluginContext`] 能持有它而不反向依赖存储 crate。
+//! 与 [`crate::settings::SettingSecretReader`] 一样留在纯词汇层，是为了让
+//! [`crate::PluginContext`] 能持有它而不反向依赖存储 crate。
 
 use std::path::PathBuf;
 

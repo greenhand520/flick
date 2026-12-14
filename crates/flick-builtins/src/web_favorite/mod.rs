@@ -34,7 +34,7 @@ pub mod store;
 
 use std::sync::{Arc, OnceLock};
 
-use flick_domain::{PluginContext, PluginKind, PluginManifest, PluginProfile};
+use flick_domain::{PluginContext, PluginKind, PluginManifest, PluginProfile, SearchProviderPlugin};
 use flick_runtime::{ActionSpec, Plugin, PluginLifecycle, PluginRuntimeError};
 use flick_search::SearchProvider;
 
@@ -146,6 +146,8 @@ impl Plugin for WebFavoritePlugin {
         }))
     }
 
+}
+impl SearchProviderPlugin for WebFavoritePlugin {
     fn search_providers(&self) -> Vec<Arc<dyn SearchProvider>> {
         vec![
             Arc::new(EnginesProvider::new(self.slot.clone())),
@@ -153,6 +155,7 @@ impl Plugin for WebFavoritePlugin {
         ]
     }
 }
+
 
 /// 生命周期：激活时装载自管数据与图标目录。
 pub struct WebFavoriteLifecycle {

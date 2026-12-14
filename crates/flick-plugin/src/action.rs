@@ -1,7 +1,6 @@
 //! 核心动作类型：描述符、请求、输入、结果。
 
-use crate::error::ActionError;
-use crate::execution::ActionSource;
+pub use crate::error::ActionError;
 use crate::id::{ActionId, InvocationId};
 use crate::paths::PluginPaths;
 use serde::{Deserialize, Serialize};
@@ -311,6 +310,29 @@ pub enum ActionVisibility {
     Internal,
 }
 
+/// 一次动作调用的发起方。
+///
+/// 只影响运行时行为（并发策略、是否记入最近使用），不改变插件看到的输入。
+/// 与宿主内部的 `crate::execution::ActionSource` 是同一组取值：那边多一个
+/// `SearchRoute` 之类的宿主阶段概念，插件侧不需要全部认识，但**必须能原样
+/// 回传**，否则宿主把插件发起的事件当成 UI 发起就会走错分支。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ActionSource {
+    /// 由 UI 搜索面板直接发起。
+    #[default]
+    Ui,
+    /// 由搜索路由阶段发起。
+    SearchRoute,
+    /// 由 CLI 发起。
+    Cli,
+    /// 由插件内部发起。
+    Plugin,
+    /// 由系统事件触发。
+    SystemEvent,
+    /// 由 MCP 接口发起。
+    Mcp,
+}
+
 // ─── 请求 ──────────────────────────────────────────────────────────────────
 
 /// 执行已注册动作的请求。
@@ -377,7 +399,7 @@ pub struct PluginContext {
     /// 插件数据目录提供者；由 `flick-data` 实现、宿主注入。
     pub paths: Arc<dyn PluginPaths>,
     /// 宿主当前主题；插件首次绘制与主题切换时读取。
-    theme: crate::ui::ThemeMode,
+    theme: crate::style::ThemeMode,
     /// 可选插件数据存储；由运行时注入。
     data: Option<Arc<dyn crate::plugin_data::PluginDataStore>>,
     /// 能力调用器；宿主注入后插件可调用其它插件提供的能力。
@@ -405,7 +427,7 @@ impl PluginContext {
             plugin_id: plugin_id.into(),
             secrets: None,
             paths,
-            theme: crate::ui::ThemeMode::Dark,
+            theme: crate::style::ThemeMode::Dark,
             data: None,
             capability_invoker: None,
             platform: None,
@@ -413,13 +435,13 @@ impl PluginContext {
     }
 
     /// 设置宿主主题，供运行时构造上下文时链式调用。
-    pub fn with_theme(mut self, theme: crate::ui::ThemeMode) -> Self {
+    pub fn with_theme(mut self, theme: crate::style::ThemeMode) -> Self {
         self.theme = theme;
         self
     }
 
     /// 返回宿主当前主题。
-    pub fn theme(&self) -> crate::ui::ThemeMode {
+    pub fn theme(&self) -> crate::style::ThemeMode {
         self.theme
     }
 

@@ -89,7 +89,7 @@ async fn apps_are_exposed_as_search_provider_with_application_section() {
 
     let runtime = ActionRuntime::default();
     runtime
-        .register_plugin(&AppsPlugin::with_dirs(vec![apps_dir]))
+        .register_plugin_with_search(&AppsPlugin::with_dirs(vec![apps_dir]))
         .await
         .unwrap();
     runtime.activate_all_plugins().await;
@@ -135,7 +135,7 @@ async fn apps_provider_row_invokes_through_runtime() {
 
     let runtime = ActionRuntime::default();
     let plugin = AppsPlugin::with_dirs(vec![apps_dir]);
-    runtime.register_plugin(&plugin).await.unwrap();
+    runtime.register_plugin_with_search(&plugin).await.unwrap();
     runtime.activate_all_plugins().await;
 
     let snapshot = SearchInputSnapshot::text("true".to_string(), InputSource::Manual);

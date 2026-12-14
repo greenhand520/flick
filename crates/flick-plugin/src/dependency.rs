@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use flick_domain::{DependencyRequirement, DependencyStatus, PluginManifest};
+use crate::plugin::{DependencyRequirement, DependencyStatus, PluginManifest};
 
 use crate::contract::PluginRegistrationError;
 
@@ -96,7 +96,7 @@ fn has_broken_required(
 mod tests {
     use super::*;
     use crate::contract::PluginRegistrationError;
-    use flick_domain::{PluginDependency, PluginKind, PluginProfile, PluginStartup};
+    use crate::plugin::{PluginDependency, PluginKind, PluginProfile, PluginStartup};
 
     /// 构造一个只带依赖声明的最小 manifest。
     fn manifest(id: &str, dependencies: Vec<(&str, DependencyRequirement)>) -> PluginManifest {

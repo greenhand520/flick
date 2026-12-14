@@ -134,12 +134,25 @@ impl ActionRegistry {
         plugin: &dyn Plugin,
         kind: PluginKind,
     ) -> Result<(), PluginRegistrationError> {
+        self.register_plugin_with_providers(plugin, kind, Vec::new())
+    }
+
+    /// 注册插件的完整入口：`plugin` 给出契约层能表达的那部分，
+    /// `providers` 是宿主侧扩展 trait 取出的动态搜索来源。
+    ///
+    /// 拆成两个参数而不是在 `&dyn Plugin` 上再挂方法，是因为契约层不能引用
+    /// `SearchProvider`——它的签名带 `InputContext` 与 `SearchResult`。
+    pub fn register_plugin_with_providers(
+        &mut self,
+        plugin: &dyn Plugin,
+        kind: PluginKind,
+        providers: Vec<Arc<dyn flick_domain::SearchProvider>>,
+    ) -> Result<(), PluginRegistrationError> {
         let mut manifest = plugin.manifest();
         // 内置插件统一标记为 `BuiltInRust`，外部插件由宿主强制标记为 `ExtRust`。
         manifest.kind = kind;
         let lifecycle = plugin.lifecycle();
         let actions = plugin.actions();
-        let providers = plugin.search_providers();
 
         // 为每个 provider 注入一条启用的设置声明（供设置页展示与 ConfigSnapshot 读取）。
         for provider in &providers {
@@ -225,7 +238,7 @@ impl ActionRegistry {
 
     /// 注册内置插件：统一标记为 `BuiltInRust`。
     pub fn register_plugin(&mut self, plugin: &dyn Plugin) -> Result<(), PluginRegistrationError> {
-        self.register_plugin_with_kind(plugin, PluginKind::BuiltInRust)
+        self.register_plugin_with_providers(plugin, PluginKind::BuiltInRust, Vec::new())
     }
 
     /// 解析所有已注册插件的依赖关系，并把结果应用到注册表。
@@ -1172,6 +1185,9 @@ mod tests {
                 })
                 .collect()
         }
+    }
+
+    impl flick_domain::SearchProviderPlugin for TestPlugin {
         fn search_providers(&self) -> Vec<Arc<dyn flick_domain::SearchProvider>> {
             self.providers.clone()
         }
@@ -1221,7 +1237,12 @@ mod tests {
                 },
             })],
         };
-        reg.register_plugin(&plugin).unwrap();
+        reg.register_plugin_with_providers(
+            &plugin,
+            flick_domain::PluginKind::BuiltInRust,
+            flick_domain::SearchProviderPlugin::search_providers(&plugin),
+        )
+        .unwrap();
 
         let manifest = reg.manifest("demo.withprovider").expect("manifest");
         let decl = manifest

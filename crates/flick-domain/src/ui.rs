@@ -1,13 +1,13 @@
 //! UI ↔ Host 通信协议。
 
-use crate::action::ActionOutcome;
+use flick_plugin::action::ActionOutcome;
 use crate::execution::Entry;
 use crate::home::{HomeSnapshot, HomeTab, RecentEntry};
-use crate::invocation::SurfaceOpen;
-use crate::id::{InvocationId, QueryGeneration, SurfaceSessionId};
+use flick_plugin::invocation::SurfaceOpen;
+use flick_plugin::id::{InvocationId, QueryGeneration, SurfaceSessionId};
 use crate::input::SearchInputSnapshot;
 use crate::search::SearchResult;
-use crate::settings::{SettingKey, SettingValue};
+use flick_plugin::settings::{SettingKey, SettingValue};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -15,118 +15,9 @@ use std::time::Duration;
 ///
 /// 定义在协议层而不是某个外壳里：主题需要经 IPC 在宿主与 UI 之间同步
 /// （`HostToUi::ThemeChanged` / `UiToHost::SetTheme`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ThemeMode {
-    /// 暗色主题。
-    Dark,
-    /// 亮色主题。
-    Light,
-}
+pub use flick_plugin::style::ThemeMode;
 
-impl ThemeMode {
-    /// 设置的序列化取值（`day`/`night` 以外的稳定字符串）。
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ThemeMode::Dark => "dark",
-            ThemeMode::Light => "light",
-        }
-    }
-
-    /// 从设置字符串解析；非法值返回 `None`。
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "dark" => Some(ThemeMode::Dark),
-            "light" => Some(ThemeMode::Light),
-            _ => None,
-        }
-    }
-
-    /// 返回相反的模式。
-    pub fn toggled(self) -> Self {
-        match self {
-            ThemeMode::Dark => ThemeMode::Light,
-            ThemeMode::Light => ThemeMode::Dark,
-        }
-    }
-}
-
-/// 独立窗口右上角窗口控制按钮的图标风格。
-///
-/// 取值与设置系统 `core.theme.window_controls` 一致；`Auto` 由外壳按当前
-/// 桌面环境解析，宿主与外壳之间只传该枚举，不传裸字符串。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum WindowControlStyle {
-    /// 按当前桌面环境自动选择。
-    #[default]
-    Auto,
-    /// gpui-kit 内置图标。
-    Gpui,
-    /// Adwaita 风格（GNOME 默认）。
-    Adwaita,
-    /// Breeze 风格（KDE 默认）。
-    Breeze,
-    /// Materia 风格。
-    Materia,
-    /// macOS 红黄绿圆点风格。
-    OsxArc,
-    /// Vimix 风格。
-    Vimix,
-    /// WhiteSur 风格。
-    WhiteSur,
-    /// Windwood 风格（Ubuntu 默认）。
-    Windwood,
-}
-
-impl WindowControlStyle {
-    /// 设置系统中的稳定字符串。
-    pub fn as_str(self) -> &'static str {
-        match self {
-            WindowControlStyle::Auto => "auto",
-            WindowControlStyle::Gpui => "gpui",
-            WindowControlStyle::Adwaita => "adwaita",
-            WindowControlStyle::Breeze => "breeze",
-            WindowControlStyle::Materia => "materia",
-            WindowControlStyle::OsxArc => "osx-arc",
-            WindowControlStyle::Vimix => "vimix",
-            WindowControlStyle::WhiteSur => "whitesur",
-            WindowControlStyle::Windwood => "windwood",
-        }
-    }
-
-    /// 从设置字符串解析；非法值返回 `None`。
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "auto" => Some(WindowControlStyle::Auto),
-            "gpui" => Some(WindowControlStyle::Gpui),
-            "adwaita" => Some(WindowControlStyle::Adwaita),
-            "breeze" => Some(WindowControlStyle::Breeze),
-            "materia" => Some(WindowControlStyle::Materia),
-            "osx-arc" => Some(WindowControlStyle::OsxArc),
-            "vimix" => Some(WindowControlStyle::Vimix),
-            "whitesur" => Some(WindowControlStyle::WhiteSur),
-            "windwood" => Some(WindowControlStyle::Windwood),
-            _ => None,
-        }
-    }
-
-    /// 设置页展示的合法枚举值列表。
-    pub fn setting_variants() -> Vec<String> {
-        [
-            WindowControlStyle::Auto,
-            WindowControlStyle::Gpui,
-            WindowControlStyle::Adwaita,
-            WindowControlStyle::Breeze,
-            WindowControlStyle::Materia,
-            WindowControlStyle::OsxArc,
-            WindowControlStyle::Vimix,
-            WindowControlStyle::WhiteSur,
-            WindowControlStyle::Windwood,
-        ]
-        .into_iter()
-        .map(|style| style.as_str().to_string())
-        .collect()
-    }
-}
+pub use flick_plugin::style::WindowControlStyle;
 
 // ─── UI 意图（来自 Portal / 外部触发器）─────────────────────────────
 
@@ -376,7 +267,7 @@ pub enum HostToUi {
     /// 主题设置发生变化（来自设置系统的变更通知），UI 应立即切换。
     ThemeChanged {
         /// 当前主题完整快照。
-        theme: crate::theme::ThemeSnapshot,
+        theme: flick_plugin::theme::ThemeSnapshot,
     },
     /// 主题导入完成。
     ThemeImportResult {

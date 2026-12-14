@@ -4,7 +4,7 @@
 //! 未启用时返回 `0`，不影响其它分数。这里只定义纯数据类型与纯公式，
 //! 具体存储由上层实现。
 
-use crate::id::ActionId;
+use flick_plugin::id::ActionId;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 

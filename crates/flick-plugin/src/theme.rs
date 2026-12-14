@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ui::ThemeMode;
+use crate::style::ThemeMode;
 
 /// 一个 RGBA 颜色，`a` 为 0-255 alpha。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

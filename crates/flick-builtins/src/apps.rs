@@ -557,10 +557,13 @@ impl Plugin for AppsPlugin {
         Some(self.lifecycle.clone())
     }
 
+}
+impl SearchProviderPlugin for AppsPlugin {
     fn search_providers(&self) -> Vec<Arc<dyn SearchProvider>> {
         vec![Arc::new(AppsProvider::new(self.state.clone()))]
     }
 }
+
 
 /// 应用插件生命周期：激活时构建索引，停用时清空。
 struct AppsLifecycle {

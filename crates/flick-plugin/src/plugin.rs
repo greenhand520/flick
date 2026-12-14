@@ -127,8 +127,8 @@ pub struct PluginRegistrationFailure {
     pub summary: String,
 }
 
-// 设置相关的声明类型已在 `crate::settings` 定义；此处重新导出以保持
-// `flick_domain::plugin::SettingDecl` 等旧路径可用（见设计文档 C2）。
+// 设置声明与能力描述符都在本 crate 内部，从各自模块重新导出，
+// 让插件作者可以从 `plugin` 模块一次拿到注册 Manifest 所需的一切。
 pub use crate::capability::{CapabilityDependency, CapabilityDescriptor};
 use crate::settings::SettingDecl;
 

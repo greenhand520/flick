@@ -2,12 +2,12 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::action::ActionInput;
+use flick_plugin::action::ActionInput;
 use crate::execution::Entry;
-use crate::id::QueryGeneration;
+use flick_plugin::id::QueryGeneration;
 use crate::input::InputFacetKind;
 use crate::route::MatchField;
-use crate::schema::IconRef;
+use flick_plugin::IconRef;
 
 /// 命中高亮：来自哪个字段、命中的字节区间。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,7 +155,7 @@ pub struct SearchRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::id::ActionId;
+    use flick_plugin::id::ActionId;
 
     fn sample_result() -> SearchResult {
         SearchResult {
@@ -193,7 +193,7 @@ mod tests {
             subtitle: None,
             icon: None,
             score: 0.0,
-            entry: Entry::Surface(crate::invocation::InvocationTarget::surface(
+            entry: Entry::Surface(flick_plugin::invocation::InvocationTarget::surface(
                 "flick.builtin.apps",
                 "flick.builtin.apps.library",
             )),

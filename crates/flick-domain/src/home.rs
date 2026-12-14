@@ -9,9 +9,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::hotkey::HotkeyBinding;
-use crate::id::ActionId;
-use crate::plugin::PluginRegistrationFailure;
-use crate::settings::{SettingDecl, SettingNamespace, SettingValue};
+use flick_plugin::id::ActionId;
+use flick_plugin::plugin::PluginRegistrationFailure;
+use flick_plugin::settings::{SettingDecl, SettingNamespace, SettingValue};
 
 /// 主页的页签。
 ///
@@ -150,7 +150,7 @@ pub struct HomeSnapshot {
     /// 注册失败 / 依赖失败记录，按发生顺序排列。
     pub plugin_failures: Vec<PluginRegistrationFailure>,
     /// 设置页可选主题列表；内置 `gnome` 固定第一。
-    pub themes: Vec<crate::theme::ThemeOption>,
+    pub themes: Vec<flick_plugin::theme::ThemeOption>,
 }
 
 #[cfg(test)]

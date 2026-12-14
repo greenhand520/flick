@@ -7,11 +7,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use flick_domain::settings::ConfigSnapshot;
-use flick_domain::{
-    ActionDescriptor, ActionError, ActionOutcome, ActionRequest, PluginContext, PluginManifest,
-    SearchProvider, SurfaceSessionId,
-};
+
+use crate::action::{ActionError, ActionOutcome, ActionRequest, PluginContext};
+use crate::id::SurfaceSessionId;
+use crate::plugin::PluginManifest;
+use crate::settings::ConfigSnapshot;
+use crate::ActionDescriptor;
 
 /// 每个注册的 Action 所实现的 trait。
 ///
@@ -65,7 +66,7 @@ pub trait PluginUiFactory: Send + Sync {}
 /// 一个能力声明与执行处理器的组合（由插件在 `Plugin::capabilities` 返回）。
 pub struct CapabilitySpec {
     /// 能力声明。
-    pub descriptor: flick_domain::CapabilityDescriptor,
+    pub descriptor: crate::capability::CapabilityDescriptor,
     /// 执行处理器。
     pub handler: Arc<dyn CapabilityHandler>,
 }
@@ -76,9 +77,9 @@ pub trait CapabilityHandler: Send + Sync {
     /// 执行一次能力调用。
     async fn invoke(
         &self,
-        request: flick_domain::CapabilityRequest,
+        request: crate::capability::CapabilityRequest,
         ctx: PluginContext,
-    ) -> Result<flick_domain::CapabilityResponse, flick_domain::CapabilityError>;
+    ) -> Result<crate::capability::CapabilityResponse, crate::capability::CapabilityError>;
 }
 
 /// 单个 Surface 交互会话的元数据。
@@ -158,16 +159,23 @@ pub trait Plugin: Send + Sync {
         Vec::new()
     }
 
-    /// 该插件提供的动态搜索来源；默认无。
-    ///
-    /// 返回的实例会被宿主**长期持有**（注册后直到插件被注销），因此实现方必须
-    /// 返回无副作用的稳定实例：不要在方法里做 I/O、读配置、扫描目录或启动后台任务。
-    /// 真正的一次性初始化应放在 [`PluginLifecycle::activate`] 里——`register_plugin`
-    /// 持有注册表写锁，慢初始化会拖住整个启动。
-    fn search_providers(&self) -> Vec<Arc<dyn SearchProvider>> {
-        Vec::new()
-    }
 }
+
+/// 插件提供的动态搜索来源。
+///
+/// 与 [`Plugin`] 分开是因为它的返回值是宿主内部类型（`SearchResult`、
+/// `InputContext` 连同整个输入解析链路），契约层不该为了这几行把它们也背上。
+/// 宿主因此用 `SearchProviderPlugin` 作为注册入口的追加约束，进程外插件天然
+/// 无法满足它——它们的动态搜索经 `HostCall` 回调宿主，而不是把 trait 对象搬过进程。
+///
+/// 返回的实例会被宿主**长期持有**（注册后直到插件被注销），因此实现方必须
+/// 返回无副作用的稳定实例：不要在方法里做 I/O、读配置、扫描目录或启动后台任务。
+/// 真正的一次性初始化应放在 [`PluginLifecycle::activate`] 里——`register_plugin`
+/// 持有注册表写锁，慢初始化会拖住整个启动。
+///
+/// 这里刻意不引用 `SearchProvider` 本身：那是一个 trait 对象，它的签名取决于
+/// 宿主内部的输入解析链路。宿主在注册入口处把它转成自己的 `SearchProviderPlugin`。
+pub trait SearchProviders {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginRegistrationError {
@@ -216,7 +224,7 @@ pub enum PluginRuntimeError {
 #[cfg(test)]
 mod settings_provider_tests {
     use super::SettingsProvider;
-    use flick_domain::settings::ConfigSnapshot;
+    use crate::settings::ConfigSnapshot;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

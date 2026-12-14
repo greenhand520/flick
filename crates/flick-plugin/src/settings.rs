@@ -3,6 +3,9 @@
 //! 本模块**只**包含跨层共享的纯数据与纯函数：不依赖 tokio、SQLite、XDG、
 //! IPC 或 UI（见 `设置系统设计与约束.md` C1）。文件 I/O、持久化、并发与
 //! 订阅一律放在 `flick-settings` / `flick-data`。
+//!
+//! 之所以在插件契约层而不是宿主内部：插件 manifest 用 [`SettingDecl`] 声明
+//! 自己的设置，调用时通过 `PluginContext.settings` 拿到 [`ConfigSnapshot`]。
 
 use std::collections::BTreeMap;
 
@@ -155,7 +158,7 @@ impl SettingKind {
                     value: value.clone(),
                 };
                 let normalized =
-                    crate::hotkey::normalize_shortcut(value).map_err(|_| invalid())?;
+                    normalize_shortcut(value).map_err(|_| invalid())?;
                 if normalized.split('+').count() > 1 {
                     Ok(())
                 } else {
@@ -439,7 +442,7 @@ impl SettingSnapshot {
 /// 一次调用内固定不变的设置快照（只含**非 secret**值，已合并声明默认值）。
 ///
 /// 由宿主的 `SettingsProvider` 在调用入口解析一次，随后作为
-/// [`crate::action::PluginContext`] 的一部分传给插件；调用期间 revision 与
+/// [`flick_plugin::action::PluginContext`] 的一部分传给插件；调用期间 revision 与
 /// 值集合都不再变化。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ConfigSnapshot {
@@ -499,6 +502,85 @@ impl ConfigSnapshot {
 pub trait SettingSecretReader: Send + Sync {
     /// 读取指定插件命名空间下的一个 secret 值。
     fn secret(&self, plugin_id: &str, key: &str) -> Option<String>;
+}
+
+/// 快捷键相关错误。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HotkeyError {
+    /// 绑定标识符为空。
+    EmptyId,
+    /// 快捷键字符串为空或缺少主键。
+    EmptyShortcut,
+    /// 修饰键重复，例如 `Ctrl+Ctrl+D`。
+    DuplicateModifier(String),
+    /// 无法识别的修饰键。
+    UnknownModifier(String),
+}
+
+impl std::fmt::Display for HotkeyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyId => f.write_str("hotkey binding id must not be blank"),
+            Self::EmptyShortcut => f.write_str("shortcut must not be empty"),
+            Self::DuplicateModifier(m) => write!(f, "duplicate modifier '{m}'"),
+            Self::UnknownModifier(m) => write!(f, "unknown modifier '{m}'"),
+        }
+    }
+}
+
+impl std::error::Error for HotkeyError {}
+
+/// 归一化快捷键字符串。
+///
+/// 规则：以 `+` 分隔，修饰键大小写不敏感并统一为
+/// `Ctrl`/`Alt`/`Shift`/`Super`，按固定顺序排列；主键保留并首字母大写
+/// （单字符键转为大写，例如 `d` → `D`）。
+pub fn normalize_shortcut(raw: &str) -> Result<String, HotkeyError> {
+    let parts: Vec<&str> = raw.split('+').map(str::trim).collect();
+    if parts.is_empty() || parts.iter().any(|part| part.is_empty()) {
+        return Err(HotkeyError::EmptyShortcut);
+    }
+    let (key, modifiers) = parts.split_last().expect("至少有一个主键");
+
+    const ORDER: [&str; 4] = ["Ctrl", "Alt", "Shift", "Super"];
+    let mut normalized: Vec<&'static str> = Vec::new();
+    for modifier in modifiers {
+        let canonical = match modifier.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => "Ctrl",
+            "alt" => "Alt",
+            "shift" => "Shift",
+            "super" | "meta" | "win" | "logo" => "Super",
+            other => return Err(HotkeyError::UnknownModifier(other.to_string())),
+        };
+        if normalized.contains(&canonical) {
+            return Err(HotkeyError::DuplicateModifier(canonical.to_string()));
+        }
+        normalized.push(canonical);
+    }
+    normalized.sort_by_key(|modifier| {
+        ORDER
+            .iter()
+            .position(|candidate| candidate == modifier)
+            .unwrap_or(ORDER.len())
+    });
+
+    let key = normalize_key(key)?;
+    let mut result = normalized.join("+");
+    if !result.is_empty() {
+        result.push('+');
+    }
+    result.push_str(&key);
+    Ok(result)
+}
+
+/// 归一化主键：单字符大写，多字符仅首字母大写。
+fn normalize_key(key: &str) -> Result<String, HotkeyError> {
+    if key.is_empty() {
+        return Err(HotkeyError::EmptyShortcut);
+    }
+    let mut chars = key.chars();
+    let first = chars.next().expect("非空").to_ascii_uppercase();
+    Ok(format!("{first}{}", chars.as_str()))
 }
 
 /// 全限定设置键：命名空间 + 短 key。
@@ -814,7 +896,7 @@ mod tests {
             Ok(())
         );
         assert_eq!(
-            crate::hotkey::normalize_shortcut("alt+space").unwrap(),
+            normalize_shortcut("alt+space").unwrap(),
             "Alt+Space"
         );
     }

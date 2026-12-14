@@ -56,7 +56,8 @@ pub(crate) fn encode_value<T: Serialize>(value: &T) -> Result<Value, PluginDataE
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ConfigSnapshot, NoopPaths, PluginContext};
+    use crate::paths::NoopPaths;
+    use crate::{ConfigSnapshot, PluginContext};
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 

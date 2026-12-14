@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::execution::ExecutionItem;
-use crate::id::{ActionId, InvocationId};
+use flick_plugin::id::{ActionId, InvocationId};
 use crate::input::InputFacetKind;
 
 /// 候选是普通 Action 还是某 Action 的搜索阶段执行结果。
@@ -175,7 +175,7 @@ mod tests {
         let execution = ExecutionItem {
             item_id: "app:firefox".into(),
             parent_action_id: parent.clone(),
-            invocation_id: crate::id::InvocationId::new(),
+            invocation_id: flick_plugin::id::InvocationId::new(),
             title: "Firefox".into(),
             subtitle: None,
             icon: None,
@@ -200,7 +200,7 @@ mod tests {
             let execution = ExecutionItem {
                 item_id: "app:firefox".into(),
                 parent_action_id: parent.clone(),
-                invocation_id: crate::id::InvocationId::new(),
+                invocation_id: flick_plugin::id::InvocationId::new(),
                 title: "Firefox".into(),
                 subtitle: None,
                 icon: None,
