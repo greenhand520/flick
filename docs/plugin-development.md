@@ -458,8 +458,9 @@ socket 放在 daemon 的 runtime 目录下，随会话结束收回。
 ### 4.5 与进程内插件的关系
 
 两者共用同一份 `Plugin` 契约（`flick-plugin`）、同一份 `SurfaceHost` 契约
-（`flick-plugin-protocol`）、同一份视图实现（`flick-plugin-ui-gpui`）。
-换句话说：**「谁画」是同一个答案，「跟谁说话」才分岔**。
+（`flick-plugin-protocol`）、同一份窗口词汇与视图实现（`flick-plugin-ui` +
+`flick-plugin-ui-gpui`）。换句话说：**「谁画」「排什么命令」是同一个答案，
+「谁来执行」才分岔**——进程内是 gpui 回调，进程外是 IPC 帧。
 
 所以把一个插件从进程内改成进程外，改的是装配方式，不是界面代码。
 
@@ -1120,7 +1121,7 @@ pub struct ExecutionItem {
 
 ### 6.12 Surface（数据驱动 UI）
 
-Surface 只产出**数据**，渲染由宿主（`flick-ui` + `flick-shell-gpui`）负责；进程内强类型、零序列化，跨 IPC 用 MessagePack。
+Surface 只产出**数据**，渲染由宿主（`flick-plugin-ui-gpui` + `flick-shell-gpui`）负责；进程内强类型、零序列化，跨 IPC 用 MessagePack。
 
 > **为什么以数据驱动为主**：节点树可序列化、能跨 IPC，主题/密度/尺寸由宿主统一保证，插件不必依赖任何 UI 栈；而原生 GPUI 视图只支持进程内。`Plugin::ui()` 是早期 Plan 留下的占位 trait，**不要实现**，新 UI 请用 `SurfaceNode` 或（必要时）原生工厂。
 
@@ -1277,9 +1278,9 @@ impl SurfaceHandler for MyPage {
 
 #### 6.12.2 原生 Surface（自带 GPUI 视图）
 
-数据驱动的 `SurfaceNode` 树适合「列表 + 表单」这类页面；需要**自绘、动画、自定义布局**时，可以让插件提供一个原生 GPUI 视图。原生视图只在带 `gpui` feature 的宿主里编译（daemon / headless 不依赖 `flick-ui`）。
+数据驱动的 `SurfaceNode` 树适合「列表 + 表单」这类页面；需要**自绘、动画、自定义布局**时，可以让插件提供一个原生 GPUI 视图。原生视图只在带 gpui 的宿主里编译（daemon / headless 不碰 gpui）。
 
-宿主按 `(plugin_id, surface_id)` 查工厂，`NativeSurfaceFactory` 定义在 `crates/flick-ui/src/native.rs`：
+宿主按 `(plugin_id, surface_id)` 查工厂；界面库分两层——`flick-plugin-ui` 放不含 gpui 的窗口词汇（命令、队列、主题、尺寸口径），`flick-plugin-ui-gpui` 放渲染。`NativeSurfaceFactory` 定义在 `crates/flick-plugin-ui-gpui/src/registry.rs`：
 
 ```rust
 pub trait NativeSurfaceFactory: Send + Sync {
@@ -1292,26 +1293,45 @@ pub struct NativeSurfaceInit<'a> {
     pub params: &'a BTreeMap<String, String>,
     pub theme_snapshot: &'a ThemeSnapshot, // 创建时的主题快照
     pub style: &'a SurfaceStyle,           // 宿主配色/间距
-    pub host: NativeSurfaceHost,           // 导航/返回/关闭/搜索框回调
+    pub host: Rc<dyn SurfaceHost>,         // 导航/返回/关闭/搜索框出口（见下）
     pub data: Option<Arc<dyn PluginDataStore>>, // 本插件的持久化存储（可空）
     pub from_plugin_id: Option<&'a str>,   // 从哪个 Surface 跳转过来
     pub from_surface_id: Option<&'a str>,
 }
 
-/// 宿主能力回调，插件视图用它驱动窗口级动作
-#[derive(Clone)]
-pub struct NativeSurfaceHost {
-    pub close: Rc<dyn Fn(&mut App)>,                                  // 关闭当前 Surface
-    pub navigate: Rc<dyn Fn(&mut App, &str, &str, BTreeMap<String, String>)>, // (cx, plugin_id, surface_id, params)
-    pub back: Rc<dyn Fn(&mut App)>,                                   // 返回上一帧
-    pub resize: Rc<dyn Fn(&mut App, Option<(f32, f32)>, Option<(f32, f32)>)>, // (位置, 尺寸)
-    pub notice: Rc<dyn Fn(&mut App, &str)>,                           // 让宿主弹一条通知
-    pub set_search_placeholder: Rc<dyn Fn(&mut App, &str)>,           // 改搜索框占位文字
-    pub set_search_text: Rc<dyn Fn(&mut App, &str)>,                  // 回填搜索框文本（不再回调插件）
-    pub set_status: Rc<dyn Fn(&mut App, Option<FooterSlot>)>,         // 底栏左格（状态/结果数）
-    pub set_message: Rc<dyn Fn(&mut App, Option<FooterSlot>)>,        // 底栏中格（提示/报错）
-    pub set_hint: Rc<dyn Fn(&mut App, Option<FooterSlot>)>,           // 底栏右格（快捷键）
+### 窗口命令：插件只说「要什么」，不关心「谁来做」
+
+插件拿到的出口是协议层的 `SurfaceHost`（`host.close() / navigate() / back() / resize() / notice() / set_status() / …`）。
+这些调用**不会**同步落到 gpui 上，而是变成一条条 `flick_plugin_ui::WindowCommand` 排进队列：
+
+```rust
+pub enum WindowCommand {
+    Close,
+    Navigate { plugin_id: String, surface_id: String, params: BTreeMap<String, String> },
+    Back,
+    Resize { position: Option<(f32, f32)>, size: Option<(f32, f32)> }, // 内容区
+    Notice(Option<String>),
+    Footer { slot: FooterSlotKind, value: Option<FooterSlot> },
+    Call(HostCall),                                                    // 有权限含义的调用
 }
+```
+
+为什么必须排队：插件通常在**自己的 `render` 里**发起这些调用，此刻视图与窗口正被借用，
+同步改窗口要么 panic、要么静默失败。命令先入队，视图渲染结束后由执行者逐条落地。
+
+执行者有两个，共用同一份 `WindowCommand`：
+
+| 形态 | 出口 | 执行者 |
+| --- | --- | --- |
+| 进程内 Surface | `DeferredHost`（`flick-plugin-ui-gpui/src/deferred_host.rs`） | `NativeSurfaceHost`：一组 `Rc<dyn Fn(&mut App, …)>` 回调，`&mut App` 只在这里出现 |
+| 进程外插件 | `IpcHost`（`flick-plugin-runner/src/ipc_ui_host.rs`） | 帧末翻成 IPC 帧发回宿主 |
+
+所以**插件代码里不要出现 `&mut App` 之外的宿主细节**，也不要判断自己跑在哪种形态里：写 `host.set_status(...)`
+就行，两种形态语义一致。跨插件跳转（`Navigate` 带非空 `plugin_id`）在两条路上都走 `HostCall::OpenSurface`
+的审批通道，不会被当成普通导航静默放行。
+
+底栏写入是命令流的一部分，但由视图自己落地——插件与宿主面板嵌在一起时，底栏就在那块面板的视图里，
+没必要绕一圈回来。
 
 /// 底栏一格的内容；`tone` 决定颜色（Info 默认灰、Warning 橙、Error 红）。
 pub struct FooterSlot { pub text: String, pub tone: FooterTone }
@@ -1528,7 +1548,7 @@ pub enum PluginRuntimeError {
 | `PluginDataStore` | 只在宿主侧实现；插件通常用不到 | `use flick_domain::PluginDataStore;` |
 | `PluginDataError` | `ctx.data_*` 的错误类型 | `use flick_domain::PluginDataError;` |
 
-原生 Surface 的类型来自 `flick-ui`（仅在 `gpui` feature 下可用）：`use flick_ui::native::{NativeSurface, NativeSurfaceFactory, NativeSurfaceHost, NativeSurfaceInit, NativeSurfaceRegistry};`。
+原生 Surface 的类型来自 `flick-plugin-ui-gpui`：`use flick_plugin_ui_gpui::{NativeSurface, NativeSurfaceFactory, NativeSurfaceInit, register_factory};`，注册表 `NativeSurfaceRegistry` 与窗口词汇在 `flick-plugin-ui`。
 
 ---
 

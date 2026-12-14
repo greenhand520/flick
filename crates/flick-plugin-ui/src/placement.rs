@@ -13,25 +13,14 @@
 
 use flick_domain::SurfacePosition;
 
+use crate::geometry::PANEL_INPUT_HEIGHT;
 use crate::metrics::Metrics;
 
-/// 独立窗口默认宽度（与内嵌面板一致）。
-pub const DETACHED_WIDTH: f32 = crate::metrics::PANEL_WIDTH;
-
-/// 独立窗口左右内边距，同时也是标题栏内容的内边距。
-pub const DETACHED_PAD_V: f32 = 16.0;
-
-/// 无搜索框时独立窗口标题栏的高度。
-pub const DETACHED_TITLEBAR_HEIGHT: f32 = 44.0;
-
-/// 同屏多窗口的级联步长与回绕窗口数。
-pub const DETACHED_CASCADE_STEP: f32 = 24.0;
-
-/// 级联偏移的循环周期：第 9 个窗口回到原点。
-pub const DETACHED_CASCADE_WRAP: usize = 8;
-
-/// 窗口宽高下界。
-pub const DETACHED_MIN_SIDE: f32 = flick_domain::SURFACE_MIN_SIDE;
+// 几何常量只有一份（`geometry`），本模块负责由它们推出的尺寸与落点。
+pub use crate::geometry::{
+    DETACHED_CASCADE_STEP, DETACHED_CASCADE_WRAP, DETACHED_MIN_SIDE, DETACHED_PAD_V,
+    DETACHED_TITLEBAR_HEIGHT, DETACHED_WIDTH,
+};
 
 /// 内嵌面板里 Surface 内容区的默认高度。
 ///
@@ -44,7 +33,7 @@ pub fn embedded_content_budget(m: &Metrics) -> f32 {
 /// 独立窗口顶栏高度：有搜索框时就是搜索行，否则是标题栏。
 pub fn title_bar_height(needs_search: bool) -> f32 {
     if needs_search {
-        crate::geometry::PANEL_INPUT_HEIGHT
+        PANEL_INPUT_HEIGHT
     } else {
         DETACHED_TITLEBAR_HEIGHT
     }
@@ -178,7 +167,7 @@ mod tests {
         let (_, without_search) = detached_size(false, None, false, 1366.0, 768.0);
         assert_eq!(
             with_search,
-            without_search + crate::geometry::PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT,
+            without_search + PANEL_INPUT_HEIGHT - DETACHED_TITLEBAR_HEIGHT,
             "有搜索框时顶栏换成搜索行，整窗正好高出两者的差"
         );
     }

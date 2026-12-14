@@ -104,13 +104,11 @@ pub fn surface_style(theme: &flick_domain::theme::ThemeSnapshot) -> SurfaceStyle
 
 // 尺寸口径（顶栏高度、窗口开销、级联位移、整窗尺寸与落点）统一在纯逻辑层，
 // 内嵌面板、独立窗口、宿主为插件进程开窗都吃同一份；旧路径照常可用。
-pub use flick_plugin_ui::geometry::{
-    DETACHED_CASCADE_STEP, DETACHED_CASCADE_WRAP, DETACHED_MIN_SIDE, DETACHED_PAD_V,
-    DETACHED_TITLEBAR_HEIGHT, DETACHED_WIDTH,
-};
 pub use flick_plugin_ui::placement::{
-    cascade_offset, detached_bounds, detached_chrome_height, detached_size,
-    embedded_content_budget, footer_reserve_height, title_bar_height,
+    DETACHED_CASCADE_STEP, DETACHED_CASCADE_WRAP, DETACHED_MIN_SIDE, DETACHED_PAD_V,
+    DETACHED_TITLEBAR_HEIGHT, DETACHED_WIDTH, cascade_offset, detached_bounds,
+    detached_chrome_height, detached_size, embedded_content_budget, footer_reserve_height,
+    title_bar_height,
 };
 
 /// 这扇 Surface 被谁装着。
