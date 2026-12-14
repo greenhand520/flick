@@ -308,7 +308,7 @@ impl DetachedSurfaceView {
         if !self.footer {
             return;
         }
-        *crate::footer_host::slot_mut(&mut self.footer_content, slot) = value;
+        *flick_plugin_ui::window::slot_mut(&mut self.footer_content, slot) = value;
         cx.notify();
     }
 
@@ -380,25 +380,7 @@ impl DetachedSurfaceView {
             .unwrap_or_default();
         let input_for_placeholder = search_input.clone();
         let window_handle = window.window_handle();
-        // 三格写回本视图：插件可能在 `render` 内调用，同样推迟到本轮 effect
-        // 再改状态并重绘。未声明 `footer` 的 Surface 收不到任何一格——写入
-        // 直接丢弃，和 `NativeSurfaceHost` 的契约一致。两种宿主（本进程直连 /
-        // 经消息队列）都从这一份写回出发，差别只在外层包装。
-        let write_footer = {
-            let weak = cx.entity().downgrade();
-            move |cx: &mut App, slot: FooterSlotKind, value: Option<FooterSlot>| {
-                let weak = weak.clone();
-                cx.defer(move |cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        this.write_footer_slot(cx, slot, value);
-                    });
-                });
-            }
-        };
-        let write_footer = Rc::new(write_footer);
         let weak_self = cx.entity().downgrade();
-        let (set_status, set_message, set_hint) =
-            crate::footer_host::FooterSlots::new(footer, write_footer.clone()).into_fns();
 
         // 外部出口存在时，下面这整段「造回调」都不该发生：回调本身就是出口。
         // 视图仍要建一个 `DeferredHost` 来收集插件排队的调用，由调用方每帧取走。
@@ -434,6 +416,7 @@ impl DetachedSurfaceView {
                     let surface_tx_nav = surface_tx.clone();
                     let surface_tx_back = surface_tx.clone();
                     let surface_tx_notice = surface_tx.clone();
+                    let surface_tx_call = surface_tx.clone();
                     // 独立窗口的尺寸请求直接改窗口大小；夹取交给 gpui 的平台层，
                     // 这里只做「不为负、不小于 200」的兜底。请求的尺寸和
                     // `detached_size` 的声明值一样只描述内容区，窗口自身开销
@@ -536,10 +519,30 @@ impl DetachedSurfaceView {
                                 });
                             });
                         }),
-                        set_status,
-                        set_message,
-                        set_hint,
-                        set_footer_slot: write_footer.clone(),
+                        set_status: Rc::new(|_, _| {}),
+                        set_message: Rc::new(|_, _| {}),
+                        set_hint: Rc::new(|_, _| {}),
+                        // 这三种调用由视图自己落地（见 `flush_native_calls`）：
+                        // 打开链接与桌面通知在独立窗口里等同「发一条宿主通知」。
+                        call: Rc::new(move |cx, call| match call {
+                            flick_plugin_protocol::HostCall::OpenUrl { url } => {
+                                let tx = surface_tx_call.clone();
+                                cx.defer(move |_cx| {
+                                    let _ = tx.send(UiToHost::Notice { message: url });
+                                });
+                            }
+                            flick_plugin_protocol::HostCall::Notify { title, body } => {
+                                let tx = surface_tx_call.clone();
+                                cx.defer(move |_cx| {
+                                    let _ = tx.send(UiToHost::Notice {
+                                        message: format!("{title}：{body}"),
+                                    });
+                                });
+                            }
+                            // `OpenSurface` 与数据读取在独立窗口形态下没有落点：
+                            // 前者由查看器按 `Navigate` 走，后者走 `data_store`。
+                            _ => {}
+                        }),
                     };
                     let style = surface_style(&theme);
                     // 派发器与工厂调用绑定：插件在这一帧 `create` 里排下的调用，
@@ -628,35 +631,30 @@ impl DetachedSurfaceView {
 impl DetachedSurfaceView {
     /// 执行插件这一帧排下的宿主调用。
     ///
-    /// 与面板那份的差别在「落地方式」：独立窗口要改的是**这个窗口**，所以几何
-    /// 请求直接 `resize_window`；底栏写回本视图；关窗走泵（窗口不能在更新帧里销毁）。
+    /// 插件排进来的是 [`flick_plugin_ui::window::WindowCommand`]：底栏写入在这里
+    /// 落到本视图，其余交给 [`flick_plugin_ui_gpui::deferred_host::NativeSurfaceHost`]
+    /// 的回调逐条执行。独立窗口与面板内嵌走的是同一份命令，差别只在那边给了
+    /// 哪些回调。
     fn flush_native_calls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dispatch) = self.native_host.clone() else {
             return;
         };
-        let calls = dispatch.take();
-        if calls.is_empty() {
+        if dispatch.queue().is_empty() {
             return;
         }
+        let (commands, picker) = flick_plugin_ui::window::drain_footer_writes(dispatch.take());
         let callbacks = dispatch.callbacks().clone();
-        let mut picker = crate::deferred_host::SlotPicker::default();
-        for call in calls {
-            use crate::deferred_host::DeferredCall;
-            match call {
-                DeferredCall::Close => {
+        for command in commands {
+            use flick_plugin_ui::WindowCommand;
+            match command {
+                WindowCommand::Close => {
                     // 先让宿主知道会话结束，再请泵在更新帧之外销毁窗口。
                     let _ = self
                         .surface_tx
                         .send(UiToHost::SurfaceClosed { session_id: self.session_id });
                     let _ = self.close_tx.send(window.window_handle());
                 }
-                DeferredCall::Back => (callbacks.back)(cx),
-                DeferredCall::Navigate {
-                    plugin_id,
-                    surface_id,
-                    params,
-                } => (callbacks.navigate)(cx, &plugin_id, &surface_id, params),
-                DeferredCall::Resize { position, size } => {
+                WindowCommand::Resize { position, size } => {
                     // 独立窗口只接受尺寸：Wayland 下客户端无法设定 toplevel 绝对坐标。
                     // 与 `resize` 回调共用同一套口径，动画里也不会算出两种结果。
                     if let Some((width, height)) = size {
@@ -680,12 +678,8 @@ impl DetachedSurfaceView {
                         });
                     }
                 }
-                DeferredCall::Notice(text) => (callbacks.notice)(cx, &text),
-                DeferredCall::OpenUrl(url) => (callbacks.notice)(cx, &url),
-                DeferredCall::DesktopNotify { title, body } => {
-                    (callbacks.notice)(cx, &format!("{title}：{body}"));
-                }
-                DeferredCall::Footer { slot, value } => picker.push(slot, value),
+                // 其余命令（导航、返回、提示、宿主调用）都落到回调表上。
+                other => callbacks.exec(cx, other),
             }
         }
         let mut changed = false;
@@ -693,13 +687,7 @@ impl DetachedSurfaceView {
             if !self.footer {
                 break;
             }
-            let target = match slot {
-                crate::deferred_host::FooterSlotKind::Status => &mut self.footer_content.status,
-                crate::deferred_host::FooterSlotKind::Message => {
-                    &mut self.footer_content.message
-                }
-                crate::deferred_host::FooterSlotKind::Hint => &mut self.footer_content.hint,
-            };
+            let target = flick_plugin_ui::window::slot_mut(&mut self.footer_content, slot);
             if *target != value {
                 *target = value;
                 changed = true;

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use flick_domain::NativeSurfaceMeta;
 use flick_domain::plugin_data::PluginDataStore;
 use flick_domain::theme::ThemeSnapshot;
-use flick_plugin_protocol::{FooterSlot, SurfaceHost, SurfaceStyle};
+use flick_plugin_protocol::{SurfaceHost, SurfaceStyle};
 use flick_plugin_ui::{NativeSurfaceRegistry, SurfaceViewFactory};
 use gpui_kit::{AnyView, App};
 
@@ -57,28 +57,9 @@ pub type ResizeFn = std::rc::Rc<dyn Fn(&mut App, Option<(f32, f32)>, Option<(f32
 pub type NoticeFn = std::rc::Rc<dyn Fn(&mut App, &str)>;
 /// 写搜索框占位文字：`(cx, 文字)`。
 pub type InputTextFn = std::rc::Rc<dyn Fn(&mut App, &str)>;
-/// 写底栏单格：`(cx, 内容)`，`None` 清空该格。
-pub type FooterSlotFn = std::rc::Rc<dyn Fn(&mut App, Option<FooterSlot>)>;
-
-/// 宿主搜索框向原生 Surface 投递的事件。
-///
-/// 只在 Surface 声明 `needs_search = true` 时产生；插件通过
-/// [`NativeSurface::with_search`] 一次性接上全部三类事件。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SurfaceSearchEvent<'a> {
-    /// 文本逐字变化（输入法上屏、粘贴、删除都会走到这里）。
-    ///
-    /// 焦点从无到有时（Surface 刚打开、搜索框首次获得文本）也会以当前文本
-    /// 触发一次，插件无需自己保存初始值。
-    Changed { text: &'a str },
-    /// 用户清空了搜索框：点了输入框右侧的清除按钮，或把文字删到空。
-    Cleared,
-    /// 用户提交：在搜索框里按回车，或点了搜索按钮。
-    Submitted { text: &'a str },
-}
-
 /// 搜索框事件回调：`(cx, event)`。
-pub type SurfaceSearchHandler = Box<dyn Fn(&mut App, SurfaceSearchEvent<'_>) + 'static>;
+pub type SurfaceSearchHandler =
+    Box<dyn Fn(&mut App, flick_plugin_ui::SurfaceSearchEvent<'_>) + 'static>;
 
 /// 创建结果：视图实体与可选的搜索/主题回调。
 pub struct NativeSurface {

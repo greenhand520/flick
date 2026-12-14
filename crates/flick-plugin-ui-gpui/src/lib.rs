@@ -11,8 +11,6 @@ pub mod detached;
 pub mod fonts;
 pub mod icon;
 pub mod footer;
-pub mod footer_host;
-pub mod host;
 pub mod registry;
 pub mod theme;
 pub mod title_bar;
@@ -22,15 +20,15 @@ pub mod window_controls;
 pub use flick_plugin_protocol::SurfaceCommand;
 pub use fonts::{ui_font_family, ui_mono_font_family};
 pub use icon::{is_svg_bytes, plugin_icon_bytes};
-pub use deferred_host::{DeferredCall, DeferredHost, FooterSlotKind, SlotPicker};
+pub use deferred_host::{DeferredHost, ExecutorFn, NativeSurfaceHost};
+// 窗口框架的词汇统一从 `flick_plugin_ui` 来，这里只转出，方便插件侧只依赖本 crate。
+pub use flick_plugin_ui::window::{FooterSlotKind, SlotPicker, WindowCommand};
+pub use flick_plugin_ui::{CommandQueue, SurfaceExecutor, SurfaceSearchEvent, SurfaceQueue};
 pub use detached::{DetachedSurfaceView, SurfaceChrome};
 pub use footer::render_footer;
-pub use footer_host::FooterSlots;
-pub use host::NativeSurfaceHost;
 pub use registry::{
-    BackFn, CloseFn, FooterSlotFn, InputTextFn, NativeSurface, NativeSurfaceFactory,
-    NativeSurfaceInit, NavigateFn, NoticeFn, ResizeFn, SurfaceSearchEvent, SurfaceSearchHandler,
-    lookup_factory, register_factory,
+    BackFn, CloseFn, InputTextFn, NativeSurface, NativeSurfaceFactory, NativeSurfaceInit,
+    NavigateFn, NoticeFn, ResizeFn, SurfaceSearchHandler, lookup_factory, register_factory,
 };
 
 use gpui_kit::Rgba;

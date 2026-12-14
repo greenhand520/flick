@@ -5,3 +5,4 @@ edition.workspace = true
 
 [dependencies]
 flick-domain = { path = "../flick-domain" }
+flick-plugin-protocol = { path = "../flick-plugin-protocol" }

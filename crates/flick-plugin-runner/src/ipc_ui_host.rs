@@ -8,7 +8,6 @@
 //! 为什么还要一层队列而不直接 `send`：视图手里的出口必须同步返回，而发帧要
 //! await。攒起来、帧末统一交给异步写，是这条链上唯一不让主线程停等的位置。
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,66 +15,23 @@ use std::sync::Arc;
 use flick_domain::plugin_data::PluginDataStore;
 use flick_domain::{ActionError, ActionOutcome, UiToHost};
 use flick_plugin_protocol::{FooterSlot, HostCall, SurfaceHost};
-
-/// 底栏三格。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FooterSlotKind {
-    /// 左格：状态 / 结果数量。
-    Status,
-    /// 中格：信息（报错、警告）。
-    Message,
-    /// 右格：快捷键 / 短帮助。
-    Hint,
-}
-
-/// 一条待发的窗口命令。
-///
-/// 不复用 [`HostCall`]：那边是「宿主可能执行的跨插件动作」，这边还有关窗、返回、
-/// 尺寸这些只对当前窗口有意义的事，混进 `HostCall` 会让那条协议长出窗口细节。
-#[derive(Debug, Clone, PartialEq)]
-pub enum WindowCommand {
-    /// 关窗。
-    Close,
-    /// 导航到同一插件的另一个 Surface。
-    Navigate {
-        /// 目标 Surface id。
-        surface_id: String,
-        /// 目标参数。
-        params: BTreeMap<String, String>,
-    },
-    /// 返回上一级。
-    Back,
-    /// 请求新尺寸；`None` 表示沿用当前值。
-    Resize {
-        /// 期望尺寸（内容区）。
-        size: Option<(f32, f32)>,
-    },
-    /// 提示文字；`None` 清除。
-    Notice(Option<String>),
-    /// 底栏某一格；`None` 清除。
-    Footer {
-        /// 哪一格。
-        slot: FooterSlotKind,
-        /// 内容。
-        value: Option<FooterSlot>,
-    },
-    /// 一次宿主调用。
-    Call(HostCall),
-}
+use flick_plugin_ui::window::{FooterSlotKind, SurfaceQueue, WindowCommand};
+use flick_plugin_ui::CommandQueue;
 
 /// 插件进程侧的一份宿主出口，每个窗口一份。
 ///
 /// 一份对应一扇窗：底栏三格与窗口命令都该回到**那扇窗**里，混在一起分不清是谁
-/// 在说话。
+/// 在说话。命令本身就是 [`flick_plugin_ui::WindowCommand`]——与进程内插件完全
+/// 同一份，这里只负责「排进去」，由 [`crate::ui_loop::flush_host`] 取走发帧。
 #[derive(Default)]
 pub struct IpcHost {
-    queue: RefCell<Vec<WindowCommand>>,
+    queue: CommandQueue,
 }
 
 impl std::fmt::Debug for IpcHost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("IpcHost")
-            .field("queued", &self.queue.borrow().len())
+            .field("queued", &self.queue.len())
             .finish()
     }
 }
@@ -88,11 +44,13 @@ impl IpcHost {
 
     /// 取走全部待发命令。
     pub fn take(&self) -> Vec<WindowCommand> {
-        std::mem::take(&mut self.queue.borrow_mut())
+        self.queue.take()
     }
+}
 
+impl SurfaceQueue for IpcHost {
     fn push(&self, command: WindowCommand) {
-        self.queue.borrow_mut().push(command);
+        self.queue.push(command);
     }
 }
 
@@ -102,7 +60,9 @@ impl SurfaceHost for IpcHost {
     }
 
     fn navigate(&self, surface_id: &str, params: BTreeMap<String, String>) {
+        // 协议不带宽的插件 id：语义是「当前插件的另一个 Surface」。
         self.push(WindowCommand::Navigate {
+            plugin_id: String::new(),
             surface_id: surface_id.to_string(),
             params,
         });
@@ -112,10 +72,10 @@ impl SurfaceHost for IpcHost {
         self.push(WindowCommand::Back);
     }
 
-    fn resize(&self, _min: Option<(f32, f32)>, max: Option<(f32, f32)>) {
-        // 协议里两个参数是「（位置，尺寸）」；插件进程不决定自己在屏幕上的位置
-        // （Wayland 下更本无从决定），所以只看尺寸那一半。
-        self.push(WindowCommand::Resize { size: max });
+    fn resize(&self, position: Option<(f32, f32)>, size: Option<(f32, f32)>) {
+        // 插件进程不决定自己在屏幕上的位置（Wayland 下更本就无从决定），
+        // 但命令形态与进程内一致，位置照带，由宿主决定丢不丢。
+        self.push(WindowCommand::Resize { position, size });
     }
 
     fn notice(&self, text: Option<String>) {
@@ -123,24 +83,15 @@ impl SurfaceHost for IpcHost {
     }
 
     fn set_status(&self, slot: Option<FooterSlot>) {
-        self.push(WindowCommand::Footer {
-            slot: FooterSlotKind::Status,
-            value: slot,
-        });
+        self.footer(FooterSlotKind::Status, slot);
     }
 
     fn set_message(&self, slot: Option<FooterSlot>) {
-        self.push(WindowCommand::Footer {
-            slot: FooterSlotKind::Message,
-            value: slot,
-        });
+        self.footer(FooterSlotKind::Message, slot);
     }
 
     fn set_hint(&self, slot: Option<FooterSlot>) {
-        self.push(WindowCommand::Footer {
-            slot: FooterSlotKind::Hint,
-            value: slot,
-        });
+        self.footer(FooterSlotKind::Hint, slot);
     }
 
     fn call(&self, call: HostCall) -> Result<(), String> {
@@ -212,6 +163,9 @@ pub fn ui_event_to_message(
 }
 
 /// 把 [`WindowCommand`] 翻成线上帧。
+///
+/// 一条命令可能变成零帧（宿主自己就能落地的事）或一帧。跨插件跳转走审批通道，
+/// 与进程内插件一致。
 pub fn command_to_message(
     session_id: flick_domain::SurfaceSessionId,
     command: &WindowCommand,
@@ -219,13 +173,31 @@ pub fn command_to_message(
     use flick_plugin_ipc::{FooterSlotKind as WireSlotKind, PluginMessage, PluginRequest};
     let request = match command {
         WindowCommand::Close => PluginRequest::CloseWindow,
-        WindowCommand::Navigate { surface_id, params } => PluginRequest::Navigate {
-            surface_id: surface_id.clone(),
-            params: params.clone(),
-        },
+        WindowCommand::Navigate {
+            plugin_id,
+            surface_id,
+            params,
+        } => {
+            if plugin_id.is_empty() {
+                PluginRequest::Navigate {
+                    surface_id: surface_id.clone(),
+                    params: params.clone(),
+                }
+            } else {
+                // 跨插件跳转只有宿主能裁决，必须走 `HostCall` 的审批通道，
+                // 否则一次越权跳转会被当成普通导航静默放行。
+                PluginRequest::Call {
+                    call: HostCall::OpenSurface {
+                        plugin_id: plugin_id.clone(),
+                        surface_id: surface_id.clone(),
+                        params: params.clone(),
+                    },
+                }
+            }
+        }
         WindowCommand::Back => PluginRequest::Back,
-        WindowCommand::Resize { size } => PluginRequest::Resize {
-            min: None,
+        WindowCommand::Resize { position, size } => PluginRequest::Resize {
+            min: *position,
             max: *size,
         },
         WindowCommand::Notice(text) => PluginRequest::Notice { text: text.clone() },
@@ -309,9 +281,9 @@ mod tests {
         }
     }
 
-    /// 尺寸请求只取尺寸那一半，位置在这条链上没有意义。
+    /// 尺寸与位置都过线：位置由宿主决定用不用（独立窗口形态下多半忽略）。
     #[test]
-    fn resize_keeps_only_the_size() {
+    fn resize_carries_position_and_size() {
         let host = IpcHost::new();
         host.resize(Some((10.0, 10.0)), Some((640.0, 480.0)));
         let session = session();
@@ -325,7 +297,7 @@ mod tests {
                 request: PluginRequest::Resize { min, max },
                 ..
             } => {
-                assert!(min.is_none());
+                assert_eq!(*min, Some((10.0, 10.0)));
                 assert_eq!(*max, Some((640.0, 480.0)));
             }
             other => panic!("意外的消息：{other:?}"),

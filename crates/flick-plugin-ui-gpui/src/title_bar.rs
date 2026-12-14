@@ -23,7 +23,7 @@ use gpui_kit::component::{Icon, IconName, Sizable};
 use gpui_kit::*;
 
 use crate::theme::{Metrics, UiTheme};
-use crate::window_controls::{WindowControlIconSet, WindowControlKind};
+use crate::window_controls::{WindowControlIconSet, WindowControlKind, icon_image};
 
 /// 无插件图标时左侧显示的默认图标（应用自身的 Flick 图标）。
 const DEFAULT_ICON: &[u8] = include_bytes!("../assets/flick_icon.svg");
@@ -312,7 +312,7 @@ fn control_button<V: 'static>(
     cx: &mut Context<V>,
 ) -> AnyElement {
     let icon = match icon_set {
-        Some(set) => img(set.image(kind, hovered))
+        Some(set) => img(icon_image(set, kind, hovered))
             .w(px(24.0))
             .h(px(24.0))
             .into_any_element(),
