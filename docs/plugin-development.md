@@ -394,38 +394,47 @@ flick-plugin-ui = { path = ".../crates/flick-plugin-ui" }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }
 ```
 
-入口只有十几行——连上宿主给的 socket、报出 id、进事件循环：
+入口就是一次调用——连宿主、自我介绍、起协议线程、开 gpui 主循环都在运行时里：
 
 ```rust
-use clap::Parser;
-use flick_plugin_runner::PluginRunner;
-use flick_plugin_ui::NativeSurfaceRegistry;
-
-#[derive(Parser)]
-struct Args {
-    /// 宿主提供的 socket 路径。
-    #[arg(long)]
-    socket: std::path::PathBuf,
-}
-
 fn main() {
-    let args = Args::parse();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("建 tokio 运行时");
-    runtime.block_on(async move {
-        let mut runner = PluginRunner::start(
-            &args.socket,
-            flick_plugin_emoji::PLUGIN_ID.to_string(),
-            NativeSurfaceRegistry::new(),
-        )
-        .await
-        .expect("连宿主");
-        runner.run().await.expect("事件循环");
+    flick_plugin_runner::run(flick_plugin_runner::Plugin {
+        id: flick_plugin_emoji::PLUGIN_ID,
+        surfaces: flick_plugin_emoji::register_surface,
+        actions: flick_plugin_emoji::surface_actions,
     });
 }
 ```
+
+三个字段就是各插件之间全部的差异，其余每一步都由宿主协议规定，不该让每个
+插件复述一遍。`surfaces` 收的是**注册函数**而不是注册表实例：注册表不可复制，
+填什么由插件决定，填进哪一份由运行时决定（主线程与协议线程各持一份语义上等价
+的）。运行时自己用 `Arc` 包一份共享给两边。
+
+签名是 `fn(&mut NativeSurfaceRegistry)` 与 `fn() -> Vec<ActionSpec>`——写成
+普通函数项，不必包闭包。
+
+**想在自己初始化与开窗之间插一手**（建连接池、读配置、预热缓存）时用低层
+形态，`run` 本来就是这两块的组合：
+
+```rust
+fn main() {
+    let prepared = flick_plugin_runner::prepare(flick_plugin_runner::Plugin {
+        id: PLUGIN_ID,
+        surfaces: register_surface,
+        actions: surface_actions,
+    })
+    .expect("连宿主");
+
+    // 到这里宿主已经认下这个进程，可以放心做自己的初始化。
+    warm_up_cache();
+
+    prepared.run_gpui();
+}
+```
+
+两个入口都不返回：gpui 的主循环一进去就不出来，而「窗口还开着却退出了主
+循环」在插件进程里没有意义。启动失败会以非零码退出，并在 stderr 上写明原因。
 
 ### 4.3 启动策略与握手
 
@@ -446,10 +455,10 @@ fn main() {
 socket 放在 daemon 的 runtime 目录下，随会话结束收回。
 
 这条握手是**宿主侧与插件侧都必须**兑现的约定，代价不对称：插件漏发 `Hello`
-不是「少了点信息」，而是宿主等不到首帧、直接把进程判死。所以插件侧不要自己
-拼收帧循环——用 `PluginRunner::hello()` 构造、交给
-`spawn_transport_greeting`，由传输线程在收帧循环起来之前写出去。想单独调试
-这条链路，见 [6.5](#65-不经宿主调试插件进程flick-plugin-open)。
+不是「少了点信息」，而是宿主等不到首帧、直接把进程判死。`flick_plugin_runner::run`
+已经把首帧交给传输线程，在收帧循环起来之前写出去；只要入门时走它（或
+`prepare`），这条就自动兑现。想单独调试这条链路，见
+[6.5](#65-不经宿主调试插件进程flick-plugin-open)。
 
 ### 4.4 界面里必须遵守的两条
 
@@ -557,9 +566,10 @@ flick plugin-open <PLUGIN_ID> <SURFACE_ID> [--binary PATH] [--param k=v] [--need
 
 两个前提值得记住，它们决定了这套调试能不能看到效果：
 
-1. **首帧必须是 `Hello`**。宿主拿它当握手，超时就判启动失败。所以别自己拼
-   收帧循环——用 `PluginRunner::hello()` 构造，再交给
-   `spawn_transport_greeting`，由传输线程在收帧循环起来之前写出去。
+1. **首帧必须是 `Hello`**。宿主拿它当握手，超时就判启动失败。走
+   `flick_plugin_runner::run` 就自动兑现；若你自己拼入口，用
+   `PluginRunner::hello()` 构造再交给 `spawn_transport_greeting`，由传输线程
+   在收帧循环起来之前写出去。
 2. **插件自绘窗口需要图形环境**。在没显示服务的机器（纯 SSH、CI）上，gpui
    初始化会先卡住，连 `Hello` 都发不出来。要验协议本身，改用
    `cargo build -p flick-plugin-ipc --features fake-plugin` 得到的
