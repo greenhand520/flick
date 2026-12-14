@@ -277,17 +277,11 @@ async fn run_plugin_open(
         );
         return 1;
     }
-    let request = flick_cli::direct::DirectOpen {
-        plugin_id: plugin_id.clone(),
-        command,
-        surface_id: surface.clone(),
-        params,
-        needs_search,
-        footer,
-        // 没有设置服务可用，用内建深色：调试时主题不是重点。
-        theme: flick_domain::theme::ThemeSnapshot::builtin(flick_domain::ThemeMode::Dark),
-        window_controls: flick_domain::WindowControlStyle::default(),
-    };
+    // 没有设置服务可用，用内建深色：调试时主题不是重点。
+    let mut request = flick_cli::direct::DirectOpen::new(plugin_id.clone(), command, surface.clone());
+    request.params = params;
+    request.needs_search = needs_search;
+    request.footer = footer;
     let runtime_dir = dirs.runtime_root().to_path_buf();
     let report = match flick_cli::direct::open_directly(request, &runtime_dir).await {
         Ok(report) => report,

@@ -15,6 +15,7 @@ path = "src/main.rs"
 flick-data = { path = "../flick-data" }
 flick-domain = { path = "../flick-domain" }
 flick-ipc = { path = "../flick-ipc" }
+flick-plugin-dev = { path = "../../flick_plugin/crates/flick-plugin-dev" }
 flick-plugin-ipc = { path = "../../flick_plugin/crates/flick-plugin-ipc" }
 flick-plugin-protocol = { path = "../../flick_plugin/crates/flick-plugin-protocol" }
 serde = { workspace = true }

@@ -3,7 +3,13 @@
 //! 将参数解析、IPC 通信和输出格式化
 //! 与 `main()` 入口点分离，以便各自独立测试。
 
-pub mod direct;
+/// 不经守护进程直接开插件窗口的那条路，实现在 `flick-plugin-dev` 里。
+///
+/// 那份代码只用到插件仓库自己拥有的东西（进程句柄、消息枚举、主题取值、安装
+/// 路径约定），所以搬出去之后，只 clone 插件仓库的人也能用它调插件。
+pub mod direct {
+    pub use flick_plugin_dev::*;
+}
 
 use flick_ipc::message::*;
 use flick_ipc::unix::UnixSocketClient;
