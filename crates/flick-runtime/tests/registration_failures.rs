@@ -189,3 +189,86 @@ async fn successful_re_registration_clears_failure() {
     runtime.register_plugin(&good).await.unwrap();
     assert!(runtime.registration_failures().is_empty());
 }
+
+/// 注册失败除了留记录，还要写一行错误日志。
+///
+/// 光记不日志的后果是：宿主在控制台跑的时候，插件装了没生效却一点声音都没有，
+/// 只有打开主页才看得到一条说明。这里用 `tracing` 的捕获层把日志抓下来验证。
+#[test]
+fn a_failed_registration_is_logged_at_error_level() {
+    use std::sync::{Arc as StdArc, Mutex as StdMutex};
+
+    use tracing::field::{Field, Visit};
+    use tracing::span::{Attributes, Id, Record};
+    use tracing::{Event, Metadata, Subscriber};
+
+    #[derive(Default)]
+    struct Captured {
+        messages: StdMutex<Vec<String>>,
+        levels: StdMutex<Vec<tracing::Level>>,
+    }
+
+    struct FieldGrab<'a>(&'a mut String);
+
+    impl Visit for FieldGrab<'_> {
+        fn record_str(&mut self, field: &Field, value: &str) {
+            self.0.push_str(&format!("{}={value} ", field.name()));
+        }
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            self.0.push_str(&format!("{}={value:?} ", field.name()));
+        }
+    }
+
+    impl Subscriber for Captured {
+        fn enabled(&self, _metadata: &Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _span: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+        fn record(&self, _span: &Id, _values: &Record<'_>) {}
+        fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
+        fn event(&self, event: &Event<'_>) {
+            let mut buffer = String::new();
+            event.record(&mut FieldGrab(&mut buffer));
+            self.messages.lock().unwrap().push(buffer);
+            self.levels.lock().unwrap().push(*event.metadata().level());
+        }
+        fn enter(&self, _span: &Id) {}
+        fn exit(&self, _span: &Id) {}
+    }
+
+    let captured = StdArc::new(Captured::default());
+    let subscriber = captured.clone();
+    let _guard = tracing::subscriber::with_default(subscriber, || {
+        let runtime = ActionRuntime::default();
+        let plugin = P {
+            m: manifest("demo.plugin"),
+            a: vec![],
+        };
+        assert!(block_on_once(runtime.register_plugin(&plugin)).is_err());
+    });
+
+    let levels = captured.levels.lock().unwrap().clone();
+    assert!(
+        levels.contains(&tracing::Level::ERROR),
+        "注册失败应当有一条 error 日志，实际级别：{levels:?}"
+    );
+    let messages = captured.messages.lock().unwrap().clone();
+    assert!(
+        messages.iter().any(|line| line.contains("plugin registration failed")),
+        "错误日志里没找到失败事件：{messages:?}"
+    );
+}
+
+/// 在 `with_default` 的同步闭包里跑一个 async fn。
+///
+/// 不用 `#[tokio::test]`：那个宏已经把测试函数体包进执行器了，闭包里不能再
+/// `block_on` 一次。所以这个用例是同步测试，运行时自己建。
+fn block_on_once<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(future)
+}

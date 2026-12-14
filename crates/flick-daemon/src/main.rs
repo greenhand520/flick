@@ -231,20 +231,7 @@ fn run_graphical(
                 )));
                 // 内置插件注册失败只记录并跳过，不阻断宿主启动。
                 flick_builtins::register_builtin(&runtime).await;
-                // 外部插件（cargo xtask plugins sync 生成的桥接 crate）。
-                let mut external = flick_plugin_register::register_all(&runtime).await;
-                // 进程外插件：用户放进配置目录的那些，靠扫描发现。顺序放在桥接
-                // crate 之后——同一份清单两处都声明时，以编译进来的那份为准。
-                let scanned = bootstrap::register_sub_process_plugins(&runtime, &dirs).await;
-                if !scanned.is_empty() {
-                    tracing::info!(count = scanned.len(), "registered sub-process plugins");
-                }
-                external.extend(scanned);
-                if !external.is_empty() {
-                    tracing::info!(count = external.len(), "registered external plugins");
-                }
-                // 进程外插件：按清单的 startup 决定是否立刻拉起。启动失败只记录，
-                // 动作照旧留在运行时里——真去调用时还能再试一次。
+                // 拉起方要先建：进程表的 `with_spawner` 要它，按需拉起也用它。
                 let plugin_runtime_dir = bootstrap::plugin_runtime_dir(&dirs);
                 // 每次拉起一个新进程就换一个 epoch：插件自己看不出重启，得由
                 // 宿主告诉它；宿主的回话路由也靠它认人。拉起方和进程表共用同
@@ -255,24 +242,6 @@ fn run_graphical(
                     plugin_runtime_dir.clone(),
                     Arc::clone(&epochs),
                 );
-                let mut supervisors: Vec<flick_plugin_ipc::PluginSupervisor> = Vec::new();
-                for plugin_id in bootstrap::eager_plugins(&external) {
-                    match crate::epochs::spawn_sub_process(
-                        &dirs,
-                        &plugin_runtime_dir,
-                        &plugin_id,
-                        epochs.next(),
-                        flick_plugin_ipc::SpawnReason::Startup,
-                    )
-                    .await
-                    {
-                        Ok(supervisor) => supervisors.push(supervisor),
-                        Err(error) => tracing::warn!(%plugin_id, %error, "插件进程启动失败"),
-                    }
-                }
-                if !supervisors.is_empty() {
-                    tracing::info!(count = supervisors.len(), "started plugin processes");
-                }
                 // 窗口总管先建出来：插件的 Surface 要到 CLI / 面板调用时才开，
                 // 但进程此刻就到齐了。
                 // 新拉起一个插件进程时 `HostBoot` 怎么拼：主题、设置快照、宿主
@@ -318,7 +287,45 @@ fn run_graphical(
                 // 进程表一建好就挂到运行时上：清单里声明过动作的进程外插件，
                 // 到这里才在注册表里真正存在（之前只有一份清单，搜不到也点不动）。
                 // 动作第一次被调用时才拉起那台进程，不必等这里。
+                //
+                // 必须赶在扫描插件之前：注册那一刻的动作展开就要它，
+                // 只声明在清单里的进程外插件，靠它把自己变成一条条可调用的动作。
+                // 挂晚了的话，这类插件会因为没有动作而整个注册失败——那时已经
+                // 太迟，`attach_remote_actions` 也没有可补的对象。
                 plugin_windows.attach_to_runtime(&runtime).await;
+                // 外部插件（cargo xtask plugins sync 生成的桥接 crate）。
+                let mut external = flick_plugin_register::register_all(&runtime).await;
+                // 进程外插件：用户放进配置目录的那些，靠扫描发现。顺序放在桥接
+                // crate 之后——同一份清单两处都声明时，以编译进来的那份为准。
+                let scanned = bootstrap::register_sub_process_plugins(&runtime, &dirs).await;
+                if !scanned.is_empty() {
+                    tracing::info!(count = scanned.len(), "registered sub-process plugins");
+                }
+                external.extend(scanned);
+                if !external.is_empty() {
+                    tracing::info!(count = external.len(), "registered external plugins");
+                }
+                // 进程外插件：按清单的 startup 决定是否立刻拉起。启动失败只记录，
+                // 动作照旧留在运行时里——真去调用时还能再试一次。
+                let mut supervisors: Vec<flick_plugin_ipc::PluginSupervisor> = Vec::new();
+                for plugin_id in bootstrap::eager_plugins(&external) {
+                    match crate::epochs::spawn_sub_process(
+                        &dirs,
+                        &plugin_runtime_dir,
+                        &plugin_id,
+                        epochs.next(),
+                        flick_plugin_ipc::SpawnReason::Startup,
+                    )
+                    .await
+                    {
+                        Ok(supervisor) => supervisors.push(supervisor),
+                        Err(error) => tracing::warn!(%plugin_id, %error, "插件进程启动失败"),
+                    }
+                }
+                if !supervisors.is_empty() {
+                    tracing::info!(count = supervisors.len(), "started plugin processes");
+                }
+                // 进程表在上面扫插件之前就建好并挂上了（见那里的注释）。
                 // 插件回帧（尺寸请求、底栏、导航）由一条收帧任务投给订阅方，
                 // 这里登记谁接：改派表自己。
                 let (plugin_frame_tx, mut plugin_frame_rx) =

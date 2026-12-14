@@ -3125,7 +3125,12 @@ pub async fn register_sub_process_plugins(
         let plugin = SubProcessPlugin { manifest };
         match runtime.register_plugin_with_kind(&plugin, kind).await {
             Ok(()) => registered.push(plugin.manifest()),
-            Err(error) => tracing::warn!(%plugin_id, ?error, "进程外插件注册失败"),
+            Err(error) => tracing::error!(
+                %plugin_id,
+                path = %path.display(),
+                ?error,
+                "进程外插件注册失败：动作清单是空的？检查 manifest.toml 里有没有 [[actions]]"
+            ),
         }
     }
     registered

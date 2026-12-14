@@ -660,7 +660,7 @@ impl ActionRuntime {
         match &result {
             Ok(()) => self.clear_registration_failures(&manifest.id),
             Err(error) => {
-                self.record_registration_failure(&manifest.id, &manifest.name, error);
+                self.report_registration_failure(&manifest.id, &manifest.name, error);
             }
         }
         result
@@ -684,7 +684,7 @@ impl ActionRuntime {
         match &result {
             Ok(()) => self.clear_registration_failures(&manifest.id),
             Err(error) => {
-                self.record_registration_failure(&manifest.id, &manifest.name, error);
+                self.report_registration_failure(&manifest.id, &manifest.name, error);
             }
         }
         result
@@ -711,7 +711,7 @@ impl ActionRuntime {
         match &result {
             Ok(()) => self.clear_registration_failures(&manifest.id),
             Err(error) => {
-                self.record_registration_failure(&manifest.id, &manifest.name, error);
+                self.report_registration_failure(&manifest.id, &manifest.name, error);
             }
         }
         result
@@ -874,7 +874,7 @@ impl ActionRuntime {
                     .get(plugin_id)
                     .map(String::as_str)
                     .unwrap_or(plugin_id);
-                self.record_registration_failure(plugin_id, name, error);
+                self.report_registration_failure(plugin_id, name, error);
             }
         }
         errors
@@ -923,6 +923,27 @@ impl ActionRuntime {
             .into_iter()
             .filter(|id| registry.is_unavailable(id))
             .collect()
+    }
+
+    /// 记一次注册失败，并写一行错误日志。
+    ///
+    /// 光记不日志是不行的：失败记录只供设置页与主页读，宿主在控制台跑的时候
+    /// 什么都看不到——插件装了没生效，用户和开发者都不知道为什么。这里把
+    /// 契约层的错误连同原始原因一起打出来，而不是只打翻译过的摘要。
+    fn report_registration_failure(
+        &self,
+        plugin_id: &str,
+        name: &str,
+        error: &PluginRegistrationError,
+    ) {
+        tracing::error!(
+            plugin_id,
+            plugin_name = name,
+            error = ?error,
+            reason = %Self::registration_failure_summary(error),
+            "plugin registration failed"
+        );
+        self.record_registration_failure(plugin_id, name, error);
     }
 
     /// 记录一次注册失败；同一插件同一摘要只保留一条。
