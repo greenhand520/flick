@@ -853,6 +853,13 @@ impl PluginWindows {
             .lock()
             .await
             .insert(session_id, plugin_id.clone());
+        // 标题归宿主定：插件自报的元数据里有一份，宿主这边可能按设置改过，
+        // 所以以宿主那份为准，缺了才用插件声明的。
+        let title = Some(
+            self.title_of(&plugin_id, &open.surface_id)
+                .await
+                .unwrap_or_else(|| open.surface_id.clone()),
+        );
         let message = HostMessage::OpenWindow {
             session_id,
             needs_search: open.needs_search,
@@ -862,6 +869,7 @@ impl PluginWindows {
             style: surface_style,
             window_controls: chrome.window_controls,
             footer: open.footer,
+            title,
         };
         match supervisor.open_window(message).await {
             Ok(flick_plugin_ipc::PluginWindowReply::Opened) => Ok(()),
@@ -874,6 +882,17 @@ impl PluginWindows {
             }
             Err(error) => Err(format!("插件 {plugin_id} 写不进去：{error}")),
         }
+    }
+
+    /// 某件 Surface 的展示标题，取自握手时报上来的元数据。
+    async fn title_of(&self, plugin_id: &str, surface_id: &str) -> Option<String> {
+        self.declared
+            .lock()
+            .await
+            .get(plugin_id)?
+            .iter()
+            .find(|(id, _)| id == surface_id)
+            .map(|(_, meta)| meta.title.clone())
     }
 
     /// 让插件关掉某个会话的窗口。

@@ -981,9 +981,12 @@ pub fn run_with_config(
                                     surface_id,
                                     open,
                                 } => {
-                                    // 工厂没注册：仍按会话打开（面板/独立窗渲染「页面不可用」），
-                                    // 只把「找不到」这个事实发出去，怎么提示由守护进程决定。
-                                    if native_surfaces
+                                    // 窗口由插件进程自己画：宿主这边没有它的视图代码，
+                                    // 也不该画占位——那扇窗已经在屏幕上，再渲染一个
+                                    // 「页面不可用」只会盖住它。这里直接不处理。
+                                    if open.rendered_by_plugin {
+                                        mem_trace("plugin_rendered_surface_opened");
+                                    } else if native_surfaces
                                         .lookup(
                                             open.plugin_id.as_deref().unwrap_or_default(),
                                             &surface_id,
@@ -995,7 +998,9 @@ pub fn run_with_config(
                                             surface_id: surface_id.clone(),
                                         });
                                     }
-                                    if from_session_id.is_none()
+                                    if open.rendered_by_plugin {
+                                        // 见上：插件自己画的窗口不归外壳管。
+                                    } else if from_session_id.is_none()
                                         && home_active.is_some()
                                     {
                                         // 主页动作首开 Surface：走独立 Surface 窗口，主页不动。
