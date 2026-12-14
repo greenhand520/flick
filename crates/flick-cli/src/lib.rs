@@ -3,6 +3,8 @@
 //! 将参数解析、IPC 通信和输出格式化
 //! 与 `main()` 入口点分离，以便各自独立测试。
 
+pub mod direct;
+
 use flick_ipc::message::*;
 use flick_ipc::unix::UnixSocketClient;
 use serde_json::json;

@@ -94,6 +94,33 @@ enum Command {
         #[command(subcommand)]
         action: SettingsAction,
     },
+    /// 不经守护进程，直接拉起插件进程并打开它的 Surface（调插件用）
+    ///
+    /// 走的是与守护进程相同的 IPC 协议，插件侧无需任何改动。适合开发插件时
+    /// 断点调试：窗口仍由插件自己画，CLI 只负责握手与开窗。
+    PluginOpen {
+        /// 插件 id（须与插件 `Hello` 里自报的一致）
+        plugin_id: String,
+        /// 要打开的 Surface id
+        surface: String,
+        /// 参数，形如 `--param key=value`，可重复
+        #[arg(long = "param", value_name = "KEY=VALUE")]
+        param: Vec<String>,
+        /// 插件可执行文件；缺省按安装约定找
+        /// `<配置根>/plugins/sub_process/<plugin_id>/<plugin_id>`
+        #[arg(long)]
+        binary: Option<PathBuf>,
+        /// 该 Surface 需要搜索框
+        #[arg(long)]
+        needs_search: bool,
+        /// 该 Surface 显示底栏
+        #[arg(long)]
+        footer: bool,
+        /// 开窗后挂在这里直到插件退出（缺省行为；窗口由插件自己画，
+        /// CLI 一撤插件就被收掉，所以本来也只能等）
+        #[arg(long)]
+        wait: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -215,9 +242,99 @@ fn invoke_command(
     }
 }
 
+/// 不经守护进程直接拉起插件并开窗；返回进程退出码。
+#[allow(clippy::too_many_arguments)]
+async fn run_plugin_open(
+    plugin_id: String,
+    surface: String,
+    param: Vec<String>,
+    binary: Option<PathBuf>,
+    needs_search: bool,
+    footer: bool,
+    wait: bool,
+) -> i32 {
+    let params = match parse_params(&param) {
+        Ok(params) => params.into_iter().collect(),
+        Err(message) => {
+            eprintln!("Error: {message}");
+            return 1;
+        }
+    };
+    // 两个根都按平台约定现算：用户在哪台机器上敲这条命令，就在哪台机器上找插件。
+    let dirs = match flick_data::DataDirectories::discover() {
+        Ok(dirs) => dirs,
+        Err(error) => {
+            eprintln!("Error: {error}");
+            return 1;
+        }
+    };
+    let command = binary.unwrap_or_else(|| flick_cli::direct::installed_binary(dirs.config_root(), &plugin_id));
+    if !command.is_file() {
+        eprintln!(
+            "Error: 找不到插件可执行文件 {}；用 --binary 指定，或按约定安装到 {}",
+            command.display(),
+            flick_cli::direct::installed_root(dirs.config_root()).display()
+        );
+        return 1;
+    }
+    let request = flick_cli::direct::DirectOpen {
+        plugin_id: plugin_id.clone(),
+        command,
+        surface_id: surface.clone(),
+        params,
+        needs_search,
+        footer,
+        // 没有设置服务可用，用内建深色：调试时主题不是重点。
+        theme: flick_domain::theme::ThemeSnapshot::builtin(flick_domain::ThemeMode::Dark),
+        window_controls: flick_domain::WindowControlStyle::default(),
+    };
+    let runtime_dir = dirs.runtime_root().to_path_buf();
+    let report = match flick_cli::direct::open_directly(request, &runtime_dir).await {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("Error: {error}");
+            return 1;
+        }
+    };
+    println!(
+        "已请求插件 {} 打开 Surface {}（会话 {}）",
+        plugin_id, surface, report.session_id
+    );
+    if !report.surfaces.is_empty() {
+        println!("插件自报的 Surface：{}", report.surfaces.join("、"));
+    }
+    if !wait {
+        // 窗口是插件自己画的，CLI 一退出插件就被收掉、窗口跟着消失，
+        // 所以「发完请求就撤」在这里等于什么都没发生——必须等。
+        println!("窗口由插件自己画；保持本终端开着，按 Ctrl-C 结束。");
+    }
+    // 插件进程的句柄在 `report` 里：丢掉它窗口就没了，所以一路拿到最后。
+    let supervisor = &report.supervisor;
+    flick_cli::direct::pump_until_closed(supervisor, |message| {
+        println!("{message:?}");
+    })
+    .await;
+    println!("插件已退出或断开，结束。");
+    0
+}
+
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
+    // 直连插件这条命令根本不碰守护进程，先分流：否则一台没跑守护进程的机器
+    // 连「自己拉起插件」都会被要求先启动守护进程。
+    if let Command::PluginOpen {
+        plugin_id,
+        surface,
+        param,
+        binary,
+        needs_search,
+        footer,
+        wait,
+    } = cli.command
+    {
+        process::exit(run_plugin_open(plugin_id, surface, param, binary, needs_search, footer, wait).await);
+    }
     let path = match cli.socket {
         Some(path) => path,
         None => match default_socket_path() {
@@ -311,6 +428,8 @@ async fn main() {
                 namespace: Some(namespace),
             },
         },
+        // 上面已经分流走，不会到这里。
+        Command::PluginOpen { .. } => unreachable!("plugin-open 不经过守护进程"),
     };
 
     let request = build_request(command);

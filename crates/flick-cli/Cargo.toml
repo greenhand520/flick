@@ -12,8 +12,11 @@ name = "flick"
 path = "src/main.rs"
 
 [dependencies]
+flick-data = { path = "../flick-data" }
 flick-domain = { path = "../flick-domain" }
 flick-ipc = { path = "../flick-ipc" }
+flick-plugin-ipc = { path = "../flick-plugin-ipc" }
+flick-plugin-protocol = { path = "../flick-plugin-protocol" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }

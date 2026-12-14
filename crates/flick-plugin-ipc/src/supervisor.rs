@@ -86,6 +86,11 @@ pub struct PluginSupervisor {
     /// 本进程创建的 socket 文件；`Drop` 时删掉，免得下次启动被陈旧的
     /// `AddrInUse` 挡住。
     socket: PathBuf,
+    /// 插件在 `Hello` 里自报的 Surface 元数据。
+    ///
+    /// 首帧只有握手这一处读得到，读掉就没了；而宿主正需要它把
+    /// `<plugin_id>/<surface_id>` 解析成可打开的条目，所以留在这里转交。
+    surfaces: Vec<(String, flick_domain::NativeSurfaceMeta)>,
 }
 
 impl PluginSupervisor {
@@ -186,6 +191,12 @@ impl PluginSupervisor {
             let _ = std::fs::remove_file(&path);
             return Err(WireError::Rejected(reason));
         }
+        // 校验过了，首帧里的 Surface 清单就是这份进程唯一的自我描述；这条
+        // 之后再也读不到它（首帧已经消费掉），所以现在收下来。
+        let surfaces = match hello {
+            Ok(PluginMessage::Hello { surfaces, .. }) => surfaces,
+            _ => Vec::new(),
+        };
 
         connection
             .write_host(&HostMessage::Welcome {
@@ -203,7 +214,13 @@ impl PluginSupervisor {
             connection,
             outbound,
             socket: path,
+            surfaces,
         })
+    }
+
+    /// 插件在 `Hello` 里自报的 Surface 元数据。
+    pub fn surfaces(&self) -> &[(String, flick_domain::NativeSurfaceMeta)] {
+        &self.surfaces
     }
 
     /// 插件 id。

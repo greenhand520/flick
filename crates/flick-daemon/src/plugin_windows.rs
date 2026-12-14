@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use flick_domain::theme::ThemeSnapshot;
-use flick_domain::{HostToUi, WindowControlStyle};
+use flick_domain::{HostToUi, NativeSurfaceMeta, WindowControlStyle};
 use flick_domain::{SurfaceOpen, SurfaceSessionId};
 use flick_plugin_ipc::{HostMessage, PluginMessage, PluginRequest, PluginSupervisor};
 use flick_plugin_protocol::SurfaceStyle;
@@ -102,6 +102,11 @@ pub struct PluginWindows {
     /// 想接插件回帧的一方排队登记；登记后由 [`Self::add`] 为每个进程开一条
     /// 收帧任务。
     listeners: Mutex<Vec<mpsc::UnboundedSender<PluginMessage>>>,
+    /// 各插件在 `Hello` 里自报的 Surface 元数据。
+    ///
+    /// 进程外插件的 Surface 清单只活在那个进程的注册表里，宿主手里没有代码可
+    /// 问；不把它记下来，`--surface <plugin>/<surface>` 就解析不到任何条目。
+    declared: Mutex<HashMap<String, Vec<(String, NativeSurfaceMeta)>>>,
 }
 
 impl Default for PluginWindows {
@@ -118,6 +123,7 @@ impl PluginWindows {
             supervisors: Mutex::new(HashMap::new()),
             owners: Mutex::new(HashMap::new()),
             listeners: Mutex::new(Vec::new()),
+            declared: Mutex::new(HashMap::new()),
         }
     }
 
@@ -129,8 +135,14 @@ impl PluginWindows {
     }
 
     /// 登记一个已经握手的插件进程。
+    ///
+    /// `Hello` 在握手时已经被 supervisor 读掉（它要用首帧校验 id），所以
+    /// Surface 元数据随 `supervisor` 一起进来，这里顺手记下——否则
+    /// `<plugin_id>/<surface_id>` 在宿主侧无从解析。
     pub async fn add(&self, supervisor: PluginSupervisor) {
         let plugin_id = supervisor.plugin_id().to_string();
+        self.declare_surfaces(&plugin_id, supervisor.surfaces().to_vec())
+            .await;
         let supervisor = Arc::new(supervisor);
         self.supervisors
             .lock()
@@ -146,6 +158,41 @@ impl PluginWindows {
     /// 拿到某个插件的进程。
     pub async fn supervisor(&self, plugin_id: &str) -> Option<Arc<PluginSupervisor>> {
         self.supervisors.lock().await.get(plugin_id).cloned()
+    }
+
+    /// 记下某个插件在 `Hello` 里自报的 Surface 元数据。
+    ///
+    /// 宿主侧没有进程外插件的视图代码，Surface 清单只能由插件自己交代。重复
+    /// 登记（插件重连）以最后一次为准：同一个 id 对应同一份代码，不会有第二种
+    /// 答案，留旧值只会让目录显示过时的标题。
+    pub async fn declare_surfaces(
+        &self,
+        plugin_id: &str,
+        surfaces: impl IntoIterator<Item = (String, NativeSurfaceMeta)>,
+    ) {
+        let mut declared = self.declared.lock().await;
+        // 插件可能把元数据里的 plugin_id 写错：这里一律以它自报的 id 为准，
+        // 免得一份清单把条目挂到别的插件名下。
+        declared.insert(
+            plugin_id.to_string(),
+            surfaces.into_iter().collect::<Vec<_>>(),
+        );
+    }
+
+    /// 所有插件自报的 Surface 元数据，按 `(plugin_id, surface_id, meta)` 排出。
+    ///
+    /// 运行时只吃这一种形状（`set_native_surface_metadata`），所以在这里拼好。
+    pub async fn declared_surfaces(&self) -> Vec<(String, String, NativeSurfaceMeta)> {
+        self.declared
+            .lock()
+            .await
+            .iter()
+            .flat_map(|(plugin_id, surfaces)| {
+                surfaces
+                    .iter()
+                    .map(move |(surface_id, meta)| (plugin_id.clone(), surface_id.clone(), meta.clone()))
+            })
+            .collect()
     }
 
     /// 收掉所有插件进程。
@@ -381,5 +428,53 @@ mod tests {
     async fn a_fresh_table_has_no_processes() {
         let windows = PluginWindows::new();
         assert!(windows.supervisor("demo").await.is_none());
+        assert!(windows.declared_surfaces().await.is_empty());
+    }
+
+    fn meta(title: &str) -> flick_domain::NativeSurfaceMeta {
+        flick_domain::NativeSurfaceMeta {
+            title: title.into(),
+            kind: flick_domain::SurfaceKind::Panel,
+            placement: flick_domain::SurfacePlacement::BelowSearchBox,
+            needs_search: false,
+            search_placeholder: None,
+            geometry: None,
+            settings_surface: false,
+            footer: false,
+        }
+    }
+
+    /// `Hello` 里的清单要能原样交出去：运行时靠它把 `<plugin>/<surface>`
+    /// 解析成可打开的条目，缺了它进程外插件的 Surface 在宿主侧就是查无此项。
+    #[tokio::test]
+    async fn declared_surfaces_are_handed_out_flat() {
+        let windows = PluginWindows::new();
+        windows
+            .declare_surfaces(
+                "demo",
+                vec![("page".to_string(), meta("页面")), ("other".into(), meta("另一页"))],
+            )
+            .await;
+        let mut declared = windows.declared_surfaces().await;
+        declared.sort_by(|a, b| a.1.cmp(&b.1));
+        assert_eq!(declared.len(), 2);
+        assert_eq!(declared[0].0, "demo");
+        assert_eq!(declared[0].1, "other");
+        assert_eq!(declared[1].2.title, "页面");
+    }
+
+    /// 插件重连会再报一次清单：以最后一次为准，不留旧标题。
+    #[tokio::test]
+    async fn a_second_hello_replaces_the_first() {
+        let windows = PluginWindows::new();
+        windows
+            .declare_surfaces("demo", vec![("page".to_string(), meta("旧标题"))])
+            .await;
+        windows
+            .declare_surfaces("demo", vec![("page".to_string(), meta("新标题"))])
+            .await;
+        let declared = windows.declared_surfaces().await;
+        assert_eq!(declared.len(), 1, "同名 Surface 不该留下两条");
+        assert_eq!(declared[0].2.title, "新标题");
     }
 }

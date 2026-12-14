@@ -157,6 +157,18 @@ pub fn socket_from_args(
 ///
 /// `connection` 的所有权交给后台线程：gpui 主线程不做网络读写。
 pub fn spawn_transport(connection: flick_plugin_ipc::Connection) -> UiBridge {
+    spawn_transport_greeting(connection, None)
+}
+
+/// 同 [`spawn_transport`]，但顺手把 `greeting` 作为**第一帧**写出去。
+///
+/// 宿主把首帧 `Hello` 当握手：不发就不认得这个进程。把发送放在这条线程而不是
+/// 交给调用方「记得先发」——调用方的收帧循环什么时候起、在哪个线程起都不受
+/// 控制，漏一次就是整个插件连不上。
+pub fn spawn_transport_greeting(
+    connection: flick_plugin_ipc::Connection,
+    greeting: Option<PluginMessage>,
+) -> UiBridge {
     let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<PluginMessage>();
     let (in_tx, in_rx) = tokio::sync::mpsc::unbounded_channel::<HostMessage>();
     std::thread::spawn(move || {
@@ -172,6 +184,13 @@ pub fn spawn_transport(connection: flick_plugin_ipc::Connection) -> UiBridge {
         };
         runtime.block_on(async move {
             let mut connection = connection;
+            // 先自我介绍，再进循环：宿主那边可能已经卡在等首帧了。
+            if let Some(greeting) = greeting
+                && let Err(error) = connection.write_plugin(&greeting).await
+            {
+                tracing::error!(%error, "写 Hello 失败");
+                return;
+            }
             loop {
                 // `biased` 是必须的，不是优化：UI 侧 drop 掉 sender 时，
                 // 读分支可能恰好也是 Ready（宿主刚写完最后一帧）。随机轮询
@@ -320,6 +339,53 @@ mod tests {
             HostMessage::Welcome { host_version } => assert_eq!(host_version, "t"),
             other => panic!("意外的消息：{other:?}"),
         }
+        bridge
+            .outgoing
+            .send(PluginMessage::Invalidate(()))
+            .expect("插件发");
+        assert!(matches!(
+            host.read_plugin().await.expect("宿主读"),
+            PluginMessage::Invalidate(())
+        ));
+    }
+
+    /// 自我介绍必须是宿主读到的**第一帧**。
+    ///
+    /// 宿主拿首帧 `Hello` 当握手：顺序错了（哪怕后面补发）就等于没连上。
+    #[tokio::test]
+    async fn greeting_is_the_first_frame_on_the_wire() {
+        let (host_stream, plugin_stream) = UnixStream::pair().expect("建 socket 对");
+        let mut host = Connection::from_stream(host_stream);
+        let greeting = PluginMessage::Hello {
+            plugin_id: "demo".into(),
+            surfaces: Vec::new(),
+        };
+        let bridge = spawn_transport_greeting(
+            Connection::from_stream(plugin_stream),
+            Some(greeting),
+        );
+        // 桥一上来就该把 Hello 写出去，不必等调用方先发点什么。
+        match host.read_plugin().await.expect("宿主读首帧") {
+            PluginMessage::Hello { plugin_id, .. } => assert_eq!(plugin_id, "demo"),
+            other => panic!("首帧应当是 Hello，实际是 {other:?}"),
+        }
+        // 之后照常收发。
+        bridge
+            .outgoing
+            .send(PluginMessage::Invalidate(()))
+            .expect("插件发");
+        assert!(matches!(
+            host.read_plugin().await.expect("宿主读"),
+            PluginMessage::Invalidate(())
+        ));
+    }
+
+    /// 不给问候语时桥上不多发任何东西（原来的行为不变）。
+    #[tokio::test]
+    async fn no_greeting_means_no_frame() {
+        let (host_stream, plugin_stream) = UnixStream::pair().expect("建 socket 对");
+        let mut host = Connection::from_stream(host_stream);
+        let bridge = spawn_transport(Connection::from_stream(plugin_stream));
         bridge
             .outgoing
             .send(PluginMessage::Invalidate(()))

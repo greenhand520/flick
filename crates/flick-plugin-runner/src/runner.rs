@@ -117,6 +117,10 @@ impl PluginRunner {
     ///
     /// 进程里通常只有一条线程该碰连接：调用方已经把它交给
     /// [`crate::window::spawn_transport`] 做分帧收发，这里只留写侧出口。
+    ///
+    /// 这条路径**也需要**自我介绍：宿主等的就是首帧 `Hello`，不发就没人认得
+    /// 这个进程。所以 [`PluginRunner::hello`] 拿来即可，由调用方在收帧循环
+    /// 起头处投出去（此时连接已建好，早于任何 `OpenWindow`）。
     pub fn from_outgoing(
         outgoing: tokio::sync::mpsc::UnboundedSender<PluginMessage>,
         plugin_id: String,
@@ -158,6 +162,28 @@ impl PluginRunner {
         self.outbound.0.clone()
     }
 
+    /// 自我介绍帧：说自己是谁、有哪些 Surface。
+    ///
+    /// 宿主把首帧 `Hello` 当作握手（`PluginSupervisor` 会卡在这里等，超时就判
+    /// 启动失败），所以**每条接上宿主的路径都得发它**。两条建 runner 的路
+    /// （[`PluginRunner::start`] 与 [`PluginRunner::from_outgoing`]）共用这一份
+    /// 构造，免得只改一处、另一条路默默连上却不说话。
+    pub fn hello(&self) -> PluginMessage {
+        let surfaces = self
+            .surfaces
+            .metas()
+            .into_iter()
+            .map(|(plugin_id, surface_id, meta)| {
+                debug_assert_eq!(plugin_id, self.plugin_id, "注册表里混进了别的插件");
+                (surface_id, meta)
+            })
+            .collect();
+        PluginMessage::Hello {
+            plugin_id: self.plugin_id.clone(),
+            surfaces,
+        }
+    }
+
     /// 连上宿主并完成自我介绍。
     ///
     /// `Hello` 必须随身带上自有 Surface 的元数据：宿主拿到它才能把
@@ -169,19 +195,7 @@ impl PluginRunner {
     ) -> Result<Self, WireError> {
         let connection = Connection::connect(socket).await?;
         let mut runner = Self::with_connection(connection, plugin_id, surfaces);
-        let metas = runner
-            .surfaces
-            .metas()
-            .into_iter()
-            .map(|(plugin_id, surface_id, meta)| {
-                debug_assert_eq!(plugin_id, runner.plugin_id, "注册表里混进了别的插件");
-                (surface_id, meta)
-            })
-            .collect();
-        let hello = PluginMessage::Hello {
-            plugin_id: runner.plugin_id.clone(),
-            surfaces: metas,
-        };
+        let hello = runner.hello();
         runner.write(&hello).await?;
         Ok(runner)
     }

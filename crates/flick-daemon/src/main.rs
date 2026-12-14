@@ -284,7 +284,12 @@ fn run_graphical(
                 let mut metadata_registry = flick_plugin_ui::NativeSurfaceRegistry::new();
                 flick_builtins_gui::register_native(&mut metadata_registry);
                 flick_plugin_register::register_native(&mut metadata_registry);
-                runtime.set_native_surface_metadata(metadata_registry.metas());
+                let mut metadata = metadata_registry.metas();
+                // 进程外插件的 Surface 只存在于各自的进程里，宿主没有代码可问：
+                // 它们的清单来自握手时的 `Hello`，得一并交给运行时，否则
+                // `--surface <plugin_id> <surface_id>` 会解析不到任何条目。
+                metadata.extend(plugin_windows.declared_surfaces().await);
+                runtime.set_native_surface_metadata(metadata);
                 // 插件激活推迟到设置与插件数据存储注入之后：`activate` 拿到的
                 // 上下文必须已含该插件的设置快照与数据存储。
                 let runtime_port = Arc::new(bootstrap::RuntimeAdapter {
