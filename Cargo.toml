@@ -17,7 +17,6 @@ members = [
     "crates/flick-platform-linux",
     "crates/flick-daemon",
     "crates/flick-cli",
-    "crates/flick-testkit",
     "crates/flick-shell-gpui",
     "xtask",
 ]
@@ -55,7 +54,7 @@ zbus = "5.18"
 # Testing
 tempfile = "3.27"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "local-time"] }
 
 [profile.dev]
 opt-level = 0
