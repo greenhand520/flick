@@ -6,7 +6,6 @@
 use serde::{Deserialize, Serialize};
 
 use flick_plugin::{ActionId, ActionVisibility, IconRef, InputSchema};
-use crate::search::SearchResultView;
 
 /// Action 的静态可搜索元数据。与执行 Handler 分离，搜索时不需要实例化 Action。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,38 +31,14 @@ pub struct ActionMetadata {
     pub visibility: ActionVisibility,
 }
 
-/// 动态搜索贡献（如应用列表、网页搜索）的描述符。
-///
-/// 这里**没有**所属插件字段：归属由宿主在注册时从 `manifest.id` 记录。
-/// 删字段而不是「保留 + 校验」，是为了让「插件自述归属」这个错误无法表达。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SearchProviderDescriptor {
-    /// Provider id。
-    pub id: String,
-    /// 展示名称。
-    pub title: String,
-    /// 默认是否启用；用户可在设置里按 provider 覆盖。缺省 `true`。
-    #[serde(default = "default_true")]
-    pub enabled_by_default: bool,
-    /// 建议的防抖毫秒数。
-    pub debounce_ms: u32,
-    /// 建议的结果上限。
-    pub max_results: usize,
-    /// 结果展示模式；默认聚合网格。
-    #[serde(default)]
-    pub result_view: SearchResultView,
-}
 
-/// serde 默认值：`true`（provider 缺省启用）。
-fn default_true() -> bool {
-    true
-}
-
+pub use flick_plugin::search::SearchProviderDescriptor;
 pub use flick_plugin::SurfaceDescriptor;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search::SearchResultView;
 
     #[test]
     fn action_metadata_roundtrips_and_matches_alias() {

@@ -37,20 +37,8 @@ pub enum RouteItemKey {
     },
 }
 
-/// 搜索命中字段；用于记录最佳匹配来自哪一类声明字段。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MatchField {
-    /// 动作标题或插件名。
-    Name,
-    /// 动作/插件关键词或插件标签。
-    Keyword,
-    /// 动作 id。
-    Id,
-    /// 插件描述。
-    Description,
-}
+pub use flick_plugin::search::MatchField;
 
-/// Host 返回的扁平候选。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RouteItem {
     /// 候选对应的 Action。

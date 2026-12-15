@@ -158,11 +158,11 @@ impl Plugin for OcrPlugin {
         }]
     }
 
-    fn capabilities(&self) -> Vec<CapabilitySpec> {
-        vec![CapabilitySpec {
+    fn capabilities(&self) -> Option<Vec<CapabilitySpec>> {
+        Some(vec![CapabilitySpec {
             descriptor: descriptor(),
             handler: Arc::new(OcrCapability),
-        }]
+        }])
     }
 }
 

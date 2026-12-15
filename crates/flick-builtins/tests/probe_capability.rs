@@ -83,11 +83,11 @@ impl Plugin for FakeHostReportPlugin {
         }]
     }
 
-    fn capabilities(&self) -> Vec<CapabilitySpec> {
-        vec![CapabilitySpec {
+    fn capabilities(&self) -> Option<Vec<CapabilitySpec>> {
+        Some(vec![CapabilitySpec {
             descriptor: self.manifest().capabilities[0].clone(),
             handler: Arc::new(FakeHostReport),
-        }]
+        }])
     }
 }
 

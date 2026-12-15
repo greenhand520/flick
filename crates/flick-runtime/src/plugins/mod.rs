@@ -97,17 +97,16 @@ impl ActionRegistry {
         );
     }
 
-    /// 注册插件的完整入口：`plugin` 给出契约层能表达的那部分，
-    /// `providers` 是宿主侧扩展 trait 取出的动态搜索来源。
-    ///
-    /// 拆成两个参数而不是在 `&dyn Plugin` 上再挂方法，是因为契约层不能引用
-    /// `SearchProvider`——它的签名带 `InputContext` 与 `SearchResult`。
-    pub fn register_plugin_with_providers(
+    /// 注册插件的完整入口：动作、能力与动态搜索来源都从 `plugin` 自身取
+    /// （[`Plugin::search_providers`] / [`Plugin::capabilities`]），`kind` 由
+    /// 调用方按插件形态标记（内置 `BuiltInRust` / 桥接 `ExtRust` / 进程外
+    /// `SubProcess` 等）。
+    pub fn register_plugin_with_kind(
         &mut self,
         plugin: &dyn Plugin,
         kind: PluginKind,
-        providers: Vec<Arc<dyn flick_domain::SearchProvider>>,
     ) -> Result<(), PluginRegistrationError> {
+        let providers = plugin.search_providers().unwrap_or_default();
         let mut manifest = plugin.manifest();
         // 内置插件统一标记为 `BuiltInRust`，外部插件由宿主强制标记为 `ExtRust`。
         manifest.kind = kind;
@@ -183,7 +182,7 @@ impl ActionRegistry {
         if let Some(lifecycle) = lifecycle {
             self.lifecycles.insert(manifest.id.clone(), lifecycle);
         }
-        for capability in plugin.capabilities() {
+        for capability in plugin.capabilities().unwrap_or_default() {
             self.capabilities.insert(
                 capability.descriptor.id.clone(),
                 crate::registry::CapabilityEntry {

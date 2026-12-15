@@ -34,7 +34,7 @@ pub mod store;
 
 use std::sync::{Arc, OnceLock};
 
-use flick_domain::{PluginContext, PluginKind, PluginManifest, PluginProfile, SearchProviderPlugin};
+use flick_domain::{PluginContext, PluginKind, PluginManifest, PluginProfile};
 use flick_runtime::{ActionSpec, Plugin, PluginLifecycle, PluginRuntimeError};
 use flick_search::SearchProvider;
 
@@ -151,13 +151,11 @@ impl Plugin for WebFavoritePlugin {
         }))
     }
 
-}
-impl SearchProviderPlugin for WebFavoritePlugin {
-    fn search_providers(&self) -> Vec<Arc<dyn SearchProvider>> {
-        vec![
+    fn search_providers(&self) -> Option<Vec<Arc<dyn SearchProvider>>> {
+        Some(vec![
             Arc::new(EnginesProvider::new(self.slot.clone())),
             Arc::new(SitesProvider::new(self.slot.clone())),
-        ]
+        ])
     }
 }
 

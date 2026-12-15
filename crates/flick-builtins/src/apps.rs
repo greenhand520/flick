@@ -559,10 +559,8 @@ impl Plugin for AppsPlugin {
         Some(self.lifecycle.clone())
     }
 
-}
-impl SearchProviderPlugin for AppsPlugin {
-    fn search_providers(&self) -> Vec<Arc<dyn SearchProvider>> {
-        vec![Arc::new(AppsProvider::new(self.state.clone()))]
+    fn search_providers(&self) -> Option<Vec<Arc<dyn SearchProvider>>> {
+        Some(vec![Arc::new(AppsProvider::new(self.state.clone()))])
     }
 }
 

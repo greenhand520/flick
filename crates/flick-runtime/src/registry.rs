@@ -973,11 +973,9 @@ mod tests {
                 })
                 .collect()
         }
-    }
 
-    impl flick_domain::SearchProviderPlugin for TestPlugin {
-        fn search_providers(&self) -> Vec<Arc<dyn flick_domain::SearchProvider>> {
-            self.providers.clone()
+        fn search_providers(&self) -> Option<Vec<Arc<dyn flick_domain::SearchProvider>>> {
+            Some(self.providers.clone())
         }
     }
 
@@ -1026,12 +1024,7 @@ mod tests {
                 },
             })],
         };
-        reg.register_plugin_with_providers(
-            &plugin,
-            flick_domain::PluginKind::BuiltInRust,
-            flick_domain::SearchProviderPlugin::search_providers(&plugin),
-        )
-        .unwrap();
+        reg.register_plugin(&plugin).unwrap();
 
         let manifest = reg.manifest("demo.withprovider").expect("manifest");
         let decl = manifest

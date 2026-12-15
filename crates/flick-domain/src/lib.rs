@@ -88,7 +88,7 @@ pub use input::{
     InputContext, InputFacet, InputFacetKind, InputSource, PathLikeKind, SearchInputSnapshot,
     SearchQuery, UiInputKind,
 };
-pub use provider::{SearchProvider, SearchProviderPlugin};
+pub use provider::SearchProvider;
 pub use route::{MatchField, RouteItem, RouteItemKey, RouteItemKind};
 pub use search::{
     ResultGroupKind, ResultSectionKind, SearchHighlight, SearchRequest, SearchResult,

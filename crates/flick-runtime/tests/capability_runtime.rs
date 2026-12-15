@@ -115,14 +115,14 @@ impl flick_runtime::Plugin for ProviderPlugin {
         }]
     }
 
-    fn capabilities(&self) -> Vec<CapabilitySpec> {
-        vec![CapabilitySpec {
+    fn capabilities(&self) -> Option<Vec<CapabilitySpec>> {
+        Some(vec![CapabilitySpec {
             descriptor: self.descriptor.clone(),
             handler: Arc::new(EchoCapability {
                 callable: self.descriptor.plugin_callable,
                 major: self.descriptor.version.major,
             }),
-        }]
+        }])
     }
 }
 
@@ -304,11 +304,11 @@ impl flick_runtime::Plugin for RecordingProviderPlugin {
         }]
     }
 
-    fn capabilities(&self) -> Vec<CapabilitySpec> {
-        vec![CapabilitySpec {
+    fn capabilities(&self) -> Option<Vec<CapabilitySpec>> {
+        Some(vec![CapabilitySpec {
             descriptor: self.descriptor.clone(),
             handler: Arc::new(RecordingCapability),
-        }]
+        }])
     }
 }
 
@@ -510,11 +510,11 @@ impl flick_runtime::Plugin for RecursiveProviderPlugin {
         }]
     }
 
-    fn capabilities(&self) -> Vec<CapabilitySpec> {
-        vec![CapabilitySpec {
+    fn capabilities(&self) -> Option<Vec<CapabilitySpec>> {
+        Some(vec![CapabilitySpec {
             descriptor: descriptor("com.test.recursive", 1, true),
             handler: Arc::new(RecursiveCapability),
-        }]
+        }])
     }
 }
 

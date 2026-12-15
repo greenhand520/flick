@@ -308,14 +308,6 @@ impl ActionRegistry {
         added
     }
 
-    /// 按指定 `kind` 注册插件（进程外形态用：`SubProcess` / `ExtRust`）。
-    pub fn register_plugin_with_kind(
-        &mut self,
-        plugin: &dyn Plugin,
-        kind: flick_domain::PluginKind,
-    ) -> Result<(), PluginRegistrationError> {
-        self.register_plugin_with_providers(plugin, kind, Vec::new())
-    }
 }
 
 impl ActionRuntime {
