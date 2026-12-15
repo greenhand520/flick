@@ -2,7 +2,7 @@
 
 use flick_domain::{
     ActionDescriptor, ActionId, DependencyStatus, InputContext, InputType, PluginKind,
-    PluginManifest, PluginProfile, RouteItem, SettingDecl, SettingKind, SettingValue,
+    PluginManifest, RouteItem, SettingDecl, SettingKind, SettingValue,
 };
 use flick_plugin::{
     ActionHandler, ActionSpec, Plugin, PluginLifecycle, PluginRegistrationError, validate_manifest,
@@ -49,7 +49,7 @@ struct Entry {
 /// 注册表**绝不**暴露给调用方 — 只有 `find_by_id` 和
 /// `search` 可用。
 pub struct ActionRegistry {
-    entries: HashMap<ActionId, Entry>,
+    actions: HashMap<ActionId, Entry>,
     /// 插件索引（插件 id → manifest，仅含通过 `register_plugin` 注册的插件）。
     ///
     /// 由 `flick-search` 提供，内部用 `BTreeMap` 保证迭代顺序确定；
@@ -139,7 +139,7 @@ impl ActionRegistry {
     /// 创建一个空的注册表。
     pub fn new() -> Self {
         Self {
-            entries: HashMap::new(),
+            actions: HashMap::new(),
             plugins: PluginIndex::new(),
             providers: ProviderRegistry::new(),
             lifecycles: HashMap::new(),
@@ -178,7 +178,7 @@ impl ActionRegistry {
             self.plugins.insert(minimal_manifest(&plugin_id));
         }
         let id = descriptor.id.clone();
-        self.entries.insert(
+        self.actions.insert(
             id,
             Entry {
                 descriptor,
@@ -249,7 +249,7 @@ impl ActionRegistry {
         }
         // 3. 需要注册表状态的规则：ActionId 冲突。
         for spec in &actions {
-            if self.entries.contains_key(&spec.descriptor.id) {
+            if self.actions.contains_key(&spec.descriptor.id) {
                 return Err(PluginRegistrationError::IdCollision {
                     action_id: spec.descriptor.id.as_str().to_string(),
                     plugin_id: None,
@@ -276,7 +276,7 @@ impl ActionRegistry {
         }
         // 5. 全量校验通过，写入。
         for spec in actions {
-            self.entries.insert(
+            self.actions.insert(
                 spec.descriptor.id.clone(),
                 Entry {
                     descriptor: spec.descriptor,
@@ -347,13 +347,13 @@ impl ActionRegistry {
         let declared: Vec<ActionDescriptor> = manifest
             .actions
             .iter()
-            .filter(|declared| !self.entries.contains_key(&declared.id))
+            .filter(|declared| !self.actions.contains_key(&declared.id))
             .cloned()
             .collect();
         let mut added = 0;
         for declared in declared {
             let id = declared.id.clone();
-            self.entries.insert(
+            self.actions.insert(
                 id,
                 Entry {
                     descriptor: declared.clone(),
@@ -386,7 +386,7 @@ impl ActionRegistry {
     pub fn resolve_dependencies(&mut self) -> Vec<PluginRegistrationError> {
         let resolution = flick_plugin::resolve_dependencies(self.plugins.as_map());
         for plugin_id in &resolution.unavailable {
-            self.entries
+            self.actions
                 .retain(|_, entry| entry.plugin_id != *plugin_id);
             self.lifecycles.remove(plugin_id);
             self.capabilities
@@ -448,7 +448,7 @@ impl ActionRegistry {
         &self,
         id: &ActionId,
     ) -> Option<(&ActionDescriptor, &Arc<dyn ActionHandler>)> {
-        self.entries.get(id).map(|e| (&e.descriptor, &e.handler))
+        self.actions.get(id).map(|e| (&e.descriptor, &e.handler))
     }
 
     /// 返回某动作的可见性；未注册返回 `None`。
@@ -456,7 +456,7 @@ impl ActionRegistry {
         &self,
         action_id: &ActionId,
     ) -> Option<flick_domain::ActionVisibility> {
-        self.entries.get(action_id).map(|e| e.descriptor.visibility)
+        self.actions.get(action_id).map(|e| e.descriptor.visibility)
     }
 
     /// 本次查询应参与的 Provider（按 id 升序，保证确定性）。
@@ -472,7 +472,7 @@ impl ActionRegistry {
         surfaces: Vec<(String, flick_domain::SurfaceDescriptor)>,
     ) -> std::sync::Arc<crate::catalog::CatalogSnapshot> {
         let actions = self
-            .entries
+            .actions
             .iter()
             .map(|(_, entry)| (entry.plugin_id.as_str(), &entry.descriptor));
         std::sync::Arc::new(crate::catalog::CatalogSnapshot::build(
@@ -498,7 +498,7 @@ impl ActionRegistry {
 
     /// 返回给定动作所属插件的 id；所有动作都有归属。
     pub fn plugin_id_for_action(&self, id: &ActionId) -> Option<&str> {
-        self.entries.get(id).map(|entry| entry.plugin_id.as_str())
+        self.actions.get(id).map(|entry| entry.plugin_id.as_str())
     }
 
     /// 这个动作的实现在插件自己的进程里吗。
@@ -509,7 +509,7 @@ impl ActionRegistry {
     /// 宿主手上这个 `ctx` 只给**转发**用（送输入、听撤销），真正的上下文由
     /// 插件进程自己拼。所以两边描述的是同一份宿主资源，不是各存一份。
     pub fn is_remote_action(&self, id: &ActionId) -> bool {
-        self.entries.get(id).is_some_and(|entry| entry.remote)
+        self.actions.get(id).is_some_and(|entry| entry.remote)
     }
 
     /// 返回持有给定动作的插件 manifest。
@@ -522,7 +522,7 @@ impl ActionRegistry {
     /// 这些动作允许在搜索阶段被调用（必须只读、无副作用）：结果为
     /// `ActionOutcome::Data` 时由运行时归一化为执行项。
     pub fn search_invocable_actions(&self) -> Vec<ActionId> {
-        self.entries
+        self.actions
             .values()
             .filter(|entry| {
                 let d = &entry.descriptor;
@@ -539,7 +539,7 @@ impl ActionRegistry {
     /// 过滤，只有真正接受该输入（或由插件名/关键词展开召回）的动作才会进入搜索阶段执行。
     pub fn search_invocable_for_input(&self, context: &InputContext) -> Vec<ActionId> {
         let mut ids: Vec<ActionId> = self
-            .entries
+            .actions
             .values()
             .filter(|entry| {
                 let d = &entry.descriptor;
@@ -575,7 +575,7 @@ impl ActionRegistry {
         let tokens: Vec<&str> = query_lower.split_whitespace().collect();
         let mut results: Vec<RouteItem> = Vec::new();
 
-        for entry in self.entries.values() {
+        for entry in self.actions.values() {
             let kw_lower: Vec<String> = entry
                 .descriptor
                 .keywords
@@ -620,7 +620,7 @@ impl ActionRegistry {
             return Vec::new();
         }
 
-        let mut entries: Vec<(&ActionId, &Entry)> = self.entries.iter().collect();
+        let mut entries: Vec<(&ActionId, &Entry)> = self.actions.iter().collect();
         entries.sort_by(|(left_id, left), (right_id, right)| {
             left.plugin_id
                 .cmp(&right.plugin_id)
@@ -652,7 +652,7 @@ impl ActionRegistry {
                 // 插件展开行按「所属插件」封顶；动作自身命中/类型匹配不受限。
                 if ranked.entry.kind == flick_search::EntryKind::PluginKeyword {
                     let plugin_key = self
-                        .entries
+                        .actions
                         .get(&ranked.descriptor.id)
                         .map(|e| e.plugin_id.as_str())
                         .unwrap_or("");
@@ -692,24 +692,8 @@ impl Default for ActionRegistry {
 /// `register_action` 用的最小 manifest：只保证动作有插件归属。
 fn minimal_manifest(plugin_id: &str) -> PluginManifest {
     PluginManifest {
-        id: plugin_id.to_string(),
-        name: plugin_id.to_string(),
-        author: "Flick".into(),
         version: "0.0.0".into(),
-        kind: PluginKind::BuiltInRust,
-        keywords: Vec::new(),
-        icon: None,
-        profile: PluginProfile::default(),
-        permissions: Vec::new(),
-        plugin_dependencies: Vec::new(),
-        settings: Vec::new(),
-        supported_os: Vec::new(),
-        supported_architectures: Vec::new(),
-
-        capabilities: vec![],
-        capability_dependencies: vec![],
-        startup: flick_domain::PluginStartup::default(),
-        actions: Vec::new(),
+        ..PluginManifest::minimal(plugin_id)
     }
 }
 
@@ -979,44 +963,15 @@ mod tests {
     #[test]
     fn search_input_plugin_keyword_expands_public_actions() {
         let manifest = PluginManifest {
-            id: "demo.plugin".into(),
             name: "Demo".into(),
             author: "Demo".into(),
-            version: "1.0.0".into(),
-            kind: flick_domain::PluginKind::BuiltInRust,
             keywords: vec!["demo".into()],
-            icon: None,
-            profile: flick_domain::PluginProfile::default(),
-            permissions: vec![],
-            plugin_dependencies: vec![],
-            settings: vec![],
-            supported_os: vec![],
-            supported_architectures: vec![],
-
-            capabilities: vec![],
-            capability_dependencies: vec![],
-            startup: flick_domain::PluginStartup::default(),
-            actions: Vec::new(),
-        };
-        let mk = |id: &'static str, title: &str| {
-            let mut d = ActionDescriptor::new(
-                ActionId::from_static(id),
-                title,
-                vec!["kw".into()],
-                ConcurrencyPolicy::Parallel,
-            );
-            d.input_matchers = vec![flick_domain::InputMatcher::Over {
-                label: title.into(),
-                exclude: None,
-                min_length: None,
-                max_length: None,
-            }];
-            d
+            ..PluginManifest::minimal("demo.plugin")
         };
         let mut entries = HashMap::new();
         for d in [
-            mk("demo.plugin.v1.run", "Run"),
-            mk("demo.plugin.v1.stop", "Stop"),
+            over_action("demo.plugin.v1.run", "Run", vec!["kw"]),
+            over_action("demo.plugin.v1.stop", "Stop", vec!["kw"]),
         ] {
             entries.insert(
                 d.id.clone(),
@@ -1029,7 +984,7 @@ mod tests {
             );
         }
         // 另一个插件的动作，不应被 demo 的关键词展开。
-        let other = mk("other.plugin.v1.do", "Other");
+        let other = over_action("other.plugin.v1.do", "Other", vec!["kw"]);
         entries.insert(
             other.id.clone(),
             Entry {
@@ -1042,7 +997,7 @@ mod tests {
         let mut plugins = PluginIndex::new();
         plugins.insert(manifest);
         let reg = ActionRegistry {
-            entries,
+            actions: entries,
             plugins,
             providers: ProviderRegistry::new(),
             lifecycles: HashMap::new(),
@@ -1066,44 +1021,15 @@ mod tests {
     fn own_keyword_outranks_plugin_keyword() {
         // 插件关键词 "demo"；动作 A 自身关键词 "demo"，动作 B 仅靠插件展开。
         let manifest = PluginManifest {
-            id: "demo.plugin".into(),
             name: "Demo".into(),
             author: "Demo".into(),
-            version: "1.0.0".into(),
-            kind: flick_domain::PluginKind::BuiltInRust,
             keywords: vec!["demo".into()],
-            icon: None,
-            profile: flick_domain::PluginProfile::default(),
-            permissions: vec![],
-            plugin_dependencies: vec![],
-            settings: vec![],
-            supported_os: vec![],
-            supported_architectures: vec![],
-
-            capabilities: vec![],
-            capability_dependencies: vec![],
-            startup: flick_domain::PluginStartup::default(),
-            actions: Vec::new(),
-        };
-        let dir = |id: &'static str, title: &str, keywords: Vec<&str>| {
-            let mut d = ActionDescriptor::new(
-                ActionId::from_static(id),
-                title,
-                keywords.into_iter().map(String::from).collect(),
-                ConcurrencyPolicy::Parallel,
-            );
-            d.input_matchers = vec![flick_domain::InputMatcher::Over {
-                label: title.into(),
-                exclude: None,
-                min_length: None,
-                max_length: None,
-            }];
-            d
+            ..PluginManifest::minimal("demo.plugin")
         };
         let mut entries = HashMap::new();
         for d in [
-            dir("demo.plugin.v1.own", "Own", vec!["demo"]),
-            dir("demo.plugin.v1.other", "Derived", vec!["zzz"]),
+            over_action("demo.plugin.v1.own", "Own", vec!["demo"]),
+            over_action("demo.plugin.v1.other", "Derived", vec!["zzz"]),
         ] {
             entries.insert(
                 d.id.clone(),
@@ -1118,7 +1044,7 @@ mod tests {
         let mut plugins = PluginIndex::new();
         plugins.insert(manifest);
         let reg = ActionRegistry {
-            entries,
+            actions: entries,
             plugins,
             providers: ProviderRegistry::new(),
             lifecycles: HashMap::new(),
@@ -1137,32 +1063,19 @@ mod tests {
     /// 构造一个最小 manifest 的辅助。
     fn demo_manifest(id: &str, name: &str, keywords: &[&str]) -> PluginManifest {
         PluginManifest {
-            id: id.into(),
             name: name.into(),
             author: "Demo".into(),
-            version: "1.0.0".into(),
-            kind: flick_domain::PluginKind::BuiltInRust,
             keywords: keywords.iter().map(|s| s.to_string()).collect(),
-            icon: None,
-            profile: flick_domain::PluginProfile::default(),
-            permissions: vec![],
-            plugin_dependencies: vec![],
-            settings: vec![],
-            supported_os: vec![],
-            supported_architectures: vec![],
-            capabilities: vec![],
-            capability_dependencies: vec![],
-            startup: flick_domain::PluginStartup::default(),
-            actions: Vec::new(),
+            ..PluginManifest::minimal(id)
         }
     }
 
-    /// 构造一个只靠 Over matcher 命中、自身关键词不命中 demo 的动作。
-    fn over_action(id: &'static str, title: &str) -> ActionDescriptor {
+    /// 构造一个以 Over matcher 命中的测试动作；关键词由调用方给定。
+    fn over_action(id: &'static str, title: &str, keywords: Vec<&str>) -> ActionDescriptor {
         let mut d = ActionDescriptor::new(
             ActionId::from_static(id),
             title,
-            vec!["kw".into()],
+            keywords.into_iter().map(String::from).collect(),
             ConcurrencyPolicy::Parallel,
         );
         d.input_matchers = vec![flick_domain::InputMatcher::Over {
@@ -1194,7 +1107,7 @@ mod tests {
             "demo.plugin.v1.a12",
         ];
         for (i, id) in ids.iter().enumerate() {
-            let d = over_action(id, &format!("Act{i}"));
+            let d = over_action(id, &format!("Act{i}"), vec!["kw"]);
             entries.insert(
                 d.id.clone(),
                 Entry {
@@ -1208,7 +1121,7 @@ mod tests {
         let mut plugins = PluginIndex::new();
         plugins.insert(manifest);
         let reg = ActionRegistry {
-            entries,
+            actions: entries,
             plugins,
             providers: ProviderRegistry::new(),
             lifecycles: HashMap::new(),
@@ -1236,9 +1149,9 @@ mod tests {
         // typed 的 title/keywords 都不含 demo；靠描述字段命中取得评分（id 已不参与
         // 文本匹配），入口仍是 Over 类型匹配 → InputType。
         other.profile.description = "demo helper".into();
-        let expanded = over_action("demo.plugin.v1.expanded", "Expanded");
+        let expanded = over_action("demo.plugin.v1.expanded", "Expanded", vec!["kw"]);
         // typed 的 title/keywords 都不含 demo，靠描述弱字段命中；入口走 Over 类型匹配。
-        let typed = over_action("other.plugin.v1.demoThing", "Typed");
+        let typed = over_action("other.plugin.v1.demoThing", "Typed", vec!["kw"]);
         let mut entries = HashMap::new();
         entries.insert(
             expanded.id.clone(),
@@ -1262,7 +1175,7 @@ mod tests {
         plugins.insert(demo);
         plugins.insert(other);
         let reg = ActionRegistry {
-            entries,
+            actions: entries,
             plugins,
             providers: ProviderRegistry::new(),
             lifecycles: HashMap::new(),
@@ -1299,15 +1212,6 @@ mod tests {
         dependencies: Vec<(&str, flick_domain::DependencyRequirement)>,
     ) -> PluginManifest {
         PluginManifest {
-            id: id.into(),
-            name: id.into(),
-            author: "Flick".into(),
-            version: "1.0.0".into(),
-            kind: flick_domain::PluginKind::BuiltInRust,
-            keywords: vec![],
-            icon: None,
-            profile: flick_domain::PluginProfile::default(),
-            permissions: vec![],
             plugin_dependencies: dependencies
                 .into_iter()
                 .map(|(plugin_id, requirement)| flick_domain::PluginDependency {
@@ -1315,14 +1219,7 @@ mod tests {
                     requirement,
                 })
                 .collect(),
-            settings: vec![],
-            supported_os: vec![],
-            supported_architectures: vec![],
-
-            capabilities: vec![],
-            capability_dependencies: vec![],
-            startup: flick_domain::PluginStartup::default(),
-            actions: Vec::new(),
+            ..PluginManifest::minimal(id)
         }
     }
 

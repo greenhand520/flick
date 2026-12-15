@@ -14,10 +14,16 @@
 //! * [`ActionRuntime`] — 顶层编排器：路由查询、
 //!   调用动作、管理截止时间和取消。
 
+pub mod actions;
+pub mod capabilities;
 pub mod catalog;
 pub mod invocation;
 pub mod registry;
 pub mod runtime;
+pub mod search_providers;
+pub mod surface;
+mod settings;
+
 // 在 crate 根重新导出主要的公共 API。
 pub use invocation::InvocationHandle;
 // 插件契约已抽到 `flick-plugin`；此处 re-export 保持下游
@@ -30,7 +36,7 @@ pub use flick_plugin::{
 };
 pub use catalog::CatalogSnapshot;
 pub use registry::{ActionRegistry, CapabilityEntry, MAX_ACTION_RESULTS};
-pub use runtime::{
-    ActionRuntime, MAX_CAPABILITY_DEPTH, MAX_EXECUTION_ITEMS_PER_ACTION, SEARCH_INVOKE_TIMEOUT_MS,
-    SEARCH_PROVIDER_TIMEOUT_MS, uri_to_path,
-};
+pub use actions::{uri_to_path, MAX_EXECUTION_ITEMS_PER_ACTION, SEARCH_INVOKE_TIMEOUT_MS};
+pub use capabilities::MAX_CAPABILITY_DEPTH;
+pub use runtime::ActionRuntime;
+pub use search_providers::SEARCH_PROVIDER_TIMEOUT_MS;

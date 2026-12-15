@@ -108,28 +108,9 @@ fn action_metadata(descriptor: &ActionDescriptor) -> ActionMetadata {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flick_domain::{PluginKind, PluginProfile};
 
     fn manifest(id: &str) -> PluginManifest {
-        PluginManifest {
-            id: id.to_string(),
-            name: id.to_string(),
-            author: "Flick".into(),
-            version: "1.0.0".into(),
-            kind: PluginKind::BuiltInRust,
-            keywords: Vec::new(),
-            icon: None,
-            profile: PluginProfile::default(),
-            permissions: Vec::new(),
-            plugin_dependencies: Vec::new(),
-            settings: Vec::new(),
-            supported_os: Vec::new(),
-            supported_architectures: Vec::new(),
-            capabilities: Vec::new(),
-            capability_dependencies: Vec::new(),
-            startup: flick_domain::PluginStartup::default(),
-            actions: Vec::new(),
-        }
+        PluginManifest::minimal(id)
     }
 
     fn provider(id: &str) -> SearchProviderDescriptor {
