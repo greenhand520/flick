@@ -34,6 +34,33 @@ fn socket_path(
     lifecycle::resolve_socket_path(custom, mode, |key| std::env::var(key).ok())
 }
 
+/// 日志时间：本地的年月日时分秒 + 三位毫秒，用空格隔开。
+///
+/// `tracing_subscriber` 自带的 `ChronoLocal`/`LocalTime` 打出来是 RFC3339，
+/// 末尾还挂着时区与九位纳秒——盯日志找人要的是「几点几分几秒出的这件事」，
+/// 不是可解析的时间戳。这里自己格式一次。
+///
+/// 时区偏移在进程启动时取一次：跨时区改系统设置的场合，日志里换个号继续，
+/// 不影响「同一段时间内的先后顺序」这一主要用途。
+fn local_timer() -> LocalTimeFormatter {
+    LocalTimeFormatter
+}
+
+/// 见 [`local_timer`]。
+struct LocalTimeFormatter;
+
+impl tracing_subscriber::fmt::time::FormatTime for LocalTimeFormatter {
+    fn format_time(&self, w: &mut tracing_subscriber::fmt::format::Writer<'_>) -> std::fmt::Result {
+        // 取不到本地时区就退回 UTC：宁可时间偏几小时，也不能因为这件事丢日志。
+        let now = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+        // `time` 的宏默认不填毫秒以外的位数，所以这里自己算。
+        let millis = now.millisecond();
+        let (y, mo, d) = (now.year(), u8::from(now.month()), now.day());
+        let (h, mi, s) = (now.hour(), now.minute(), now.second());
+        write!(w, "{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}.{millis:03}")
+    }
+}
+
 fn main() {
     use std::sync::Arc;
 
@@ -41,11 +68,14 @@ fn main() {
     let platform = platform::platform(intents.clone());
     let gpu_selection = platform.gpu.apply_gpu_selection();
 
+    // 时间打成本地的年月日时分秒毫秒：排查问题时人眼要对的是「几点几分出的
+    // 事」，RFC3339 的 UTC 串还得自己换一回时区。
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
+        .with_timer(local_timer())
         .init();
 
     tracing::info!(
