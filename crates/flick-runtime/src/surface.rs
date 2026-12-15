@@ -49,7 +49,7 @@ impl SurfaceManager {
     /// 保存宿主侧的原生 Surface 元数据快照。
     ///
     /// 声明式 UI 删除后，Surface 展示信息由原生注册表提供；这里只保存快照，
-    /// 目录刷新由 [`crate::ActionRuntime::refresh_catalog`] 触发。
+    /// 目录刷新由 [`crate::ActionRuntime::refresh_plugins_snapshot`] 触发。
     pub(crate) fn set_native_surface_metadata(
         &self,
         entries: Vec<(String, String, NativeSurfaceMeta)>,
@@ -222,7 +222,7 @@ mod native_surface_meta_tests {
     }
 
     #[tokio::test]
-    async fn settings_surface_flag_reaches_catalog_descriptor() {
+    async fn settings_surface_flag_reaches_snapshot_descriptor() {
         struct NoopHandler;
 
         #[async_trait::async_trait]
@@ -288,7 +288,7 @@ mod native_surface_meta_tests {
         )]);
 
         let descriptor = runtime
-            .catalog_snapshot()
+            .plugins_snapshot()
             .contributions("demo.plugin")
             .expect("plugin indexed")
             .surfaces

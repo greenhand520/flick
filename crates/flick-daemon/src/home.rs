@@ -65,7 +65,7 @@ impl HomeService {
     ///
     /// 目录体积统计是阻塞 IO，统一丢进 `spawn_blocking`，避免卡住 UI 工作线程。
     pub async fn snapshot(&self) -> Result<HomeSnapshot, String> {
-        let catalog = self.runtime.catalog_snapshot();
+        let snapshot = self.runtime.plugins_snapshot();
         let unavailable: std::collections::HashSet<String> = self
             .runtime
             .unavailable_plugin_ids()
@@ -73,7 +73,7 @@ impl HomeService {
             .into_iter()
             .collect();
         // 依赖失败的插件只出现在失败区，不参与体积统计、动作列表与条形图。
-        let plugin_ids: Vec<String> = catalog
+        let plugin_ids: Vec<String> = snapshot
             .plugin_ids()
             .into_iter()
             .filter(|id| !unavailable.contains(id))
@@ -116,7 +116,7 @@ impl HomeService {
         let mut plugins: Vec<PluginUsage> = Vec::with_capacity(plugin_ids.len());
         let mut actions: Vec<ActionEntry> = Vec::new();
         for plugin_id in &plugin_ids {
-            let Some(contributions) = catalog.contributions(plugin_id) else {
+            let Some(contributions) = snapshot.contributions(plugin_id) else {
                 continue;
             };
             plugins.push(PluginUsage {
@@ -154,8 +154,8 @@ impl HomeService {
             Vec::new()
         });
 
-        let settings = self.collect_settings(&catalog);
-        let recent = self.collect_recent(&catalog);
+        let settings = self.collect_settings(&snapshot);
+        let recent = self.collect_recent(&snapshot);
         let themes = ThemeLibrary::new(self.dirs.config_root().join("theme")).options();
 
         Ok(HomeSnapshot {
@@ -299,7 +299,7 @@ impl HomeService {
     /// 组装设置分组：`core` 在前，插件按 id 升序；secret 值一律剔除。
     fn collect_settings(
         &self,
-        catalog: &std::sync::Arc<flick_runtime::CatalogSnapshot>,
+        snapshot: &std::sync::Arc<flick_runtime::PluginsSnapshot>,
     ) -> Vec<SettingsPageEntry> {
         let Some(service) = &self.settings else {
             return Vec::new();
@@ -313,35 +313,35 @@ impl HomeService {
             if schema.declarations.is_empty() {
                 continue;
             }
-            let Ok(snapshot) = service.list(&namespace) else {
+            let Ok(settings) = service.list(&namespace) else {
                 tracing::warn!(%namespace, "failed to read settings for home snapshot");
                 continue;
             };
-            let label = namespace_label(&schema.namespace, catalog);
+            let label = namespace_label(&schema.namespace, snapshot);
             // 插件若声明了 settings_surface，设置页据此显示「打开设置界面」入口。
-            let settings_surface = plugin_settings_surface(&schema.namespace, catalog);
-            entries.push(settings_page_entry(&schema, snapshot, label, settings_surface));
+            let settings_surface = plugin_settings_surface(&schema.namespace, snapshot);
+            entries.push(settings_page_entry(&schema, settings, label, settings_surface));
         }
         // `registered_namespaces()` 只是字符串序，这里显式保证 `core` 恒在最前。
         entries.sort_by(|a, b| a.namespace.cmp(&b.namespace));
         entries
     }
 
-    /// 重新计算「最近使用」一行；标题来自 catalog，解析不到的动作直接丢弃。
+    /// 重新计算「最近使用」一行；标题来自 snapshot，解析不到的动作直接丢弃。
     ///
     /// 同步读 SQLite（`SqliteUsageStore::recent`），调用方在异步上下文里必须用
     /// `spawn_blocking` 包一层，避免阻塞执行器。
     pub fn recent_entries(&self) -> Vec<RecentEntry> {
-        let catalog = self.runtime.catalog_snapshot();
-        self.collect_recent(&catalog)
+        let snapshot = self.runtime.plugins_snapshot();
+        self.collect_recent(&snapshot)
     }
 
     /// 把使用统计转成「最近使用」条目；标题解析不到的动作直接丢弃。
     fn collect_recent(
         &self,
-        catalog: &std::sync::Arc<flick_runtime::CatalogSnapshot>,
+        snapshot: &std::sync::Arc<flick_runtime::PluginsSnapshot>,
     ) -> Vec<RecentEntry> {
-        collect_recent_entries(self.usage.as_ref(), catalog)
+        collect_recent_entries(self.usage.as_ref(), snapshot)
     }
 }
 
@@ -351,11 +351,11 @@ impl HomeService {
 /// 既不应记录也不应展示，这里在标题表构建阶段就跳过它们。
 pub(crate) fn collect_recent_entries(
     usage: &dyn UsageStore,
-    catalog: &flick_runtime::CatalogSnapshot,
+    snapshot: &flick_runtime::PluginsSnapshot,
 ) -> Vec<RecentEntry> {
     let mut titles: BTreeMap<String, (String, String, String, Option<String>)> = BTreeMap::new();
-    for plugin_id in catalog.plugin_ids() {
-        let Some(contributions) = catalog.contributions(&plugin_id) else {
+    for plugin_id in snapshot.plugin_ids() {
+        let Some(contributions) = snapshot.contributions(&plugin_id) else {
             continue;
         };
         for metadata in &contributions.actions {
@@ -452,11 +452,11 @@ pub(crate) fn settings_page_entry(
 /// 分组标题：`core` 显示「通用」，插件显示插件名，找不到就退回 id。
 fn namespace_label(
     namespace: &SettingNamespace,
-    catalog: &std::sync::Arc<flick_runtime::CatalogSnapshot>,
+    snapshot: &std::sync::Arc<flick_runtime::PluginsSnapshot>,
 ) -> String {
     match namespace {
         SettingNamespace::Core => "通用".to_string(),
-        SettingNamespace::Plugin(id) => catalog
+        SettingNamespace::Plugin(id) => snapshot
             .contributions(id)
             .map(|contributions| contributions.name)
             .unwrap_or_else(|| id.clone()),
@@ -470,12 +470,12 @@ fn namespace_label(
 /// 没有声明的插件返回 `None`。
 fn plugin_settings_surface(
     namespace: &SettingNamespace,
-    catalog: &std::sync::Arc<flick_runtime::CatalogSnapshot>,
+    snapshot: &std::sync::Arc<flick_runtime::PluginsSnapshot>,
 ) -> Option<String> {
     let SettingNamespace::Plugin(id) = namespace else {
         return None;
     };
-    catalog
+    snapshot
         .contributions(id)?
         .surfaces
         .iter()
@@ -542,7 +542,7 @@ mod tests {
         };
         let public = descriptor("demo.plugin.v1.pub", ActionVisibility::Public);
         let internal = descriptor("demo.plugin.v1.int", ActionVisibility::Internal);
-        let catalog = flick_runtime::CatalogSnapshot::build(
+        let snapshot = flick_runtime::PluginsSnapshot::build(
             std::iter::once(&manifest),
             vec![
                 ("demo.plugin", &public),
@@ -578,7 +578,7 @@ mod tests {
                 },
             ],
         };
-        let entries = collect_recent_entries(&store, &catalog);
+        let entries = collect_recent_entries(&store, &snapshot);
         assert_eq!(entries.len(), 1, "仅 Public 动作进入最近使用");
         assert_eq!(entries[0].action_id.as_str(), "demo.plugin.v1.pub");
     }
@@ -648,7 +648,7 @@ mod tests {
             searches: false,
             settings_surface: false,
         };
-        let catalog = std::sync::Arc::new(flick_runtime::CatalogSnapshot::build(
+        let snapshot = std::sync::Arc::new(flick_runtime::PluginsSnapshot::build(
             std::iter::once(&manifest),
             std::iter::empty(),
             std::iter::empty(),
@@ -660,11 +660,11 @@ mod tests {
 
         let plugin_ns = SettingNamespace::Plugin("demo.plugin".to_string());
         assert_eq!(
-            plugin_settings_surface(&plugin_ns, &catalog),
+            plugin_settings_surface(&plugin_ns, &snapshot),
             Some("demo.plugin.settings".to_string())
         );
         assert_eq!(
-            plugin_settings_surface(&SettingNamespace::Core, &catalog),
+            plugin_settings_surface(&SettingNamespace::Core, &snapshot),
             None
         );
     }

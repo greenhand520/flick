@@ -42,7 +42,7 @@ impl SearchProviderRunner {
     ///
     /// 插件本身不再是搜索结果：插件页 Surface 已删除，插件清单改由主页的
     /// 「我的插件」页展示，单个插件的贡献仍可经
-    /// [`crate::ActionRuntime::catalog_snapshot`] 读到。
+    /// [`crate::ActionRuntime::plugins_snapshot`] 读到。
     pub(crate) async fn search_providers(
         &self,
         context: &InputContext,

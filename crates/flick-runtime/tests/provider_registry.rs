@@ -1,4 +1,4 @@
-//! 插件 Provider 经 `register_plugin` 收编、依赖失效注销、catalog 分派的集成测试。
+//! 插件 Provider 经 `register_plugin` 收编、依赖失效注销、插件快照分派的集成测试。
 
 use std::sync::Arc;
 
@@ -168,6 +168,24 @@ fn plugin(id: &str, providers: Vec<Arc<dyn SearchProvider>>) -> TestPlugin {
     }
 }
 
+/// 注册插件并收编它自带的搜索来源。
+///
+/// `register_plugin_with_search` 已从运行时移除（生产注册都直接用
+/// `register_plugin_with_providers`）；这批测试仍要「插件自带来源」这条
+/// 用法，这里留一个局部替身，不回流到运行时。
+async fn register_with_search<T>(
+    runtime: &ActionRuntime,
+    plugin: &T,
+) -> Result<(), flick_runtime::PluginRegistrationError>
+where
+    T: Plugin + flick_domain::SearchProviderPlugin,
+{
+    let providers = plugin.search_providers();
+    runtime
+        .register_plugin_with_providers(plugin, flick_domain::PluginKind::BuiltInRust, providers)
+        .await
+}
+
 fn context(text: &str) -> InputContext {
     let snapshot = SearchInputSnapshot::text(text.to_string(), InputSource::Manual);
     InputContext::from_snapshot(QueryGeneration::INITIAL, &snapshot)
@@ -176,8 +194,7 @@ fn context(text: &str) -> InputContext {
 #[tokio::test]
 async fn plugin_providers_are_registered_and_searchable() {
     let runtime = ActionRuntime::default();
-    runtime
-        .register_plugin_with_search(&plugin(
+    register_with_search(&runtime, &plugin(
             "demo.plugin",
             vec![Arc::new(TestProvider::new("demo.provider", 2))],
         ))
@@ -193,8 +210,7 @@ async fn plugin_providers_are_registered_and_searchable() {
 async fn disabled_by_default_provider_is_skipped() {
     // enabled_by_default=false 且无设置覆盖 → 该 provider 不参与搜索。
     let runtime = ActionRuntime::default();
-    runtime
-        .register_plugin_with_search(&plugin(
+    register_with_search(&runtime, &plugin(
             "demo.plugin",
             vec![Arc::new(
                 TestProvider::new("off.provider", 2).with_enabled_by_default(false),
@@ -217,16 +233,14 @@ async fn disabled_by_default_provider_is_skipped() {
 #[tokio::test]
 async fn duplicate_provider_id_rejects_second_plugin() {
     let runtime = ActionRuntime::default();
-    runtime
-        .register_plugin_with_search(&plugin(
+    register_with_search(&runtime, &plugin(
             "first.plugin",
             vec![Arc::new(TestProvider::new("shared.provider", 1))],
         ))
         .await
         .expect("first plugin");
 
-    let error = runtime
-        .register_plugin_with_search(&plugin(
+    let error = register_with_search(&runtime, &plugin(
             "second.plugin",
             vec![Arc::new(TestProvider::new("shared.provider", 1))],
         ))
@@ -259,7 +273,7 @@ async fn provider_of_unavailable_plugin_is_unregistered() {
     let errors = runtime.resolve_dependencies().await;
     assert!(!errors.is_empty(), "必需依赖缺失应产生错误");
 
-    let snapshot = runtime.catalog_snapshot();
+    let snapshot = runtime.plugins_snapshot();
     let contributions = snapshot
         .contributions("demo.plugin")
         .expect("manifest 保留以便诊断");
@@ -275,8 +289,7 @@ async fn provider_of_unavailable_plugin_is_unregistered() {
 #[tokio::test]
 async fn slow_provider_does_not_block_others() {
     let runtime = ActionRuntime::default();
-    runtime
-        .register_plugin_with_search(&plugin(
+    register_with_search(&runtime, &plugin(
             "demo.plugin",
             vec![
                 Arc::new(TestProvider::new("fast.provider", 1)),
@@ -307,8 +320,7 @@ async fn slow_provider_does_not_block_others() {
 #[tokio::test]
 async fn panicking_provider_does_not_break_others() {
     let runtime = ActionRuntime::default();
-    runtime
-        .register_plugin_with_search(&plugin(
+    register_with_search(&runtime, &plugin(
             "demo.plugin",
             vec![
                 Arc::new(TestProvider::new("good.provider", 1)),
@@ -327,8 +339,7 @@ async fn panicking_provider_does_not_break_others() {
 #[tokio::test]
 async fn provider_results_are_truncated_to_max_results() {
     let runtime = ActionRuntime::default();
-    runtime
-        .register_plugin_with_search(&plugin(
+    register_with_search(&runtime, &plugin(
             "demo.plugin",
             vec![Arc::new(
                 TestProvider::new("many.provider", 20).with_max_results(3),
@@ -348,8 +359,7 @@ async fn provider_results_are_truncated_to_max_results() {
 #[tokio::test]
 async fn provider_results_carry_source_and_grid_comes_before_list() {
     let runtime = ActionRuntime::default();
-    runtime
-        .register_plugin_with_search(&plugin(
+    register_with_search(&runtime, &plugin(
             "demo.plugin",
             vec![
                 Arc::new(TestProvider::new("z.grid.provider", 1)),
@@ -389,8 +399,7 @@ async fn provider_results_carry_source_and_grid_comes_before_list() {
 #[tokio::test]
 async fn provider_results_keep_provider_order_not_completion_order() {
     let runtime = ActionRuntime::default();
-    runtime
-        .register_plugin_with_search(&plugin(
+    register_with_search(&runtime, &plugin(
             "demo.plugin",
             vec![
                 Arc::new(

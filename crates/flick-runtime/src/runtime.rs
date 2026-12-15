@@ -48,7 +48,7 @@ pub struct ActionRuntime {
     surfaces: SurfaceManager,
     /// 插件目录快照；注册与依赖解析后刷新，仅供宿主主页快照聚合读取。
     /// 不注入插件上下文——插件无法枚举宿主已装插件（硬约束 C3）。
-    catalog: Arc<std::sync::RwLock<Arc<crate::catalog::CatalogSnapshot>>>,
+    plugins_snapshot: Arc<std::sync::RwLock<Arc<crate::plugins_snapshot::PluginsSnapshot>>>,
     /// 设置变更监听的守护任务；重复激活时先取消旧的，避免叠加订阅。
     lifecycle_watchers: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// 本次进程内的插件注册失败记录。
@@ -68,8 +68,8 @@ impl ActionRuntime {
             actions: ActionInvoker::new(Arc::clone(&registry), host_info, paths),
             surfaces: SurfaceManager::new(),
             registry,
-            catalog: Arc::new(std::sync::RwLock::new(Arc::new(
-                crate::catalog::CatalogSnapshot::default(),
+            plugins_snapshot: Arc::new(std::sync::RwLock::new(Arc::new(
+                crate::plugins_snapshot::PluginsSnapshot::default(),
             ))),
             lifecycle_watchers: std::sync::Mutex::new(Vec::new()),
             registration_failures: std::sync::Mutex::new(Vec::new()),
@@ -150,23 +150,23 @@ impl ActionRuntime {
 
     // ── 目录 ────────────────────────────────────────────────
 
-    /// 返回当前 catalog 快照的共享句柄。
+    /// 返回当前插件快照（[`crate::plugins_snapshot::PluginsSnapshot`]）的共享句柄。
     ///
-    /// catalog 在注册与依赖解析后由 [`ActionRuntime::refresh_catalog`] 重建，
+    /// 快照在注册与依赖解析后由 [`ActionRuntime::refresh_plugins_snapshot`] 重建，
     /// 这里只做一次 `Arc::clone`，不重新计算。主页快照聚合用它枚举插件与动作。
-    pub fn catalog_snapshot(&self) -> Arc<crate::catalog::CatalogSnapshot> {
+    pub fn plugins_snapshot(&self) -> Arc<crate::plugins_snapshot::PluginsSnapshot> {
         let guard = self
-            .catalog
+            .plugins_snapshot
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         Arc::clone(&guard)
     }
 
     /// 用最新注册表刷新插件目录快照。
-    pub(crate) fn refresh_catalog(&self, registry: &ActionRegistry) {
+    pub(crate) fn refresh_plugins_snapshot(&self, registry: &ActionRegistry) {
         let surfaces = self.surfaces.surface_descriptors();
-        let snapshot = registry.catalog_snapshot(surfaces);
-        *self.catalog.write().unwrap() = snapshot;
+        let snapshot = registry.plugins_snapshot(surfaces);
+        *self.plugins_snapshot.write().unwrap() = snapshot;
     }
 
     // ── 生命周期 ────────────────────────────────────────────
@@ -260,7 +260,7 @@ impl ActionRuntime {
                 .into_iter()
                 .map(|manifest| (manifest.id, manifest.name))
                 .collect();
-            self.refresh_catalog(&registry);
+            self.refresh_plugins_snapshot(&registry);
             (errors, names)
         };
         for error in &errors {
@@ -479,7 +479,7 @@ impl ActionRuntime {
     ///
     /// 插件本身不再是搜索结果：插件页 Surface 已删除，插件清单改由主页的
     /// 「我的插件」页展示，单个插件的贡献仍可经
-    /// [`ActionRuntime::catalog_snapshot`] 读到。
+    /// [`ActionRuntime::plugins_snapshot`] 读到。
     pub async fn search_providers(
         &self,
         context: &InputContext,
@@ -603,14 +603,14 @@ impl ActionRuntime {
     /// 注入原生 Surface 元数据并刷新插件目录快照。
     ///
     /// 声明式 UI 删除后，Surface 展示信息由原生注册表提供；这里保存宿主侧快照，
-    /// 供后续 `refresh_catalog` 重建目录。
+    /// 供后续 `refresh_plugins_snapshot` 重建目录。
     pub fn set_native_surface_metadata(
         &self,
         entries: Vec<(String, String, NativeSurfaceMeta)>,
     ) {
         self.surfaces.set_native_surface_metadata(entries);
         if let Ok(registry) = self.registry.try_read() {
-            self.refresh_catalog(&registry);
+            self.refresh_plugins_snapshot(&registry);
         }
     }
 

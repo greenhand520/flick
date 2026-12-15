@@ -368,7 +368,7 @@ impl ActionRuntime {
         let mut registry = self.registry.write().await;
         let added = registry.attach_remote_actions(plugin_id);
         if added > 0 {
-            self.refresh_catalog(&registry);
+            self.refresh_plugins_snapshot(&registry);
         }
         added
     }

@@ -1,6 +1,6 @@
 //! 注册表快照 → 插件目录（宿主侧，Phase 4）。
 //!
-//! 宿主主页通过 [`crate::ActionRuntime::catalog_snapshot`] 拿到这份快照，
+//! 宿主主页通过 [`crate::ActionRuntime::plugins_snapshot`] 拿到这份快照，
 //! 插件无法访问（硬约束 C3：插件不能枚举宿主已装插件）。
 
 use std::collections::BTreeMap;
@@ -12,15 +12,15 @@ use flick_domain::{
 
 /// 不可变的插件目录快照。
 ///
-/// 由 [`crate::ActionRegistry::catalog_snapshot`] 在注册/依赖解析后生成，
+/// 由 [`crate::ActionRegistry::plugins_snapshot`] 在注册/依赖解析后生成，
 /// 与注册表解耦，读取时不需要加锁。
 #[derive(Debug, Clone, Default)]
-pub struct CatalogSnapshot {
+pub struct PluginsSnapshot {
     /// 插件 id → 贡献快照。
     entries: BTreeMap<String, PluginContributions>,
 }
 
-impl CatalogSnapshot {
+impl PluginsSnapshot {
     /// 从插件清单、动作描述符与 Provider 描述构造快照。
     ///
     /// `providers` 的第一元是归属插件 id（来自 `ProviderRegistry` 的宿主记账），
@@ -77,7 +77,7 @@ impl CatalogSnapshot {
     }
 }
 
-impl PluginCatalog for CatalogSnapshot {
+impl PluginCatalog for PluginsSnapshot {
     fn contributions(&self, plugin_id: &str) -> Option<PluginContributions> {
         self.entries.get(plugin_id).cloned()
     }
@@ -129,7 +129,7 @@ mod tests {
     fn providers_are_dispatched_to_their_owner() {
         let manifests = vec![manifest("demo.plugin"), manifest("other.plugin")];
         let providers = vec![("demo.plugin", provider("demo.provider"))];
-        let snapshot = CatalogSnapshot::build(
+        let snapshot = PluginsSnapshot::build(
             manifests.iter(),
             std::iter::empty::<(&str, &ActionDescriptor)>(),
             providers.iter().map(|(owner, descriptor)| (*owner, descriptor)),
@@ -145,7 +145,7 @@ mod tests {
     }
 
     #[test]
-    fn catalog_surfaces_come_from_native_registry() {
+    fn snapshot_surfaces_come_from_native_registry() {
         let manifests = vec![manifest("demo.plugin")];
         let actions: Vec<(&str, flick_domain::ActionDescriptor)> = Vec::new();
         let providers: Vec<(&str, flick_domain::SearchProviderDescriptor)> = Vec::new();
@@ -162,7 +162,7 @@ mod tests {
             },
         )];
 
-        let snapshot = CatalogSnapshot::build(
+        let snapshot = PluginsSnapshot::build(
             manifests.iter(),
             actions.iter().map(|(id, action)| (*id, action)),
             providers.iter().map(|(id, provider)| (*id, provider)),

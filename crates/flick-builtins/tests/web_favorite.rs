@@ -151,8 +151,8 @@ async fn providers_are_registered_through_plugin() {
     use flick_domain::PluginCatalog;
 
     let runtime = runtime().await;
-    let catalog = runtime.catalog_snapshot();
-    let contributions = catalog
+    let snapshot = runtime.plugins_snapshot();
+    let contributions = snapshot
         .contributions("flick.builtin.web_favorite")
         .expect("网页搜索插件存在");
     let ids: Vec<&str> = contributions

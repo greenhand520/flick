@@ -39,13 +39,13 @@ impl ActionRuntime {
     ) {
         let mut reg = self.registry.write().await;
         reg.register_action(plugin_id.into(), descriptor, handler);
-        // 与 `register_plugin` 保持一致：catalog 是读侧视图，写完必须重建，
+        // 与 `register_plugin` 保持一致：快照是读侧视图，写完必须重建，
         // 否则主页与 `doctor` 看不到通过此路径注册的动作。
-        self.refresh_catalog(&reg);
+        self.refresh_plugins_snapshot(&reg);
     }
 
     /// 各注册入口的公共骨架：持注册表写锁执行 `register`、刷新读侧
-    /// catalog、按结果记账（成功清失败记录，失败上报
+    /// 快照、按结果记账（成功清失败记录，失败上报
     /// [`flick_plugin::PluginRegistrationFailure`]），最后原样返回注册结果。
     pub(crate) async fn register_and_record<F>(
         &self,
@@ -58,7 +58,7 @@ impl ActionRuntime {
         let result = {
             let mut registry = self.registry.write().await;
             let result = register(&mut *registry);
-            self.refresh_catalog(&registry);
+            self.refresh_plugins_snapshot(&registry);
             result
         };
         match &result {

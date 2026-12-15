@@ -204,15 +204,15 @@ impl ActionRegistry {
     }
 
     /// 生成插件目录快照，供插件页动作读取单个插件的贡献。
-    pub fn catalog_snapshot(
+    pub fn plugins_snapshot(
         &self,
         surfaces: Vec<(String, flick_domain::SurfaceDescriptor)>,
-    ) -> std::sync::Arc<crate::catalog::CatalogSnapshot> {
+    ) -> std::sync::Arc<crate::plugins_snapshot::PluginsSnapshot> {
         let actions = self
             .actions
             .iter()
             .map(|(_, entry)| (entry.plugin_id.as_str(), &entry.descriptor));
-        std::sync::Arc::new(crate::catalog::CatalogSnapshot::build(
+        std::sync::Arc::new(crate::plugins_snapshot::PluginsSnapshot::build(
             self.plugins.iter().map(|(_, manifest)| manifest),
             actions,
             self.providers.descriptors().into_iter(),

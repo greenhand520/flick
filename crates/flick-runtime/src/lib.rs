@@ -16,7 +16,7 @@
 
 pub mod actions;
 pub mod capabilities;
-pub mod catalog;
+pub mod plugins_snapshot;
 pub mod invocation;
 pub mod plugins;
 pub mod registry;
@@ -35,7 +35,7 @@ pub use flick_plugin::{
     PluginRegistrationError, PluginRuntimeError, PluginUiFactory, SurfaceSession,
     validate_manifest,
 };
-pub use catalog::CatalogSnapshot;
+pub use plugins_snapshot::PluginsSnapshot;
 pub use registry::{ActionRegistry, CapabilityEntry, MAX_ACTION_RESULTS};
 pub use actions::{uri_to_path, MAX_EXECUTION_ITEMS_PER_ACTION, SEARCH_INVOKE_TIMEOUT_MS};
 pub use capabilities::MAX_CAPABILITY_DEPTH;

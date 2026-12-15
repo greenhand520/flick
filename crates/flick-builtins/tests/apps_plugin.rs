@@ -3,6 +3,24 @@
 use flick_builtins::register_builtin;
 use flick_runtime::ActionRuntime;
 
+/// 注册插件并收编它自带的搜索来源。
+///
+/// `register_plugin_with_search` 已从运行时移除（生产注册都直接用
+/// `register_plugin_with_providers`）；这批测试仍要「插件自带来源」这条
+/// 用法，这里留一个局部替身，不回流到运行时。
+async fn register_with_search<T>(
+    runtime: &ActionRuntime,
+    plugin: &T,
+) -> Result<(), flick_runtime::PluginRegistrationError>
+where
+    T: flick_runtime::Plugin + flick_domain::SearchProviderPlugin,
+{
+    let providers = plugin.search_providers();
+    runtime
+        .register_plugin_with_providers(plugin, flick_domain::PluginKind::BuiltInRust, providers)
+        .await
+}
+
 #[tokio::test]
 async fn register_builtin_registers_apps_plugin() {
     let runtime = ActionRuntime::default();
@@ -88,8 +106,7 @@ async fn apps_are_exposed_as_search_provider_with_application_section() {
     .unwrap();
 
     let runtime = ActionRuntime::default();
-    runtime
-        .register_plugin_with_search(&AppsPlugin::with_dirs(vec![apps_dir]))
+    register_with_search(&runtime, &AppsPlugin::with_dirs(vec![apps_dir]))
         .await
         .unwrap();
     runtime.activate_all_plugins().await;
@@ -135,7 +152,7 @@ async fn apps_provider_row_invokes_through_runtime() {
 
     let runtime = ActionRuntime::default();
     let plugin = AppsPlugin::with_dirs(vec![apps_dir]);
-    runtime.register_plugin_with_search(&plugin).await.unwrap();
+    register_with_search(&runtime, &plugin).await.unwrap();
     runtime.activate_all_plugins().await;
 
     let snapshot = SearchInputSnapshot::text("true".to_string(), InputSource::Manual);

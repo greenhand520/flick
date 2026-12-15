@@ -1,4 +1,4 @@
-//! 校验 `ActionRuntime` 能对外暴露当前的 catalog 快照。
+//! 校验 `ActionRuntime` 能对外暴露当前的插件快照。
 
 use async_trait::async_trait;
 use flick_domain::{
@@ -23,7 +23,7 @@ impl ActionHandler for NoopHandler {
 }
 
 #[tokio::test]
-async fn catalog_snapshot_reflects_registered_actions() {
+async fn plugins_snapshot_reflects_registered_actions() {
     let runtime = ActionRuntime::default();
     runtime
         .register_action(
@@ -37,7 +37,7 @@ async fn catalog_snapshot_reflects_registered_actions() {
             Arc::new(NoopHandler),
         )
         .await;
-    let snapshot = runtime.catalog_snapshot();
+    let snapshot = runtime.plugins_snapshot();
     assert_eq!(snapshot.plugin_ids(), vec!["demo.plugin".to_string()]);
     let contributions = snapshot
         .contributions("demo.plugin")
