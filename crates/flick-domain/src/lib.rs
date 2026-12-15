@@ -25,7 +25,8 @@ pub use flick_plugin::{APP_ID, APP_NAME};
 // 契约层词汇转出：宿主侧几十处 `use flick_domain::X` 不必逐个改成
 // `flick_plugin::X`，两边的类型本来就是同一个。
 pub use flick_plugin::{
-    ActionDescriptor, ActionError, ActionId, ActionInput, ActionOutcome, ActionRequest,
+    ActionDescriptor, ActionError, ActionId, ActionInput, ActionOutcome, ActionRequest, ActionStream,
+    ActionUpdate,
     ActionSource, ActionVisibility, Architecture, Cancellation, CapabilityDependency,
     CapabilityDescriptor, CapabilityError, CapabilityId, CapabilityInvoker, CapabilityRequest,
     CapabilityResponse, CapabilityVersion, Category, ConcurrencyPolicy, Deadline,

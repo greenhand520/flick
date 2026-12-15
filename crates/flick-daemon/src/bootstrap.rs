@@ -900,6 +900,17 @@ impl DaemonIpcDispatcher {
             let _ = self.host_event_tx.send(event);
             return;
         }
+        // 流式增量不进 `PluginWindows` 的任何一张表：它没有收件方要等，来了
+        // 就往外壳转。外壳只看「这条流属于哪次调用」，不需要宿主替它记住。
+        if let flick_plugin_ipc::PluginMessage::Partial { stream, update, .. } = message {
+            let _ = self
+                .host_event_tx
+                .send(flick_domain::HostToUi::ActionProgress {
+                    stream: *stream,
+                    update: update.clone(),
+                });
+            return;
+        }
         // 要回话的调用（读设置、读 secret）不能只翻译成 UI 事件：插件那边正
         // 阻塞等答案。这条循环跑在 tokio 上，`send` 是异步的，就地回。
         if let Some((reply, plugin_id)) = self.answer_plugin_call(message) {
@@ -1806,6 +1817,9 @@ pub fn spawn_headless_event_worker(
                     }
                     Some(HostToUi::InvocationCompleted { invocation_id, .. }) => {
                         info!("UI: Invocation {invocation_id} completed");
+                    }
+                    Some(HostToUi::ActionProgress { stream, .. }) => {
+                        info!("UI: Action stream {stream} progressed");
                     }
                     Some(HostToUi::RuntimeStatus(status)) => info!("UI: Runtime status: {status:?}"),
                     Some(HostToUi::SurfaceOpened {

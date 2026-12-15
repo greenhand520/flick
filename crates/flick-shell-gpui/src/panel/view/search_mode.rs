@@ -78,14 +78,29 @@ impl PanelView {
         panel
     }
 
-    /// 「正在执行…」占位行：慢调用超过阈值才解锁显示（见 `track_running_row`）。
+    /// 进行中占位行：慢调用超过阈值才解锁显示（见 `track_running_row`）。
+    ///
+    /// 插件推过增量就显示那条，否则退回笼统的「正在执行…」——用户在等的时候
+    /// 总得知道等的是什么。
     fn render_running_row(&self, ui: &theme::UiTheme) -> AnyElement {
+        let progress = self
+            .panel_state
+            .panel
+            .progress
+            .as_ref()
+            .map(running_row_text)
+            .unwrap_or_default();
+        let label = if progress.is_empty() {
+            "正在执行…".to_string()
+        } else {
+            progress
+        };
         div()
             .w_full()
             .px_3()
             .py_2()
             .text_color(col(ui.text_muted))
-            .child(Label::new("正在执行…"))
+            .child(Label::new(label))
             .into_any_element()
     }
 
@@ -267,5 +282,24 @@ mod tests {
     #[test]
     fn error_outcome_no_longer_renders_a_row() {
         assert!(outcome_text(&ActionOutcome::Error(ActionError::DeadlineExceeded)).is_none());
+    }
+}
+
+/// 一块增量在一行里怎么念。
+///
+/// `Item` 是成型的条目，一行放不下也不该硬塞——那属于结果区，这里只当没收到，
+/// 继续显示上一条旁白。空串表示「没有可说的」。
+fn running_row_text(update: &flick_domain::ActionUpdate) -> String {
+    match update {
+        flick_domain::ActionUpdate::Text(text) => text.clone(),
+        flick_domain::ActionUpdate::Progress { fraction, label } => {
+            match (label, fraction) {
+                (Some(label), Some(fraction)) => format!("{label} {:.0}%", fraction * 100.0),
+                (Some(label), None) => label.clone(),
+                (None, Some(fraction)) => format!("正在执行… {:.0}%", fraction * 100.0),
+                (None, None) => String::new(),
+            }
+        }
+        flick_domain::ActionUpdate::Item(_) => String::new(),
     }
 }

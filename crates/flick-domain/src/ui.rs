@@ -200,6 +200,20 @@ pub enum HostToUi {
         #[serde(default)]
         plugin_icon: Option<String>,
     },
+    /// 一次动作跑到一半，插件推来了一块增量。
+    ///
+    /// 与 [`Self::InvocationCompleted`] 同一个调用生命周期：收尾的那条仍然只
+    /// 在完成时发一次，这里发的是**过程中**的旁白（进度、边查边出的结果）。
+    /// 外壳拿它把「正在执行…」换成真的进展，而不是干等。
+    ///
+    /// `stream` 是宿主派给这次动作的流序号（就是宿主调用的 `seq`）。一次调用
+    /// 只对应一个号，完成后这条流就结束，外壳不必自己记终态。
+    ActionProgress {
+        /// 流序号。
+        stream: u64,
+        /// 这块增量。
+        update: flick_plugin::ActionUpdate,
+    },
     /// Runtime 状态更新。
     RuntimeStatus(RuntimeStatus),
     /// 显示搜索面板（带有来自 Portal 的可选激活令牌）。

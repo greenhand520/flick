@@ -49,6 +49,11 @@ pub struct PanelState {
     pub routes: Vec<SearchResult>,
     pub selection: SelectionState,
     pub active_invocation: Option<InvocationId>,
+    /// 正在跑的调用最近推来的一块增量；实测没有时为空。
+    ///
+    /// 只留**最后一块**：面板只有一行位置，滚动历史没有落点。结果列表类的
+    /// 增量要展示就得另开一栏，那是另一个设计。
+    pub progress: Option<ActionUpdate>,
     pub last_outcome: Option<ActionOutcome>,
     /// 当前打开的 Surface（若在 Surface 会话中）。非 Surface 结果仍放 `last_outcome`。
     pub(super) opened_surface: Option<SurfaceOpen>,
@@ -105,6 +110,7 @@ impl PanelState {
             routes: Vec::new(),
             selection: SelectionState::new(),
             active_invocation: None,
+            progress: None,
             last_outcome: None,
             opened_surface: None,
             runtime_status: RuntimeStatus::Running,
@@ -266,6 +272,7 @@ impl PanelState {
                 outcome,
                 plugin_icon,
             } => self.on_invocation_completed(invocation_id, outcome, plugin_icon, now),
+            PanelEvent::ActionProgress { stream: _, update } => self.on_action_progress(update),
             PanelEvent::RuntimeStatus(status) => {
                 self.runtime_status = status;
                 vec![]
@@ -345,6 +352,7 @@ impl PanelState {
     /// 以 `ActionError::Cancelled` 收尾，那时 `active_invocation` 已被清空，
     /// `on_invocation_completed` 的守卫会丢弃该结果，因此不会弹出错误提示。
     fn cancel_active_invocation(&mut self) -> Vec<PanelAction> {
+        self.progress = None;
         match self.active_invocation.take() {
             Some(invocation_id) => {
                 vec![PanelAction::SendToHost(UiToHost::Cancel { invocation_id })]
@@ -699,6 +707,18 @@ impl PanelState {
         vec![]
     }
 
+    /// 收下一块过程中的增量。
+    ///
+    /// 没有进行中的调用时直接丢：插件进程可能在面板已经收尾之后才把最后一
+    /// 块吐出来，贴到下一条调用上就成了串台。
+    fn on_action_progress(&mut self, update: ActionUpdate) -> Vec<PanelAction> {
+        if self.active_invocation.is_none() {
+            return vec![];
+        }
+        self.progress = Some(update);
+        vec![]
+    }
+
     fn on_invocation_completed(
         &mut self,
         invocation_id: InvocationId,
@@ -713,6 +733,7 @@ impl PanelState {
         }
 
         self.active_invocation = None;
+        self.progress = None;
 
         // 动作缺参：进入面板搜索模式，预填文本并保留提示。
         if let ActionOutcome::NeedsInput {

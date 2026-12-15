@@ -1427,3 +1427,34 @@ fn text_completion_keeps_panel_visible() {
     );
     assert!(matches!(st.last_outcome, Some(ActionOutcome::Text(_))));
 }
+
+#[test]
+fn progress_is_kept_only_while_an_invocation_is_in_flight() {
+    let mut st = PanelState::new();
+    let idle = st.progress.clone();
+    st.update(PanelEvent::ActionProgress {
+        stream: 7,
+        update: ActionUpdate::text("没人要的旁白"),
+    });
+    assert_eq!(st.progress, idle, "没有进行中的调用时不收增量");
+
+    let invocation_id = InvocationId::new();
+    st.active_invocation = Some(invocation_id);
+    st.update(PanelEvent::ActionProgress {
+        stream: 7,
+        update: ActionUpdate::text("正在翻页"),
+    });
+    assert_eq!(
+        st.progress,
+        Some(ActionUpdate::text("正在翻页")),
+        "进行中就该把最近一块留下来给占位行用"
+    );
+
+    // 收尾时清掉：下一条调用不该看到上一条的旁白。
+    st.update(PanelEvent::InvocationCompleted {
+        invocation_id,
+        outcome: ActionOutcome::Data(serde_json::Value::Null),
+        plugin_icon: None,
+    });
+    assert_eq!(st.progress, None, "调用收尾后增量应当清空");
+}

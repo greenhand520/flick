@@ -496,6 +496,9 @@ impl PluginWindows {
             call: flick_plugin_protocol::HostCall::RunAction {
                 action: action_id.to_string(),
                 input: Some(input),
+                // 同一条调用号兼作流号：插件推的增量带着它回来，宿主一眼就能
+                // 把它挂回这次调用（外壳那边只用来分辨「属于哪一次」）。
+                stream: seq,
             },
         };
         if let Err(error) = supervisor.send(&message).await {
