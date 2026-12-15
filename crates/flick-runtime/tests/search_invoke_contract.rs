@@ -24,26 +24,10 @@ struct AppSearchPlugin;
 impl Plugin for AppSearchPlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
-            id: "test.apps".into(),
             name: "Apps".into(),
             author: "test".into(),
-            version: "1.0.0".into(),
-            kind: PluginKind::BuiltInRust,
-            keywords: vec![],
-            icon: None,
-            profile: PluginProfile::default(),
-            permissions: vec![],
-            plugin_dependencies: vec![],
-            settings: vec![],
-            supported_os: vec![],
-            supported_architectures: vec![],
-        
-            capabilities: vec![],
-            capability_dependencies: vec![],
-            startup: flick_domain::PluginStartup::default(),
-            actions: Vec::new(),
+            ..PluginManifest::minimal("test.apps")
         }
-
     }
     fn actions(&self) -> Vec<ActionSpec> {
         let mut d = ActionDescriptor::new(
@@ -132,26 +116,10 @@ struct SurfacePlugin;
 impl Plugin for SurfacePlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
-            id: "test.surface".into(),
             name: "Surface".into(),
             author: "test".into(),
-            version: "1.0.0".into(),
-            kind: PluginKind::BuiltInRust,
-            keywords: vec![],
-            icon: None,
-            profile: PluginProfile::default(),
-            permissions: vec![],
-            plugin_dependencies: vec![],
-            settings: vec![],
-            supported_os: vec![],
-            supported_architectures: vec![],
-        
-            capabilities: vec![],
-            capability_dependencies: vec![],
-            startup: flick_domain::PluginStartup::default(),
-            actions: Vec::new(),
+            ..PluginManifest::minimal("test.surface")
         }
-
     }
 
     fn actions(&self) -> Vec<ActionSpec> {
@@ -301,26 +269,10 @@ fn inputs_to_matchers(inputs: &[InputType]) -> Vec<flick_domain::InputMatcher> {
 impl Plugin for SearchablePlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
-            id: self.plugin_id.clone(),
             name: "Searchable".into(),
             author: "test".into(),
-            version: "1.0.0".into(),
-            kind: PluginKind::BuiltInRust,
-            keywords: vec![],
-            icon: None,
-            profile: PluginProfile::default(),
-            permissions: vec![],
-            plugin_dependencies: vec![],
-            settings: vec![],
-            supported_os: vec![],
-            supported_architectures: vec![],
-        
-            capabilities: vec![],
-            capability_dependencies: vec![],
-            startup: flick_domain::PluginStartup::default(),
-            actions: Vec::new(),
+            ..PluginManifest::minimal(&self.plugin_id)
         }
-
     }
 
     fn actions(&self) -> Vec<ActionSpec> {

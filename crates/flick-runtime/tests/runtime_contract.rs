@@ -69,14 +69,19 @@ fn echo_descriptor() -> ActionDescriptor {
     d
 }
 
-fn echo_request(text: &str) -> ActionRequest {
+/// 构造一个 UI 来源、纯文本输入、5 秒截止时间的调用请求。
+fn request(action_id: &'static str, text: &str) -> ActionRequest {
     ActionRequest {
         invocation_id: flick_domain::InvocationId::new(),
-        action_id: ActionId::from_static("flick.builtin.echo.v1.echo"),
+        action_id: ActionId::from_static(action_id),
         input: flick_domain::ActionInput::plain_text(text),
         source: flick_domain::ActionSource::Ui,
         deadline: Deadline::from_secs(5),
     }
+}
+
+fn echo_request(text: &str) -> ActionRequest {
+    request("flick.builtin.echo.v1.echo", text)
 }
 
 /// 构建一个预注册了 echo 动作的运行时。
@@ -218,13 +223,7 @@ async fn cancelling_an_invocation_returns_cancelled_outcome_or_stops_work() {
 async fn unknown_action_is_structured_not_a_panic() {
     let rt = ActionRuntime::default();
 
-    let req = ActionRequest {
-        invocation_id: flick_domain::InvocationId::new(),
-        action_id: ActionId::from_static("does.not.exist"),
-        input: flick_domain::ActionInput::plain_text("anything"),
-        source: flick_domain::ActionSource::Ui,
-        deadline: Deadline::from_secs(5),
-    };
+    let req = request("does.not.exist", "anything");
 
     let outcome = completed(rt.invoke(req).await);
     match outcome {

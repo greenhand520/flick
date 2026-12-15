@@ -28,26 +28,10 @@ struct ManyActionsPlugin {
 impl Plugin for ManyActionsPlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
-            id: "test.many".into(),
             name: "Many".into(),
             author: "test".into(),
-            version: "1.0.0".into(),
-            kind: PluginKind::BuiltInRust,
-            keywords: vec![],
-            icon: None,
-            profile: PluginProfile::default(),
-            permissions: vec![],
-            plugin_dependencies: vec![],
-            settings: vec![],
-            supported_os: vec![],
-            supported_architectures: vec![],
-        
-            capabilities: vec![],
-            capability_dependencies: vec![],
-            startup: flick_domain::PluginStartup::default(),
-            actions: Vec::new(),
+            ..PluginManifest::minimal("test.many")
         }
-
     }
 
     fn actions(&self) -> Vec<ActionSpec> {

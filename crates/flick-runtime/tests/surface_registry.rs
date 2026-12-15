@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use flick_domain::{
-    ActionDescriptor, ActionId, ConcurrencyPolicy, NativeSurfaceMeta, PluginContext, PluginKind,
-    PluginManifest, PluginProfile, SurfaceKind, SurfacePlacement,
+    ActionDescriptor, ActionId, ConcurrencyPolicy, NativeSurfaceMeta, PluginContext,
+    PluginManifest, SurfaceKind, SurfacePlacement,
 };
 use flick_runtime::{ActionSpec, Plugin};
 
@@ -29,23 +29,9 @@ struct TwoSurfacePlugin;
 impl Plugin for TwoSurfacePlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
-            id: "test.two".into(),
             name: "Two".into(),
             author: "test".into(),
-            version: "1.0.0".into(),
-            kind: PluginKind::BuiltInRust,
-            keywords: vec![],
-            icon: None,
-            profile: PluginProfile::default(),
-            permissions: vec![],
-            plugin_dependencies: vec![],
-            settings: vec![],
-            supported_os: vec![],
-            supported_architectures: vec![],
-            capabilities: vec![],
-            capability_dependencies: vec![],
-            startup: flick_domain::PluginStartup::default(),
-            actions: Vec::new(),
+            ..PluginManifest::minimal("test.two")
         }
     }
 
@@ -130,23 +116,9 @@ struct SharedPlugin {
 impl Plugin for SharedPlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
-            id: self.id.into(),
             name: "Shared".into(),
             author: "test".into(),
-            version: "1.0.0".into(),
-            kind: PluginKind::BuiltInRust,
-            keywords: vec![],
-            icon: None,
-            profile: PluginProfile::default(),
-            permissions: vec![],
-            plugin_dependencies: vec![],
-            settings: vec![],
-            supported_os: vec![],
-            supported_architectures: vec![],
-            capabilities: vec![],
-            capability_dependencies: vec![],
-            startup: flick_domain::PluginStartup::default(),
-            actions: Vec::new(),
+            ..PluginManifest::minimal(self.id)
         }
     }
 

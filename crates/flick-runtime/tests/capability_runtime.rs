@@ -7,7 +7,7 @@ use flick_domain::{
     ActionDescriptor, ActionId, ActionInput, ActionOutcome, CapabilityDependency,
     CapabilityDescriptor, CapabilityError, CapabilityId, CapabilityRequest, CapabilityResponse,
     CapabilityVersion, ConcurrencyPolicy, DependencyRequirement, InputSchema, PluginContext,
-    PluginKind, PluginManifest, PluginProfile, SurfaceKind,
+    PluginManifest, SurfaceKind,
 };
 use flick_runtime::{ActionRuntime, CapabilityHandler, CapabilitySpec};
 
@@ -40,23 +40,10 @@ struct CallerPlugin {
 impl flick_runtime::Plugin for CallerPlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
-            id: "test.caller".into(),
             name: "Caller".into(),
             author: "test".into(),
-            version: "1.0.0".into(),
-            kind: PluginKind::BuiltInRust,
-            keywords: vec![],
-            icon: None,
-            profile: PluginProfile::default(),
-            permissions: vec![],
-            plugin_dependencies: vec![],
-            settings: vec![],
-            supported_os: vec![],
-            supported_architectures: vec![],
-            capabilities: vec![],
             capability_dependencies: self.dependency.clone().into_iter().collect(),
-            startup: flick_domain::PluginStartup::default(),
-            actions: Vec::new(),
+            ..PluginManifest::minimal("test.caller")
         }
     }
 
@@ -108,23 +95,10 @@ struct ProviderPlugin {
 impl flick_runtime::Plugin for ProviderPlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
-            id: "test.provider".into(),
             name: "Provider".into(),
             author: "test".into(),
-            version: "1.0.0".into(),
-            kind: PluginKind::BuiltInRust,
-            keywords: vec![],
-            icon: None,
-            profile: PluginProfile::default(),
-            permissions: vec![],
-            plugin_dependencies: vec![],
-            settings: vec![],
-            supported_os: vec![],
-            supported_architectures: vec![],
             capabilities: vec![self.descriptor.clone()],
-            capability_dependencies: vec![],
-            startup: flick_domain::PluginStartup::default(),
-            actions: Vec::new(),
+            ..PluginManifest::minimal("test.provider")
         }
     }
 
@@ -310,23 +284,10 @@ impl CapabilityHandler for RecordingCapability {
 impl flick_runtime::Plugin for RecordingProviderPlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
-            id: "test.recorder".into(),
             name: "Recorder".into(),
             author: "test".into(),
-            version: "1.0.0".into(),
-            kind: PluginKind::BuiltInRust,
-            keywords: vec![],
-            icon: None,
-            profile: PluginProfile::default(),
-            permissions: vec![],
-            plugin_dependencies: vec![],
-            settings: vec![],
-            supported_os: vec![],
-            supported_architectures: vec![],
             capabilities: vec![self.descriptor.clone()],
-            capability_dependencies: vec![],
-            startup: flick_domain::PluginStartup::default(),
-            actions: Vec::new(),
+            ..PluginManifest::minimal("test.recorder")
         }
     }
 
@@ -359,23 +320,10 @@ struct InvokerCallerPlugin {
 impl flick_runtime::Plugin for InvokerCallerPlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
-            id: "test.invoker".into(),
             name: "Invoker".into(),
             author: "test".into(),
-            version: "1.0.0".into(),
-            kind: PluginKind::BuiltInRust,
-            keywords: vec![],
-            icon: None,
-            profile: PluginProfile::default(),
-            permissions: vec![],
-            plugin_dependencies: vec![],
-            settings: vec![],
-            supported_os: vec![],
-            supported_architectures: vec![],
-            capabilities: vec![],
             capability_dependencies: self.dependency.clone().into_iter().collect(),
-            startup: flick_domain::PluginStartup::default(),
-            actions: Vec::new(),
+            ..PluginManifest::minimal("test.invoker")
         }
     }
 
@@ -537,27 +485,15 @@ struct RecursiveProviderPlugin;
 impl flick_runtime::Plugin for RecursiveProviderPlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
-            id: "test.recursive".into(),
             name: "Recursive".into(),
             author: "test".into(),
-            version: "1.0.0".into(),
-            kind: PluginKind::BuiltInRust,
-            keywords: vec![],
-            icon: None,
-            profile: PluginProfile::default(),
-            permissions: vec![],
-            plugin_dependencies: vec![],
-            settings: vec![],
-            supported_os: vec![],
-            supported_architectures: vec![],
             capabilities: vec![descriptor("com.test.recursive", 1, true)],
-            startup: flick_domain::PluginStartup::default(),
-            actions: Vec::new(),
             capability_dependencies: vec![CapabilityDependency {
                 id: CapabilityId::new("com.test.recursive").unwrap(),
                 requirement: DependencyRequirement::Required,
                 version: Some(CapabilityVersion::new(1)),
             }],
+            ..PluginManifest::minimal("test.recursive")
         }
     }
 

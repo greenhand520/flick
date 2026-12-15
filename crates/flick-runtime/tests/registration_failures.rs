@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use flick_domain::{
     ActionDescriptor, ActionId, ConcurrencyPolicy, DependencyRequirement, PluginDependency,
-    PluginKind, PluginManifest, PluginProfile,
+    PluginManifest,
 };
 use flick_runtime::{ActionRuntime, Plugin};
 
@@ -46,23 +46,8 @@ impl Plugin for P {
 
 fn manifest(id: &str) -> PluginManifest {
     PluginManifest {
-        id: id.into(),
         name: "Demo".into(),
-        author: "Flick".into(),
-        version: "1.0.0".into(),
-        kind: PluginKind::BuiltInRust,
-        keywords: vec![],
-        icon: None,
-        profile: PluginProfile::default(),
-        permissions: vec![],
-        plugin_dependencies: vec![],
-        settings: vec![],
-        supported_os: vec![],
-        supported_architectures: vec![],
-        capabilities: vec![],
-        capability_dependencies: vec![],
-        startup: flick_domain::PluginStartup::default(),
-        actions: Vec::new(),
+        ..PluginManifest::minimal(id)
     }
 }
 

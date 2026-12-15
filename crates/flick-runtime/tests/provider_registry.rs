@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use flick_domain::{
     ActionDescriptor, ActionError, ActionId, ActionOutcome, ActionRequest, ConcurrencyPolicy,
     DependencyRequirement, InputContext, InputSource, PluginCatalog, PluginContext,
-    PluginDependency, PluginKind, PluginManifest, PluginProfile, QueryGeneration,
+    PluginDependency, PluginManifest, QueryGeneration,
     SearchInputSnapshot, SearchProvider, SearchProviderDescriptor, SearchProviderPlugin,
     SearchResult,
     SearchResultView,
@@ -150,15 +150,6 @@ impl SearchProviderPlugin for TestPlugin {
 /// 构造一个最小插件 manifest，可指定依赖。
 fn manifest(id: &str, dependencies: Vec<(&str, DependencyRequirement)>) -> PluginManifest {
     PluginManifest {
-        id: id.to_string(),
-        name: id.to_string(),
-        author: "Flick".into(),
-        version: "1.0.0".into(),
-        kind: PluginKind::BuiltInRust,
-        keywords: Vec::new(),
-        icon: None,
-        profile: PluginProfile::default(),
-        permissions: Vec::new(),
         plugin_dependencies: dependencies
             .into_iter()
             .map(|(plugin_id, requirement)| PluginDependency {
@@ -166,13 +157,7 @@ fn manifest(id: &str, dependencies: Vec<(&str, DependencyRequirement)>) -> Plugi
                 requirement,
             })
             .collect(),
-        settings: Vec::new(),
-        supported_os: Vec::new(),
-        supported_architectures: Vec::new(),
-        capabilities: Vec::new(),
-        capability_dependencies: Vec::new(),
-        startup: flick_domain::PluginStartup::default(),
-        actions: Vec::new(),
+        ..PluginManifest::minimal(id)
     }
 }
 

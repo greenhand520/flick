@@ -42,23 +42,8 @@ impl Plugin for SurfacePlugin {
 
 fn manifest() -> PluginManifest {
     PluginManifest {
-        id: "demo.surface".into(),
         name: "Surface".into(),
-        author: "Flick".into(),
-        version: "1.0.0".into(),
-        kind: PluginKind::BuiltInRust,
-        keywords: vec![],
-        icon: None,
-        profile: PluginProfile::default(),
-        permissions: vec![],
-        plugin_dependencies: vec![],
-        settings: vec![],
-        supported_os: vec![],
-        supported_architectures: vec![],
-        capabilities: vec![],
-        capability_dependencies: vec![],
-        startup: flick_domain::PluginStartup::default(),
-        actions: Vec::new(),
+        ..PluginManifest::minimal("demo.surface")
     }
 }
 
