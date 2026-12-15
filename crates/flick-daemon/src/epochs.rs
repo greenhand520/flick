@@ -42,13 +42,9 @@ pub async fn spawn_sub_process(
     epoch: u64,
     reason: SpawnReason,
 ) -> Result<PluginSupervisor, String> {
-    // 安装位置由目录名决定：`plugins/sub_process/<plugin_id>/<plugin_id>`。
-    let binary = dirs
-        .config_root()
-        .join("plugins")
-        .join("sub_process")
-        .join(plugin_id)
-        .join(plugin_id);
+    // 安装位置由目录名决定：`<安装根>/<plugin_id>/<plugin_id>`。派生逻辑统一
+    // 放在 `flick_runtime::plugins::sub_process`，这里不自己拼路径。
+    let binary = flick_runtime::plugins::sub_process::binary_path(dirs, plugin_id);
     if !binary.is_file() {
         return Err(format!("插件可执行文件不存在：{}", binary.display()));
     }

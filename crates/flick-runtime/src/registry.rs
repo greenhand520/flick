@@ -1,12 +1,10 @@
 //! ActionRegistry — 存储与其处理器配对的 ActionDescriptors。
 
 use flick_domain::{
-    ActionDescriptor, ActionId, DependencyStatus, InputContext, InputType, PluginKind,
-    PluginManifest, RouteItem, SettingDecl, SettingKind, SettingValue,
+    ActionDescriptor, ActionId, DependencyStatus, InputContext, InputType, PluginManifest,
+    RouteItem,
 };
-use flick_plugin::{
-    ActionHandler, ActionSpec, Plugin, PluginLifecycle, PluginRegistrationError, validate_manifest,
-};
+use flick_plugin::{ActionHandler, PluginLifecycle, PluginRegistrationError};
 use flick_search::PluginIndex;
 use flick_search::ProviderRegistry;
 use flick_search::ProviderHandle;
@@ -31,16 +29,19 @@ pub(crate) fn provider_enabled_key(provider_id: &str) -> String {
 }
 
 /// 注册表中的一个条目：描述符 + 处理器 + 所属插件 id。
-struct Entry {
-    descriptor: ActionDescriptor,
-    handler: Arc<dyn ActionHandler>,
+///
+/// 字段对 `crate::plugins` 可见：注册的写入侧实现住在
+/// [`crate::plugins`] 里，注册表这里只留查询侧。
+pub(crate) struct Entry {
+    pub(crate) descriptor: ActionDescriptor,
+    pub(crate) handler: Arc<dyn ActionHandler>,
     /// 所有动作都必须归属某个插件。
-    plugin_id: String,
+    pub(crate) plugin_id: String,
     /// 这个动作的实现在插件自己的进程里，宿主手里只有一个转发器。
     ///
     /// 注册表里存 `true` 而不是转发器本身：怎么把调用送过去（socket、序号、
     /// 超时）是宿主进程之间的事，`flick-runtime` 不该知道，也依赖不到。
-    remote: bool,
+    pub(crate) remote: bool,
 }
 
 /// 将 [`ActionId`] 映射到（[`ActionDescriptor`]，[`ActionHandler`]）。
@@ -49,79 +50,33 @@ struct Entry {
 /// 注册表**绝不**暴露给调用方 — 只有 `find_by_id` 和
 /// `search` 可用。
 pub struct ActionRegistry {
-    actions: HashMap<ActionId, Entry>,
+    pub(crate) actions: HashMap<ActionId, Entry>,
     /// 插件索引（插件 id → manifest，仅含通过 `register_plugin` 注册的插件）。
     ///
     /// 由 `flick-search` 提供，内部用 `BTreeMap` 保证迭代顺序确定；
     /// 同时承担「插件」这一行的搜索结果能力。
-    plugins: PluginIndex,
+    pub(crate) plugins: PluginIndex,
     /// 本注册表收编的搜索 Provider（随插件注册/注销，归属由注册时记录）。
     ///
     /// 放在这里而不是 `ActionRuntime`：`register_plugin` 是同步 `&mut self`
     /// 方法，拿不到 runtime 侧的字段；放在注册表里还能保证 Provider 与
     /// actions 的生命周期完全同步。
-    providers: ProviderRegistry,
+    pub(crate) providers: ProviderRegistry,
     /// 插件 id → 生命周期句柄（仅在有提供时记录）。
-    lifecycles: HashMap<String, Arc<dyn PluginLifecycle>>,
+    pub(crate) lifecycles: HashMap<String, Arc<dyn PluginLifecycle>>,
     /// 插件 id → 该插件的依赖解析结果（由 `resolve_dependencies` 填充）。
     dependency_status: HashMap<String, Vec<DependencyStatus>>,
     /// 因必需依赖缺失而被判定不可用的插件 id。
     unavailable: HashSet<String>,
     /// 能力标识 → 提供方与处理器（Phase 5）。
-    capabilities: HashMap<flick_domain::CapabilityId, CapabilityEntry>,
+    pub(crate) capabilities: HashMap<flick_domain::CapabilityId, CapabilityEntry>,
     /// 使用频率存储；未注入时所有动作 frecency 加成为 0。
     usage: Option<Arc<dyn flick_domain::UsageStore>>,
     /// 把动作调用转发给插件进程的入口（进程外插件的实现不在本进程）。
     ///
     /// `None` 表示这个运行时没有可拉起的插件进程（测试、嵌入场景），此时清单里
     /// 声明了却没在本进程实现的动作不予注册——注册了也只会每次都报「不认识」。
-    remote_handler: Option<Arc<dyn ActionForwarder>>,
-}
-
-/// 把一次动作调用送到插件自己的进程里。
-///
-/// 注册表不关心怎么送（socket、序号、超时都归宿主），只把这几个数交出去：
-/// 哪个插件、哪个动作、输入是什么、结果往回写在哪儿。
-#[async_trait::async_trait]
-pub trait ActionForwarder: Send + Sync {
-    /// 执行一次远端动作。
-    ///
-    /// 实现应当**等**插件把结果送回来再返回；调用方（运行时）已经用截止时间
-    /// 和取消令牌包住了这次 await，不必自己再加一层超时。
-    async fn forward(
-        &self,
-        plugin_id: &str,
-        action_id: ActionId,
-        input: flick_plugin::ActionInput,
-        cancellation: Arc<dyn flick_plugin::Cancellation>,
-    ) -> Result<flick_plugin::ActionOutcome, flick_plugin::ActionError>;
-}
-
-/// 注册表里「转发项」的处理器：把调用原样交给 [`ActionForwarder`]。
-struct RemoteAction {
-    plugin_id: String,
-    action_id: ActionId,
-    forwarder: Arc<dyn ActionForwarder>,
-}
-
-#[async_trait::async_trait]
-impl ActionHandler for RemoteAction {
-    async fn invoke(
-        &self,
-        request: flick_plugin::ActionRequest,
-        ctx: flick_plugin::PluginContext,
-    ) -> Result<flick_plugin::ActionOutcome, flick_plugin::ActionError> {
-        self.forwarder
-            .forward(
-                &self.plugin_id,
-                self.action_id.clone(),
-                // 输入已经按 `input_matchers` 归一化过了，这里原样送过去：
-                // 插件那边的处理器看到的就是这个进程里的处理器本该看到的。
-                request.input,
-                ctx.cancellation.clone(),
-            )
-            .await
-    }
+    pub(crate) remote_handler: Option<Arc<dyn crate::plugins::sub_process::ActionForwarder>>,
 }
 
 /// 一条能力注册记录。
@@ -151,230 +106,12 @@ impl ActionRegistry {
         }
     }
 
-    /// 注入「把调用送进插件进程」的入口。
-    ///
-    /// 必须在注册进程外插件**之前**调用：动作清单在这一刻被展开成注册项，
-    /// 之后再换转发器也不会回头补。
-    pub fn set_remote_handler(&mut self, forwarder: Arc<dyn ActionForwarder>) {
-        self.remote_handler = Some(forwarder);
-    }
 
     /// 注入使用频率存储（由 Application 层提供）。
     pub fn set_usage_store(&mut self, store: Arc<dyn flick_domain::UsageStore>) {
         self.usage = Some(store);
     }
 
-    /// 将一个动作挂到指定插件下（测试与嵌入场景用）。
-    ///
-    /// 若该插件尚未通过 [`Self::register_plugin`] 注册，会创建一个最小的
-    /// manifest，保证动作始终有插件归属。已存在相同 [`ActionId`] 时替换。
-    pub fn register_action(
-        &mut self,
-        plugin_id: String,
-        descriptor: ActionDescriptor,
-        handler: Arc<dyn ActionHandler>,
-    ) {
-        if self.plugins.get(&plugin_id).is_none() {
-            self.plugins.insert(minimal_manifest(&plugin_id));
-        }
-        let id = descriptor.id.clone();
-        self.actions.insert(
-            id,
-            Entry {
-                descriptor,
-                handler,
-                plugin_id,
-                remote: false,
-            },
-        );
-    }
-
-    /// 注册一个插件提供的全部动作，并做命名空间/冲突/元数据校验。
-    ///
-    /// 校验全部通过后才写入，避免半写入状态。
-    ///
-    /// 静态规则委托给 [`flick_plugin::validate_manifest`]；`ActionId`
-    /// 冲突需要注册表状态，在这里单独校验。
-    pub fn register_plugin_with_kind(
-        &mut self,
-        plugin: &dyn Plugin,
-        kind: PluginKind,
-    ) -> Result<(), PluginRegistrationError> {
-        self.register_plugin_with_providers(plugin, kind, Vec::new())
-    }
-
-    /// 注册插件的完整入口：`plugin` 给出契约层能表达的那部分，
-    /// `providers` 是宿主侧扩展 trait 取出的动态搜索来源。
-    ///
-    /// 拆成两个参数而不是在 `&dyn Plugin` 上再挂方法，是因为契约层不能引用
-    /// `SearchProvider`——它的签名带 `InputContext` 与 `SearchResult`。
-    pub fn register_plugin_with_providers(
-        &mut self,
-        plugin: &dyn Plugin,
-        kind: PluginKind,
-        providers: Vec<Arc<dyn flick_domain::SearchProvider>>,
-    ) -> Result<(), PluginRegistrationError> {
-        let mut manifest = plugin.manifest();
-        // 内置插件统一标记为 `BuiltInRust`，外部插件由宿主强制标记为 `ExtRust`。
-        manifest.kind = kind;
-        let lifecycle = plugin.lifecycle();
-        let actions = self.actions_for(plugin, &manifest.actions);
-
-        // 为每个 provider 注入一条启用的设置声明（供设置页展示与 ConfigSnapshot 读取）。
-        for provider in &providers {
-            let desc = provider.descriptor();
-            let key = provider_enabled_key(&desc.id);
-            if !manifest.settings.iter().any(|d| d.key == key) {
-                manifest.settings.push(SettingDecl {
-                    key,
-                    renamed_from: None,
-                    label: format!("启用 {}", desc.title),
-                    description: "关闭后该搜索来源不再参与搜索。".to_string(),
-                    kind: SettingKind::Bool,
-                    default: Some(SettingValue::Bool(desc.enabled_by_default)),
-                    secret: false,
-                    unit: None,
-                });
-            }
-        }
-
-        // 1. 纯静态校验（不依赖其它插件信息）。
-        validate_manifest(&manifest, &actions)?;
-        // 2. 插件 id 必须全局唯一。同名插件静默覆盖会让先前注册的 Action
-        //    继续指向新的 manifest，产生难以解释的半覆盖状态。
-        if self.plugins.get(&manifest.id).is_some() {
-            return Err(PluginRegistrationError::PluginIdCollision {
-                plugin_id: manifest.id.clone(),
-            });
-        }
-        // 3. 需要注册表状态的规则：ActionId 冲突。
-        for spec in &actions {
-            if self.actions.contains_key(&spec.descriptor.id) {
-                return Err(PluginRegistrationError::IdCollision {
-                    action_id: spec.descriptor.id.as_str().to_string(),
-                    plugin_id: None,
-                });
-            }
-        }
-        // 3. Provider 预检：id 全局唯一。任何一个冲突都整体拒绝，避免半注册状态；
-        //    同一插件在同一次返回里重复声明也算冲突。
-        let mut seen_provider_ids: HashSet<&str> = HashSet::new();
-        for provider in &providers {
-            let provider_id = provider.descriptor().id.as_str();
-            if self.providers.contains(provider_id) || !seen_provider_ids.insert(provider_id) {
-                return Err(PluginRegistrationError::InvalidManifest {
-                    reason: format!("provider id already registered: {provider_id}"),
-                });
-            }
-        }
-        // 4. Provider 落盘。归属取自 manifest.id：这是宿主唯一一次信任插件自述的归属。
-        //    放在写 entries 之前，保证它是最后一个可能失败的步骤。
-        for provider in providers {
-            self.providers
-                .register(&manifest.id, provider)
-                .map_err(|reason| PluginRegistrationError::InvalidManifest { reason })?;
-        }
-        // 5. 全量校验通过，写入。
-        for spec in actions {
-            self.actions.insert(
-                spec.descriptor.id.clone(),
-                Entry {
-                    descriptor: spec.descriptor,
-                    handler: spec.handler,
-                    plugin_id: manifest.id.clone(),
-                    remote: spec.remote,
-                },
-            );
-        }
-        if let Some(lifecycle) = lifecycle {
-            self.lifecycles.insert(manifest.id.clone(), lifecycle);
-        }
-        for capability in plugin.capabilities() {
-            self.capabilities.insert(
-                capability.descriptor.id.clone(),
-                CapabilityEntry {
-                    descriptor: capability.descriptor,
-                    provider_plugin_id: manifest.id.clone(),
-                    handler: capability.handler,
-                },
-            );
-        }
-        self.plugins.insert(manifest);
-        Ok(())
-    }
-
-    /// 这次注册该收哪些动作。
-    ///
-    /// 进程内插件的动作由 `Plugin::actions` 交出（处理器能在本进程调）；进程外
-    /// 插件住自己的进程里，`actions()` 往往返回空，实现只写在随包分发的
-    /// `manifest.toml` 里。两者合并：清单里有、`actions()` 没给的，补一个转发项
-    /// —— 不补的话它在注册表里根本不存在，搜索框搜不到、快捷键也绑不上。
-    fn actions_for(&self, plugin: &dyn Plugin, declared: &[ActionDescriptor]) -> Vec<ActionSpec> {
-        let mut specs = plugin.actions();
-        for declared in declared {
-            if specs.iter().any(|spec| spec.descriptor.id == declared.id) {
-                continue;
-            }
-            let Some(forwarder) = self.remote_handler.clone() else {
-                continue;
-            };
-            specs.push(ActionSpec::remote(
-                declared.clone(),
-                Arc::new(RemoteAction {
-                    plugin_id: plugin.manifest().id,
-                    action_id: declared.id.clone(),
-                    forwarder,
-                }) as Arc<dyn ActionHandler>,
-            ));
-        }
-        specs
-    }
-
-    /// 补注册清单里声明、却在本进程没有实现的动作。
-    ///
-    /// 拉进程的入口往往比注册晚：`register_sub_process_plugins` 只读清单，那时
-    /// 还不知道拿什么去发 IPC。等入口就绪后再回来补齐——只补缺的，`actions()`
-    /// 已经在注册时交过的动作一律不碰（它们的实现在本进程，转发过去反而慢）。
-    ///
-    /// 返回补了几条。调用方据此知道「这个插件的动作现在能点了」。
-    pub fn attach_remote_actions(&mut self, plugin_id: &str) -> usize {
-        let Some(forwarder) = self.remote_handler.clone() else {
-            return 0;
-        };
-        let Some(manifest) = self.plugins.get(plugin_id) else {
-            return 0;
-        };
-        let declared: Vec<ActionDescriptor> = manifest
-            .actions
-            .iter()
-            .filter(|declared| !self.actions.contains_key(&declared.id))
-            .cloned()
-            .collect();
-        let mut added = 0;
-        for declared in declared {
-            let id = declared.id.clone();
-            self.actions.insert(
-                id,
-                Entry {
-                    descriptor: declared.clone(),
-                    handler: Arc::new(RemoteAction {
-                        plugin_id: plugin_id.to_string(),
-                        action_id: declared.id,
-                        forwarder: Arc::clone(&forwarder),
-                    }),
-                    plugin_id: plugin_id.to_string(),
-                    remote: true,
-                },
-            );
-            added += 1;
-        }
-        added
-    }
-
-    /// 注册内置插件：统一标记为 `BuiltInRust`。
-    pub fn register_plugin(&mut self, plugin: &dyn Plugin) -> Result<(), PluginRegistrationError> {
-        self.register_plugin_with_providers(plugin, PluginKind::BuiltInRust, Vec::new())
-    }
 
     /// 解析所有已注册插件的依赖关系，并把结果应用到注册表。
     ///
@@ -689,19 +426,11 @@ impl Default for ActionRegistry {
     }
 }
 
-/// `register_action` 用的最小 manifest：只保证动作有插件归属。
-fn minimal_manifest(plugin_id: &str) -> PluginManifest {
-    PluginManifest {
-        version: "0.0.0".into(),
-        ..PluginManifest::minimal(plugin_id)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flick_domain::{ActionDescriptor, ActionId, ConcurrencyPolicy};
-    use flick_plugin::ActionSpec;
+    use flick_domain::{ActionDescriptor, ActionId, ConcurrencyPolicy, SettingKind, SettingValue};
+    use flick_plugin::{ActionSpec, Plugin};
 
     /// 用于测试的空操作处理器。
     struct NoopHandler;

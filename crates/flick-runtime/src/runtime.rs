@@ -16,14 +16,11 @@ use crate::registry::ActionRegistry;
 use crate::surface::{SurfaceManager, SurfaceManifestInfo};
 use flick_domain::settings::{ConfigSnapshot, SettingSecretReader};
 use flick_domain::{
-    ActionDescriptor, ActionError, ActionId, ActionInput, ActionOutcome, ActionRequest,
-    DependencyStatus, InputContext, InputType, InvocationId, NativeSurfaceMeta, PluginPaths,
-    PluginPlatform, PluginRegistrationFailure, QueryGeneration, RouteItem, SurfaceOpen,
-    SurfaceSessionId,
+    ActionError, ActionId, ActionInput, ActionOutcome, ActionRequest, DependencyStatus,
+    InputContext, InputType, InvocationId, NativeSurfaceMeta, PluginPaths, PluginPlatform,
+    PluginRegistrationFailure, QueryGeneration, RouteItem, SurfaceOpen, SurfaceSessionId,
 };
-use flick_plugin::{
-    ActionHandler, Plugin, PluginLifecycle, PluginRegistrationError, SettingsProvider,
-};
+use flick_plugin::{PluginLifecycle, PluginRegistrationError, SettingsProvider};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -44,7 +41,7 @@ pub use crate::search_providers::SEARCH_PROVIDER_TIMEOUT_MS;
 /// 因此可以从任意任务中取消它们；Surface 会话由 [`SurfaceManager`] 持有。
 /// 两侧彼此独立，只在这里（[`Self::invoke`] 的 `OpenSurface` 桥接）契合。
 pub struct ActionRuntime {
-    registry: Arc<RwLock<ActionRegistry>>,
+    pub(crate) registry: Arc<RwLock<ActionRegistry>>,
     /// 动作调用引擎（在途调用、搜索代次、能力调用、搜索 Provider）。
     actions: ActionInvoker,
     /// Surface 打开引擎（会话、原生 Surface 元数据）。
@@ -151,151 +148,6 @@ impl ActionRuntime {
         }
     }
 
-    /// 将一个动作挂到指定插件下（测试与嵌入场景用）。
-    ///
-    /// 所有动作都必须归属插件；若该插件尚未注册，会创建一个最小的
-    /// manifest。生产代码应优先使用 [`Self::register_plugin`]。
-    pub async fn register_action(
-        &self,
-        plugin_id: impl Into<String>,
-        descriptor: ActionDescriptor,
-        handler: Arc<dyn ActionHandler>,
-    ) {
-        let mut reg = self.registry.write().await;
-        reg.register_action(plugin_id.into(), descriptor, handler);
-        // 与 `register_plugin` 保持一致：catalog 是读侧视图，写完必须重建，
-        // 否则主页与 `doctor` 看不到通过此路径注册的动作。
-        self.refresh_catalog(&reg);
-    }
-
-    /// 异步注册一个插件（委托给内部注册表）。
-    ///
-    /// 获取注册表上的写锁，在注册期间持有，注册完成后立即释放。
-    /// 返回注册过程中出现的任何 [`PluginRegistrationError`]。
-    /// 注册一个**自己没有动态搜索来源**的插件。
-    ///
-    /// 有搜索来源的插件走 [`Self::register_plugin_with_providers`]，
-    /// 或者 [`Self::register_plugin_with_search`]。
-    pub async fn register_plugin(&self, plugin: &dyn Plugin) -> Result<(), PluginRegistrationError> {
-        self.register_plugin_with_providers(plugin, flick_domain::PluginKind::BuiltInRust, Vec::new())
-            .await
-    }
-
-    /// 注册插件，并一并收编它通过 [`flick_domain::SearchProviderPlugin`]
-    /// 自带的动态搜索来源。
-    pub async fn register_plugin_with_search<T>(
-        &self,
-        plugin: &T,
-    ) -> Result<(), PluginRegistrationError>
-    where
-        T: Plugin + flick_domain::SearchProviderPlugin,
-    {
-        let providers = plugin.search_providers();
-        self.register_plugin_with_providers(plugin, flick_domain::PluginKind::BuiltInRust, providers)
-            .await
-    }
-
-    /// 注册插件并一并收编它的动态搜索来源。
-    ///
-    /// 搜索来源走宿主侧的 `SearchProviderPlugin` 扩展 trait：契约层不能引用
-    /// `SearchProvider`（签名带 `InputContext` 与 `SearchResult`），所以由调用方
-    /// 先把它取出来再传进来。
-    pub async fn register_plugin_with_providers(
-        &self,
-        plugin: &dyn Plugin,
-        kind: flick_domain::PluginKind,
-        providers: Vec<Arc<dyn flick_domain::SearchProvider>>,
-    ) -> Result<(), PluginRegistrationError> {
-        let manifest = plugin.manifest();
-        self.register_and_record(&manifest, |registry| {
-            registry.register_plugin_with_providers(plugin, kind, providers)
-        })
-        .await
-    }
-
-    /// 注册通过 `plugins/plugins.toml` 配置的外部插件。
-    ///
-    /// 宿主强制把类型标记为 `PluginKind::ExtRust`，与内置插件区分。
-    pub async fn register_external_plugin(
-        &self,
-        plugin: &dyn Plugin,
-    ) -> Result<(), PluginRegistrationError> {
-        let manifest = plugin.manifest();
-        self.register_and_record(&manifest, |registry| {
-            registry.register_plugin_with_kind(plugin, flick_domain::PluginKind::ExtRust)
-        })
-        .await
-    }
-
-    /// 按指定 `kind` 注册插件。
-    ///
-    /// 进程外插件（`SubProcess` / `ExtProcess`）的 Surface 由插件自己的进程
-    /// 渲染，宿主靠 `kind` 区分，所以它们的注册不能走「内置一律
-    /// `BuiltInRust`」那条路。其它 `kind` 用 [`Self::register_plugin`] 或
-    /// [`Self::register_external_plugin`] 即可，不必走这里。
-    pub async fn register_plugin_with_kind(
-        &self,
-        plugin: &dyn Plugin,
-        kind: flick_domain::PluginKind,
-    ) -> Result<(), PluginRegistrationError> {
-        let manifest = plugin.manifest();
-        self.register_and_record(&manifest, |registry| {
-            registry.register_plugin_with_kind(plugin, kind)
-        })
-        .await
-    }
-
-    /// 三个注册入口的公共骨架：持注册表写锁执行 `register`、刷新读侧
-    /// catalog、按结果记账（成功清失败记录，失败上报
-    /// [`PluginRegistrationFailure`]），最后原样返回注册结果。
-    async fn register_and_record<F>(
-        &self,
-        manifest: &flick_domain::PluginManifest,
-        register: F,
-    ) -> Result<(), PluginRegistrationError>
-    where
-        F: FnOnce(&mut ActionRegistry) -> Result<(), PluginRegistrationError>,
-    {
-        let result = {
-            let mut registry = self.registry.write().await;
-            let result = register(&mut *registry);
-            self.refresh_catalog(&registry);
-            result
-        };
-        match &result {
-            Ok(()) => self.clear_registration_failures(&manifest.id),
-            Err(error) => {
-                self.report_registration_failure(&manifest.id, &manifest.name, error);
-            }
-        }
-        result
-    }
-
-    /// 注入「把动作送进插件进程」的入口。
-    ///
-    /// 要在注册之前调：注册那一刻动作清单才会被展开成注册项。注册已经做过、
-    /// 入口才建好的场合（宿主先读清单建进程表，之后才拿得到拉起方），用
-    /// [`Self::attach_remote_actions`] 回来补。
-    pub async fn set_remote_action_forwarder(
-        &self,
-        forwarder: Arc<dyn crate::registry::ActionForwarder>,
-    ) {
-        let mut registry = self.registry.write().await;
-        registry.set_remote_handler(forwarder);
-    }
-
-    /// 补齐某个插件清单里声明、却还没注册的动作，返回补了几条。
-    ///
-    /// 只补缺的：`actions()` 在本进程交过的动作不动。
-    pub async fn attach_remote_actions(&self, plugin_id: &str) -> usize {
-        let mut registry = self.registry.write().await;
-        let added = registry.attach_remote_actions(plugin_id);
-        if added > 0 {
-            self.refresh_catalog(&registry);
-        }
-        added
-    }
-
     // ── 目录 ────────────────────────────────────────────────
 
     /// 返回当前 catalog 快照的共享句柄。
@@ -311,7 +163,7 @@ impl ActionRuntime {
     }
 
     /// 用最新注册表刷新插件目录快照。
-    fn refresh_catalog(&self, registry: &ActionRegistry) {
+    pub(crate) fn refresh_catalog(&self, registry: &ActionRegistry) {
         let surfaces = self.surfaces.surface_descriptors();
         let snapshot = registry.catalog_snapshot(surfaces);
         *self.catalog.write().unwrap() = snapshot;
@@ -473,7 +325,7 @@ impl ActionRuntime {
     /// 光记不日志是不行的：失败记录只供设置页与主页读，宿主在控制台跑的时候
     /// 什么都看不到——插件装了没生效，用户和开发者都不知道为什么。这里把
     /// 契约层的错误连同原始原因一起打出来，而不是只打翻译过的摘要。
-    fn report_registration_failure(
+    pub(crate) fn report_registration_failure(
         &self,
         plugin_id: &str,
         name: &str,
@@ -525,7 +377,7 @@ impl ActionRuntime {
     }
 
     /// 清除某插件的失败记录（重新注册成功后调用）。
-    fn clear_registration_failures(&self, plugin_id: &str) {
+    pub(crate) fn clear_registration_failures(&self, plugin_id: &str) {
         let mut records = self
             .registration_failures
             .lock()

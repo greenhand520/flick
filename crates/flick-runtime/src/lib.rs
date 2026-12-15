@@ -18,6 +18,7 @@ pub mod actions;
 pub mod capabilities;
 pub mod catalog;
 pub mod invocation;
+pub mod plugins;
 pub mod registry;
 pub mod runtime;
 pub mod search_providers;

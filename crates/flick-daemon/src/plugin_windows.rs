@@ -177,7 +177,7 @@ impl PluginWindows {
 struct WindowsForwarder(Arc<PluginWindows>);
 
 #[async_trait::async_trait]
-impl flick_runtime::registry::ActionForwarder for WindowsForwarder {
+impl flick_runtime::plugins::sub_process::ActionForwarder for WindowsForwarder {
     async fn forward(
         &self,
         plugin_id: &str,

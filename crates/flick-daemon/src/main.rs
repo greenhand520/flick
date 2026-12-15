@@ -12,6 +12,9 @@ mod theme;
 use clap::Parser;
 use flick_domain::HomeTab;
 use flick_platform::PluginPlatformFacade;
+// 进程外插件的注册（扫描安装根、按清单登记）收在 flick-runtime 的
+// `plugins::sub_process`，宿主只做调用编排。
+use flick_runtime::plugins::sub_process;
 use std::path::PathBuf;
 use std::process;
 use std::sync::Arc;
@@ -327,7 +330,7 @@ fn run_graphical(
                 let mut external = flick_plugin_register::register_all(&runtime).await;
                 // 进程外插件：用户放进配置目录的那些，靠扫描发现。顺序放在桥接
                 // crate 之后——同一份清单两处都声明时，以编译进来的那份为准。
-                let scanned = bootstrap::register_sub_process_plugins(&runtime, &dirs).await;
+                let scanned = sub_process::register_sub_process_plugins(&runtime, &dirs).await;
                 if !scanned.is_empty() {
                     tracing::info!(count = scanned.len(), "registered sub-process plugins");
                 }
@@ -338,7 +341,7 @@ fn run_graphical(
                 // 进程外插件：按清单的 startup 决定是否立刻拉起。启动失败只记录，
                 // 动作照旧留在运行时里——真去调用时还能再试一次。
                 let mut supervisors: Vec<flick_plugin_ipc::PluginSupervisor> = Vec::new();
-                for plugin_id in bootstrap::eager_plugins(&external) {
+                for plugin_id in sub_process::eager_plugins(&external) {
                     match crate::epochs::spawn_sub_process(
                         &dirs,
                         &plugin_runtime_dir,
